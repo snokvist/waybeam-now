@@ -115,7 +115,7 @@ class Sender {
   // off (W = counter) and handover resumes.
   bool data_allowed(uint64_t now_ms) {
     if (!link_up(now_ms)) return false;
-    if (gated_ && now_ms - gated_since_ms_ >= kWriteOffMs) {
+    if (gated_ && now_ms > gated_since_ms_ && now_ms - gated_since_ms_ >= kWriteOffMs) {
       w_ = counter_;
       gated_ = false;
       write_offs_++;
@@ -140,7 +140,10 @@ class Sender {
   }
 
   void update_link(uint64_t now_ms) {
-    const bool up = have_receipt_ && peer_hears_ && now_ms - last_receipt_ms_ <= kUpWindowMs;
+    // Two threads stamp times: a `now` read before a later-stamped receipt is
+    // age 0, not an unsigned wrap that reads as "down" (and a false up edge).
+    const uint64_t age = now_ms > last_receipt_ms_ ? now_ms - last_receipt_ms_ : 0;
+    const bool up = have_receipt_ && peer_hears_ && age <= kUpWindowMs;
     if (up && !up_) {
       w_ = counter_;
       baseline_valid_ = false;

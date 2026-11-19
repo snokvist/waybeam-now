@@ -27,13 +27,14 @@ int main() {
   {
     Sender s(kEpoch);
     CHECK(!s.link_up(0) && !s.data_allowed(0));
-    auto j = s.on_receipt(rcpt(0, 0, 0, 255, 0), 100);  // peer has not heard us
+    // No epoch of ours held means not heard: heard_ago 255 (WIRE §5).
+    auto j = s.on_receipt(rcpt(0, 0, 0, 255, 0), 100);
     CHECK(!j.judged && !s.link_up(100));
-    j = s.on_receipt(rcpt(0, 0, 0, 0, 0), 200);  // hears us, holds no epoch of ours yet
+    j = s.on_receipt(rcpt(0, 0, 0, 0), 200);      // heard our receipts, no DATA yet: up edge, baseline
     CHECK(!j.judged && s.link_up(200) && s.data_allowed(200));
     send(s, 10);                                  // 1..10
-    j = s.on_receipt(rcpt(10, 10), 300);          // first of our epoch: baseline
-    CHECK(!j.judged && j.in_flight == 0);
+    j = s.on_receipt(rcpt(10, 10), 300);
+    CHECK(j.judged && j.delivered == 10 && j.lost == 0 && j.in_flight == 0);
     send(s, 10);                                  // 11..20
     j = s.on_receipt(rcpt(20, 20, 2), 400);
     CHECK(j.judged && j.delivered == 10 && j.lost == 0 && j.retried == 2 && j.in_flight == 0);
@@ -48,7 +49,7 @@ int main() {
     Sender s(kEpoch);
     s.on_receipt(rcpt(0, 0), 0);
     send(s, 10);
-    s.on_receipt(rcpt(10, 10), 100);             // baseline, own counter 10
+    s.on_receipt(rcpt(10, 10), 100);             // judged; own counter 10 is the next tail reference
     send(s, 10);                                  // 11..20; only 11..15 arrive
     auto j = s.on_receipt(rcpt(15, 15), 200);     // 16..20 are not yet a tail (sent after the last receipt)
     CHECK(j.judged && j.delivered == 5 && j.lost == 0 && j.tail_lost == 0 && j.in_flight == 5);
@@ -117,14 +118,25 @@ int main() {
     send(s, 50);
     s.on_receipt(rcpt(50, 50), 100);
     s.on_peer_restart();
-    send(s, 4);                                   // 51..54
-    auto j = s.on_receipt(rcpt(0, 0, 0, 0, 0), 200);  // the restarted peer: no epoch of ours yet
-    CHECK(!j.judged && j.in_flight == 4);
-    j = s.on_receipt(rcpt(54, 4), 300);           // first receipt of ours after restart: baseline
-    CHECK(!j.judged);
+    send(s, 4);                                   // 51..54, heard by the restarted peer
+    auto j = s.on_receipt(rcpt(54, 4), 200);      // first receipt after the restart: baseline
+    CHECK(!j.judged && j.in_flight == 0 && s.write_off_mark() == 50);
     send(s, 4);
     j = s.on_receipt(rcpt(58, 8), 400);
     CHECK(j.judged && j.delivered == 4 && j.lost == 0);
+  }
+
+  // Two threads stamp times: a `now` older than the last receipt is age 0,
+  // not a wrap that reads as down (a false down/up edge would write frames off).
+  {
+    Sender s(kEpoch);
+    s.on_receipt(rcpt(0, 0), 0);
+    send(s, 20);
+    s.on_receipt(rcpt(15, 15), 200);
+    CHECK(s.link_up(199) && s.data_allowed(199) && s.write_off_mark() == 0);
+    send(s, 5);
+    auto j = s.on_receipt(rcpt(25, 20), 300);
+    CHECK(j.judged && j.delivered == 5 && j.lost == 5);
   }
 
   // Rate change: the baseline is the first receipt past the change counter.

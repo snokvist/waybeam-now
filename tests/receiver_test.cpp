@@ -130,6 +130,31 @@ int main() {
     CHECK(feed(rx, data(0xAAAA, 1, true, false, kMaxPayload)).kind == Verdict::Kind::Deliver);
   }
 
+  // §7.4 resets the receipt sequence too: a restarted peer's receipt 1 is
+  // accepted after receipts up to 5 from its previous epoch.
+  {
+    Receiver rx(kId, 1);
+    for (uint32_t q = 1; q <= 5; q++) CHECK(feed(rx, receipt(0xAAAA, q, Receipt{})).kind == Verdict::Kind::Receipt);
+    auto v = feed(rx, receipt(0xBBBB, 1, Receipt{}));
+    CHECK(v.kind == Verdict::Kind::Receipt && v.peer_restarted);
+  }
+
+  // "Heard" is any frame past steps 1–4: an interval with only a duplicate in
+  // it still reports heard_ago 0.
+  {
+    Receiver rx(kId, 1);
+    feed(rx, data(0xAAAA, 1));
+    CHECK(rx.make_receipt().heard_ago == 0);
+    CHECK(rx.make_receipt().heard_ago == 1);
+    CHECK(feed(rx, data(0xAAAA, 1, true, true)).drop == Drop::Duplicate);
+    CHECK(rx.make_receipt().heard_ago == 0);
+    // ...and a frame dropped at steps 1–3 does not.
+    auto bad = data(0xAAAA, 2);
+    bad[24] = 0;
+    feed(rx, bad);
+    CHECK(rx.make_receipt().heard_ago == 1);
+  }
+
   // heard_ago saturates at 255.
   {
     Receiver rx(kId, 1);

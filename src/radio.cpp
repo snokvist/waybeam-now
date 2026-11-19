@@ -412,9 +412,12 @@ Adapter::Counters Adapter::counters() const {
 
 bool Adapter::rx_failed(std::string* why) const {
   const Impl& im = *impl_;
+  // A worker that returns without an exception before stop() is a failure
+  // too (a device that vanished quietly): the link has no receiver any more.
+  if (im.stopped) return false;
   std::lock_guard<std::mutex> lk(im.rx_mu);
-  if (!im.rx_exited || im.rx_error.empty()) return false;
-  if (why) *why = im.rx_error;
+  if (!im.rx_exited) return false;
+  if (why) *why = im.rx_error.empty() ? "RX loop returned" : im.rx_error;
   return true;
 }
 

@@ -18,7 +18,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <map>
 #include <mutex>
 #include <random>
 #include <string>
@@ -286,10 +285,20 @@ int main(int argc, char** argv) {
       const bool want_data = (o.sat || (o.pps && now >= next_data)) && (!o.pacer || pacer.ready(now));
       if (want_data) {
         uint32_t c = 0;
+        bool allowed;
         {
           std::lock_guard<std::mutex> lk(st.mu);
-          if (st.tx.data_allowed(now / 1000)) c = st.tx.take_counter();
+          allowed = st.tx.data_allowed(now_us() / 1000);
+          if (allowed) c = st.tx.take_counter();
         }
+        if (allowed && !c) {
+          logger->error("frame counter would wrap; exiting for a restart (WIRE §3)");
+          exit_code = 5;
+          g_stop = true;
+          break;
+        }
+        // A gate or link-down stall is not replayed as a burst afterwards.
+        if (!allowed && o.pps && next_data + data_gap_us < now) next_data = now;
         if (c) {
           LinkHeader h;
           h.type = kTypeData;
@@ -305,7 +314,7 @@ int main(int argc, char** argv) {
           if (o.pacer) pacer.sent(now_us(), data_air);
           if (o.pps) {
             next_data += data_gap_us;
-            if (next_data + 1000000 < now) next_data = now;  // a stall does not become a burst
+            if (next_data + data_gap_us < now) next_data = now;  // a slow send does not become a burst
           }
           std::lock_guard<std::mutex> lk(st.mu);
           st.sec.data++;
@@ -385,9 +394,9 @@ int main(int argc, char** argv) {
       }
     }
     // Watchdogs: a send stuck past 2 s, or the RX worker gone (device lost).
+    const uint64_t ss = send_started_us.load();  // before `now`: ss <= now
     const uint64_t now = now_us();
-    const uint64_t ss = send_started_us.load();
-    if (ss && now - ss > kSendStuckUs) {
+    if (ss && now > ss && now - ss > kSendStuckUs) {
       logger->error("send stuck for {} ms; exiting (ARCHITECTURE §5.5)", (now - ss) / 1000);
       std::fflush(nullptr);
       _exit(4);
@@ -399,7 +408,7 @@ int main(int argc, char** argv) {
       g_stop = true;
     }
     if (now >= t_start + uint64_t(o.duration_s) * 1000000) g_stop = true;
-    if (now < next_sec && !g_stop) continue;
+    if (now < next_sec) continue;  // a partial last second is not printed; the summary covers it
     next_sec += 1000000;
     sec_n++;
 

@@ -94,7 +94,8 @@ class Adapter {
   };
   Counters counters() const;
 
-  // True once the RX thread has exited on an exception (device gone, ...).
+  // True once the RX thread has exited before stop(), by an exception or a
+  // plain return (device gone, ...).
   bool rx_failed(std::string* why) const;
 
   // StopRxLoop, join, ClearAckResponder, Stop, teardown. Idempotent.

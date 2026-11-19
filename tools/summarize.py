@@ -6,10 +6,13 @@ usage: tools/summarize.py RUN_DIR_OR_FILE...
 
 Every *.ndjson file is one end of one run. Only now_bench's own lines
 ("ev": "up" | "sec" | "summary") are read; devourer's own events on the same
-stdout are skipped. The first 2 s and the last second are trimmed from the
-per-second means (bring-up and shutdown edges). Numbers are recounted from the
+stdout are skipped. Numbers are recounted from the
 raw per-second lines, not trusted from the summary line, except the
 percentiles, which only the summary holds over the whole run.
+
+Steady state is the seconds with the link up and >= 9 peer receipts. The
+summary-line percentiles (send_us, lat_us) cover the WHOLE run, edges
+included: a peer that leaves first shows up there as full retry chains.
 """
 import json
 import pathlib
@@ -43,7 +46,10 @@ def summarize(path):
     up, secs, summ = load(path)
     if not up:
         return f"{path}: no 'up' line (bring-up failed?)"
-    core = secs[2:-1] if len(secs) > 4 else secs
+    # Steady state only: the two ends start and stop seconds apart, so use the
+    # seconds in which the link was up and the peer's receipts arrived for the
+    # whole second (>= 9 of 10). The first second is always dropped.
+    core = [s for s in secs[1:] if s["tx"]["link_up"] and s["rx"]["receipts"] >= 9]
     tx = [s["tx"] for s in core]
     rx = [s["rx"] for s in core]
     txr = [s["txr"] for s in core]
