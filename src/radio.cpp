@@ -1,0 +1,456 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Forked from waybeam-p2p src/radio.cpp (main, 2026-11-19). Differences are
+// the fixed parameters in include/now/radio.h; the open / claim / teardown
+// order and the RX-thread stop dance are unchanged.
+#include "now/radio.h"
+
+#include <libusb.h>
+#include <sys/eventfd.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cerrno>
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <exception>
+#include <mutex>
+#include <thread>
+
+#include "AdapterCaps.h"
+#include "DeviceConfig.h"
+#include "DeviceSession.h"  // examples/common: the teardown-order holder
+#include "IRadio.h"
+#include "RadiotapBuilder.h"
+#include "RxPacket.h"
+#include "SelectedChannel.h"
+#include "UsbDeviceLock.h"
+#include "UsbOpen.h"
+#include "WiFiDriver.h"
+
+namespace now {
+
+uint64_t now_us() {
+  return uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+                      std::chrono::steady_clock::now().time_since_epoch())
+                      .count());
+}
+
+struct ShutdownWatchdog::State {
+  std::mutex mu;
+  std::condition_variable cv;
+  bool done = false;
+  std::thread th;
+};
+
+ShutdownWatchdog::ShutdownWatchdog(Logger_t lg, uint32_t ms, int code) : st_(std::make_unique<State>()) {
+  State* st = st_.get();
+  st->th = std::thread([st, lg, ms, code] {
+    std::unique_lock<std::mutex> lk(st->mu);
+    if (st->cv.wait_for(lk, std::chrono::milliseconds(ms), [st] { return st->done; })) return;
+    lg->error("shutdown did not finish within {} ms (a send or stop is blocked in the radio); exiting {}", ms, code);
+    std::fflush(nullptr);
+    _exit(code);
+  });
+}
+
+ShutdownWatchdog::~ShutdownWatchdog() {
+  {
+    std::lock_guard<std::mutex> lk(st_->mu);
+    st_->done = true;
+  }
+  st_->cv.notify_all();
+  st_->th.join();
+}
+
+namespace {
+
+// ARCHITECTURE §9: receive-side queue 128. A consumer further behind than
+// that drops the newest and counts it.
+constexpr size_t kRxQueueCap = 128;
+
+// devourer carries RSSI as an unsigned byte biased by +110 on every backend.
+constexpr int kRssiBiasDb = 110;
+
+bool parse_hex16(const std::string& s, uint16_t* out) {
+  if (s.empty() || s.size() > 4) return false;
+  unsigned v = 0;
+  for (char c : s) {
+    int d;
+    if (c >= '0' && c <= '9') d = c - '0';
+    else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+    else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+    else return false;
+    v = (v << 4) | unsigned(d);
+  }
+  *out = uint16_t(v);
+  return true;
+}
+
+std::string port_path(libusb_device* dev) {
+  uint8_t ports[8];
+  int n = libusb_get_port_numbers(dev, ports, sizeof ports);
+  std::string s;
+  for (int i = 0; i < n; i++) {
+    if (i) s += '.';
+    s += std::to_string(unsigned(ports[i]));
+  }
+  return s;
+}
+
+SelectedChannel make_channel_20(uint8_t channel) {
+  SelectedChannel c{};
+  c.Channel = channel;
+  c.ChannelWidth = CHANNEL_WIDTH_20;
+  c.ChannelOffset = 0;
+  return c;
+}
+
+}  // namespace
+
+bool parse_adapter_spec(const std::string& s, AdapterSpec* out) {
+  if (!out) return false;
+  AdapterSpec a;
+  std::string ids = s, topo;
+  auto at = s.find('@');
+  if (at != std::string::npos) {
+    ids = s.substr(0, at);
+    topo = s.substr(at + 1);
+  }
+  auto colon = ids.find(':');
+  if (colon == std::string::npos) return false;
+  if (!parse_hex16(ids.substr(0, colon), &a.vid) || !parse_hex16(ids.substr(colon + 1), &a.pid)) return false;
+  if (!topo.empty()) {
+    auto dash = topo.find('-');
+    std::string bus = dash == std::string::npos ? topo : topo.substr(0, dash);
+    if (bus.empty() || bus.size() > 3) return false;
+    for (char c : bus)
+      if (c < '0' || c > '9') return false;
+    a.bus = std::stoi(bus);
+    if (dash != std::string::npos) {
+      a.port = topo.substr(dash + 1);
+      for (char c : a.port)
+        if (!((c >= '0' && c <= '9') || c == '.')) return false;
+    }
+  }
+  *out = a;
+  return true;
+}
+
+std::string format_adapter_spec(const AdapterSpec& s) {
+  char buf[64];
+  std::snprintf(buf, sizeof buf, "%04x:%04x", s.vid, s.pid);
+  std::string r = buf;
+  if (s.bus >= 0) {
+    r += "@" + std::to_string(s.bus);
+    if (!s.port.empty()) r += "-" + s.port;
+  }
+  return r;
+}
+
+struct Adapter::Impl {
+  explicit Impl(Logger_t lg) : logger(std::move(lg)), session(logger) {}
+
+  Logger_t logger;
+  devourer::DeviceSession session;  // device, lock, handle, context — dies in that order
+  IRadio* dev = nullptr;
+  RadioCfg cfg;
+  AdapterSpec spec;
+  Mac link{};
+  std::string chip;
+
+  std::mutex q_mu;
+  std::condition_variable q_cv;
+  std::deque<RxFrame> q;
+  int evfd = -1;
+  std::atomic<uint64_t> c_frames{0}, c_crc{0}, c_foreign{0}, c_dropped{0};
+
+  std::thread rx_thread;
+  mutable std::mutex rx_mu;
+  std::condition_variable rx_cv;
+  bool rx_exited = false;
+  std::string rx_error;
+
+  std::mutex tx_mu;  // send_packet + control plane
+  bool up = false;
+  bool ack_armed = false;
+  std::atomic<bool> stopped{false};
+
+  void on_packet(const Packet& p);
+  void push(RxFrame&& f);
+  void rx_entry();
+  void note_rx_exit(const char* what);
+};
+
+Adapter::Adapter() = default;
+Adapter::~Adapter() { stop(); }
+
+std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& cfg, Logger_t logger,
+                                       std::string* err) {
+  auto fail = [&](const std::string& m) {
+    if (err) *err = format_adapter_spec(spec) + ": " + m;
+    return std::unique_ptr<Adapter>();
+  };
+  if (!logger) logger = std::make_shared<Logger>();
+  logger->set_level(cfg.log_level);
+
+  std::unique_ptr<Adapter> a(new Adapter());
+  a->impl_ = std::make_unique<Impl>(logger);
+  Impl& im = *a->impl_;
+  im.cfg = cfg;
+  im.spec = spec;
+  im.link = link_addr(cfg.link_id);
+
+  im.evfd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+  if (im.evfd < 0) return fail(std::string("eventfd: ") + std::strerror(errno));
+
+  libusb_context* ctx = nullptr;
+  if (libusb_init(&ctx) < 0) return fail("libusb_init failed");
+  im.session.adopt_context(ctx);
+
+  libusb_device** list = nullptr;
+  ssize_t n = libusb_get_device_list(ctx, &list);
+  if (n < 0) return fail("libusb_get_device_list failed");
+  libusb_device* match = nullptr;
+  int candidates = 0;
+  for (ssize_t i = 0; i < n; i++) {
+    libusb_device_descriptor d{};
+    if (libusb_get_device_descriptor(list[i], &d) != 0) continue;
+    if (d.idVendor != spec.vid || d.idProduct != spec.pid) continue;
+    candidates++;
+    if (spec.bus >= 0 && libusb_get_bus_number(list[i]) != spec.bus) continue;
+    if (!spec.port.empty() && port_path(list[i]) != spec.port) continue;
+    if (!match) match = list[i];
+  }
+  libusb_device_handle* handle = nullptr;
+  int rc = match ? libusb_open(match, &handle) : LIBUSB_ERROR_NOT_FOUND;
+  libusb_free_device_list(list, 1);
+  if (!match) {
+    return fail(candidates ? "no device at that bus/port (" + std::to_string(candidates) +
+                                 " with this VID:PID elsewhere)"
+                           : "no such device — plugged in? (lsusb)");
+  }
+  if (rc != 0 || !handle)
+    return fail(std::string("libusb_open: ") + libusb_error_name(rc) + " (permissions? run as root)");
+
+  std::shared_ptr<devourer::UsbDeviceLock> lock;
+  rc = devourer::claim_interface_reset_reopen(ctx, handle, logger, /*do_reset=*/true, lock);
+  im.session.adopt_handle(handle, devourer::find_wifi_interface(handle));
+  if (rc != 0) {
+    return fail(rc == LIBUSB_ERROR_BUSY ? "adapter in use by another process"
+                                        : std::string("claim/reset failed: ") + libusb_error_name(rc));
+  }
+  im.session.adopt_lock(lock);
+
+  devourer::DeviceConfig dc;
+  dc.tx.retry_limit = 16;                                     // §8 "Retry limit 16"
+  dc.tx.retry_fallback = devourer::RetryFallback::Off;        // §5.2 retries at the frame's rate
+  dc.tx.ack_timeout_us = 128;
+  dc.tx.report = cfg.tx_report ? 1 : 0;
+  dc.tx.no_cancel_multipkt = true;                            // §5.6
+  dc.tx.usb_agg_max = 0;                                      // §8: no USB batching
+  dc.rx.enable_with_tx = true;
+  dc.rx.keep_corrupted = false;
+  dc.rx.pool_exhaust = devourer::PoolExhaust::Backpressure;
+
+  WiFiDriver driver(logger);
+  auto dev = driver.CreateRadio(handle, ctx, lock, dc);
+  if (!dev) return fail("CreateRadio refused the device: chip not built into this binary, unsupported, or in use");
+  im.dev = dev.get();
+  im.session.adopt_device(std::move(dev));
+  const devourer::AdapterCaps caps = im.dev->GetAdapterCaps();
+  im.chip = (caps.chip_name && caps.chip_name[0]) ? caps.chip_name : "unknown";
+  logger->info("now: {} ({}) opened", im.chip, format_adapter_spec(spec));
+  return a;
+}
+
+void Adapter::Impl::push(RxFrame&& f) {
+  {
+    std::lock_guard<std::mutex> lk(q_mu);
+    if (q.size() >= kRxQueueCap) {
+      c_dropped.fetch_add(1, std::memory_order_relaxed);
+      return;
+    }
+    q.push_back(std::move(f));
+  }
+  c_frames.fetch_add(1, std::memory_order_relaxed);
+  q_cv.notify_one();
+  uint64_t one = 1;
+  if (::write(evfd, &one, sizeof one) < 0) { /* counter saturated: the reader is already awake */ }
+}
+
+// Backend event thread: filter, copy, push. No device call.
+void Adapter::Impl::on_packet(const Packet& p) {
+  const rx_pkt_attrib& at = p.RxAtrib;
+  if (at.pkt_rpt_type != RX_PACKET_TYPE::NORMAL_RX) return;
+  if (at.crc_err || at.icv_err) {
+    c_crc.fetch_add(1, std::memory_order_relaxed);
+    return;
+  }
+  size_t len = p.Data.size();
+  if (at.fcs_present) {
+    if (len < kFcsLen) return;
+    len -= kFcsLen;
+  }
+  const uint8_t* d = p.Data.data();
+  if (len < kHdrsLen || std::memcmp(d + 16, link.data(), 6) != 0) {
+    c_foreign.fetch_add(1, std::memory_order_relaxed);
+    return;
+  }
+  RxFrame f;
+  f.t_us = now_us();
+  f.rssi_dbm = int8_t(std::max(-127, std::min(127, int(at.rssi[0]) - kRssiBiasDb)));
+  f.mpdu.assign(d, d + len);
+  push(std::move(f));
+}
+
+void Adapter::Impl::note_rx_exit(const char* what) {
+  std::lock_guard<std::mutex> lk(rx_mu);
+  rx_exited = true;
+  if (what) rx_error = what;
+  rx_cv.notify_all();
+}
+
+void Adapter::Impl::rx_entry() {
+  auto cb = [this](const Packet& p) { on_packet(p); };
+  try {
+    dev->StartRxLoop(cb);
+    note_rx_exit(nullptr);
+  } catch (const std::exception& e) {
+    logger->error("now: RX worker exited: {}", e.what());
+    note_rx_exit(e.what());
+  } catch (...) {
+    note_rx_exit("unknown exception");
+  }
+}
+
+bool Adapter::bring_up(std::string* err) {
+  Impl& im = *impl_;
+  if (im.up) return true;
+  try {
+    std::lock_guard<std::mutex> lk(im.tx_mu);
+    im.dev->InitWrite(make_channel_20(im.cfg.channel));
+    if (im.cfg.txpwr_offset_qdb) {
+      const int applied = im.dev->SetTxPowerOffsetQdb(*im.cfg.txpwr_offset_qdb);
+      im.logger->info("now: TX power offset {} qdB requested, {} qdB applied", *im.cfg.txpwr_offset_qdb, applied);
+    }
+  } catch (const std::exception& e) {
+    if (err) *err = std::string("InitWrite: ") + e.what();
+    return false;
+  }
+  im.rx_thread = std::thread([&im] { im.rx_entry(); });
+  im.up = true;
+
+  if (im.cfg.ack_addr) {
+    devourer::MacAddr ma;
+    ma.bytes = *im.cfg.ack_addr;
+    bool ok;
+    {
+      std::lock_guard<std::mutex> lk(im.tx_mu);
+      ok = im.dev->SetAckResponder(ma);
+    }
+    if (!ok) {
+      if (err) *err = "SetAckResponder(derived node address) refused";
+      return false;
+    }
+    im.ack_armed = true;
+  }
+  return true;
+}
+
+bool Adapter::pop_rx(RxFrame* out, int timeout_ms) {
+  Impl& im = *impl_;
+  std::unique_lock<std::mutex> lk(im.q_mu);
+  if (im.q.empty()) {
+    if (timeout_ms <= 0) return false;
+    im.q_cv.wait_for(lk, std::chrono::milliseconds(timeout_ms), [&im] { return !im.q.empty(); });
+    if (im.q.empty()) return false;
+  }
+  *out = std::move(im.q.front());
+  im.q.pop_front();
+  return true;
+}
+
+int Adapter::rx_fd() const { return impl_->evfd; }
+
+bool Adapter::send(const devourer::TxMode& mode, const uint8_t* mpdu, size_t len) {
+  Impl& im = *impl_;
+  if (len < kDot11Len) return false;
+  Mac a1;
+  std::memcpy(a1.data(), mpdu + 4, 6);
+  // Realtek derives "no ACK" from a group addr1 (RadiotapBuilder.h); the flag
+  // keeps the radiotap honest for a backend that reads it.
+  std::vector<uint8_t> frame = devourer::build_stream_radiotap(mode, /*no_ack=*/is_group(a1));
+  const size_t rt = frame.size();
+  frame.resize(rt + len);
+  std::memcpy(frame.data() + rt, mpdu, len);
+  std::lock_guard<std::mutex> lk(im.tx_mu);
+  if (!im.up || im.stopped) return false;
+  return im.dev->send_packet(frame.data(), frame.size());
+}
+
+void Adapter::set_tx_report_sink(std::function<void(const devourer::TxReport&)> sink) {
+  impl_->dev->SetTxReportSink(std::move(sink));
+}
+
+const char* Adapter::chip_name() const { return impl_->chip.c_str(); }
+
+devourer::TxStats Adapter::tx_stats() { return impl_->dev ? impl_->dev->GetTxStats() : devourer::TxStats{}; }
+
+Adapter::Counters Adapter::counters() const {
+  const Impl& im = *impl_;
+  Counters c;
+  c.rx_frames = im.c_frames.load(std::memory_order_relaxed);
+  c.rx_crc = im.c_crc.load(std::memory_order_relaxed);
+  c.rx_foreign = im.c_foreign.load(std::memory_order_relaxed);
+  c.rx_dropped_q = im.c_dropped.load(std::memory_order_relaxed);
+  return c;
+}
+
+bool Adapter::rx_failed(std::string* why) const {
+  const Impl& im = *impl_;
+  std::lock_guard<std::mutex> lk(im.rx_mu);
+  if (!im.rx_exited || im.rx_error.empty()) return false;
+  if (why) *why = im.rx_error;
+  return true;
+}
+
+void Adapter::stop() {
+  if (!impl_) return;
+  Impl& im = *impl_;
+  if (im.stopped.exchange(true)) return;
+  if (im.dev) im.dev->SetTxReportSink({});
+  if (im.rx_thread.joinable()) {
+    // StopRxLoop only sets a flag and StartRxLoop clears it on entry: re-assert
+    // until the worker is seen to exit (the p2p fork's reasoning, unchanged).
+    std::unique_lock<std::mutex> lk(im.rx_mu);
+    while (!im.rx_exited) {
+      lk.unlock();
+      im.dev->StopRxLoop();
+      lk.lock();
+      im.rx_cv.wait_for(lk, std::chrono::milliseconds(50), [&im] { return im.rx_exited; });
+    }
+    lk.unlock();
+    im.rx_thread.join();
+  }
+  if (im.dev && im.up) {
+    try {
+      std::lock_guard<std::mutex> lk(im.tx_mu);
+      if (im.ack_armed) im.dev->ClearAckResponder();
+      im.dev->Stop();
+    } catch (const std::exception& e) {
+      im.logger->warn("now: Stop(): {}", e.what());
+    }
+  }
+  im.dev = nullptr;
+  im.session.close();
+  if (im.evfd >= 0) {
+    ::close(im.evfd);
+    im.evfd = -1;
+  }
+}
+
+}  // namespace now

@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// docs/WIRE.md §8 sender arithmetic and ARCHITECTURE §5.5 link up/down.
+#include "check.h"
+#include "now/sender.h"
+
+using namespace now;
+
+static const uint32_t kEpoch = 0xA1B2C3D4;
+
+static Receipt rcpt(uint32_t highest, uint32_t unique, uint32_t retried = 0, uint8_t heard_ago = 0,
+                    uint32_t epoch = kEpoch) {
+  Receipt r;
+  r.peer_epoch = epoch;
+  r.highest = highest;
+  r.unique = unique;
+  r.retried = retried;
+  r.heard_ago = heard_ago;
+  return r;
+}
+
+static void send(Sender& s, int n) {
+  for (int i = 0; i < n; i++) s.take_counter();
+}
+
+int main() {
+  // Link up, baseline, a clean interval, a lossy one.
+  {
+    Sender s(kEpoch);
+    CHECK(!s.link_up(0) && !s.data_allowed(0));
+    auto j = s.on_receipt(rcpt(0, 0, 0, 255, 0), 100);  // peer has not heard us
+    CHECK(!j.judged && !s.link_up(100));
+    j = s.on_receipt(rcpt(0, 0, 0, 0, 0), 200);  // hears us, holds no epoch of ours yet
+    CHECK(!j.judged && s.link_up(200) && s.data_allowed(200));
+    send(s, 10);                                  // 1..10
+    j = s.on_receipt(rcpt(10, 10), 300);          // first of our epoch: baseline
+    CHECK(!j.judged && j.in_flight == 0);
+    send(s, 10);                                  // 11..20
+    j = s.on_receipt(rcpt(20, 20, 2), 400);
+    CHECK(j.judged && j.delivered == 10 && j.lost == 0 && j.retried == 2 && j.in_flight == 0);
+    send(s, 10);                                  // 21..30, 23 and 27 lost
+    j = s.on_receipt(rcpt(30, 28, 2), 500);
+    CHECK(j.judged && j.delivered == 8 && j.lost == 2 && j.tail_lost == 0);
+  }
+
+  // Tail loss: frames above `highest`, handed over before the previous receipt,
+  // count lost once — and not again when `highest` passes them.
+  {
+    Sender s(kEpoch);
+    s.on_receipt(rcpt(0, 0), 0);
+    send(s, 10);
+    s.on_receipt(rcpt(10, 10), 100);             // baseline, own counter 10
+    send(s, 10);                                  // 11..20; only 11..15 arrive
+    auto j = s.on_receipt(rcpt(15, 15), 200);     // 16..20 are not yet a tail (sent after the last receipt)
+    CHECK(j.judged && j.delivered == 5 && j.lost == 0 && j.tail_lost == 0 && j.in_flight == 5);
+    j = s.on_receipt(rcpt(15, 15), 300);          // still above highest, now older than one interval
+    CHECK(j.judged && j.delivered == 0 && j.tail_lost == 5 && j.lost == 5);
+    send(s, 5);                                   // 21..25 all arrive
+    j = s.on_receipt(rcpt(25, 20), 400);
+    CHECK(j.judged && j.delivered == 5 && j.lost == 0);  // 16..20 not counted twice
+  }
+
+  // A lost receipt costs nothing: the next one carries the whole difference.
+  {
+    Sender s(kEpoch);
+    s.on_receipt(rcpt(0, 0), 0);
+    s.on_receipt(rcpt(0, 0), 50);                 // baseline at counter 0
+    send(s, 20);
+    // the receipt at 150 is lost
+    auto j = s.on_receipt(rcpt(20, 19, 1), 250);
+    CHECK(j.judged && j.delivered == 19 && j.lost == 1 && j.retried == 1);
+  }
+
+  // In-flight bound: stop above 32, resume under, or write off after 500 ms.
+  {
+    Sender s(kEpoch);
+    s.on_receipt(rcpt(0, 0), 0);
+    s.on_receipt(rcpt(0, 0), 10);
+    send(s, 33);
+    auto j = s.on_receipt(rcpt(0, 0), 100);
+    CHECK(j.in_flight == 33 && s.gated() && !s.data_allowed(100));
+    j = s.on_receipt(rcpt(1, 1), 200);
+    CHECK(j.in_flight == 32 && !s.gated() && s.data_allowed(200));
+    send(s, 10);
+    s.on_receipt(rcpt(1, 1), 300);
+    CHECK(s.gated() && !s.data_allowed(799));
+    s.on_receipt(rcpt(1, 1), 700);                // keeps the link up; still gated
+    CHECK(!s.data_allowed(799));
+    CHECK(s.data_allowed(800) && s.write_offs() == 1 && s.write_off_mark() == 43);
+    j = s.on_receipt(rcpt(1, 1), 900);
+    CHECK(j.in_flight == 0 && !s.gated());
+    // Gate off (cell 2): in-flight is only logged.
+    s.set_gate_enabled(false);
+    send(s, 100);
+    j = s.on_receipt(rcpt(1, 1), 1000);
+    CHECK(j.in_flight == 100 && !s.gated() && s.data_allowed(1000));
+  }
+
+  // Link down on silence, and down when the peer stops hearing us; the
+  // down->up edge sets W and a fresh baseline.
+  {
+    Sender s(kEpoch);
+    s.on_receipt(rcpt(0, 0), 0);
+    s.on_receipt(rcpt(0, 0), 100);
+    send(s, 5);
+    CHECK(s.link_up(1100) && !s.link_up(1101));
+    send(s, 5);                                   // 6..10 handed over while it decided
+    auto j = s.on_receipt(rcpt(5, 5), 1200);      // back up
+    CHECK(s.link_up(1200) && !j.judged && s.write_off_mark() == 10 && j.in_flight == 0);
+    s.on_receipt(rcpt(5, 5, 0, 11), 1300);        // peer has not heard us for 11 intervals
+    CHECK(!s.link_up(1300) && !s.data_allowed(1300));
+  }
+
+  // Peer restart: its counters for our epoch restart at 0.
+  {
+    Sender s(kEpoch);
+    s.on_receipt(rcpt(0, 0), 0);
+    send(s, 50);
+    s.on_receipt(rcpt(50, 50), 100);
+    s.on_peer_restart();
+    send(s, 4);                                   // 51..54
+    auto j = s.on_receipt(rcpt(0, 0, 0, 0, 0), 200);  // the restarted peer: no epoch of ours yet
+    CHECK(!j.judged && j.in_flight == 4);
+    j = s.on_receipt(rcpt(54, 4), 300);           // first receipt of ours after restart: baseline
+    CHECK(!j.judged);
+    send(s, 4);
+    j = s.on_receipt(rcpt(58, 8), 400);
+    CHECK(j.judged && j.delivered == 4 && j.lost == 0);
+  }
+
+  // Rate change: the baseline is the first receipt past the change counter.
+  {
+    Sender s(kEpoch);
+    s.on_receipt(rcpt(0, 0), 0);
+    send(s, 10);
+    s.on_receipt(rcpt(10, 10), 100);
+    send(s, 5);
+    s.on_rate_change();                            // at counter 15
+    auto j = s.on_receipt(rcpt(15, 15), 200);
+    CHECK(!j.judged);
+    send(s, 5);
+    j = s.on_receipt(rcpt(20, 20), 300);           // passes 15: sets the baseline
+    CHECK(!j.judged);
+    send(s, 5);
+    j = s.on_receipt(rcpt(25, 24), 400);
+    CHECK(j.judged && j.delivered == 4 && j.lost == 1);
+  }
+  return check_done("sender");
+}

@@ -1,11 +1,13 @@
-# waybeam-now: architecture proposal (not built)
+# waybeam-now: architecture
 
-Status: **proposal, no code, ready for a first build.** From a design
+Status: **design; first build in progress** (the pure core and the cell 1/2
+bench tool; bench record in `docs/BENCH.md`). Imported from waybeam-p2p
+PR #23 at `6399927`, where its design history lives. From a design
 discussion on 2026-11-19, revised after two independent reviews and a survey
 of what devourer offers. Rows marked D are the operator's rulings. Every
 other number is a best guess with the bench cell that would overturn it
 (section 9); none is measured for this design. The wire format is in
-`docs/WAYBEAM_NOW_WIRE.md`.
+`docs/WIRE.md`.
 
 ## 1. What it is
 
@@ -36,7 +38,7 @@ fragmentation, USB batching.
 | D6 | Rate goal: the fastest rate that works, plus one robustness lever. |
 | D7 | Publish one capacity figure. (First ruled as an instantaneous and a sustained figure; the sustained one was dropped once every rate carried the cap.) |
 | D8 | Adaptors are separate processes; the boundary must be lean (low-power embedded). |
-| D9 | The proposal lives in this repo for now. |
+| D9 | Its own repository, `snokvist/waybeam-now` (2026-11-19; first ruled: inside waybeam-p2p). |
 | D10 | Target adapters: RTL8733BU, RTL8812BU, RTL8812CU, RTL8812EU. The protocol works on their lowest common denominator. |
 | D11 | Not a range link: low to medium range with robustness, low latency and versatility (sender-application agnostic). |
 | D12 | The local interface is Unix datagram sockets. No shared memory in the link. |
@@ -127,17 +129,17 @@ Both ends run the same program. Nothing flows from an adaptor to the link.
   group-addressed.
 - Header, 12 bytes: version, type, stream bit, trial flag, epoch, and a
   per-direction frame counter stamped when the frame is handed to the radio.
-  Field by field in `docs/WAYBEAM_NOW_WIRE.md`.
+  Field by field in `docs/WIRE.md`.
 - **One datagram is one frame.** Maximum 1420 bytes; larger is rejected and
   counted. waybeam_venc's packets are at most 1412.
 - The epoch is a random value drawn at process start and never changed. A changed epoch resets the
-  receiver's state for that peer (`docs/DESIGN.md`, "RX merge", is the
+  receiver's state for that peer (waybeam-p2p `docs/DESIGN.md`, "RX merge", is the
   precedent).
 - The receiver delivers a frame only if its counter is above the highest
   seen, which also drops the duplicates hardware ARQ produces.
 - Addresses are derived from a configured link id plus a role bit and armed
   with `SetAckResponder`. Not the factory MAC: same-model modules can share
-  one (`docs/DESIGN.md`), and two pairs on a channel would ACK each other.
+  one (waybeam-p2p `docs/DESIGN.md`), and two pairs on a channel would ACK each other.
 
 ### 5.2 Delivery, deadlines and priority
 
@@ -234,7 +236,7 @@ rested on a knob whose step varies about fourfold across the four chips.
   (`docs/findings.md`).
 - A send that has not returned for 2 s, a frame counter about to wrap, or a USB device that has gone, ends the process. A
   supervisor restarts it. The radio driver's receive loop does not notice a
-  vanished device on its own (`docs/DESIGN.md`).
+  vanished device on its own (waybeam-p2p `docs/DESIGN.md`).
 
 ### 5.6 Process model
 
@@ -295,7 +297,7 @@ about half a second of broken video. That is the cost of D5.
   waybeam_venc's own figure. This is D12 working against D5; the reader
   thread reconciles them.
 - An adaptor is a small program for one application: it reads the statement
-  and applies that application's rules. `include/p2p/encoder_policy.h` is the
+  and applies that application's rules. waybeam-p2p's `include/p2p/encoder_policy.h` is the
   nearest existing rule set.
 - Configuration is command-line flags only: adapter, channel, link id, role,
   home rate, TX power (default: devourer's default for the chip), socket
@@ -327,13 +329,11 @@ waybeam-link vendors an older devourer; these citations are to this copy.
   near field, one collision regime; and waybeam-link measured that with no
   peer answering, 8 cost 2.2 times the air of 3 for nothing. Section 5.5
   bounds that case to one second.
-- **Build.** `CMakeLists.txt` turns the 8733B and 8822B backends off; both
-  have to be on. `src/radio.cpp` is tied to p2plink's header and hard-wires
-  retry 3. The glue this link needs differs in retry limit, retry fallback
-  off, a 20 MHz tune, and the ACK responder on the derived address instead
-  of the factory MAC. That is a
-  fork or refactor of about 600 lines, on top of a core targeted at about
-  1.5k.
+- **Build.** This repo builds the 8733B, 8822B, 8822C and 8822E backends
+  and nothing else. `src/radio.cpp` is a fork of waybeam-p2p's (which is
+  tied to p2plink's header and hard-wires retry 3): retry limit 16, retry
+  fallback off, a 20 MHz tune, and the ACK responder on the derived address
+  instead of the factory MAC. The core is targeted at about 1.5k lines.
 
 Considered and left out: `tx.report` (per-chip path), A-MPDU (8 % worse on an
 ACKed link at MCS3, not ported on the 8733BU), 40 MHz (per-unit gain floor
@@ -380,7 +380,7 @@ Sources: `docs/rtl8733b.md` ("Runtime TX power"), `docs/8822e-quirks.md`,
 | TX power | devourer's default for the chip | A receiver overloaded at the working distance, or logged RSSI short of the target at the longest one |
 | In-flight write-off | 500 ms | Cell 5: DATA still stopped after a peer returns |
 | Short-capacity release | video queue empty for 2 s | Capacity flapping with real waybeam_venc |
-| Where it lives | this repo, directory `now/`, its own target, flags for configuration | A second consumer that needs to embed it |
+| How it is built | its own repo, one binary, flags for configuration | A second consumer that needs to embed it |
 
 Not shown by any of this: every delivery number quoted here is near field
 and none is video. waybeam-link's hardware-ACK bench took unicast failures
@@ -388,8 +388,8 @@ from 2796/2796 to 48/2790 with a responder armed; under its deployed stack
 the same link read 3.2 %, then 2.1 % over a soak, suspected to be returns
 landing while the peer transmits video. That is this design's control
 direction. The control stream is also unauthenticated: pairing and
-encryption are deferred but required before flight (`auth.h`, `keyfile.h`
-and wire v2 are there to draw on).
+encryption are deferred but required before flight (waybeam-p2p's `auth.h`, `keyfile.h`
+and `docs/WIRE_V2.md` are there to draw on).
 
 ## 10. Guardrails
 
@@ -424,17 +424,19 @@ and wire v2 are there to draw on).
 
 ## 12. Where a build starts
 
-1. Turn the 8733B and 8822B backends on in `CMakeLists.txt` and factor the
-   adapter open and bring-up out of `src/radio.cpp` so `now/` can share it.
-2. Build the smallest thing that runs cell 1 and cell 2: unicast DATA with
-   the counter and epoch, the receipt, the pacer and the in-flight bound,
-   to `docs/WAYBEAM_NOW_WIRE.md`. The rate loop, the sockets and the
+1. Done: the four backends on, the radio glue forked from waybeam-p2p
+   (`src/radio.cpp`).
+2. Done: the smallest thing that runs cell 1 and cell 2 (`now_bench`):
+   unicast DATA with the counter and epoch, the receipt, the pacer and the
+   in-flight bound, to `docs/WIRE.md`. The rate loop, the sockets and the
    capacity statement come after those two cells have reported.
-3. The pure parts (frame codec, receipt arithmetic, loop rules, pacer) get
-   headless tests under `tests/`, like the rest of this repo. The wire spec
-   has byte-level examples to test the codec against.
+3. Done for what exists: the pure parts (frame codec, receiver rules,
+   sender arithmetic, pacer) have headless tests under `tests/`, including
+   the wire spec's byte examples. The loop rules get theirs when the loop
+   is built.
 
-Sources outside this repo, for anyone checking a citation: waybeam-link
+Sources outside this repo, for anyone checking a citation: waybeam-p2p
+(`docs/DESIGN.md`, `include/p2p/`, `src/radio.cpp`), waybeam-link
 (`docs/findings.md`, `docs/review-log.md`) and waybeam_venc (`README.md`,
 `src/output_socket.c`, `documentation/ADAPTIVE_FRAME_GATE_PLAN.md`, read at
 0.86.5, commit `f1085cb`). The two review reports and the devourer survey

@@ -1,9 +1,10 @@
-# waybeam-now wire format, version 1 (not built)
+# waybeam-now wire format, version 1
 
-The byte-level companion to `docs/WAYBEAM_NOW.md`, which says why. This says
+The byte-level companion to `docs/ARCHITECTURE.md`, which says why. This says
 what goes on the air and on the local statement socket, and the state each
 end keeps to produce and read it. All multi-byte fields are little-endian.
-Nothing here has been on a radio yet.
+Codec and receiver/sender rules: `include/now/`, tested against section 10.
+On the radio: see `docs/BENCH.md`.
 
 ## 1. Addresses
 
@@ -22,7 +23,7 @@ Each node arms the chip's ACK responder on its own node address
 
 ## 2. 802.11 encapsulation
 
-A non-QoS Data frame, 24-byte header, as p2plink uses (`include/p2p/wire.h`).
+A non-QoS Data frame, 24-byte header, as p2plink uses (waybeam-p2p `include/p2p/wire.h`).
 
 | Offset | Size | Field | Value |
 |---|---|---|---|

@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// waybeam-now wire format v1: docs/WIRE.md is the contract, this header is its
+// codec. Pure: no devourer, no I/O. All multi-byte fields little-endian.
+//
+// An MPDU here is the 802.11 frame WITHOUT the FCS (the chip appends it on
+// TX; the radio layer strips the validated one on RX).
+#pragma once
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <optional>
+#include <vector>
+
+namespace now {
+
+using Mac = std::array<uint8_t, 6>;
+
+constexpr size_t kDot11Len = 24;     // WIRE §2
+constexpr size_t kLinkHdrLen = 12;   // WIRE §3
+constexpr size_t kHdrsLen = kDot11Len + kLinkHdrLen;
+constexpr size_t kMaxPayload = 1420; // WIRE §4
+constexpr size_t kReceiptLen = 24;   // WIRE §5
+constexpr size_t kStatementLen = 16; // WIRE §9
+constexpr size_t kFcsLen = 4;
+
+constexpr uint8_t kMagic = 0x4E;
+constexpr uint8_t kVersion = 1;
+enum : uint8_t { kTypeData = 0, kTypeReceipt = 1 };
+enum : uint8_t { kFlagVideo = 0x01, kFlagTrial = 0x02 };  // DATA flags byte
+constexpr uint8_t kFcRetry = 0x08;  // frame control byte 1, bit 3
+
+// ---- WIRE §1: addresses, all derived from link_id + role --------------------
+
+inline Mac node_addr(uint16_t link_id, uint8_t role) {
+  return {0x02, 0x57, 0x4E, uint8_t(link_id >> 8), uint8_t(link_id), role};
+}
+inline Mac group_addr(uint16_t link_id) {
+  return {0x03, 0x57, 0x4E, uint8_t(link_id >> 8), uint8_t(link_id), 0xFF};
+}
+inline Mac link_addr(uint16_t link_id) {
+  return {0x02, 0x57, 0x4E, uint8_t(link_id >> 8), uint8_t(link_id), 0xFF};
+}
+inline bool is_group(const Mac& m) { return (m[0] & 0x01) != 0; }
+
+// ---- little-endian helpers ---------------------------------------------------
+
+inline void put_le16(uint8_t* p, uint16_t v) { p[0] = uint8_t(v); p[1] = uint8_t(v >> 8); }
+inline void put_le32(uint8_t* p, uint32_t v) {
+  for (int i = 0; i < 4; i++) p[i] = uint8_t(v >> (8 * i));
+}
+inline uint16_t get_le16(const uint8_t* p) { return uint16_t(p[0] | (p[1] << 8)); }
+inline uint32_t get_le32(const uint8_t* p) {
+  return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
+}
+
+// ---- WIRE §2–3: 802.11 + link header -----------------------------------------
+
+struct LinkHeader {
+  uint8_t magic = kMagic;
+  uint8_t version = kVersion;
+  uint8_t type = kTypeData;
+  uint8_t flags = 0;       // DATA: kFlagVideo | kFlagTrial; RECEIPT: 0
+  uint32_t epoch = 0;
+  uint32_t counter = 0;    // DATA: frame counter; RECEIPT: receipt sequence
+};
+
+// Writes the 24-byte non-QoS Data header + the 12-byte link header to `out`
+// (kHdrsLen bytes). Sequence control and duration are 0 (WIRE §2).
+inline void encode_headers(const Mac& addr1, const Mac& addr2, const Mac& addr3, const LinkHeader& h,
+                           uint8_t* out) {
+  out[0] = 0x08;  // Data, subtype 0
+  out[1] = 0x00;  // ToDS/FromDS clear, Retry clear (the chip sets it on a retry)
+  out[2] = out[3] = 0;
+  std::memcpy(out + 4, addr1.data(), 6);
+  std::memcpy(out + 10, addr2.data(), 6);
+  std::memcpy(out + 16, addr3.data(), 6);
+  out[22] = out[23] = 0;
+  uint8_t* l = out + kDot11Len;
+  l[0] = h.magic;
+  l[1] = uint8_t((h.version << 4) | (h.type & 0x0F));
+  l[2] = h.flags;
+  l[3] = 0;
+  put_le32(l + 4, h.epoch);
+  put_le32(l + 8, h.counter);
+}
+
+// One whole MPDU (no FCS): headers + payload.
+inline std::vector<uint8_t> build_mpdu(const Mac& addr1, const Mac& addr2, const Mac& addr3, const LinkHeader& h,
+                                       const uint8_t* payload, size_t len) {
+  std::vector<uint8_t> f(kHdrsLen + len);
+  encode_headers(addr1, addr2, addr3, h, f.data());
+  if (len) std::memcpy(f.data() + kHdrsLen, payload, len);
+  return f;
+}
+
+// A read-only view of a received MPDU, header fields decoded but NOT judged:
+// the drop rules are WIRE §7 and live in receiver.h.
+struct FrameView {
+  uint8_t fc0 = 0, fc1 = 0;
+  Mac addr1{}, addr2{}, addr3{};
+  LinkHeader hdr;
+  const uint8_t* payload = nullptr;
+  size_t payload_len = 0;
+  bool retry() const { return (fc1 & kFcRetry) != 0; }
+};
+
+// nullopt only when the MPDU is shorter than the two headers.
+inline std::optional<FrameView> view_mpdu(const uint8_t* d, size_t len) {
+  if (!d || len < kHdrsLen) return std::nullopt;
+  FrameView v;
+  v.fc0 = d[0];
+  v.fc1 = d[1];
+  std::memcpy(v.addr1.data(), d + 4, 6);
+  std::memcpy(v.addr2.data(), d + 10, 6);
+  std::memcpy(v.addr3.data(), d + 16, 6);
+  const uint8_t* l = d + kDot11Len;
+  v.hdr.magic = l[0];
+  v.hdr.version = uint8_t(l[1] >> 4);
+  v.hdr.type = uint8_t(l[1] & 0x0F);
+  v.hdr.flags = l[2];
+  v.hdr.epoch = get_le32(l + 4);
+  v.hdr.counter = get_le32(l + 8);
+  v.payload = d + kHdrsLen;
+  v.payload_len = len - kHdrsLen;
+  return v;
+}
+
+// ---- WIRE §5: RECEIPT payload ------------------------------------------------
+
+struct Receipt {
+  uint32_t peer_epoch = 0;
+  uint32_t highest = 0;
+  uint32_t unique = 0;
+  uint32_t retried = 0;
+  uint32_t trials = 0;
+  uint8_t heard_ago = 255;
+};
+
+inline void encode_receipt(const Receipt& r, uint8_t* out) {
+  put_le32(out + 0, r.peer_epoch);
+  put_le32(out + 4, r.highest);
+  put_le32(out + 8, r.unique);
+  put_le32(out + 12, r.retried);
+  put_le32(out + 16, r.trials);
+  out[20] = r.heard_ago;
+  out[21] = out[22] = out[23] = 0;
+}
+
+inline std::optional<Receipt> decode_receipt(const uint8_t* p, size_t len) {
+  if (len != kReceiptLen) return std::nullopt;
+  Receipt r;
+  r.peer_epoch = get_le32(p + 0);
+  r.highest = get_le32(p + 4);
+  r.unique = get_le32(p + 8);
+  r.retried = get_le32(p + 12);
+  r.trials = get_le32(p + 16);
+  r.heard_ago = p[20];
+  return r;
+}
+
+// ---- WIRE §9: capacity statement (local socket, not on the air) -------------
+
+struct Statement {
+  bool link_up = false;
+  uint32_t capacity_kbps = 0;
+  uint32_t queue_ms = 0;
+  uint32_t expired = 0;
+};
+
+inline void encode_statement(const Statement& s, uint8_t* out) {
+  out[0] = 0x57;
+  out[1] = 0x4E;
+  out[2] = 1;
+  out[3] = s.link_up ? 1 : 0;
+  put_le32(out + 4, s.capacity_kbps);
+  put_le32(out + 8, s.queue_ms);
+  put_le32(out + 12, s.expired);
+}
+
+inline std::optional<Statement> decode_statement(const uint8_t* p, size_t len) {
+  if (len != kStatementLen || p[0] != 0x57 || p[1] != 0x4E || p[2] != 1 || p[3] > 1) return std::nullopt;
+  Statement s;
+  s.link_up = p[3] == 1;
+  s.capacity_kbps = get_le32(p + 4);
+  s.queue_ms = get_le32(p + 8);
+  s.expired = get_le32(p + 12);
+  return s;
+}
+
+}  // namespace now
