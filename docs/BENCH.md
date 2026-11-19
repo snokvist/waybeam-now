@@ -74,3 +74,108 @@ Not runnable yet: needs the rate loop and an attenuator.
 - Counterpart: what could make these numbers wrong.
 - Verdict against the cell's kill line.
 -->
+
+### 2026-11-19 cells 1 and 2: RTL8733BU ↔ RTL8812BU (both directions)
+
+- **Adapters**:
+  - RTL8733BU `0bda:f72b@1-1.2` (USB 2, role 0)
+  - RTL8812BU `0bda:b812@6-1` (USB 3, role 1)
+- **Setup**: channel 36, HT20, `--txpwr-qdb -40` on both ends, near field,
+  same desk. Binary from `8115f5e` (before the review fixes, none of which
+  touch these measurements).
+- **RSSI**: the 8822B hears the 8733BU at −33 dBm; the 8733BU hears the
+  8822B at −46 dBm. That is a 13 dB asymmetry at the same −40 qdB setting,
+  the per-chip power step of ARCHITECTURE §8.
+- **Raw logs**:
+  - `bench/logs/2026-11-19-smoke-8733bu-8812bu/` (the cell 1 control)
+  - `.../2026-11-19-cell1-8733bu-8812bu/`
+  - `.../2026-11-19-cell2-8733bu-8812bu/`
+- Every number below is from `tools/summarize.py`, steady-state seconds only
+  (link up, ≥ 9 peer receipts). Whole-run percentiles are marked as such.
+
+**Cell 1 (the Retry bit): PASS in both directions on this pair.**
+
+| Sender → receiver (receiver `--no-ack`) | Frames heard | With the Retry bit | Delivered from a Retry copy |
+|---|---|---|---|
+| 8733BU → 8822B | 21 492 | 20 114 | 1 |
+| 8822B → 8733BU | 12 748 | 11 915 | 4 |
+
+- With no ACK, each frame airs its whole chain and the receiver hears about
+  16 Retry copies per unique frame.
+- The 8822B's own CCX reports in that run: 16.44 airings per frame, max
+  retries 16, and 912 of 945 frames written off at the limit. That
+  confirms retry limit 16 is applied.
+- **Control** (responder armed, 200 frames/s each way, MCS4, smoke run):
+  - The 8822B heard 2 544 frames, 34 of them with Retry.
+  - The 8733BU heard 2 339 frames, 41 of them with Retry.
+  - So the bit tracks real retries and is not stuck on.
+- **Counterpart**: one pair of four. The 8812CU and 8812EU are untested, and
+  a die that never sets the bit would only show on its own pair.
+
+**Cell 2 (saturated 1400 B unicast, pacer and in-flight bound off, responder armed): PASS on the kill lines for this pair.**
+
+| Sender | MCS | Goodput (kbit/s) | §3 ceiling | Airings/frame (CCX) | Worst chain | Final rate = frame rate | In-flight max | Handover→delivery p50 / p99, whole run (ms) |
+|---|---|---|---|---|---|---|---|---|
+| 8733BU | 2 | 13 920 | ~14 200 | — (no CCX) | — | — | 24 | 13.5 / 17.2 |
+| 8733BU | 3 | 17 153 | ~17 500 | — | — | — | 24 | 10.9 / 14.8 |
+| 8733BU | 4 | 22 637 | ~22 700 | — | — | — | 22 | 8.3 / 11.9 |
+| 8733BU | 5 | 26 765 | ~26 600 | — | — | — | 26 | 7.0 / 10.9 |
+| 8822B | 2 | 13 665 | ~14 200 | 1.038 | 3 retries | yes (rate 14) | 155 | 123 / 132 |
+| 8822B | 3 | 17 212 | ~17 500 | 1.032 | 5 retries | yes (15) | 155 | 98 / 114 |
+| 8822B | 4 | 22 961 | ~22 700 | 1.022 | 4 retries | yes (16) | 158 | 73 / 85 |
+| 8822B | 5 | 27 899 | ~26 600 | 1.020 | 2 retries | yes (17) | 158 | 62 / 72 |
+
+- Goodput is measured at the sender from receipts. The receiver's own count
+  agrees within 2.5 %.
+- Loss: 0 with the 8733BU as sender. With the 8822B as sender, 0 at
+  MCS4/5, and a computed 187 ‰ (MCS2) and 15 ‰ (MCS3). **Those two are not
+  real loss.** The receiver's goodput equals the sender's, and there were 0
+  CCX retry-drops. The cause is the next finding.
+- Retry share: 0.1–0.2 % with the 8733BU sending to the 8822B; 1.8–3.4 %
+  with the 8822B sending to the 8733BU, the weaker responder.
+- **Kill lines**:
+  - MCS2 delivers 13.9 / 13.7 Mbit/s, above 11.5. **MCS2 stays the floor.**
+  - Worst chain on the 8822B sender is 5 retries (6 airings, about 4 ms at MCS3), under
+    20 ms. **Retry 16 stays.**
+  - **Not shown**: the 8733BU sender's worst chain (it has no CCX).
+- Retries pinned at the frame's rate: every unicast frame's final rate is
+  its own MCS. That is the first on-air proof for the 8822B die
+  (ARCHITECTURE §11, cell 2). The ~10/s at rate 14 in the MCS3–5 runs are
+  the MCS2 receipts; the Jaguar2 report does not flag them as BMC.
+- **Counterpart**:
+  - Near field, one pair, one channel, one unit each.
+  - Saturated with both gates off: the latencies are queue latencies, not
+    the design's operating point.
+  - The receiver's 8822B logged 1–2 `LIBUSB_ERROR_PIPE` register reads per
+    run while receiving about 2 000 frames/s. devourer's Jaguar2 DIG tick
+    skipped once each time, with no frame loss.
+
+**Finding A, for the operator: a deaf-ACK peer fills the chip queue past every bound the design has.**
+
+- **What happened.** With the receiver hearing but not ACKing (cell 1's
+  `--no-ack`), every frame takes the whole 17-airing chain (about 9.3 ms at
+  MCS4), so the air drains about 108 frames/s.
+- **8733BU.** It admits about 16 such frames. In-flight sat at a steady 16
+  (under the bound of 32, so the bound never tripped), and handover to
+  delivery was **150 ms** p50.
+- **8822B.** It admits frames in 28 µs. The in-flight bound tripped, but
+  every 500 ms write-off (21 in 15 s) let handover refill the chip. That
+  gave an in-flight peak of 121 and **1.04 s p50 / 1.5 s p99** handover to
+  delivery.
+- **Why the bounds miss it.** The write-off assumes the outstanding frames
+  are lost. Here they sit in the chip, and the chip cannot expire them
+  (§5.2).
+- **The same queue skews §8.**
+  - With a chip queue longer than one receipt interval, the tail rule books
+    queued frames as lost.
+  - That is about 54 frames/s on the 8733BU in cell 1.
+  - It is the 187 ‰ at MCS2 in cell 2.
+  - The review also found that the write-off mark can hide real loss: late
+    deliveries below `W` cancel losses above it.
+- **Regime.** Cell 5 (deaf peer). It is only reachable when ACKs fail but
+  receipts get through. Receipts go at MCS2 while ACKs go at legacy
+  6 Mbit/s, so that is unusual, but an ACK collision regime could produce
+  it.
+- **Not changed.** The §9 rows "In-flight bound 32" and "In-flight
+  write-off 500 ms" are left as they are, pending the operator.
+
