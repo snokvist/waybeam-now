@@ -4,7 +4,12 @@
 //
 // - Down: 0. Up: the cap (D14), unless the link is short.
 // - Short: up, the rate loop at the floor, and the video queue has not
-//   emptied for 200 ms. While short, capacity is the frames the receipts
+//   emptied for 200 ms of fresh receipts. Fresh: a receipt within 100 ms
+//   (four intervals) that says the peer hears this end within that span.
+//   Receipt silence or a peer that stopped hearing us is an outage, and an
+//   outage never makes the link short (a gated queue backs up in one): the
+//   200 ms run from the later of the queue's last empty and receipts turning
+//   fresh again. While short, capacity is the frames the receipts
 //   showed delivered per second (over the last second) times the mean size
 //   of the video datagrams handed over in that span.
 // - Back to the cap once there has been no backlog for 2 s, so it does not
@@ -24,6 +29,7 @@ namespace now {
 struct CapacityInputs {
   bool link_up = false;
   bool at_floor = false;            // the rate loop is at the floor rate
+  bool receipts_fresh = false;      // see the header comment
   bool video_empty = true;          // the video queue, now
   uint64_t video_edge_ms = 0;       // when it last went empty or non-empty
   uint64_t delivered = 0;           // cumulative frames the receipts showed delivered
@@ -36,15 +42,22 @@ class CapacityMeter {
   static constexpr uint32_t kCapKbps = 8000;      // D14
   static constexpr uint64_t kShortAfterMs = 200;  // video queue busy this long at the floor
   static constexpr uint64_t kCapAfterMs = 2000;   // no backlog this long
+  static constexpr uint64_t kFreshMs = 100;       // a receipt within this: not an outage
+  static constexpr uint8_t kFreshHeardAgo = 4;    // ...hearing us within as many intervals
 
   uint32_t tick(uint64_t now_ms, const CapacityInputs& in) {
     samples_[n_++ % samples_.size()] = {now_ms, in.delivered, in.video_bytes, in.video_frames};
-    const uint64_t edge_age = now_ms > in.video_edge_ms ? now_ms - in.video_edge_ms : 0;
+    if (!in.receipts_fresh) stale_ = true;
+    if (in.receipts_fresh && stale_) {
+      stale_ = false;
+      fresh_since_ms_ = now_ms;
+    }
     if (!in.link_up) {
       short_ = false;
       return 0;
     }
-    const bool backlog = !in.video_empty && edge_age >= kShortAfterMs;
+    const uint64_t from = in.video_edge_ms > fresh_since_ms_ ? in.video_edge_ms : fresh_since_ms_;
+    const bool backlog = !stale_ && !in.video_empty && now_ms >= from + kShortAfterMs;
     if (backlog) last_backlog_ms_ = now_ms;
     if (!short_ && in.at_floor && backlog) short_ = true;
     if (short_ && now_ms - last_backlog_ms_ >= kCapAfterMs) short_ = false;
@@ -74,6 +87,8 @@ class CapacityMeter {
   uint32_t n_ = 0;
   bool short_ = false;
   uint64_t last_backlog_ms_ = 0;
+  bool stale_ = true;            // receipts not fresh (start: none yet)
+  uint64_t fresh_since_ms_ = 0;  // when they last turned fresh
 };
 
 }  // namespace now

@@ -17,6 +17,7 @@ struct Feed {
   Feed() {
     in.link_up = true;
     in.at_floor = true;
+    in.receipts_fresh = true;
   }
   uint32_t tick(uint32_t fps = 0, uint32_t bytes = 1000) {
     t += 100;
@@ -112,6 +113,20 @@ int main() {
     f.busy();
     f.tick(1200);
     CHECK(f.tick(1200) == 8000 && f.meter.is_short());  // 1200 x 1000 B = 9600
+  }
+  // Receipt silence (an outage still inside the link-up second): a queue
+  // backed up behind the in-flight bound is not a short link. When receipts
+  // turn fresh again, the 200 ms start over.
+  {
+    Feed f;
+    f.tick(600);
+    f.busy();
+    f.in.receipts_fresh = false;
+    for (int i = 0; i < 9; i++) CHECK(f.tick() == 8000 && !f.meter.is_short());
+    f.in.receipts_fresh = true;
+    CHECK(f.tick(600) == 8000);  // fresh again, queue still busy: 0 ms
+    CHECK(f.tick(600) == 8000);  // 100 ms
+    CHECK(f.tick(600) != 8000 && f.meter.is_short());  // 200 ms
   }
   // Short with nothing handed over in the window: 0, not a division by zero.
   {

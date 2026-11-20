@@ -122,6 +122,9 @@ class Link {
     CapacityInputs in;
     in.link_up = tx_.link_up(now_ms);
     in.at_floor = video_mcs() == RateLoop::kFloor;
+    const uint64_t last = tx_.last_receipt_ms();
+    in.receipts_fresh = last && now_ms <= last + CapacityMeter::kFreshMs &&
+                        tx_.heard_ago() <= CapacityMeter::kFreshHeardAgo;
     in.delivered = delivered_;
     in.video_bytes = video_bytes_;
     in.video_frames = video_frames_;
