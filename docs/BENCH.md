@@ -549,3 +549,30 @@ with a new epoch.
 | `now_bench --loop`, home MCS4, 500/s | MCS4 within 1 s, 0 lost | MCS4 within 1 s, 4975 / 4975, 0 lost |
 | `now_bench`, saturated, fixed MCS2, gates off (cell 2 shape) | 13.9 Mbit/s | 14.0 Mbit/s |
 | `now_link` socket to socket, 500/s + control | 5000 / 5000, p50 1.53 ms | 5000 / 5000, 100 / 100, p50 1.52 ms |
+
+### 2026-11-20 the capacity statement on air, through a receiver outage
+
+`now_link --statement-out` on the sender, read by `tools/dgram_app.py stmt`.
+Same rig and outage as `outage.sh`: the receiving end is stopped about 4 s
+into 500 datagrams/s of video and restarted about 2 s later.
+Script: `bench/logs/2026-11-20-now-link/statement.sh`.
+
+- **s1 (`46295f7`) found a spec violation.** In the second between the
+  receiver going silent and the link going down, the statement went
+  **short**: capacity read 8000 → 2662 → 415 before 0. Every short
+  condition held: the link was up, the loop was at the floor after 300 ms
+  without a receipt, and the video queue was backed up behind the
+  in-flight bound. ARCHITECTURE §6 says receipt silence must not count. An
+  adaptor would have cut the encoder for an outage, which is the case this
+  link exists to ride through.
+- **s2 (fixed):** a backlog counts only while receipts are fresh. The
+  statement reads 8000, then 0 while down, then 8000 again; it is never
+  short. `queue_ms` (60) and `expired` (to 2180) still show the outage
+  while it lasts. 162 statements in 16.1 s, the 100 ms interval. The app
+  received 4289 of 6500, worst latency 4.8 ms.
+- **Counterpart:**
+  - a genuinely short link (the floor cannot carry the offer, with no
+    outage) was not produced on air; it needs cell 6's attenuator. It is
+    covered only by `tests/link_test.cpp` (a lossy, rate-limited simulated
+    air) and `tests/capacity_test.cpp`;
+  - one run each, one host.
