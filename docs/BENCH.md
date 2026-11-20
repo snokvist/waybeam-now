@@ -474,3 +474,44 @@ each chip on .242, near field, ch36, −40 qdB, 500 frames/s of 1400 B, single
   - no receipt gaps or outages were provoked on air; those rules are
     covered only by `tests/rate_test.cpp`;
   - one run per row; the 8812CU/EU are not run.
+
+### 2026-11-20 `now_link` on air: socket to socket, and a receiver outage
+
+The link program end to end: `tools/dgram_app.py` sends into the sender's
+`--video-in` / `--control-in` sockets and reads the receiver's `--video-out`
+/ `--control-out`. One unit of each chip on .242, near field, ch36, −40 qdB,
+single runs. Video 500 datagrams/s × 1400 B for 10 s, control 10/s × 100 B.
+Latency is app-to-app on one host. Raw logs and scripts:
+`bench/logs/2026-11-20-now-link/` (`run.sh`, `outage.sh`).
+
+| Run | Sender → receiver | Video in / out | Control in / out | App latency p50 / p99 / max |
+|---|---|---|---|---|
+| k1 | 8812BU → 8733BU, home MCS4 | 5000 / 5000 | 100 / 100 | 1.54 / 3.77 / 4.8 ms |
+| k2 | 8733BU → 8812BU, home MCS5 | 5000 / 5000 | 100 / 100 | 0.75 / 3.3 / 5.5 ms |
+
+Neither run had an expiry, an overflow, a failed send, or an absent or full
+reader. Both are in order with no duplicates delivered.
+
+**Outage (o2, 8812BU → 8733BU, video only, 13 s).** The receiving
+`now_link` is stopped about 4 s into the video and restarted about 2 s later
+with a new epoch.
+
+- Within a second of the cut, handover stops at 32 frames in flight and the
+  loop is at the floor (300 ms without a receipt). The link goes down a
+  second later.
+- While down, the arriving video is counted `expired` (2191), none
+  `overflow`. On restart the link comes up and is back at MCS4 within a
+  second.
+- The app received 4288 of 6500. Its worst latency over the run is 5.1 ms,
+  so not one stale datagram was delivered after the outage.
+- **Fixed in this change (run o1):** the first outage run counted 244
+  `overflow`. While handover is stopped nothing pops the queue, so expired
+  entries piled up to the 128 bound. Expiry now also runs on push.
+
+**Counterpart:**
+- one run each, one unit of each chip, both ends on one host;
+- `now_link` and the apps ran as root (the sockets are created with the
+  default mode), and `net.unix.max_dgram_qlen` was the host default;
+- the 8812CU/EU are not run;
+- cell 5 (dead, deaf and intermittent peer with control the other way) is
+  only partly covered by the outage run.

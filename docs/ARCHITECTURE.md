@@ -464,8 +464,10 @@ and `docs/WIRE_V2.md` are there to draw on).
    sender arithmetic, pacer, rate loop) have headless tests under `tests/`,
    including the wire spec's byte examples and every §5.3 rule.
 4. Done (2026-11-20), after cells 1–2 reported: the rate loop and trial
-   batches (`include/now/rate.h`, `now_bench --loop`). Next: the sockets
-   and the capacity statement.
+   batches (`include/now/rate.h`, `now_bench --loop`).
+5. Done (2026-11-20): the link over Unix datagram sockets, both streams
+   (`src/now_link.cpp`, `include/now/queue.h`, `include/now/sockets.h`).
+   Next: the capacity statement.
 
 Sources outside this repo, for anyone checking a citation: waybeam-p2p
 (`docs/DESIGN.md`, `include/p2p/`, `src/radio.cpp`), waybeam-link

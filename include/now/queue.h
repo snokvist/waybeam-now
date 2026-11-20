@@ -8,7 +8,7 @@
 //   wait on the link (D5), so a push to a full queue drops the OLDEST entry
 //   (the one nearest its deadline) and counts it in `overflow`.
 // - Deadlines: a video datagram older than 60 ms, a control one older than
-//   200 ms, is dropped at the next pop or peek and counted in `expired`.
+//   200 ms, is dropped at the next push, pop or age read, counted in `expired`.
 // - Link down flushes the video queue into `expired` (§5.5), so the link comes
 //   back with fresh video.
 //
@@ -40,7 +40,10 @@ class TxQueues {
   static constexpr size_t kCap[2] = {32, 128};          // control, video
   static constexpr uint64_t kDeadlineMs[2] = {200, 60};  // control, video
 
+  // Expires first: while DATA handover is stopped nothing pops, and the
+  // queue must not fill with entries already past their deadline.
   void push(Stream s, std::vector<uint8_t> data, uint64_t now_ms) {
+    expire(now_ms);
     auto& q = q_[idx(s)];
     if (q.size() >= kCap[idx(s)]) {
       q.pop_front();

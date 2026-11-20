@@ -53,6 +53,13 @@ int main() {
     for (int i = 0; i < 33; i++) q.push(Stream::Control, dg(uint8_t(i)), 0);
     CHECK(q.stats().overflow[0] == 1 && q.expired_total() == 0);
   }
+  // Handover stopped (nothing pops): entries past their deadline expire on
+  // push, so a steady stream never overflows, only a real burst does.
+  {
+    TxQueues q;
+    for (int i = 0; i < 1000; i++) q.push(Stream::Video, dg(1), uint64_t(i) * 2);  // 500/s for 2 s
+    CHECK(q.stats().overflow[1] == 0 && q.stats().expired[1] > 900);
+  }
   // Link down: the video queue goes to `expired`; control stays.
   {
     TxQueues q;
