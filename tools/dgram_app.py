@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """A stand-in application for now_link's sockets (ARCHITECTURE §7).
 
-  dgram_app.py send PATH --pps N --len L --duration S
+  dgram_app.py send PATH --pps N --len L --duration S [--burst B]
   dgram_app.py recv PATH --duration S
   dgram_app.py stmt PATH --duration S
 
 `send` writes one datagram per frame: CLOCK_MONOTONIC ns (8 B), a sequence
-number (4 B), filler. `recv` binds PATH and prints one JSON summary line:
+number (4 B), filler. With --burst B, B datagrams go back to back every
+B/pps seconds, the shape of an encoder emitting a frame's slices at once. `recv` binds PATH and prints one JSON summary line:
 datagrams, unique, out of order, and send-to-delivery latency. Latency is
 only meaningful with both ends on one host. `stmt` binds PATH and prints each
 capacity statement (WIRE §9) as one JSON line, with its arrival time.
@@ -20,6 +21,7 @@ ap.add_argument("path")
 ap.add_argument("--pps", type=float, default=500)
 ap.add_argument("--len", type=int, default=1400)
 ap.add_argument("--duration", type=float, default=10)
+ap.add_argument("--burst", type=int, default=1)
 a = ap.parse_args()
 # "@name": a Linux abstract name, as now_link and waybeam_venc's unix:// use.
 # "udp://A.B.C.D:PORT": recv only, as now_link --video-out udp:// sends.
@@ -38,16 +40,17 @@ def unlink(path):
 
 if a.mode == "send":
     s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
-    gap, n, fails = 1.0 / a.pps, 0, 0
+    gap, n, fails = a.burst / a.pps, 0, 0
     t0 = time.monotonic()
     nxt = t0
     while time.monotonic() - t0 < a.duration:
-        p = struct.pack("<QI", time.monotonic_ns(), n) + bytes(max(0, a.len - 12))
-        try:
-            s.sendto(p, addr)
-        except OSError:
-            fails += 1
-        n += 1
+        for _ in range(a.burst):
+            p = struct.pack("<QI", time.monotonic_ns(), n) + bytes(max(0, a.len - 12))
+            try:
+                s.sendto(p, addr)
+            except OSError:
+                fails += 1
+            n += 1
         nxt += gap
         d = nxt - time.monotonic()
         if d > 0:

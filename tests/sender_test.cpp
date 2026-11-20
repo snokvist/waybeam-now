@@ -104,6 +104,34 @@ int main() {
     CHECK(j.judged && j.delivered == 4 && j.lost == 0);
   }
 
+  // A peer restart mid-stream: the new receiver's first receipt says it heard
+  // nothing (highest 0), the next starts at the first frame it heard. The
+  // frames before the restart are not booked as lost (bench 2026-11-20: 3475).
+  {
+    Sender s(kEpoch);
+    s.on_receipt(rcpt(0, 0), 0);
+    send(s, 100);
+    s.on_receipt(rcpt(100, 100), 25);
+    s.on_peer_restart();
+    s.on_receipt(rcpt(0, 0), 50);  // baseline: heard none of ours yet
+    send(s, 10);
+    auto j = s.on_receipt(rcpt(110, 10), 75);
+    CHECK(j.judged && j.delivered == 10 && j.lost == 0);
+  }
+  // The same across a link-down and up (the old peer went silent, a new one came).
+  {
+    Sender s(kEpoch);
+    s.on_receipt(rcpt(0, 0), 0);
+    send(s, 100);
+    s.on_receipt(rcpt(100, 100), 25);
+    CHECK(!s.link_up(2000));
+    send(s, 50);  // handed over into the outage
+    s.on_receipt(rcpt(0, 0), 2025);  // up again: baseline
+    send(s, 10);
+    auto j = s.on_receipt(rcpt(160, 9), 2050);
+    CHECK(j.judged && j.delivered == 9 && j.lost == 1);
+  }
+
   // Not about our epoch (the peer has not heard us yet): never judged.
   {
     Sender s(kEpoch);

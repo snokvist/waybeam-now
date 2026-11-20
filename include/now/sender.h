@@ -9,6 +9,7 @@
 //
 // Not thread-safe: the caller serialises every call.
 #pragma once
+#include <algorithm>
 #include <cstdint>
 
 #include "now/wire.h"
@@ -42,7 +43,7 @@ class Sender {
   uint32_t epoch() const { return epoch_; }
 
   // §7.4 told us the peer restarted: its counters for us start again.
-  void on_peer_restart() { baseline_valid_ = false; }
+  void on_peer_restart() { new_start(); }
 
   Judgement on_receipt(const Receipt& r, uint64_t now_ms) {
     Judgement j;
@@ -55,7 +56,10 @@ class Sender {
       j.judged = true;
       j.delivered = r.unique - base_.unique;
       j.retried = r.retried - base_.retried;
-      const uint32_t span = r.highest > base_.highest ? r.highest - base_.highest : 0;
+      // A fresh receiver's `highest` starts at the first frame it hears, so
+      // loss counts from the counter at the restart or link-up, not from 0.
+      const uint32_t from = std::max(base_.highest, mark_);
+      const uint32_t span = r.highest > from ? r.highest - from : 0;
       j.lost = span > j.delivered ? span - j.delivered : 0;
     }
     base_ = r;
@@ -81,12 +85,20 @@ class Sender {
     // Up again only on fresh news: a receipt that sat in the peer's chip
     // through the fade says an old heard_ago and must not raise the link.
     const bool up = up_ ? stays : stays && heard_ago_ <= kHeardAgoUp;
-    if (up && !up_) baseline_valid_ = false;
+    if (up && !up_) new_start();
     up_ = up;
+  }
+
+  // A peer restart or a link-up: a fresh baseline, and loss counted only
+  // from frames handed over after this point.
+  void new_start() {
+    baseline_valid_ = false;
+    mark_ = counter_;
   }
 
   uint32_t epoch_;
   uint32_t counter_ = 0;
+  uint32_t mark_ = 0;  // own counter at the last peer restart or link-up
   Receipt base_;
   bool baseline_valid_ = false;
   bool have_receipt_ = false;

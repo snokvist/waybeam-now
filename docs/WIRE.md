@@ -158,9 +158,12 @@ From every accepted receipt, whatever its `peer_epoch`:
 
 The counters are read only when `peer_epoch` is this end's own epoch, and
 only for statistics. Between two accepted receipts, delivered is the rise in
-`unique`; lost is the rise in `highest` minus the rise in `unique`; retry
-share is the rise in `retried` over delivered. The first receipt after a
-start, a link-up or a peer restart sets the baseline and is not counted.
+`unique`; lost is the rise in `highest` minus the rise in `unique`, counted
+from max(previous `highest`, this end's counter at the last link-up or peer
+restart), since a fresh receiver's `highest` starts at the first frame it
+hears; retry share is the rise in `retried` over delivered. The first
+receipt after a start, a link-up or a peer restart sets the baseline and is
+not counted.
 
 Nothing here gates DATA while the link is up. Receipts are always sent.
 
