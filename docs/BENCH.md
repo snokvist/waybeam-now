@@ -743,3 +743,52 @@ rate loop on, ch36. Logs: `bench/logs/2026-11-20-eu-receipts/`.
 - With the entry above, this is the case against the bound: it stalls a
   healthy link on a lost receipt and does not bound age on a dead one
   (279 ms 8812BU, 3.7 s 8812EU).
+
+### 2026-11-20 cells 1 and 2 and the devourer fork trial: RTL8812CU ↔ RTL8812BU
+
+RTL8812CU `0bda:c812@1-1` (devourer: RTL8822C, up 5.2 s after open) and
+RTL8812BU `0bda:b812@6-1`. Both at −40 qdB: nothing below −40 moves the
+8812CU. ch36, single 15 s runs, near field; RSSI −44 to −50 dBm both ways.
+Logs: `bench/logs/2026-11-20-cell1-8812cu-8812bu/`,
+`bench/logs/2026-11-20-cell2-8812cu-8812bu/`, and
+`bench/logs/2026-11-20-devourer-fork-trial/c1`–`c4` (`trial-cu.sh`).
+
+- **Cell 1 (Retry bit): PASS, both ways.**
+  - 8812CU → 8812BU, responder off: Retry set on 3084 of 3314. Control:
+    2800 delivered, 0 lost, send p50 64 µs.
+  - 8812BU → 8812CU, responder off: 18397 of 20015. Control: 2600
+    delivered, 0 lost, though 330 of 3069 frames needed a retry (the
+    8812CU's responder, as devourer records: 69 % single shot).
+  - With no ACK the stock 8812CU blocks like the 8812EU: send p50 31 ms,
+    max 110 ms. 190 USB timeouts on its own receipts (`EP 8`, 108 bytes).
+- **Cell 2 (saturated 1400 B, the 8812CU sending with `--tx-report`): PASS.**
+  Every frame left at its set rate, with no retry drops:
+
+  | MCS | sent | received | airings/frame | send p50 / max |
+  |---|---|---|---|---|
+  | 2 | 12 974 kbit/s | 12 874 | 1.050 | 710 µs / 8.8 ms |
+  | 3 | 16 576 | 16 516 | 1.034 | 562 µs / 14.3 ms |
+  | 4 | 23 737 | 23 085 | 1.039 | 413 µs / 16.2 ms |
+  | 5 | 26 123 | 26 250 | 1.155 | 342 µs / 34.4 ms |
+
+  MCS2 and MCS3 are about 0.9 Mbit/s below the other three chips (13.9,
+  17.4), still above the 11.5 kill line. The 8812CU as a saturated receiver
+  was not run.
+- **Fork trial** (`data_on_be`, `be_fast_retry`, `ac_lifetime_us` = 30 ms,
+  fork `4e3b65b`; 500/s, MCS4, 10 s):
+
+  | 8812CU sender | Peer ACKs | Chain p50 | Delivered age p50 / p99 max | Send p50 / max |
+  |---|---|---|---|---|
+  | stock | no | 72.9 ms | **3313 / 6635 ms** | 62.7 / 99.9 ms (90 USB timeouts) |
+  | all three | no | 10.4 ms | **29.4 / 30.9 ms** | 57 / 394 µs |
+  | all three | yes | — | 0.96 / 4.5 ms | 63 / 196 µs |
+  | stock | yes | — | 0.96 / 4.2 ms | 57 / 1072 µs |
+
+- **With this, the knobs are measured on all four chips**:
+  - delivered age with a dead peer is held at the lifetime;
+  - the send call no longer blocks;
+  - a healthy link is unchanged.
+
+  This is ARCHITECTURE check 1 (redesign) done.
+- **Counterpart:** one unit, near field, single runs. Every Retry copy is at
+  MCS4.
