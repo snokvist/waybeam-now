@@ -355,19 +355,24 @@ void Adapter::Impl::on_packet(const Packet& p) {
     c_foreign.fetch_add(1, std::memory_order_relaxed);
     return;
   }
-  // §7.1: the chip's CRC bit covers the air, not the USB path after it.
-  // Where the chip passes the FCS up, check it again.
-  if (!at.fcs_present) {
-    c_unverified.fetch_add(1, std::memory_order_relaxed);
-  } else if (fcs32(d, len) != get_le32(d + len)) {
-    c_fcs_host.fetch_add(1, std::memory_order_relaxed);
-    return;
-  }
   RxFrame f;
   f.t_us = now_us();
   f.rssi_dbm = int8_t(std::max(-127, std::min(127, int(at.rssi[0]) - kRssiBiasDb)));
   f.rate = at.data_rate;
-  f.mpdu.assign(d, d + len);
+  // §7.1: the chip's CRC bit covers the air, not the USB path after it, so
+  // where the chip passes the FCS up it is checked again, on the copy kept:
+  // the source buffer can read differently twice (bench 2026-11-20).
+  if (!at.fcs_present) {
+    c_unverified.fetch_add(1, std::memory_order_relaxed);
+    f.mpdu.assign(d, d + len);
+  } else {
+    f.mpdu.assign(d, d + len + kFcsLen);
+    if (fcs32(f.mpdu.data(), len) != get_le32(f.mpdu.data() + len)) {
+      c_fcs_host.fetch_add(1, std::memory_order_relaxed);
+      return;
+    }
+    f.mpdu.resize(len);
+  }
   push(std::move(f));
 }
 
