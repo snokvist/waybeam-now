@@ -202,7 +202,7 @@ Not on the air: a 16-byte datagram on the local statement socket, every
 | 3 | 1 | link | 0 = down, 1 = up |
 | 4 | 4 | capacity_kbps | video capacity in kbit/s; 0 while the link is down |
 | 8 | 4 | queue_ms | age in ms of the oldest datagram in the video queue |
-| 12 | 4 | expired | datagrams dropped at their deadline since start |
+| 12 | 4 | expired | video datagrams dropped at their deadline (or flushed at link-down) since start |
 
 ## 10. Examples
 

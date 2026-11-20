@@ -257,5 +257,12 @@ int main() {
     air.run(2000);
     CHECK(air.video - v0 > 900 && air.a->sender().link_up(air.t) && air.a->loop().rate() == 4);
   }
+  // The statement's `expired` is video only (operator, 2026-11-20).
+  {
+    Link l(cfg(0, 0xA1));
+    l.push(Stream::Control, dg(0, 0, 50), 0);
+    const Statement s = l.statement(300);  // control past its 200 ms deadline
+    CHECK(l.queues().stats().expired[0] == 1 && s.expired == 0);
+  }
   return check_done("link");
 }

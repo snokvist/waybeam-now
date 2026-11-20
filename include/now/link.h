@@ -140,7 +140,7 @@ class Link {
     in.video_edge_ms = q_.video_edge_ms();
     s.link_up = in.link_up;
     s.capacity_kbps = cap_.tick(now_ms, in);
-    s.expired = uint32_t(q_.stats().expired[0] + q_.stats().expired[1]);
+    s.expired = uint32_t(q_.stats().expired[1]);  // video only, like queue_ms (operator, 2026-11-20)
     return s;
   }
   bool is_short() const { return cap_.is_short(); }

@@ -296,7 +296,7 @@ process is gone.
 | link | up or down |
 | capacity_kbps | video capacity: the cap while the link is up and healthy, 0 while it is down, and the delivered rate while it is short (below) |
 | queue_ms | age of the oldest datagram in the video queue |
-| expired | cumulative datagrams dropped at their deadline |
+| expired | cumulative video datagrams dropped at their deadline (or flushed at link-down) |
 
 The link is **short** when it is up, the rate loop is at the floor, and the
 video queue has not emptied for 200 ms. While short, capacity is the frames
