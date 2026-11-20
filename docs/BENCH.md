@@ -394,3 +394,52 @@ Not runnable yet: needs the rate loop and an attenuator.
 
   The case for upstream is this table. It needs a waybeam-now devourer bump
   (62 commits) to consume.
+
+### 2026-11-20 devourer fork trial: the BE fix as real `DeviceConfig` knobs
+
+- **What.** The fix from the entry above, built into devourer as three
+  opt-in `DeviceConfig::Tx` knobs, default off:
+  - `data_on_be`
+  - `be_fast_retry`
+  - `ac_lifetime_us`
+
+  It is on the snokvist fork, branch `feature/ac-queue-fast-retry` at
+  `23cf1c5`, on upstream `3855c89`. Not proposed upstream yet: the 8812CU
+  and 8812EU come first.
+- **Method.** `now_bench` was built against that worktree
+  (`-DNOW_DEVOURER_DIR`), with env mapped onto the three fields in a scratch
+  `radio.cpp`. Each run: 500 frames/s, MCS4, 10 s, ch36, −40 qdB, and a
+  receiver logging every copy. Logs and `trial.sh` are in
+  `bench/logs/2026-11-20-devourer-fork-trial/`.
+
+| Sender | Knobs | Peer ACKs | Chain p50 | Delivered | Handover→delivery p50 / p99 max |
+|---|---|---|---|---|---|
+| 8733BU | none | no | 8.4 ms | 1074 | 147 / 165 ms |
+| 8733BU | all three, 30 ms | no | 9.2 ms | 4863 | 29.4 / 30.8 ms |
+| 8733BU | all three, 30 ms | yes | — | 4998 | 0.97 / 3.8 ms |
+| 8812BU | none | no | 8.4 ms | 1114 | 279 / 295 ms |
+| 8812BU | all three, 30 ms | no | 9.2 ms | 4868 | 29.8 / 31.3 ms |
+| 8812BU | all three, 30 ms | yes | — | 4986 | 1.66 / 4.1 ms |
+
+- **Every Retry copy is at MCS4** (rate code 16), in every run.
+- **The stock 8812BU's 279 ms is PR #3's in-flight bound at work:** 32
+  frames × 8.4 ms. Before that bound it was about 1 s (finding A).
+- **Counterpart:**
+  - one unit of each chip, near field, single 10 s runs;
+  - the 8812CU and 8812EU are not run;
+  - the knobs are not yet consumed by waybeam-now itself, only by a scratch
+    build.
+- **After the upstream-readiness review** (fork at `4e3b65b`, pushed to
+  `snokvist/devourer` `feature/ac-queue-fast-retry`, no PR opened):
+  - **What the review fixed:**
+    - a batched URB can no longer mix DATA and MGMT frames;
+    - on Jaguar2, DATA on BE now leaves on BE's own endpoint;
+    - Jaguar3 applies the settings inside its bring-up write batch;
+    - Jaguar2 applies them under its register lock;
+    - the apply follows the `AckResponder.h` house shape.
+  - **usbmon on the RTL8812BU** (3 s each): stock sends 1079 transfers on
+    EP 0x05 (HIGH/MGMT); `data_on_be` sends 1079 on EP 0x08 (LOW/BE).
+  - **Re-trial on the RTL8812BU:**
+    - peer not ACKing: 9.2 ms chains, 4844 delivered, p99 31.2 ms;
+    - healthy: p50 1.66 ms, 0 lost;
+    - `data_on_be` alone, healthy: p50 1.67 ms.
