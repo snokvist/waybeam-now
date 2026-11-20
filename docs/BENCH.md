@@ -947,3 +947,31 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
   - At 19 Mbit/s the air is nearly saturated, so the 11.5 % says what happens over the cap, not at it.
   - Latency could not be measured: the two hosts' clocks are not synchronised, and venc's RTP carries no send stamp the tools read.
   - Still to run: venc at or under 8000 kbit/s.
+
+### 2026-11-20 cell 4 at the design rate: venc 8000 kbit/s, lowest TX power at both ends
+
+- **Setup:** as the first run, but venc `bitrate` 8000 (CBR, 720p100, 6 slices). Power at each chip's floor: the 8812EU at −48 qdB, the 8733BU at −96 qdB.
+- **Run:** 63 s on the camera. Logs: `bench/logs/2026-11-20-cell4-ssc338q-8m/`. The .232 config is left this way for further testing (operator).
+
+- **PASS.**
+  - venc gave 746–762 datagrams/s; the link was up throughout.
+  - `queue_ms` at most 1 ms; 0 overflow.
+  - Deadline expiries: 273, all before link-up (flushed, §5.5), none after.
+  - Lost by the receipts' count: 8 before t = 61 s (about 0.02 %).
+  - Ground delivered 47 864 to `udp://127.0.0.1:5600`.
+  - RSSI about −38 / −36 dBm.
+  - `now_link` 6.3 % CPU, venc 3.1 %, the board 84 % idle.
+- **Finding: the camera's statistics went wrong twice.**
+  - **What happened:**
+    - At t = 58 s, one accepted receipt carried a lower `retried`.
+    - At t = 62 s, one carried `highest`, `unique` and `retried` all far lower, like a receiver that had just started.
+    - The sender's unsigned deltas wrapped: `delivered`, `lost` and `retried` jumped by about 2³².
+  - **No effect on delivery.** The receipt gates nothing (D20).
+  - **Cause not established.** Candidates:
+    - a frame misparsed on the 8812EU's receive path, which logged **468 `rx.parse_abort` in 60 s** (232 in the first run);
+    - a second receiver on ch36 with link id 5742.
+  - **Fix to make:** the sender must not judge a receipt whose cumulative counters go backwards within one epoch. It should count it apart (WIRE §8), so one bad receipt cannot poison the log.
+- **Counterpart:**
+  - one 60 s run, near field;
+  - latency not measured: the hosts' clocks are not synchronised;
+  - venc output is real but the scene was static.
