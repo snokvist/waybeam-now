@@ -429,3 +429,17 @@ Not runnable yet: needs the rate loop and an attenuator.
   - the 8812CU and 8812EU are not run;
   - the knobs are not yet consumed by waybeam-now itself, only by a scratch
     build.
+- **After the upstream-readiness review** (fork at `4e3b65b`, pushed to
+  `snokvist/devourer` `feature/ac-queue-fast-retry`, no PR opened):
+  - **What the review fixed:**
+    - a batched URB can no longer mix DATA and MGMT frames;
+    - on Jaguar2, DATA on BE now leaves on BE's own endpoint;
+    - Jaguar3 applies the settings inside its bring-up write batch;
+    - Jaguar2 applies them under its register lock;
+    - the apply follows the `AckResponder.h` house shape.
+  - **usbmon on the RTL8812BU** (3 s each): stock sends 1079 transfers on
+    EP 0x05 (HIGH/MGMT); `data_on_be` sends 1079 on EP 0x08 (LOW/BE).
+  - **Re-trial on the RTL8812BU:**
+    - peer not ACKing: 9.2 ms chains, 4844 delivered, p99 31.2 ms;
+    - healthy: p50 1.66 ms, 0 lost;
+    - `data_on_be` alone, healthy: p50 1.67 ms.
