@@ -322,8 +322,10 @@ has to.
 | statement out | link to configured names | the capacity statement |
 
 - One socket per stream, so a datagram needs no waybeam-now header and an
-  application needs no waybeam-now code. waybeam_venc's `unix://` output can
-  feed the video socket unmodified.
+  application needs no waybeam-now code. waybeam_venc's `unix://` output
+  feeds the video socket unmodified: `outgoing.server=unix://NAME` sends to
+  the abstract name NAME, which `now_link --video-in @NAME` binds. Its
+  1400-byte RTP payload is a 1412-byte datagram, inside WIRE §4's 1420.
 - A Unix datagram sender waits when the receiver's queue is full, which UDP
   does not. The queue is `net.unix.max_dgram_qlen`, 10 by default, read when
   the receiving socket is created. The link warns when it is below 256,
@@ -331,8 +333,10 @@ has to.
   its deadline or in `queue_ms`; the queue depth bounds it, and the link
   counts each time it holds a stream (`held_video`, `held_control`).
 - An adaptor is a small program for one application: it reads the statement
-  and applies that application's rules. waybeam-p2p's `include/p2p/encoder_policy.h` is the
-  nearest existing rule set.
+  and applies that application's rules. waybeam_venc needs none (operator,
+  2026-11-20): its bitrate is set at or below the cap, the figure is only
+  the cap or 0, and it always runs intra refresh with slices, so a link
+  coming back up needs no keyframe request.
 - Configuration is command-line flags only: adapter, channel, link id, role,
   home rate, TX power (default: devourer's default for the chip), socket
   names. The home rate is the only tuning knob.

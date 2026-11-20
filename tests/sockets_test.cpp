@@ -7,6 +7,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include <cstddef>
 #include <cstring>
 #include <fstream>
 #include <memory>
@@ -114,6 +115,35 @@ int main() {
     CHECK(sent > 0 && full == 1 && to_out.full == 1);
     DgramOut none("");
     CHECK(none.send(d.data(), d.size()) == DgramOut::Result::Sent && none.sent == 0);
+  }
+
+  // Abstract names ("@name"): what waybeam_venc's unix://name sends to,
+  // addressed exactly as its output_socket.c does (sun_path[0] 0, the name,
+  // exact length). In use is refused; closing frees the name; no file.
+  {
+    const std::string name = "now-test-" + std::to_string(getpid());
+    {
+      DgramIn in_a;
+      CHECK(in_a.bind("@" + name, &err));
+      DgramIn twin;
+      CHECK(!twin.bind("@" + name, &err));
+      sockaddr_un a{};
+      a.sun_family = AF_UNIX;
+      std::memcpy(a.sun_path + 1, name.data(), name.size());
+      const socklen_t len = socklen_t(offsetof(sockaddr_un, sun_path) + 1 + name.size());
+      const int venc = socket(AF_UNIX, SOCK_DGRAM, 0);
+      CHECK(sendto(venc, big.data(), 1412, 0, reinterpret_cast<sockaddr*>(&a), len) == 1412);
+      close(venc);
+      CHECK(in_a.recv(buf.data(), buf.size()) == 1412);
+      DgramOut to_a("@" + name);
+      CHECK(to_a.send(d.data(), 5) == DgramOut::Result::Sent && in_a.recv(buf.data(), buf.size()) == 5);
+      DgramOut longer("@" + name + "x");  // a different name, not a prefix match
+      CHECK(longer.send(d.data(), 5) == DgramOut::Result::Absent);
+    }
+    DgramIn again;
+    CHECK(again.bind("@" + name, &err));  // freed on close
+    DgramIn empty;
+    CHECK(!empty.bind("@", &err));
   }
 
   unlink(file.c_str());

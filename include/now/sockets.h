@@ -7,6 +7,9 @@
 //   is not a socket, is refused. Applications send one datagram per frame.
 // - An output is a configured path the link sends to, never waiting (§5.6):
 //   a reader that is absent or full loses that datagram, counted here.
+// - Either may be "@name": a Linux abstract socket name (no file; gone when
+//   its socket closes). waybeam_venc's `unix://name` output sends to
+//   "@name", so it feeds `--video-in @name` with no relay.
 #pragma once
 #include <cstddef>
 #include <cstdint>

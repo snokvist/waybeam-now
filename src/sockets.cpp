@@ -2,6 +2,7 @@
 #include "now/sockets.h"
 
 #include <cerrno>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <sys/socket.h>
@@ -13,20 +14,27 @@ namespace now {
 
 namespace {
 
-bool fill_addr(const std::string& path, sockaddr_un* a) {
+bool is_abstract(const std::string& path) { return !path.empty() && path[0] == '@'; }
+
+// A path, or "@name": the abstract name `name` (Linux; no file, gone when
+// the socket closes). The length is exact: an abstract name's trailing
+// bytes are part of it, and waybeam_venc's unix:// sends to exactly these.
+bool fill_addr(const std::string& path, sockaddr_un* a, socklen_t* len) {
   std::memset(a, 0, sizeof *a);
   a->sun_family = AF_UNIX;
-  if (path.empty() || path.size() >= sizeof a->sun_path) return false;
+  if (path.size() < (is_abstract(path) ? 2u : 1u) || path.size() >= sizeof a->sun_path) return false;
   std::memcpy(a->sun_path, path.data(), path.size());
+  if (is_abstract(path)) a->sun_path[0] = '\0';
+  *len = socklen_t(offsetof(sockaddr_un, sun_path) + path.size() + (is_abstract(path) ? 0 : 1));
   return true;
 }
 
 // Is something bound at `path`? A connect() reaches a live socket;
 // ECONNREFUSED means a file left by a process that is gone.
-bool socket_is_live(const sockaddr_un& a) {
+bool socket_is_live(const sockaddr_un& a, socklen_t len) {
   const int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
   if (fd < 0) return false;
-  const bool live = connect(fd, reinterpret_cast<const sockaddr*>(&a), sizeof a) == 0 || errno != ECONNREFUSED;
+  const bool live = connect(fd, reinterpret_cast<const sockaddr*>(&a), len) == 0 || errno != ECONNREFUSED;
   close(fd);
   return live;
 }
@@ -35,17 +43,18 @@ bool socket_is_live(const sockaddr_un& a) {
 
 bool DgramIn::bind(const std::string& path, std::string* err) {
   sockaddr_un a;
-  if (fd_ >= 0 || !fill_addr(path, &a)) {
+  socklen_t alen;
+  if (fd_ >= 0 || !fill_addr(path, &a, &alen)) {
     *err = "socket path empty or too long: " + path;
     return false;
   }
   struct stat sb;
-  if (lstat(path.c_str(), &sb) == 0) {
+  if (!is_abstract(path) && lstat(path.c_str(), &sb) == 0) {
     if (!S_ISSOCK(sb.st_mode)) {
       *err = path + " exists and is not a socket";
       return false;
     }
-    if (socket_is_live(a)) {
+    if (socket_is_live(a, alen)) {
       *err = path + " is in use (another now_link?)";
       return false;
     }
@@ -56,14 +65,16 @@ bool DgramIn::bind(const std::string& path, std::string* err) {
     *err = std::string("socket: ") + std::strerror(errno);
     return false;
   }
-  if (::bind(fd_, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0 || lstat(path.c_str(), &sb) != 0) {
-    *err = "bind " + path + ": " + std::strerror(errno);
+  // An abstract name in use fails here with EADDRINUSE: nothing is stale.
+  if (::bind(fd_, reinterpret_cast<sockaddr*>(&a), alen) != 0 ||
+      (!is_abstract(path) && lstat(path.c_str(), &sb) != 0)) {
+    *err = "bind " + path + ": " + std::strerror(errno) + (errno == EADDRINUSE ? " (another now_link?)" : "");
     close(fd_);
     fd_ = -1;
     return false;
   }
   path_ = path;
-  ino_ = sb.st_ino;
+  ino_ = is_abstract(path) ? 0 : sb.st_ino;
   return true;
 }
 
@@ -71,7 +82,7 @@ DgramIn::~DgramIn() {
   if (fd_ < 0) return;
   close(fd_);
   struct stat sb;
-  if (lstat(path_.c_str(), &sb) == 0 && sb.st_ino == ino_) unlink(path_.c_str());
+  if (!is_abstract(path_) && lstat(path_.c_str(), &sb) == 0 && sb.st_ino == ino_) unlink(path_.c_str());
 }
 
 long DgramIn::recv(uint8_t* buf, size_t cap) {
@@ -93,11 +104,12 @@ DgramOut::~DgramOut() {
 DgramOut::Result DgramOut::send(const uint8_t* data, size_t len) {
   if (path_.empty()) return Result::Sent;
   sockaddr_un a;
-  if (fd_ < 0 || !fill_addr(path_, &a)) {
+  socklen_t alen;
+  if (fd_ < 0 || !fill_addr(path_, &a, &alen)) {
     errors++;
     return Result::Error;
   }
-  if (sendto(fd_, data, len, MSG_DONTWAIT | MSG_NOSIGNAL, reinterpret_cast<sockaddr*>(&a), sizeof a) >= 0) {
+  if (sendto(fd_, data, len, MSG_DONTWAIT | MSG_NOSIGNAL, reinterpret_cast<sockaddr*>(&a), alen) >= 0) {
     sent++;
     return Result::Sent;
   }
