@@ -37,7 +37,7 @@ batching.
 | D2 | Main goal: low-latency video. (2026-11-20 redesign: nothing adapts automatically; first ruled with link rate and sender throughput adapting.) |
 | D3 | A pure link layer that only states whether it is up. No encoder knowledge, no calls into applications. |
 | D4 | Sender applications are steered by pluggable adaptors, one per application, outside the link. waybeam_venc needs none (2026-11-20). |
-| D5 | Backpressure is not the feedback lever: it causes delay and frame decimation. (Clarified 2026-11-20: backpressure inside the link is allowed; it must not be the way the encoder learns to slow down.) |
+| D5 | Backpressure is not the feedback lever: it causes delay and frame decimation. (Clarified 2026-11-20: backpressure inside the link is allowed; it must not be the way the encoder learns to slow down. 2026-11-20 redesign: a full input queue drops its oldest datagram; the link never holds an application's socket.) |
 | D6 | 2026-11-20 redesign: one fixed video rate, the home rate, set by the operator. No rate loop and no trial copies. (First ruled: the fastest rate that works, plus one robustness lever.) |
 | D7 | Publish one capacity figure: the cap while the link is up, 0 while it is down; it never follows the radio (2026-11-20, §6). |
 | D8 | Adaptors are separate processes; the boundary must be lean (low-power embedded). |
@@ -224,11 +224,12 @@ quarter-dB units relative to devourer's default for the chip.
 ### 5.6 Process model
 
 - **Reader thread.** It drains the input sockets into bounded queues:
-  video 128 datagrams, control 32. When a queue is full, today's rule holds
-  that stream (the application's send waits). Fable's review found that this
-  hides age in the kernel socket queue, uncounted. Holding or dropping the
-  oldest is **pending the operator's ruling** (§9). At a static 8 Mbit/s and
-  a 20 ms deadline the queue holds about 14 datagrams, so it rarely fills.
+  video 128 datagrams, control 32. A full queue **drops its oldest
+  datagram**, counted, and the new one goes in (operator, 2026-11-20). The
+  reader never stops reading a socket, so no age hides in the kernel socket
+  queue (the first design held the stream, and that wait was uncounted). At
+  a static 8 Mbit/s and a 20 ms deadline the video queue holds about 14
+  datagrams, so it rarely fills.
 - **Sender thread.** It sends receipts on their 25 ms timer, then control,
   then video, while the link is up. The send call may block; nothing else
   waits on it.
@@ -322,7 +323,7 @@ vendored commit (`third_party/README.md`).
 | Receipt interval | 25 ms | Cell 4: receive cost on the SSC338Q too high |
 | Link down | 1 s without a receipt saying the peer hears us | Cell 5 |
 | Queues | video 128, control 32 | Cell 4 |
-| Full input queue | hold (today) | **Pending ruling**: hold or drop the oldest |
+| Full input queue | drop the oldest (operator, 2026-11-20) | — |
 | TX power | devourer's default for the chip | A receiver overloaded at the working distance, or RSSI short of the target at the longest |
 
 **Not shown by any of this:**
