@@ -17,9 +17,9 @@ application is sending.
 Target adapters: RTL8733BU, RTL8812BU, RTL8812CU, RTL8812EU.
 
 **Status:** first build. The wire codec, the receiver rules, the sender
-arithmetic and the pacer are built and unit-tested, along with a bench tool
-for the first two kill cells. The rate loop, sockets and statement output
-come after the bench reports (`docs/ARCHITECTURE.md` §12).
+arithmetic, the pacer and the rate loop are built and unit-tested, along
+with a bench tool for the kill cells. Sockets and statement output come next
+(`docs/ARCHITECTURE.md` §12).
 
 ## Build
 

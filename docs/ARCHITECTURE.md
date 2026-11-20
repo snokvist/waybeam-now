@@ -459,12 +459,13 @@ and `docs/WIRE_V2.md` are there to draw on).
    (`src/radio.cpp`).
 2. Done: the smallest thing that runs cell 1 and cell 2 (`now_bench`):
    unicast DATA with the counter and epoch, the receipt, the pacer and the
-   in-flight bound, to `docs/WIRE.md`. The rate loop, the sockets and the
-   capacity statement come after those two cells have reported.
+   in-flight bound, to `docs/WIRE.md`.
 3. Done for what exists: the pure parts (frame codec, receiver rules,
-   sender arithmetic, pacer) have headless tests under `tests/`, including
-   the wire spec's byte examples. The loop rules get theirs when the loop
-   is built.
+   sender arithmetic, pacer, rate loop) have headless tests under `tests/`,
+   including the wire spec's byte examples and every §5.3 rule.
+4. Done (2026-11-20), after cells 1–2 reported: the rate loop and trial
+   batches (`include/now/rate.h`, `now_bench --loop`). Next: the sockets
+   and the capacity statement.
 
 Sources outside this repo, for anyone checking a citation: waybeam-p2p
 (`docs/DESIGN.md`, `include/p2p/`, `src/radio.cpp`), waybeam-link

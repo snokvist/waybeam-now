@@ -41,7 +41,7 @@ add_executable(now_bench src/now_bench.cpp)
 target_link_libraries(now_bench PRIVATE now_io)
 
 enable_testing()
-foreach(t wire receiver sender pacer)
+foreach(t wire receiver sender pacer rate)
   add_executable(${t}_test tests/${t}_test.cpp)
   target_link_libraries(${t}_test PRIVATE now_core)
   add_test(NAME ${t} COMMAND ${t}_test)
