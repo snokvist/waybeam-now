@@ -38,7 +38,6 @@ class RateLoop {
   explicit RateLoop(uint8_t home) : home_(home < kFloor ? kFloor : home > kTop ? kTop : home) {}
 
   uint8_t rate() const { return rate_; }          // the video rate now
-  uint8_t home() const { return home_; }
   uint8_t trial_rate() const { return uint8_t(rate_ + 1); }  // WIRE §6
   uint64_t troubles() const { return troubles_; }
   uint64_t steps_up() const { return steps_up_; }
@@ -145,8 +144,7 @@ class RateLoop {
 
   void reset_history() {
     batch_open_ = false;
-    batch_n_ = 0;
-    batches_ = {};
+    batch_n_ = 0;  // the three slots are all rewritten before they are read again
     loss_ = {};
     retry_delivered_ = retry_retried_ = 0;
   }

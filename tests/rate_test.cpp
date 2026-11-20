@@ -78,7 +78,8 @@ int main() {
     CHECK(s.loop.rate() == 3);
     // Three batches of 8 at one per 100 ms: no sooner than ~8 intervals.
     CHECK(n3 >= 8 && n3 <= 20);
-    s.climb_to(4);
+    const int n4 = s.climb_to(4);  // a step discards the batch history: three new batches
+    CHECK(n4 >= 8 && n4 <= 20);
     CHECK(s.loop.rate() == 4 && s.loop.steps_up() == 2 && s.changes == 2);
     for (int i = 0; i < 100; i++) s.interval();
     CHECK(s.loop.rate() == 4 && s.copies == 0);  // at home: no trials
@@ -107,7 +108,7 @@ int main() {
       s.video(18);
       Receipt r;
       r.peer_epoch = kEpoch;
-      r.highest = s.counter - 12;  // the 8 copied frames not yet all delivered
+      r.highest = s.counter - 10;  // exactly the last copied frame: not yet past it
       r.trials = s.trials;         // nor their copies
       Judgement j;
       j.judged = true;
@@ -158,8 +159,8 @@ int main() {
     s.interval();
     s.climb_to(3);
     s.interval(18, 1);
-    for (int i = 0; i < 4; i++) s.interval();
-    s.interval(18, 1);
+    for (int i = 0; i < 3; i++) s.interval();
+    s.interval(18, 1);  // exactly 100 ms later: outside the window
     CHECK(s.loop.troubles() == 0 && s.loop.rate() >= 3);
   }
   // Loss after a receipt gap, or while the peer stopped hearing us, is an
@@ -188,6 +189,43 @@ int main() {
     CHECK(s.loop.rate() == 3);
     s.interval(16, 0, 3);
     CHECK(s.interval(16, 0, 4) && s.loop.rate() == 2);  // 7 of 32 = 21.9 %
+  }
+  // The share is judged over at least 32 frames: 4 of 16 (25 %) then 0 of
+  // 16 is 12.5 %, not trouble.
+  {
+    Sim s(5);
+    s.interval();
+    s.climb_to(3);
+    s.interval(16, 0, 4);
+    s.interval(16, 0, 0);
+    CHECK(s.loop.rate() == 3 && s.loop.troubles() == 0);
+  }
+  // A batch with no copies yet is not judged, whatever `highest` says.
+  {
+    Sim s(3);
+    s.interval();
+    for (int i = 0; i < 40 && s.loop.rate() == 2; i++) {
+      s.interval(0);  // a receipt with no video in between
+      s.interval();
+    }
+    CHECK(s.loop.rate() == 3);
+  }
+  // A floor event discards an open batch: the climb after it takes three
+  // fresh batches.
+  {
+    Sim s(5);
+    s.interval();
+    s.climb_to(3);
+    // Receipts until one opens a batch at MCS3, then hand all 8 copies over.
+    for (int i = 0; i < 8 && s.copies == 0; i++) {
+      s.interval(0);
+      s.video(18);
+    }
+    CHECK(s.copies == 8);
+    CHECK(s.loop.tick(true, s.t + 300) && s.loop.rate() == 2);  // silent
+    s.t += 300;
+    const int n = s.climb_to(3);
+    CHECK(n >= 8);
   }
   // Floors from tick: no receipt for 300 ms, no video for 1 s, a link-up edge.
   {
@@ -220,13 +258,12 @@ int main() {
   // batch and history are discarded, the loop does not step on garbage.
   {
     Sim s(5);
+    s.got_seq = {8};
     s.interval();
-    s.video(8);
+    while (s.got_i < 2) s.interval();  // two good batches of history
     s.loop.on_peer_restart();
-    s.trials = 0;
-    s.copies = 0;
-    s.interval();
-    CHECK(s.loop.rate() == 2);
+    for (int i = 0; i < 5; i++) s.interval();  // one more good batch
+    CHECK(s.got_i == 3 && s.loop.rate() == 2);  // the history before the restart is gone
     s.climb_to(3);
     CHECK(s.loop.rate() == 3);  // and it recovers
   }

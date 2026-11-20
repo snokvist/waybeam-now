@@ -68,7 +68,8 @@ void usage() {
                "  --link-id HEX      16-bit link id (default 5742)\n"
                "  --channel N        5 GHz channel, 20 MHz (default 36)\n"
                "  --mcs 2..5         DATA rate (default 4); receipts always MCS2\n"
-               "  --loop             rate loop (ARCHITECTURE 5.3): start at MCS2, trial up to --mcs\n"
+               "  --loop             rate loop (ARCHITECTURE 5.3): start at MCS2, trial up to --mcs;\n"
+               "                     the peer counts a trial copy of a delivered frame in rx.dup\n"
                "  --pps N|sat        DATA frames/s, or saturate; omit = receipts only\n"
                "  --len N            DATA payload bytes, %zu..%zu (default 1400)\n"
                "  --txpwr-qdb N      TX power offset, quarter dB, relative to the chip default\n"
@@ -334,11 +335,12 @@ int main(int argc, char** argv) {
           uint64_t dur;
           const bool ok = timed_send(ht(mcs), f, &dur);
           if (o.pacer) pacer.sent(now_us(), airtime_us(data_mpdu, mcs));
+          bool trial_ok = true;
           if (trial) {  // WIRE §4: right after the frame it copies, group-addressed, aired once
             h.flags |= kFlagTrial;
             auto tf = build_mpdu(group, own, link, h, payload.data(), payload.size());
             uint64_t tdur;
-            timed_send(ht(uint8_t(mcs + 1)), tf, &tdur);
+            trial_ok = timed_send(ht(uint8_t(mcs + 1)), tf, &tdur);  // RateLoop::trial_rate()
             if (o.pacer) pacer.sent(now_us(), airtime_us(data_mpdu, uint8_t(mcs + 1)));
           }
           if (o.pps) {
@@ -349,6 +351,7 @@ int main(int argc, char** argv) {
           st.sec.data++;
           st.tot_data++;
           if (trial) st.sec.trials_sent++;
+          if (!trial_ok) st.sec.send_fail++;
           if (!ok) st.sec.send_fail++;
           st.sec.send_us.push_back(uint32_t(std::min<uint64_t>(dur, UINT32_MAX)));
           if (st.all_send_us.size() < kMaxSamples) st.all_send_us.push_back(uint32_t(std::min<uint64_t>(dur, UINT32_MAX)));
