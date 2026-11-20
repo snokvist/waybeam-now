@@ -10,7 +10,7 @@ application is sending.
 - **Rates** are MCS2–5, one stream, 20 MHz, 5 GHz. Every rate carries the
   8 Mbit/s cap, so a rate step never changes the stated capacity.
 - **The only sensor** is a cumulative-counter receipt from the peer every
-  100 ms.
+  25 ms.
 - **A capacity statement** tells an external adaptor what the sender may
   send. The link never calls into an application.
 
