@@ -302,7 +302,9 @@ The link is **short** when it is up, the rate loop is at the floor, and the
 video queue has not emptied for 200 ms. While short, capacity is the frames
 the receipts show delivered per second, times the mean size of the video
 datagrams handed over in that span. It returns to the cap once the video
-queue has stayed empty for 2 s, so that it does not flap. An outage never
+queue has had no backlog (not emptied for 200 ms) for 2 s, so that it does
+not flap. (First written as "stayed empty for 2 s"; with any video flowing
+the queue holds each datagram for a moment, so that could never be met.) An outage never
 makes the link short: receipt silence and link-down do not count, and the
 link comes back up at the cap.
 
@@ -470,7 +472,8 @@ and `docs/WIRE_V2.md` are there to draw on).
    batches (`include/now/rate.h`, `now_bench --loop`).
 5. Done (2026-11-20): the link over Unix datagram sockets, both streams
    (`src/now_link.cpp`, `include/now/queue.h`, `include/now/sockets.h`).
-   Next: the capacity statement.
+6. Done (2026-11-20): the capacity statement (`include/now/capacity.h`,
+   `now_link --statement-out`).
 
 Sources outside this repo, for anyone checking a citation: waybeam-p2p
 (`docs/DESIGN.md`, `include/p2p/`, `src/radio.cpp`), waybeam-link

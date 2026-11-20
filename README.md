@@ -19,8 +19,8 @@ Target adapters: RTL8733BU, RTL8812BU, RTL8812CU, RTL8812EU.
 **Status:** first build. The wire codec, the receiver rules, the sender
 arithmetic, the pacer, the rate loop and the stream queues are built and
 unit-tested. `now_link` is the link over Unix datagram sockets; `now_bench`
-is the bench tool for the kill cells. The capacity statement comes next
-(`docs/ARCHITECTURE.md` §12).
+is the bench tool for the kill cells. `now_link --statement-out` publishes
+the capacity statement (`docs/ARCHITECTURE.md` §6) for adaptors.
 
 ## Build
 

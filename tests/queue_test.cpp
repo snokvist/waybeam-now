@@ -63,7 +63,7 @@ int main() {
     TxQueues q;
     for (int i = 0; i < 5; i++) q.push(Stream::Video, dg(1), 0);
     q.push(Stream::Control, dg(2), 0);
-    q.flush_video();
+    q.flush_video(0);
     CHECK(q.video_empty() && q.stats().expired[1] == 5 && !q.empty());
     CHECK(q.video_age_ms(10) == 0);
   }

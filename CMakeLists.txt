@@ -45,7 +45,7 @@ add_executable(now_link src/now_link.cpp)
 target_link_libraries(now_link PRIVATE now_io)
 
 enable_testing()
-foreach(t wire receiver sender pacer rate queue link)
+foreach(t wire receiver sender pacer rate queue link capacity)
   add_executable(${t}_test tests/${t}_test.cpp)
   target_link_libraries(${t}_test PRIVATE now_core)
   add_test(NAME ${t} COMMAND ${t}_test)

@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "now/capacity.h"
 #include "now/queue.h"
 #include "now/rate.h"
 #include "now/receiver.h"
@@ -68,7 +69,7 @@ class Link {
   // the process must exit and be restarted (WIRE §3).
   Next next(uint64_t now_ms, bool pacer_ready, Handover* out) {
     const bool up = tx_.link_up(now_ms);
-    if (!up) q_.flush_video();
+    if (!up) q_.flush_video(now_ms);
     if (c_.rate_loop && loop_.tick(up, now_ms)) rate_changed();
     if (!pacer_ready || !tx_.data_allowed(now_ms)) return Next::None;
     auto d = q_.pop(now_ms);
@@ -83,6 +84,8 @@ class Link {
     bool trial = false;
     if (d->stream == Stream::Video) {
       flags = kFlagVideo;
+      video_bytes_ += d->data.size();
+      video_frames_++;
       out->mcs = c_.rate_loop ? loop_.rate() : c_.home;
       trial = c_.rate_loop && loop_.on_video(c, now_ms);
     }
@@ -108,10 +111,30 @@ class Link {
     }
     if (r.v.kind == Verdict::Kind::Receipt) {
       r.j = tx_.on_receipt(r.v.receipt, now_ms);
+      if (r.j.judged) delivered_ += r.j.delivered;
       if (c_.rate_loop && loop_.on_receipt(r.v.receipt, r.v.receipt_seq, r.j, c_.epoch, now_ms)) rate_changed();
     }
     return r;
   }
+
+  // The capacity statement (ARCHITECTURE §6, WIRE §9), every 100 ms.
+  Statement statement(uint64_t now_ms) {
+    CapacityInputs in;
+    in.link_up = tx_.link_up(now_ms);
+    in.at_floor = video_mcs() == RateLoop::kFloor;
+    in.delivered = delivered_;
+    in.video_bytes = video_bytes_;
+    in.video_frames = video_frames_;
+    Statement s;
+    s.queue_ms = q_.video_age_ms(now_ms);  // expires first, so the edge below is current
+    in.video_empty = q_.video_empty();
+    in.video_edge_ms = q_.video_edge_ms();
+    s.link_up = in.link_up;
+    s.capacity_kbps = cap_.tick(now_ms, in);
+    s.expired = uint32_t(q_.stats().expired[0] + q_.stats().expired[1]);
+    return s;
+  }
+  bool is_short() const { return cap_.is_short(); }
 
   uint8_t video_mcs() const { return c_.rate_loop ? loop_.rate() : c_.home; }
   uint64_t rate_changes() const { return rate_changes_; }
@@ -141,6 +164,8 @@ class Link {
   Sender tx_;
   RateLoop loop_;
   TxQueues q_;
+  CapacityMeter cap_;
+  uint64_t delivered_ = 0, video_bytes_ = 0, video_frames_ = 0;
   uint32_t rcpt_seq_ = 0;
   uint64_t rate_changes_ = 0;
 };

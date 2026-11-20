@@ -39,6 +39,10 @@ struct Air {
   uint64_t t = 0;
   bool a_to_b = true, b_to_a = true;  // false: that direction is cut
   bool b_deaf_data = false;           // b hears receipts but not a's DATA (no ACK on air)
+  int handover_every = 1;             // the air takes one DATA frame per this many ms (1: unlimited)
+  int drop_every = 0;                 // lose every Nth DATA frame on the air (0: none)
+  uint64_t data_aired = 0;
+  Statement stmt;                     // a's last statement (every 100 ms)
   uint32_t seq = 0;
   // At b:
   uint64_t video = 0, control = 0, max_age = 0, trials_aired = 0;
@@ -54,6 +58,7 @@ struct Air {
 
   void to_b(const std::vector<uint8_t>& f, bool data) {
     if (!a_to_b || (data && b_deaf_data)) return;
+    if (data && drop_every && ++data_aired % uint64_t(drop_every) == 0) return;
     auto r = b->on_frame(f.data(), f.size(), t);
     if (r.v.kind != Verdict::Kind::Deliver) return;
     (r.v.video ? video : control)++;
@@ -88,8 +93,10 @@ struct Air {
         }
       }
     }
+    if (t % 100 == 0) stmt = a->statement(t);
     Handover h;
-    while (a->next(t, true, &h) == Link::Next::Frame) {
+    const bool air_free = handover_every <= 1 || t % uint64_t(handover_every) == 0;
+    while (air_free && a->next(t, true, &h) == Link::Next::Frame) {
       handed[size_t(h.stream)]++;
       if (h.stream == Stream::Video) {
         last_video_mcs = h.mcs;
@@ -98,6 +105,10 @@ struct Air {
         control_not_floor += h.mcs != RateLoop::kFloor;
       }
       to_b(h.mpdu, true);
+      if (handover_every > 1) {  // one frame per slot on a limited air
+        if (!h.trial_mpdu.empty()) to_b(h.trial_mpdu, true);
+        break;
+      }
       if (!h.trial_mpdu.empty()) {
         trials_aired++;
         const Mac g = group_addr(0x5742);
@@ -128,6 +139,7 @@ int main() {
     CHECK(air.in_order && air.max_age <= 60);
     CHECK(air.a->loop().troubles() == 0 && air.a->sender().in_flight() < 32);
     CHECK(air.trial_not_group == 0 && air.a->rate_changes() >= 2 && air.judged_across_change == 0);
+    CHECK(air.stmt.link_up && air.stmt.capacity_kbps == 8000 && air.stmt.queue_ms <= 2 && !air.a->is_short());
   }
   // Before link-up, video is flushed, not queued for later (§5.5).
   {
@@ -178,6 +190,7 @@ int main() {
     air.run(1500);
     CHECK(!air.a->sender().link_up(air.t) && air.a->loop().rate() == 2);
     CHECK(air.a->queues().video_age_ms(air.t) == 0);
+    CHECK(!air.stmt.link_up && air.stmt.capacity_kbps == 0 && air.stmt.expired > 0);
     air.a_to_b = air.b_to_a = true;
     air.max_age = 0;
     const uint64_t v0 = air.video;
@@ -185,6 +198,23 @@ int main() {
     CHECK(air.a->sender().link_up(air.t) && air.video - v0 > 900);
     CHECK(air.max_age <= 60 && air.in_order);  // nothing stale after the outage
     CHECK(air.a->loop().rate() == 4);
+    CHECK(air.stmt.link_up && air.stmt.capacity_kbps == 8000 && !air.a->is_short());
+  }
+  // Short: the floor cannot carry what is offered. The air takes one frame
+  // every 2 ms (500/s) and loses one in ten (the loop stays at the floor);
+  // 1000/s is offered. Capacity falls to the delivered rate, 450/s x 1000 B
+  // = 3600 kbit/s, and returns to the cap 2 s after the offer drops.
+  {
+    Air air;
+    air.handover_every = 2;
+    air.drop_every = 10;
+    air.run(1000, 1);
+    CHECK(air.a->loop().rate() == 2 && air.a->is_short());
+    CHECK(air.stmt.capacity_kbps >= 3200 && air.stmt.capacity_kbps <= 4000 && air.stmt.queue_ms >= 40);
+    air.run(1800, 4);  // 250/s: the floor keeps up, the queue drains
+    CHECK(air.a->is_short());
+    air.run(300, 4);
+    CHECK(!air.a->is_short() && air.stmt.capacity_kbps == 8000);
   }
   // The receiving end restarts (a new epoch): the sender carries on.
   {

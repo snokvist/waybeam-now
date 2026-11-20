@@ -12,7 +12,8 @@
 // - main: the radio's receive queue, the receiver rules, delivery to the
 //   output sockets without blocking, the once-a-second NDJSON line on stdout.
 //
-// Not here yet: the capacity statement (§6, WIRE §9).
+// The capacity statement (§6, WIRE §9) goes every 100 ms to each
+// --statement-out socket, from the main thread, never waiting.
 #include <poll.h>
 #include <signal.h>
 #include <unistd.h>
@@ -25,6 +26,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -43,6 +45,7 @@ namespace {
 constexpr uint64_t kReceiptIntervalUs = 25000;  // WIRE §7
 constexpr uint64_t kSendStuckUs = 2000000;       // ARCHITECTURE §5.5
 constexpr int kQlenWant = 256;                   // §7: waybeam_venc's own figure
+constexpr uint64_t kStatementIntervalUs = 100000;  // WIRE §9
 
 struct Opts {
   std::string adapter;
@@ -52,6 +55,7 @@ struct Opts {
   uint8_t home = 4;
   std::optional<int> txpwr_qdb;
   std::string video_in, control_in, video_out, control_out;
+  std::vector<std::string> statement_out;
   bool verbose = false;
 };
 
@@ -66,6 +70,7 @@ void usage() {
                "  --control-in PATH    bind: datagrams to send on the control stream\n"
                "  --video-out PATH     send received video datagrams to this socket\n"
                "  --control-out PATH   send received control datagrams to this socket\n"
+               "  --statement-out PATH send the capacity statement here every 100 ms (repeatable)\n"
                "  -v                   devourer log at info\n");
 }
 
@@ -84,6 +89,7 @@ bool parse(int argc, char** argv, Opts* o) {
     else if (a == "--control-in" && (v = val())) o->control_in = v;
     else if (a == "--video-out" && (v = val())) o->video_out = v;
     else if (a == "--control-out" && (v = val())) o->control_out = v;
+    else if (a == "--statement-out" && (v = val())) o->statement_out.push_back(v);
     else if (a == "-v") o->verbose = true;
     else return false;
   }
@@ -142,6 +148,8 @@ int main(int argc, char** argv) {
     logger->warn("net.unix.max_dgram_qlen is {} (< {}): a sender to this link's sockets waits when its queue is full",
                  qlen, kQlenWant);
   DgramOut out[2] = {DgramOut(o.control_out), DgramOut(o.video_out)};
+  std::vector<std::unique_ptr<DgramOut>> stmt_out;
+  for (const auto& p : o.statement_out) stmt_out.push_back(std::make_unique<DgramOut>(p));
 
   RadioCfg cfg;
   cfg.channel = o.channel;
@@ -281,8 +289,9 @@ int main(int argc, char** argv) {
     }
   });
 
-  // Main: receive, deliver, print.
-  uint64_t next_sec = now_us() + 1000000;
+  // Main: receive, deliver, state capacity, print.
+  uint64_t next_sec = now_us() + 1000000, next_stmt = now_us() + kStatementIntervalUs;
+  Statement stmt;
   uint32_t sec_n = 0;
   RxFrame fr;
   while (!g_stop) {
@@ -326,12 +335,28 @@ int main(int argc, char** argv) {
       exit_code = 2;
       g_stop = true;
     }
+    if (now >= next_stmt) {
+      next_stmt += kStatementIntervalUs;
+      if (next_stmt < now) next_stmt = now + kStatementIntervalUs;
+      {
+        std::lock_guard<std::mutex> lk(st.mu);
+        stmt = st.link.statement(now / 1000);
+      }
+      uint8_t b[kStatementLen];
+      encode_statement(stmt, b);
+      for (auto& so : stmt_out) so->send(b, sizeof b);  // absent or full: that one is missed
+    }
     if (now < next_sec) continue;
     next_sec += 1000000;
     sec_n++;
     // Formatted under the lock, written after it: a stalled stdout must not
     // stall the reader and sender with it.
     char line[2048];
+    uint64_t stmt_sent = 0, stmt_missed = 0;
+    for (const auto& so : stmt_out) {
+      stmt_sent += so->sent;
+      stmt_missed += so->absent + so->full + so->errors;
+    }
     {
     std::lock_guard<std::mutex> lk(st.mu);
     Link& l = st.link;
@@ -340,6 +365,7 @@ int main(int argc, char** argv) {
     const bool up = l.sender().link_up(now / 1000);
     std::snprintf(line, sizeof line,
         "{\"ev\":\"sec\",\"t\":%u,\"link_up\":%s,\"mcs\":%u,\"in_flight\":%u,\"queue_ms\":%u,"
+        "\"capacity_kbps\":%u,\"short\":%s,"
         "\"in\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"bad\":%" PRIu64 ",\"expired_video\":%" PRIu64
         ",\"expired_control\":%" PRIu64 ",\"held_video\":%" PRIu64 ",\"held_control\":%" PRIu64 "},"
         "\"tx\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"trials\":%" PRIu64 ",\"send_fail\":%" PRIu64
@@ -348,13 +374,15 @@ int main(int argc, char** argv) {
         "\"rx\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"dup\":%" PRIu64 ",\"heard\":%" PRIu64
         ",\"rssi\":%.1f},"
         "\"out\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"absent\":%" PRIu64 ",\"full\":%" PRIu64
-        ",\"errors\":%" PRIu64 "}}\n",
-        sec_n, up ? "true" : "false", l.video_mcs(), l.sender().in_flight(), queue_ms, qs.queued[1], qs.queued[0],
+        ",\"errors\":%" PRIu64 ",\"statements\":%" PRIu64 ",\"statements_missed\":%" PRIu64 "}}\n",
+        sec_n, up ? "true" : "false", l.video_mcs(), l.sender().in_flight(), queue_ms, stmt.capacity_kbps,
+        l.is_short() ? "true" : "false", qs.queued[1], qs.queued[0],
         st.in_bad, qs.expired[1], qs.expired[0], st.in_held[1], st.in_held[0], st.sent[1], st.sent[0], st.trials,
         st.send_fail, st.judged_delivered, st.judged_lost, st.judged_retried, l.rate_changes(), l.loop().troubles(),
         l.sender().write_offs(), st.rx_delivered[1], st.rx_delivered[0], st.rx_dup, st.heard,
         st.rssi_n ? double(st.rssi_sum) / double(st.rssi_n) : 0.0, out[1].sent, out[0].sent,
-        out[0].absent + out[1].absent, out[0].full + out[1].full, out[0].errors + out[1].errors);
+        out[0].absent + out[1].absent, out[0].full + out[1].full, out[0].errors + out[1].errors, stmt_sent,
+        stmt_missed);
     }
     std::fputs(line, stdout);
     std::fflush(stdout);
