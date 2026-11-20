@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// waybeam-now devourer glue, forked from waybeam-p2p src/radio.{h,cpp} (D9:
+// own repo, so not shared). One USB adapter = one libusb context + one claimed
+// handle + one IRadio, brought up by InitWrite, then received on by
+// StartRxLoop on an internal thread. The two devourer thread rules are kept
+// in this one file:
+//
+//   1. The RX callback runs on the backend's event thread. It never makes a
+//      device call and never blocks on a lock a device call holds: it filters
+//      on addr3, copies, and pushes to a bounded queue.
+//   2. The control plane (SetAckResponder, ...) and send_packet are
+//      serialised under one TX mutex.
+//
+// Fixed radio parameters (docs/ARCHITECTURE.md §3, §5.2): HT 20 MHz on a 5 GHz
+// channel, retry limit 16 pinned at the frame's own rate (RetryFallback::Off),
+// no_cancel_multipkt, no USB TX aggregation. The ACK responder is armed on the
+// derived node address (docs/WIRE.md §1), never the factory MAC.
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "TxMode.h"    // devourer::TxMode
+#include "TxReport.h"  // devourer::TxReport
+#include "TxStats.h"   // devourer::TxStats
+#include "logger.h"    // Logger_t
+#include "now/wire.h"
+
+namespace now {
+
+// "VID:PID" or "VID:PID@BUS-PORT" (hex ids, decimal bus, dotted port path as
+// `lsusb -t` spells it). Bus/port pick between two adapters with one VID:PID.
+struct AdapterSpec {
+  uint16_t vid = 0, pid = 0;
+  int bus = -1;      // -1 = any
+  std::string port;  // empty = any
+};
+bool parse_adapter_spec(const std::string& s, AdapterSpec* out);
+std::string format_adapter_spec(const AdapterSpec& s);
+
+struct RadioCfg {
+  uint8_t channel = 36;
+  uint16_t link_id = 0;            // addr3 filter in the RX callback (WIRE §1)
+  std::optional<Mac> ack_addr;     // SetAckResponder(this) after bring-up; nullopt = do not answer
+  std::optional<int> txpwr_offset_qdb;  // SetTxPowerOffsetQdb after InitWrite (D19)
+  bool tx_report = false;          // DeviceConfig tx.report: per-frame CCX reports (not on the 8733BU)
+  Logger::Level log_level = Logger::Level::Warn;
+};
+
+// One FCS-clean received MPDU (FCS stripped) whose addr3 is this link's.
+struct RxFrame {
+  uint64_t t_us = 0;       // host monotonic µs at the callback
+  int8_t rssi_dbm = -127;  // RxAtrib.rssi[0] - 110
+  uint16_t rate = 0;       // RxAtrib.data_rate: the chip's rate code for this airing
+  std::vector<uint8_t> mpdu;
+};
+
+class Adapter {
+ public:
+  ~Adapter();
+  Adapter(const Adapter&) = delete;
+  Adapter& operator=(const Adapter&) = delete;
+
+  // libusb_init (own context) -> find -> open -> claim + reset -> CreateRadio.
+  // Not brought up yet. nullptr + err on failure.
+  static std::unique_ptr<Adapter> open(const AdapterSpec& spec, const RadioCfg& cfg, Logger_t logger,
+                                       std::string* err);
+
+  // InitWrite on a 20 MHz tune, the power offset, StartRxLoop on the internal
+  // thread, then the ACK responder. false + err on a refused step.
+  bool bring_up(std::string* err);
+
+  bool pop_rx(RxFrame* out, int timeout_ms);
+  int rx_fd() const;  // eventfd written on every push
+
+  // Radiotap (no_ack for a group addr1) + `mpdu` -> send_packet under the TX
+  // mutex. Returns when the chip's FIFO admits the frame, not when it airs.
+  bool send(const devourer::TxMode& mode, const uint8_t* mpdu, size_t len);
+
+  // Forwards to IRadio::SetTxReportSink; runs on the backend's C2H thread.
+  void set_tx_report_sink(std::function<void(const devourer::TxReport&)> sink);
+
+  const char* chip_name() const;
+  devourer::TxStats tx_stats();
+
+  struct Counters {
+    uint64_t rx_frames = 0;     // pushed to the queue
+    uint64_t rx_crc = 0;        // crc/icv errors dropped
+    uint64_t rx_foreign = 0;    // not this link's addr3, or too short
+    uint64_t rx_dropped_q = 0;  // queue full
+  };
+  Counters counters() const;
+
+  // True once the RX thread has exited before stop(), by an exception or a
+  // plain return (device gone, ...).
+  bool rx_failed(std::string* why) const;
+
+  // StopRxLoop, join, ClearAckResponder, Stop, teardown. Idempotent.
+  void stop();
+
+ private:
+  Adapter();
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
+uint64_t now_us();  // CLOCK_MONOTONIC, shared by every timestamp here
+
+// Shutdown backstop: a send into a wedged chip can block without bound
+// (no_cancel_multipkt). If the shutdown sequence is not done within `ms`,
+// log and _exit(code); the kernel releases the USB claim.
+class ShutdownWatchdog {
+ public:
+  ShutdownWatchdog(Logger_t lg, uint32_t ms, int code = 3);
+  ~ShutdownWatchdog();
+  ShutdownWatchdog(const ShutdownWatchdog&) = delete;
+  ShutdownWatchdog& operator=(const ShutdownWatchdog&) = delete;
+
+ private:
+  struct State;
+  std::unique_ptr<State> st_;
+};
+
+}  // namespace now

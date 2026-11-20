@@ -1,0 +1,101 @@
+# CLAUDE.md
+
+waybeam-now: a strictly 1:1, ESP-NOW-style 802.11 link layer on the devourer
+userspace driver. Hardware-ACK delivery, MCS2–5 at 20 MHz, an 8 Mbit/s cap,
+a 40 Hz receipt as its only sensor, and a capacity statement for whoever
+adapts the sender. Low-to-medium range, low latency, application-agnostic.
+It sits beside the range-first links (waybeam-p2p, waybeam-link) and does not
+replace them.
+
+## Read first
+
+| Doc | What it is |
+|---|---|
+| `docs/ARCHITECTURE.md` | The design: the operator's rulings (D1–D19), every best-guess number with the cell that overturns it (§9), guardrails (§10), the kill cells (§11) |
+| `docs/WIRE.md` | Wire format v1, byte level, with the receiver rules (§7) and sender arithmetic (§8). **v1 is law** |
+| `docs/BENCH.md` | The bench cells and `## Results`, the record |
+
+Design history before this repo: waybeam-p2p PR #23.
+
+## Layout
+
+- `include/now/` is the pure core: no devourer, no I/O, header comments are
+  the contracts.
+  - `wire.h`: codec
+  - `receiver.h`: WIRE §7
+  - `sender.h`: WIRE §8 + link up/down
+  - `pacer.h`: airtime model + pacer
+- `include/now/radio.h` and `src/radio.cpp` are the devourer glue, forked from
+  waybeam-p2p.
+- `src/now_bench.cpp` is the cell 1/2 bench tool.
+- `tests/` holds the headless unit tests, labelled `now`.
+- `tools/summarize.py` reduces bench NDJSON.
+- `third_party/devourer` is vendored. **Never edit it.** Provenance is in
+  `third_party/README.md`.
+
+Not built yet, by design (ARCHITECTURE §12): the rate loop and trials, the
+Unix-socket interface, the capacity statement output, the control stream.
+They come after cells 1–2 report.
+
+## Build and test
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build 2>&1 | grep -E 'warning:|error' | grep -v /third_party/ | head -30
+ctest --test-dir build -L now --output-on-failure
+```
+
+Or use the `/build-test` skill.
+
+## Rules
+
+- `ctest -L now` stays green. Build warnings outside `third_party/` are
+  errors (CI fails on them).
+- The D rows in ARCHITECTURE §2 are the operator's rulings. Never add,
+  change or drop one without the operator. Everything else is a best guess,
+  and the bench may overturn it.
+- WIRE v1 does not change. A change is a new version number, never a flag.
+- If a bench result contradicts a doc, change the doc in the same commit
+  (the §9 row and the BENCH.md entry). Then stop and report before any
+  design change.
+- Never quote a favourable number without its adversarial counterpart in
+  the same breath. Recount numbers from the raw per-second lines; don't
+  trust summaries.
+- Guardrails (ARCHITECTURE §10): one rate list, one sensor, two streams, one
+  tuning knob. The core is about 1.5k lines; if it doubles, ask what crept in.
+- A devourer fix goes upstream (OpenIPC/devourer) first, then into the
+  vendored copy as a recorded delta.
+- Never commit to `main`. Use a branch (`feature/`, `fix/`, `bench/`) and a PR.
+  Stage paths explicitly (no `git add -u`/`-A`).
+
+## Bench rules
+
+The adapters are real, the bench is shared, and these rules come from
+sessions that went wrong. The procedure is the `/bench-cell` skill.
+
+- **One short command at a time.** Start a process, then check it. No
+  chained `sleep`/`until`/`pkill` scripts: they self-destruct and hide
+  results.
+- Every radio process runs as `sudo timeout -k 2 <secs> build/now_bench ...`
+  (devourer needs root on this host). Use a hard `timeout`, never an
+  open-ended run.
+- Long runs (a two-end cell) start with `run_in_background`, one process per
+  end. Read the NDJSON files afterwards.
+- Say which adapter you are about to claim before you claim it. The
+  operator may be using the bench in parallel. A process that stops with no
+  cause you can see is usually them, so ask before treating it as a bug.
+- Name adapters `VID:PID@bus-port` (from `lsusb -t` or `/sys/bus/usb/devices`).
+  Two adapters with the same VID:PID must be told apart by bus-port.
+- Near field: receivers can overload at arm's length. Start with a negative
+  `--txpwr-qdb` and log `rx.rssi`. The power step differs per chip
+  (ARCHITECTURE §8), so set power by the RSSI reading, not by the number.
+- 5 GHz only, 20 MHz. Prefer UNII-1/2 channels (36, 100).
+- Recording a result means four things: a raw-log path, numbers recounted
+  by `tools/summarize.py`, the counterpart, and the verdict against the
+  cell's kill line.
+
+## Delegation
+
+- Use Codex or Flash for independent reviews of a diff. Review with one
+  agent, not several.
+- Keep wire/receiver/sender changes and bench verdicts in the main session.

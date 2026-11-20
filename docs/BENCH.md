@@ -1,0 +1,445 @@
+# waybeam-now bench record
+
+The six cells of `docs/ARCHITECTURE.md` §11, in the order they can kill the
+design, and the record of every run. `## Results` is the record: append,
+never rewrite. A result that overturns a §9 guess changes that row in
+ARCHITECTURE.md in the same commit, and stops for the operator before any
+design change.
+
+## Rig
+
+- Host: the x86 dev host (.242). Both ends run on it as separate processes,
+  one adapter each, so `lat_us` (handover to delivery, one monotonic clock)
+  is meaningful. At most two adapters plugged at once.
+- Near field, no attenuator. Every number here is near field.
+- Adapters are named `chip VID:PID@bus-port`. The four targets (D10):
+
+| Chip | Part | VID:PID seen | Backend |
+|---|---|---|---|
+| RTL8733BU | RTL8733B | `0bda:f72b` | 8733B |
+| RTL8812BU | RTL8822B | `0bda:b812` | Jaguar2 8822B |
+| RTL8812CU | RTL8822C | — | Jaguar3 8822C |
+| RTL8812EU | RTL8822E | — | Jaguar3 8822E |
+
+- Tool: `build/now_bench` (`--help`). Raw logs under `bench/logs/<date>-cell<N>-<pair>/`
+  (gitignored; one `<role>-<chip>-<mcs>.ndjson` per end per run), reduced
+  with `tools/summarize.py <dir>`. Procedure: `.claude/skills/bench-cell/SKILL.md`.
+
+## Cells
+
+### Cell 1: the Retry bit
+
+Set by each of the four as sender, seen by each as receiver. It is the
+rate loop's only margin signal. **Method:** the receiving end runs with
+`--no-ack`, so every unicast frame from the sender airs its whole retry
+chain (17 airings). Pass: `rx_retry_any` is of the order of 16 per frame
+heard, both directions. Control: the same run with the responder armed
+shows `rx_retry_any` near 0. Kill: a sender whose retries never carry the
+bit, or a receiver that never reports it.
+
+### Cell 2: saturated 1400-byte unicast
+
+Each sender chip, each rate MCS2–5, toward each responder. Pacer and
+in-flight bound off (`--no-pacer --no-inflight`), in-flight logged.
+Records goodput against §3, airings per frame (`tx.report` where the
+sender has it), handover-to-delivery latency, `send_us`, the worst retry
+chain, and whether retries stay at the frame's rate (`txr_final_rates`).
+Kill line: MCS2 under 11.5 Mbit/s saturated toward any responder → the list
+becomes MCS3–5. Worst chain over 20 ms on any sender → retry limit 8.
+
+### Cell 3: the RTL8812BU as sender (D17)
+
+720 unicast frames a second at MCS4 with its receive loop running, for 10
+minutes, in-flight under 16.
+
+### Cell 4: receive-callback and socket cost on the SSC338Q and CV610
+
+Not runnable yet: needs the cross build and the sockets.
+
+### Cell 5: dead, deaf and intermittent peer
+
+Not runnable yet: needs the control stream.
+
+### Cell 6: the envelope
+
+Not runnable yet: needs the rate loop and an attenuator.
+
+## Results
+
+<!-- One entry per pair and cell:
+### YYYY-MM-DD cell N: <sender chip> → <receiver chip>
+- Adapters: <chip VID:PID@bus-port> ×2, channel, txpwr, commit.
+- Raw logs: bench/logs/...; reduced with tools/summarize.py.
+- Numbers (recounted from the per-second lines).
+- Counterpart: what could make these numbers wrong.
+- Verdict against the cell's kill line.
+-->
+
+### 2026-11-19 cells 1 and 2: RTL8733BU ↔ RTL8812BU (both directions)
+
+- **Adapters**:
+  - RTL8733BU `0bda:f72b@1-1.2` (USB 2, role 0)
+  - RTL8812BU `0bda:b812@6-1` (USB 3, role 1)
+- **Setup**: channel 36, HT20, `--txpwr-qdb -40` on both ends, near field,
+  same desk. Binary from `8115f5e` (before the review fixes, none of which
+  touch these measurements).
+- **RSSI**: the 8822B hears the 8733BU at −33 dBm; the 8733BU hears the
+  8822B at −46 dBm. That is a 13 dB asymmetry at the same −40 qdB setting,
+  the per-chip power step of ARCHITECTURE §8.
+- **Raw logs**:
+  - `bench/logs/2026-11-19-smoke-8733bu-8812bu/` (the cell 1 control)
+  - `.../2026-11-19-cell1-8733bu-8812bu/`
+  - `.../2026-11-19-cell2-8733bu-8812bu/`
+- Every number below is from `tools/summarize.py`, steady-state seconds only
+  (link up, ≥ 9 peer receipts). Whole-run percentiles are marked as such.
+
+**Cell 1 (the Retry bit): PASS in both directions on this pair.**
+
+| Sender → receiver (receiver `--no-ack`) | Frames heard | With the Retry bit | Delivered from a Retry copy |
+|---|---|---|---|
+| 8733BU → 8822B | 21 492 | 20 114 | 1 |
+| 8822B → 8733BU | 12 748 | 11 915 | 4 |
+
+- With no ACK, each frame airs its whole chain and the receiver hears about
+  16 Retry copies per unique frame.
+- The 8822B's own CCX reports in that run: 16.44 airings per frame, max
+  retries 16, and 912 of 945 frames written off at the limit. That
+  confirms retry limit 16 is applied.
+- **Control** (responder armed, 200 frames/s each way, MCS4, smoke run):
+  - The 8822B heard 2 544 frames, 34 of them with Retry.
+  - The 8733BU heard 2 339 frames, 41 of them with Retry.
+  - So the bit tracks real retries and is not stuck on.
+- **Counterpart**: one pair of four. The 8812CU and 8812EU are untested, and
+  a die that never sets the bit would only show on its own pair.
+
+**Cell 2 (saturated 1400 B unicast, pacer and in-flight bound off, responder armed): PASS on the kill lines for this pair.**
+
+| Sender | MCS | Goodput (kbit/s) | §3 ceiling | Airings/frame (CCX) | Worst chain | Final rate = frame rate | In-flight max | Handover→delivery p50 / p99, whole run (ms) |
+|---|---|---|---|---|---|---|---|---|
+| 8733BU | 2 | 13 920 | ~14 200 | — (no CCX) | — | — | 24 | 13.5 / 17.2 |
+| 8733BU | 3 | 17 153 | ~17 500 | — | — | — | 24 | 10.9 / 14.8 |
+| 8733BU | 4 | 22 637 | ~22 700 | — | — | — | 22 | 8.3 / 11.9 |
+| 8733BU | 5 | 26 765 | ~26 600 | — | — | — | 26 | 7.0 / 10.9 |
+| 8822B | 2 | 13 665 | ~14 200 | 1.038 | 3 retries | yes (rate 14) | 155 | 123 / 132 |
+| 8822B | 3 | 17 212 | ~17 500 | 1.032 | 5 retries | yes (15) | 155 | 98 / 114 |
+| 8822B | 4 | 22 961 | ~22 700 | 1.022 | 4 retries | yes (16) | 158 | 73 / 85 |
+| 8822B | 5 | 27 899 | ~26 600 | 1.020 | 2 retries | yes (17) | 158 | 62 / 72 |
+
+- Goodput is measured at the sender from receipts. The receiver's own count
+  agrees within 2.5 %.
+- Loss: 0 with the 8733BU as sender. With the 8822B as sender, 0 at
+  MCS4/5, and a computed 187 ‰ (MCS2) and 15 ‰ (MCS3). **Those two are not
+  real loss.** The receiver's goodput equals the sender's, and there were 0
+  CCX retry-drops. The cause is the next finding.
+- Retry share: 0.1–0.2 % with the 8733BU sending to the 8822B; 1.8–3.4 %
+  with the 8822B sending to the 8733BU, the weaker responder.
+- **Kill lines**:
+  - MCS2 delivers 13.9 / 13.7 Mbit/s, above 11.5. **MCS2 stays the floor.**
+  - Worst chain on the 8822B sender is 5 retries (6 airings, about 4 ms at MCS3), under
+    20 ms. **Retry 16 stays.**
+  - **Not shown**: the 8733BU sender's worst chain (it has no CCX).
+- Retries pinned at the frame's rate: every unicast frame's final rate is
+  its own MCS. That is the first on-air proof for the 8822B die
+  (ARCHITECTURE §11, cell 2). The ~10/s at rate 14 in the MCS3–5 runs are
+  the MCS2 receipts; the Jaguar2 report does not flag them as BMC.
+- **Counterpart**:
+  - Near field, one pair, one channel, one unit each.
+  - Saturated with both gates off: the latencies are queue latencies, not
+    the design's operating point.
+  - The receiver's 8822B logged 1–2 `LIBUSB_ERROR_PIPE` register reads per
+    run while receiving about 2 000 frames/s. devourer's Jaguar2 DIG tick
+    skipped once each time, with no frame loss.
+
+**Finding A, for the operator: a deaf-ACK peer fills the chip queue past every bound the design has.**
+
+- **What happened.** With the receiver hearing but not ACKing (cell 1's
+  `--no-ack`), every frame takes the whole 17-airing chain (about 9.3 ms at
+  MCS4), so the air drains about 108 frames/s.
+- **8733BU.** It admits about 16 such frames. In-flight sat at a steady 16
+  (under the bound of 32, so the bound never tripped), and handover to
+  delivery was **150 ms** p50.
+- **8822B.** It admits frames in 28 µs. The in-flight bound tripped, but
+  every 500 ms write-off (21 in 15 s) let handover refill the chip. That
+  gave an in-flight peak of 121 and **1.04 s p50 / 1.5 s p99** handover to
+  delivery.
+- **Why the bounds miss it.** The write-off assumes the outstanding frames
+  are lost. Here they sit in the chip, and the chip cannot expire them
+  (§5.2).
+- **The same queue skews §8.**
+  - With a chip queue longer than one receipt interval, the tail rule books
+    queued frames as lost.
+  - That is about 54 frames/s on the 8733BU in cell 1.
+  - It is the 187 ‰ at MCS2 in cell 2.
+  - The review also found that the write-off mark can hide real loss: late
+    deliveries below `W` cancel losses above it.
+- **Regime.** Cell 5 (deaf peer). It is only reachable when ACKs fail but
+  receipts get through. Receipts go at MCS2 while ACKs go at legacy
+  6 Mbit/s, so that is unusual, but an ACK collision regime could produce
+  it.
+- **Not changed.** The §9 rows "In-flight bound 32" and "In-flight
+  write-off 500 ms" are left as they are, pending the operator.
+
+
+### 2026-11-20 outage handling: operator ruling, simulation, and on-air smoke
+
+- **Ruling** (operator, 2026-11-20): build the outage changes that a code
+  review proposed. The review found finding A in the outage case: during a
+  fade no receipt arrives, so the in-flight bound, checked only on receipt
+  arrival, never tripped. The chip FIFO set the backlog, and the four chips
+  stopped behaving alike (D10). The changes are in ARCHITECTURE §5.2, §5.3,
+  §5.5, §6 and §9, and in WIRE §7, §8 and §9:
+  - receipts every 25 ms;
+  - the bound checked before every handover;
+  - write-off driven by the receipts;
+  - tail loss at four receipts (100 ms);
+  - up-edge on `heard_ago` ≤ 1;
+  - no step-down after a receipt gap;
+  - outages never make capacity short;
+  - flush on link-down.
+- **Simulation**, not on air. A both-way blank at 714 frames/s, MCS4, with a
+  chip FIFO of 16 frames (8733BU) or 121 (8822B), using the review's
+  timeline model driving the real `Sender`/`Receiver`.
+
+  The age of the first DATA delivered after the blank:
+
+  | Blank | Before, FIFO 16 | Before, FIFO 121 | After, either FIFO |
+  |---|---|---|---|
+  | 100 ms | 86 ms | 86 ms | 86 ms |
+  | 200 ms | 153 ms | 171 ms | 0.5 ms (first DATA at +9.7 ms) |
+  | 500 ms | 135 ms | 426 ms | 0.5 ms |
+  | 1000 ms | 138 ms | 852 ms | 0.5 ms |
+  | 1500 ms | 0.5 ms (link went down) | 1107 ms | 0.5 ms |
+
+  After the change, both FIFOs give identical numbers at every blank length.
+  Blanks under about 200 ms still deliver frames that were queued before the
+  blank, aged up to the blank's length. Those frames have not finished their
+  retry chains. Only chip TX lifetime would bound that (ARCHITECTURE §5.2;
+  not used yet).
+- **On air**, RTL8733BU `0bda:f72b@1-1.2` ↔ RTL8812BU `0bda:b812@6-1`, ch36,
+  `--txpwr-qdb -40`. Logs are in `bench/logs/2026-11-20-smoke-outage-gate*`.
+  - **500 frames/s both ways** (`-2`): 0 lost, in-flight max 18 and 23, 40
+    receipts/s.
+  - **First run, before tail loss moved to four receipts** (no suffix): every
+    interference burst booked 13 to 61 frames/s of "tail loss". The receiver
+    showed those same frames delivered 40 to 65 ms late. That is why the tail
+    age is 100 ms, as it effectively was with 100 ms receipts.
+  - **714 frames/s one way, each direction** (`-cap-oneway`): exactly 714/s, in-flight
+    max 4, 0 lost. The bound does not throttle a clear link at the cap.
+  - **714 frames/s both ways at once** (`-cap`): 641 and 653/s handed over,
+    in-flight max 30, p99 handover→delivery about 85 ms. With the bound off
+    (`-cap-nogate`), run right after: 283 and 361/s, in-flight up to 187, p99
+    139 and 593 ms.
+- **Counterpart**:
+  - These were sequential runs on a shared channel whose busyness changed
+    between them. The bound-on/off pair is suggestive, not controlled.
+  - No outage was made on air; outage behaviour is simulated.
+  - Duplex at twice the cap is outside the design's operating point.
+
+### 2026-11-20 RTL8733BU: data on the management queue vs the BE queue, and chip TX lifetime
+
+- **Question.** The operator recalls that data goes on the management queue
+  (QSEL 0x12) on the 8733BU as the workaround that made injection work.
+  Chip TX lifetime only applies to the four AC queues, so the question
+  matters for bounding stale frames in the chip.
+- **Code and history.** devourer has sent every 8733B frame with QSEL 0x12
+  on the first bulk-OUT endpoint since first light (`25cc15c`, 2026-08-10).
+  The only stated reason is "QSEL_MGNT maps to HALMAC's HIGH DMA mapping"
+  (`src/rtl8733b/Rtl8733bDevice.cpp` around line 604). No document, commit
+  or test in the vendored copy or upstream (`~/dev/devourer` at `45f4022`)
+  records an injection failure on another queue. **The recollection is
+  neither confirmed nor refuted by the record.** The chip's queue map
+  (`0x010c` = `0xf5a0`) sends BE to the LOW DMA, which is the third bulk-OUT
+  endpoint.
+- **Method.**
+  - A throwaway patched devourer: `bench/patches/2026-11-20-8733b-qsel-lifetime-edca.diff`.
+    It adds the env knobs `NOW_EXP_QSEL`, `NOW_EXP_EP`, `NOW_EXP_LIFETIME_US`
+    (0x0426 bits 0–3, 0x04C0 in 256 µs units) and `NOW_EXP_EDCA_BE` (0x0508).
+    The repo's `third_party/` is untouched.
+  - The 8733BU `0bda:f72b@1-1.2` sends 500 frames/s at MCS4, 1400 B, with
+    the in-flight bound on, for 10 s.
+  - The RTL8812BU `0bda:b812@6-1` sends receipts only, as the stock build;
+    `--no-ack` means it never ACKs.
+  - Channel 36, `--txpwr-qdb -40`. Logs and `run.sh` are in
+    `bench/logs/2026-11-20-8733bu-qsel/`.
+  - Runs 1 and 6 were invalid: an empty env var parsed as QSEL 0. They are
+    kept in `invalid/` and excluded here.
+
+| Run | Queue / endpoint | Peer ACKs | Lifetime | Handed over (sender, middle 8 s) | Delivered (receiver, whole run) | Airings heard/s | Handover→delivery p50 / p99 |
+|---|---|---|---|---|---|---|---|
+| 9 | MGQ / EP0 (stock) | yes | — | 4000 | 4999, 0 lost | — | 0.78 ms / 4 ms |
+| 2 | BE / EP2 | yes | — | 4000 | 4998, 0 lost | — | 0.93 ms / 4 ms |
+| 3 | BE / EP0 | yes | — | 4000 | 4998, 0 lost | — | 0.94 ms / 4 ms |
+| 7 | MGQ / EP0 | no | — | 861 | 1081 | ~1 870 | 147 ms / 157 ms |
+| 8 | MGQ / EP0 | no | 30 ms | 862 | 1081 | ~1 875 | 147 ms / 153 ms |
+| 4 | BE / EP2 | no | — | 116 (34 sends hit the 100 ms timeout) | 104 | ~180 | 1.46 s / 1.70 s |
+| 11 | BE / EP2, CWmax pinned to 15 | no | — | 173 | 215 | ~385 | 0.69 s / 0.84 s |
+| 5 | BE / EP2 | no | 30 ms | 3932 | 2757 | ~415 | 30.2 ms / 33 ms |
+
+- **Findings.**
+  1. **Injection on the BE queue works on a healthy link.** It delivered
+     4000 of 4000 with ACKs, on its own endpoint or on EP0, with latency
+     0.15 ms above MGQ. No failure to inject was reproduced.
+  2. **Lifetime works on BE and not on MGQ.** On BE a 30 ms lifetime
+     bounded p99 to 33 ms, against 1.70 s without it. On MGQ the same
+     setting changed nothing (run 8 against run 7). This confirms that
+     lifetime needs an AC queue.
+  3. **The cost is retry speed.** With a peer that never ACKs, BE airs about
+     180 retries/s, against about 1 870/s on MGQ, so one failing frame holds
+     the queue about 10× longer.
+     - The default BE EDCA is `0x005EA42B` (AIFS 0x2B, CW 15 to 1023).
+       Pinning CWmax to 15 only doubled the rate.
+     - About 2.8 ms per airing fits a 1400-byte frame at 6 Mbit/s. **Retries
+       on BE may be falling back in rate despite DISDATAFB.** Unverified:
+       nothing here logs per-frame rate.
+     - If true, this breaks ARCHITECTURE §5.2's "17 airings, about 10 ms"
+       for any frame on an AC queue.
+  4. **The chip's lifetime-drop counter (`0x04EC` [31:16]) read 0
+     throughout**, even while frames expired. It cannot be used as a signal.
+- **Counterpart.**
+  - One unit, near field, 10 s runs, sequential on a shared channel.
+  - The BE rate-fallback cause is inferred, not shown.
+  - Only the 8733BU was tested. The 8812BU (QSEL via `DEVOURER_TX_QSEL`)
+    and the 8812CU/EU (BE already, with ≥ 3 endpoints) are untested.
+- **Not changed.** ARCHITECTURE §5.2 still says lifetime is not used. Using
+  it means moving data to an AC queue on the 8733B and 8822B, and finding 3
+  must be explained or fixed first.
+
+### 2026-11-20 why BE-queue retries are slow, and the fix (RTL8733BU and RTL8812BU)
+
+- **Follows the entry above.** That entry suspected rate fallback. It is
+  **ruled out**: the receiver's new per-airing rate histogram (`rx.rates` /
+  `rx.rates_retry` in `now_bench`) shows every first airing and every Retry
+  copy at rate code 16 (MCS4) on both queues (runs 12 and 13).
+- **The record behind the operator's recollection exists, but upstream
+  only.** devourer master's `src/rtl8733b/CLAUDE.md` (added in `3d92c86`,
+  2026-11-09, after our `182e344`) records that without ACKs the 8733B's
+  data queues are paced by the EDCA TXOP limit: BE about 310 frames/s, VO
+  about 600, and the management queue about 2600. That makes the management
+  queue the queue on which fast injection works. Zeroing BE's TXOP took BE
+  to 1446/s. Upstream already zeroes it, but only inside `SetAmpduMode`.
+- **Method.**
+  - The receiver logs the host time of every copy it hears (scratch patch
+    `NOW_EXP_DUMP`).
+  - `gaps.py` reports the per-frame chain (first to last copy) and the
+    median gap at each retry index.
+  - Sender at 500/s, MCS4, 1400 B; the receiver never ACKs (`--no-ack`).
+  - The 8812BU's queue and registers are set through devourer's own
+    `debug.tx_qsel` and `debug.replay_wseq`, wired from env in the scratch
+    `radio.cpp`. Patch: `bench/patches/2026-11-20-8733b-qsel-lifetime-edca.diff`.
+    Logs: `bench/logs/2026-11-20-8733bu-qsel/`.
+  - The 8733BU batches received frames to the host, so its per-index gaps
+    are blurred. Its chain lengths hold.
+
+| Run | Sender | Queue | BE EDCA (0x0508) | Lifetime | Chain p50 | Retry gap p50 |
+|---|---|---|---|---|---|---|
+| 15 | 8733BU | MGQ | — | — | 8.4 ms | 512 µs, constant |
+| 14 | 8733BU | BE | default `0x005EA42B` (TXOP 3.0 ms, CW 15–1023) | — | 95.8 ms | ~3.0 ms for retries 1–5, then ~8 ms |
+| 17 | 8733BU | BE | `0x0000A42B` (TXOP 0) | — | 64.4 ms | 0.6 ms, then doubling to ~5 ms |
+| 16 | 8733BU | BE | `0x0000442B` (TXOP 0, CWmax = CWmin = 15) | — | **9.3 ms** | 576 µs, constant |
+| 20 | 8812BU | MGQ | — | — | 8.4 ms | — |
+| 21 | 8812BU | BE | default `0x0000A42B` (TXOP already 0) | — | 63.8 ms | — |
+| 22 | 8812BU | BE | `0x0000442B` | — | **9.4 ms** | — |
+
+- **The cause is two things, and both are needed.**
+  - On the 8733B, BE holds each launch for TXOP 0x5E × 32 µs = 3.0 ms,
+    retries included.
+  - On both chips, BE's contention window doubles on every retry up to
+    1023 slots.
+  - The management queue does neither: it retries back to back, 512 µs
+    apart at MCS4.
+  - TXOP 0 alone still leaves a 64 ms chain. With CWmax at 15 and the
+    default TXOP, airings rose only to about 385/s (run 11).
+- **The fix, end to end**: data on BE, BE EDCA `0x0000442B`, and AC
+  lifetime 30 ms (0x0426 |= 0x0F, 0x04C0 = 0x00750075).
+
+| Run | Sender | Peer ACKs | Delivered at the receiver | Handover→delivery p50 / p99 |
+|---|---|---|---|---|
+| 9 | 8733BU MGQ (stock) | yes | 4999, 0 lost | 0.78 / 4 ms |
+| 18 | 8733BU fix | yes | 4999, 0 lost | 0.97 / 4 ms |
+| 7 | 8733BU MGQ (stock) | no | 1081 | 147 / 157 ms |
+| 19 | 8733BU fix | no | 4774 | 29.1 / 30 ms |
+| 25 | 8812BU MGQ (stock) | yes | 4986 (4000/4000 sender-side), 1.002 airings/frame | 1.48 ms p50 |
+| 24 | 8812BU fix | yes | 4986 (3999/4000 sender-side), 1.004 airings/frame, final rate MCS4 | 1.67 ms p50 |
+| 23 | 8812BU fix | no | 4824 | 29.5 / 31 ms |
+
+- **What it changes.**
+  - The healthy link costs 0.2 ms at p50.
+  - With a peer that hears but never ACKs (finding A's regime), the
+    lifetime cuts each dead chain at 30 ms. Newer frames get their first
+    airing, which the peer hears, so video flows near the offered rate at a
+    30 ms bound instead of 147 ms (8733BU) or about 1 s (8812BU,
+    `docs/BENCH.md` finding A).
+  - Both chips now give the same numbers (D10).
+- **Defaults observed on the 8812BU:** 0x0426 = 0x10 (bit 4 only), 0x04C0 =
+  `0x10001000`, 0x0508 = `0x0000A42B`.
+- **Counterpart.**
+  - One unit of each, near field, 10 s runs, a shared channel.
+  - The 8812CU and 8812EU are untested. devourer already puts their data on
+    BE when an adapter has 3 or more bulk-OUT endpoints
+    (`jaguar3/TxQueueMap.h`), so **they may already have the slow BE retry
+    chains today**. That is their cell 1/2 question.
+  - A CWmax of 15 gives up exponential backoff, as the management queue
+    already does. Against other stations on the channel it is less polite
+    than stock BE.
+  - The lifetime also cuts chains of frames that a live but weak peer would
+    eventually have ACKed. With the 60 ms video deadline that is intended,
+    but it is a change of contract.
+- **Upstream (devourer), proposed, not filed.** These would be opt-in
+  `DeviceConfig` knobs, each with the stock behaviour as default:
+  - data on an AC queue without A-MPDU (master already has the 8733B
+    plumbing, `TxDescConfig::qsel` and `ep_for_qsel`);
+  - a BE EDCA override, or a "fast retry" flag that sets TXOP 0 and
+    CWmax = CWmin;
+  - an AC packet lifetime in µs.
+
+  The case for upstream is this table. It needs a waybeam-now devourer bump
+  (62 commits) to consume.
+
+### 2026-11-20 devourer fork trial: the BE fix as real `DeviceConfig` knobs
+
+- **What.** The fix from the entry above, built into devourer as three
+  opt-in `DeviceConfig::Tx` knobs, default off:
+  - `data_on_be`
+  - `be_fast_retry`
+  - `ac_lifetime_us`
+
+  It is on the snokvist fork, branch `feature/ac-queue-fast-retry` at
+  `23cf1c5`, on upstream `3855c89`. Not proposed upstream yet: the 8812CU
+  and 8812EU come first.
+- **Method.** `now_bench` was built against that worktree
+  (`-DNOW_DEVOURER_DIR`), with env mapped onto the three fields in a scratch
+  `radio.cpp`. Each run: 500 frames/s, MCS4, 10 s, ch36, −40 qdB, and a
+  receiver logging every copy. Logs and `trial.sh` are in
+  `bench/logs/2026-11-20-devourer-fork-trial/`.
+
+| Sender | Knobs | Peer ACKs | Chain p50 | Delivered | Handover→delivery p50 / p99 max |
+|---|---|---|---|---|---|
+| 8733BU | none | no | 8.4 ms | 1074 | 147 / 165 ms |
+| 8733BU | all three, 30 ms | no | 9.2 ms | 4863 | 29.4 / 30.8 ms |
+| 8733BU | all three, 30 ms | yes | — | 4998 | 0.97 / 3.8 ms |
+| 8812BU | none | no | 8.4 ms | 1114 | 279 / 295 ms |
+| 8812BU | all three, 30 ms | no | 9.2 ms | 4868 | 29.8 / 31.3 ms |
+| 8812BU | all three, 30 ms | yes | — | 4986 | 1.66 / 4.1 ms |
+
+- **Every Retry copy is at MCS4** (rate code 16), in every run.
+- **The stock 8812BU's 279 ms is PR #3's in-flight bound at work:** 32
+  frames × 8.4 ms. Before that bound it was about 1 s (finding A).
+- **Counterpart:**
+  - one unit of each chip, near field, single 10 s runs;
+  - the 8812CU and 8812EU are not run;
+  - the knobs are not yet consumed by waybeam-now itself, only by a scratch
+    build.
+- **After the upstream-readiness review** (fork at `4e3b65b`, pushed to
+  `snokvist/devourer` `feature/ac-queue-fast-retry`, no PR opened):
+  - **What the review fixed:**
+    - a batched URB can no longer mix DATA and MGMT frames;
+    - on Jaguar2, DATA on BE now leaves on BE's own endpoint;
+    - Jaguar3 applies the settings inside its bring-up write batch;
+    - Jaguar2 applies them under its register lock;
+    - the apply follows the `AckResponder.h` house shape.
+  - **usbmon on the RTL8812BU** (3 s each): stock sends 1079 transfers on
+    EP 0x05 (HIGH/MGMT); `data_on_be` sends 1079 on EP 0x08 (LOW/BE).
+  - **Re-trial on the RTL8812BU:**
+    - peer not ACKing: 9.2 ms chains, 4844 delivered, p99 31.2 ms;
+    - healthy: p50 1.66 ms, 0 lost;
+    - `data_on_be` alone, healthy: p50 1.67 ms.

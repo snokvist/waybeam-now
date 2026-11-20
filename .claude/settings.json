@@ -1,0 +1,20 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(cmake *)",
+      "Bash(ctest *)",
+      "Bash(git status*)",
+      "Bash(git diff*)",
+      "Bash(git log*)",
+      "Bash(git show*)",
+      "Bash(rg *)",
+      "Bash(lsusb*)",
+      "Bash(python3 tools/summarize.py *)",
+      "Bash(sudo timeout -k 2 * build/now_bench *)"
+    ],
+    "deny": [
+      "Edit(third_party/**)",
+      "Write(third_party/**)"
+    ]
+  }
+}

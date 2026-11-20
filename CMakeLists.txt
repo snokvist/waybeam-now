@@ -1,0 +1,50 @@
+cmake_minimum_required(VERSION 3.20)
+project(waybeam_now C CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# devourer is the radio library: the vendored copy (third_party/README.md) or a
+# checkout via -DNOW_DEVOURER_DIR=<path>. Chip set = the four target adapters
+# (D10): RTL8733BU (8733B), RTL8812BU (Jaguar2 8822B), RTL8812CU (Jaguar3
+# 8822C), RTL8812EU (Jaguar3 8822E). Everything else off.
+set(DEVOURER_JAGUAR1        OFF CACHE BOOL "" FORCE)
+set(DEVOURER_8814           OFF CACHE BOOL "" FORCE)
+set(DEVOURER_JAGUAR2_8822B  ON  CACHE BOOL "" FORCE)
+set(DEVOURER_JAGUAR2_8821C  OFF CACHE BOOL "" FORCE)
+set(DEVOURER_JAGUAR3_8822C  ON  CACHE BOOL "" FORCE)
+set(DEVOURER_JAGUAR3_8822E  ON  CACHE BOOL "" FORCE)
+set(DEVOURER_8733B          ON  CACHE BOOL "" FORCE)
+set(DEVOURER_KESTREL_8852B  OFF CACHE BOOL "" FORCE)
+set(DEVOURER_KESTREL_8852C  OFF CACHE BOOL "" FORCE)
+set(DEVOURER_MT7612U        OFF CACHE BOOL "" FORCE)
+set(NOW_DEVOURER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/devourer" CACHE PATH "devourer source tree")
+add_subdirectory(${NOW_DEVOURER_DIR} ${CMAKE_BINARY_DIR}/devourer EXCLUDE_FROM_ALL)
+
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(libusb REQUIRED IMPORTED_TARGET libusb-1.0)
+find_package(Threads REQUIRED)
+
+add_compile_options(-Wall -Wextra -Wno-unused-parameter)
+
+# Pure core: header-only, no devourer, no I/O (include/now/{wire,receiver,sender,pacer}.h).
+add_library(now_core INTERFACE)
+target_include_directories(now_core INTERFACE include)
+
+# Device-facing layer: the devourer glue.
+add_library(now_io STATIC src/radio.cpp)
+target_include_directories(now_io PUBLIC include PRIVATE ${NOW_DEVOURER_DIR}/examples/common)
+target_link_libraries(now_io PUBLIC now_core devourer PkgConfig::libusb Threads::Threads)
+
+# Bench tool for cells 1 and 2 (docs/BENCH.md).
+add_executable(now_bench src/now_bench.cpp)
+target_link_libraries(now_bench PRIVATE now_io)
+
+enable_testing()
+foreach(t wire receiver sender pacer)
+  add_executable(${t}_test tests/${t}_test.cpp)
+  target_link_libraries(${t}_test PRIVATE now_core)
+  add_test(NAME ${t} COMMAND ${t}_test)
+  set_tests_properties(${t} PROPERTIES LABELS now)
+endforeach()
+# `ctest -L now`: devourer's own selftests are registered but never built here.

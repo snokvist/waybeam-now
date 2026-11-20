@@ -1,11 +1,14 @@
-# waybeam-now: architecture proposal (not built)
+# waybeam-now: architecture
 
-Status: **proposal, no code, ready for a first build.** From a design
+Status: **design; first build in progress** (the pure core and the cell 1/2
+bench tool; bench record in `docs/BENCH.md`). Outage handling revised
+2026-11-20 by operator ruling (sections 5.2, 5.3, 5.5, 6 and 9). Imported from waybeam-p2p
+PR #23 at `6399927`, where its design history lives. From a design
 discussion on 2026-11-19, revised after two independent reviews and a survey
 of what devourer offers. Rows marked D are the operator's rulings. Every
 other number is a best guess with the bench cell that would overturn it
 (section 9); none is measured for this design. The wire format is in
-`docs/WAYBEAM_NOW_WIRE.md`.
+`docs/WIRE.md`.
 
 ## 1. What it is
 
@@ -36,7 +39,7 @@ fragmentation, USB batching.
 | D6 | Rate goal: the fastest rate that works, plus one robustness lever. |
 | D7 | Publish one capacity figure. (First ruled as an instantaneous and a sustained figure; the sustained one was dropped once every rate carried the cap.) |
 | D8 | Adaptors are separate processes; the boundary must be lean (low-power embedded). |
-| D9 | The proposal lives in this repo for now. |
+| D9 | Its own repository, `snokvist/waybeam-now` (2026-11-19; first ruled: inside waybeam-p2p). |
 | D10 | Target adapters: RTL8733BU, RTL8812BU, RTL8812CU, RTL8812EU. The protocol works on their lowest common denominator. |
 | D11 | Not a range link: low to medium range with robustness, low latency and versatility (sender-application agnostic). |
 | D12 | The local interface is Unix datagram sockets. No shared memory in the link. |
@@ -111,7 +114,7 @@ up instead (D11).
 
 ```
  sender app --datagrams--> [ waybeam-now ] ==DATA, hardware ACK==> [ waybeam-now ] --datagrams--> receiver app
-     ^                       |  rate loop  <----RECEIPT, 10 Hz----    |
+     ^                       |  rate loop  <----RECEIPT, 40 Hz----    |
      | app's own API         v
    adaptor <---- capacity statement (datagram)
 ```
@@ -127,17 +130,17 @@ Both ends run the same program. Nothing flows from an adaptor to the link.
   group-addressed.
 - Header, 12 bytes: version, type, stream bit, trial flag, epoch, and a
   per-direction frame counter stamped when the frame is handed to the radio.
-  Field by field in `docs/WAYBEAM_NOW_WIRE.md`.
+  Field by field in `docs/WIRE.md`.
 - **One datagram is one frame.** Maximum 1420 bytes; larger is rejected and
   counted. waybeam_venc's packets are at most 1412.
 - The epoch is a random value drawn at process start and never changed. A changed epoch resets the
-  receiver's state for that peer (`docs/DESIGN.md`, "RX merge", is the
+  receiver's state for that peer (waybeam-p2p `docs/DESIGN.md`, "RX merge", is the
   precedent).
 - The receiver delivers a frame only if its counter is above the highest
   seen, which also drops the duplicates hardware ARQ produces.
 - Addresses are derived from a configured link id plus a role bit and armed
   with `SetAckResponder`. Not the factory MAC: same-model modules can share
-  one (`docs/DESIGN.md`), and two pairs on a channel would ACK each other.
+  one (waybeam-p2p `docs/DESIGN.md`), and two pairs on a channel would ACK each other.
 
 ### 5.2 Delivery, deadlines and priority
 
@@ -153,11 +156,28 @@ Both ends run the same program. Nothing flows from an adaptor to the link.
   - a **pacer**: each frame is handed over no sooner than the modelled
     airtime of the one before it, at that frame's own length and rate,
     with a burst of two;
-  - an **in-flight bound**, checked once per receipt: frames handed over
-    minus the highest counter the receipt reports. Above 32, DATA handover
-    stops until a receipt shows it back under, or for 500 ms at most, after
-    which the missing frames are written off. The pacer is a model; this is
-    the check on it. The exact rule is in the wire spec, section 8.
+  - an **in-flight bound**, checked before every handover: frames handed
+    over minus the highest counter the last receipt reported. At 32, DATA
+    handover stops until a receipt shows it back under, or shows the peer
+    hearing this end with nothing more delivered, in which case the missing
+    frames are written off. The pacer is a model; this is the check on it.
+    The exact rule is in the wire spec, section 8.
+  - The bound is what makes the four chips behave alike (D10). Checked only
+    on receipt arrival, as first designed, it never tripped in a fade: the
+    RTL8733BU blocked the send at about 16 frames, the RTL8812BU admitted
+    121, and after a 0.5 to 1.5 s outage the 8812BU delivered video up to
+    about 1.1 s old against the 8733BU's 0.15 s (`docs/BENCH.md`, finding
+    A). Checked before every handover, both hold at most 32 and resume with
+    fresh frames (simulated, not yet on air).
+  - The chips can also expire queued frames by age (register 0x0426 enable,
+    0x04C0 lifetime, 256 µs units), but only on the four AC queues. devourer
+    puts data on the management queue on the 8733B and 8822B, so using it
+    needs a devourer change upstream first. Not used yet. Measured
+    2026-11-20 on the 8733BU and 8812BU (`docs/BENCH.md`): BE with a
+    30 ms lifetime and its EDCA set to TXOP 0 and CWmax = CWmin retries as
+    fast as the management queue (9.3 against 8.4 ms per 17-airing chain)
+    and holds handover→delivery to 30 ms with a deaf peer on both chips.
+    Without that EDCA, BE chains take 64 to 96 ms.
 - Expiry and priority apply to the link's own queue, ahead of the pacer. A
   video datagram older than 60 ms, or a control datagram older than 200 ms,
   is dropped and counted. Order: receipts, control, video.
@@ -171,8 +191,10 @@ Both ends run the same program. Nothing flows from an adaptor to the link.
 
 ### 5.3 The receipt and the rate loop
 
-The receiver sends a RECEIPT every 100 ms whether or not it received
-anything. Cumulative counters, so one lost receipt costs nothing:
+The receiver sends a RECEIPT every 25 ms whether or not it received
+anything. At 714 frames a second that is about 18 frames an interval, under
+the in-flight bound of 32; at 100 ms it would be 71 and the bound would
+throttle the cap. About 0.9 % of the air in each direction. Cumulative counters, so one lost receipt costs nothing:
 
 - its own epoch and the epoch it holds for the peer;
 - the highest frame counter seen;
@@ -183,7 +205,7 @@ anything. Cumulative counters, so one lost receipt costs nothing:
 
 The sender works only with the differences between receipts, so both sides
 count at the same point of the stream. Frames sent beyond the highest
-counter and more than one interval old count as lost.
+counter and more than 100 ms old (four intervals) count as lost.
 
 The loop governs video only; everything else is at the floor. First match
 wins:
@@ -191,10 +213,14 @@ wins:
 | Event | Action |
 |---|---|
 | Start, link up, or no video sent for 1000 ms | floor rate |
-| No receipt for 3 intervals | floor |
-| 2 frames lost in the interval, or a retry share of 20 % or more over at least 32 frames | straight to the floor; no trials for 2 s |
-| Not at home, and trials allowed | one batch of 8 trial copies per interval at the next rate up |
+| No receipt for 300 ms | floor |
+| 2 frames lost in 100 ms, or a retry share of 20 % or more over at least 32 frames, counting only intervals whose receipt followed the one before without a gap in sequence and said `heard_ago` 0 | straight to the floor; no trials for 2 s |
+| Not at home, and trials allowed | one batch of 8 trial copies per 100 ms at the next rate up |
 | The last three batches delivered at least 22 of their 24 copies | step up one rate |
+
+Loss in an interval after a receipt gap, or while the peer had stopped
+hearing this end, is an outage, not a sign the rate is too high, so it does
+not step the rate down.
 
 A trial copy is an extra copy of a real video frame, group-addressed and
 aired once. It cannot be a unicast: on these chips a unicast always solicits
@@ -227,14 +253,18 @@ rested on a knob whose step varies about fourfold across the four chips.
 ### 5.5 Link up and down
 
 - **Up:** a receipt arrived within the last second, and it says the peer
-  heard this end within the last second (`heard_ago` of 10 or less).
-- **Down:** otherwise. DATA stops; receipts keep going, since they solicit
-  nothing. This covers the peer that is gone and the peer that hears nothing
+  heard this end within the last second (`heard_ago` of 40 or less). From
+  down, the receipt must say `heard_ago` 1 or less: a receipt that sat in
+  the peer's chip through a fade carries old news and must not raise the
+  link only for the next fresh one to drop it.
+- **Down:** otherwise. DATA stops and the video queue is flushed, counted
+  in `expired`, so the link comes back with fresh video rather than up to
+  60 ms of old; receipts keep going, since they solicit nothing. This covers the peer that is gone and the peer that hears nothing
   from us, which waybeam-link records as an open hole in its own guard
   (`docs/findings.md`).
 - A send that has not returned for 2 s, a frame counter about to wrap, or a USB device that has gone, ends the process. A
   supervisor restarts it. The radio driver's receive loop does not notice a
-  vanished device on its own (`docs/DESIGN.md`).
+  vanished device on its own (waybeam-p2p `docs/DESIGN.md`).
 
 ### 5.6 Process model
 
@@ -266,11 +296,13 @@ process is gone.
 | queue_ms | age of the oldest datagram in the video queue |
 | expired | cumulative datagrams dropped at their deadline |
 
-The link is **short** when the rate loop is at the floor and the video
-queue has not emptied for two intervals. While short, capacity is the
-frames the receipts show delivered per second, times the mean size of the
-video datagrams handed over in that span. It returns to the cap once the
-video queue has stayed empty for 2 s, so that it does not flap.
+The link is **short** when it is up, the rate loop is at the floor, and the
+video queue has not emptied for 200 ms. While short, capacity is the frames
+the receipts show delivered per second, times the mean size of the video
+datagrams handed over in that span. It returns to the cap once the video
+queue has stayed empty for 2 s, so that it does not flap. An outage never
+makes the link short: receipt silence and link-down do not count, and the
+link comes back up at the cap.
 
 In normal operation the capacity sits at the cap and the encoder is never
 disturbed: not by a rate step, a frame burst or a keyframe. It falls only
@@ -295,7 +327,7 @@ about half a second of broken video. That is the cost of D5.
   waybeam_venc's own figure. This is D12 working against D5; the reader
   thread reconciles them.
 - An adaptor is a small program for one application: it reads the statement
-  and applies that application's rules. `include/p2p/encoder_policy.h` is the
+  and applies that application's rules. waybeam-p2p's `include/p2p/encoder_policy.h` is the
   nearest existing rule set.
 - Configuration is command-line flags only: adapter, channel, link id, role,
   home rate, TX power (default: devourer's default for the chip), socket
@@ -304,9 +336,10 @@ about half a second of broken video. That is the cost of D5.
 ## 8. What devourer records for the four adapters
 
 One unit each on a near-field bench; a second unit of the same part is not a
-replicate. Sources: devourer as vendored here (`third_party/devourer`, commit
-`182e344`): `docs/scheduled-mac.md`, `docs/rtl8733b.md`, `src/AdapterCaps.h`.
-waybeam-link vendors an older devourer; these citations are to this copy.
+replicate. Sources: devourer at commit `182e344`, where these citations were
+checked: `docs/scheduled-mac.md`, `docs/rtl8733b.md`, `src/AdapterCaps.h`.
+The vendored copy is now `3855c89` (2026-11-20, `third_party/README.md`).
+waybeam-link vendors an older devourer.
 
 | Adapter | Answers ACKs | Solicits ACKs as sender | Notes |
 |---|---|---|---|
@@ -327,13 +360,11 @@ waybeam-link vendors an older devourer; these citations are to this copy.
   near field, one collision regime; and waybeam-link measured that with no
   peer answering, 8 cost 2.2 times the air of 3 for nothing. Section 5.5
   bounds that case to one second.
-- **Build.** `CMakeLists.txt` turns the 8733B and 8822B backends off; both
-  have to be on. `src/radio.cpp` is tied to p2plink's header and hard-wires
-  retry 3. The glue this link needs differs in retry limit, retry fallback
-  off, a 20 MHz tune, and the ACK responder on the derived address instead
-  of the factory MAC. That is a
-  fork or refactor of about 600 lines, on top of a core targeted at about
-  1.5k.
+- **Build.** This repo builds the 8733B, 8822B, 8822C and 8822E backends
+  and nothing else. `src/radio.cpp` is a fork of waybeam-p2p's (which is
+  tied to p2plink's header and hard-wires retry 3): retry limit 16, retry
+  fallback off, a 20 MHz tune, and the ACK responder on the derived address
+  instead of the factory MAC. The core is targeted at about 1.5k lines.
 
 Considered and left out: `tx.report` (per-chip path), A-MPDU (8 % worse on an
 ACKed link at MCS3, not ported on the 8733BU), 40 MHz (per-unit gain floor
@@ -365,22 +396,22 @@ Sources: `docs/rtl8733b.md` ("Runtime TX power"), `docs/8822e-quirks.md`,
 | Rate list | MCS2 to MCS5 | Cell 2: MCS2 under 11.5 Mbit/s saturated toward any responder. Then MCS3 to MCS5 |
 | Home default | MCS4 | Cell 6 |
 | Retry limit | 16 | Cell 2: worst chain over 20 ms on any sender. Cell 5: control starved by an intermittent peer. Then 8 |
-| Receipt interval | 100 ms | Cell 5: reaction too slow |
-| Step-down trigger | retry share 20 % over 32 frames, or 2 lost | Cell 6 |
-| Climb | 8 trials per interval, 22 of 24, 2 s hold-off | Cell 2 or 6: more than one step-down within 10 s of a climb |
-| Receipt silence | 3 intervals to the floor, 1000 ms to down | Cell 5 |
+| Receipt interval | 25 ms (2026-11-20; was 100 ms) | Cell 4: receive cost on the SSC338Q or CV610 too high. Cell 5: reaction too slow |
+| Step-down trigger | retry share 20 % over 32 frames, or 2 lost in 100 ms; not after a receipt gap or `heard_ago` above 0 | Cell 6 |
+| Climb | 8 trials per 100 ms, 22 of 24, 2 s hold-off | Cell 2 or 6: more than one step-down within 10 s of a climb |
+| Receipt silence | 300 ms to the floor, 1000 ms to down; up again only on `heard_ago` 1 or less | Cell 5 |
 | Video deadline | 60 ms (p2plink's bound) | `expired` rising on keyframes with real waybeam_venc |
 | Control deadline | 200 ms | Cell 5 |
-| In-flight bound | 32 frames | Cell 2: submit-to-air latency |
+| In-flight bound | 32 frames, checked before every handover (2026-11-20; was once per receipt) | Cell 2: submit-to-air latency. Cell 3: handover stopping below the cap with a live peer |
 | Queues | video 128, control 32, receive side 128 | Cell 4 |
 | Air sharing | carrier sense on, nothing else | Cell 5: control loss above 0.1 % with video at the cap |
 | Blocking send | `no_cancel_multipkt` on, exit after 2 s stuck | Cell 2 or 5: a send stuck over 2 s with the peer alive |
 | No fragmentation | 1420-byte maximum | A real sender that cannot emit datagrams that small |
 | No USB batching | off | Cell 4: CPU on the CV610 too high |
 | TX power | devourer's default for the chip | A receiver overloaded at the working distance, or logged RSSI short of the target at the longest one |
-| In-flight write-off | 500 ms | Cell 5: DATA still stopped after a peer returns |
-| Short-capacity release | video queue empty for 2 s | Capacity flapping with real waybeam_venc |
-| Where it lives | this repo, directory `now/`, its own target, flags for configuration | A second consumer that needs to embed it |
+| In-flight write-off | when stopped, the peer hears this end and `highest` stands still (2026-11-20; was a 500 ms timer) | Cell 5: DATA still stopped after a peer returns |
+| Short-capacity release | video queue empty for 2 s, or link-up; an outage never enters short | Capacity flapping with real waybeam_venc |
+| How it is built | its own repo, one binary, flags for configuration | A second consumer that needs to embed it |
 
 Not shown by any of this: every delivery number quoted here is near field
 and none is video. waybeam-link's hardware-ACK bench took unicast failures
@@ -388,8 +419,8 @@ from 2796/2796 to 48/2790 with a responder armed; under its deployed stack
 the same link read 3.2 %, then 2.1 % over a soak, suspected to be returns
 landing while the peer transmits video. That is this design's control
 direction. The control stream is also unauthenticated: pairing and
-encryption are deferred but required before flight (`auth.h`, `keyfile.h`
-and wire v2 are there to draw on).
+encryption are deferred but required before flight (waybeam-p2p's `auth.h`, `keyfile.h`
+and `docs/WIRE_V2.md` are there to draw on).
 
 ## 10. Guardrails
 
@@ -424,17 +455,19 @@ and wire v2 are there to draw on).
 
 ## 12. Where a build starts
 
-1. Turn the 8733B and 8822B backends on in `CMakeLists.txt` and factor the
-   adapter open and bring-up out of `src/radio.cpp` so `now/` can share it.
-2. Build the smallest thing that runs cell 1 and cell 2: unicast DATA with
-   the counter and epoch, the receipt, the pacer and the in-flight bound,
-   to `docs/WAYBEAM_NOW_WIRE.md`. The rate loop, the sockets and the
+1. Done: the four backends on, the radio glue forked from waybeam-p2p
+   (`src/radio.cpp`).
+2. Done: the smallest thing that runs cell 1 and cell 2 (`now_bench`):
+   unicast DATA with the counter and epoch, the receipt, the pacer and the
+   in-flight bound, to `docs/WIRE.md`. The rate loop, the sockets and the
    capacity statement come after those two cells have reported.
-3. The pure parts (frame codec, receipt arithmetic, loop rules, pacer) get
-   headless tests under `tests/`, like the rest of this repo. The wire spec
-   has byte-level examples to test the codec against.
+3. Done for what exists: the pure parts (frame codec, receiver rules,
+   sender arithmetic, pacer) have headless tests under `tests/`, including
+   the wire spec's byte examples. The loop rules get theirs when the loop
+   is built.
 
-Sources outside this repo, for anyone checking a citation: waybeam-link
+Sources outside this repo, for anyone checking a citation: waybeam-p2p
+(`docs/DESIGN.md`, `include/p2p/`, `src/radio.cpp`), waybeam-link
 (`docs/findings.md`, `docs/review-log.md`) and waybeam_venc (`README.md`,
 `src/output_socket.c`, `documentation/ADAPTIVE_FRAME_GATE_PLAN.md`, read at
 0.86.5, commit `f1085cb`). The two review reports and the devourer survey

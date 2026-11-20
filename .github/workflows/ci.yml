@@ -1,0 +1,21 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  build-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: deps
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config libusb-1.0-0-dev
+      - name: configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: build
+        # Warnings outside third_party fail the job; the vendored tree is not ours to fix.
+        run: |
+          cmake --build build 2>&1 | tee build.log
+          ! grep -E 'warning:' build.log | grep -v '/third_party/'
+      - name: test
+        run: ctest --test-dir build -L now --output-on-failure
