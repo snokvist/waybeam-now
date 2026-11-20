@@ -54,7 +54,6 @@ class TxQueues {
     if (full(s, now_ms)) return false;
     q_[idx(s)].push_back(Datagram{s, std::move(data), now_ms});
     st_.queued[idx(s)]++;
-    note_video(now_ms);
     return true;
   }
 
@@ -67,7 +66,6 @@ class TxQueues {
       if (q.empty()) continue;
       Datagram d = std::move(q.front());
       q.pop_front();
-      note_video(now_ms);
       return d;
     }
     return std::nullopt;
@@ -77,14 +75,10 @@ class TxQueues {
   bool video_empty() const { return q_[1].empty(); }
 
   // §5.5: link down. The video queue is flushed into `expired`.
-  void flush_video(uint64_t now_ms) {
+  void flush_video() {
     st_.expired[1] += q_[1].size();
     q_[1].clear();
-    note_video(now_ms);
   }
-
-  // §6: when the video queue last went empty or non-empty (0: never).
-  uint64_t video_edge_ms() const { return video_edge_ms_; }
 
   // §6 queue_ms: the age of the oldest video datagram, after expiry.
   uint32_t video_age_ms(uint64_t now_ms) {
@@ -107,20 +101,10 @@ class TxQueues {
         st_.expired[i]++;
       }
     }
-    note_video(now_ms);
-  }
-
-  void note_video(uint64_t now_ms) {
-    if (q_[1].empty() != video_was_empty_) {
-      video_was_empty_ = !video_was_empty_;
-      video_edge_ms_ = now_ms;
-    }
   }
 
   std::deque<Datagram> q_[2];
   QueueStats st_;
-  bool video_was_empty_ = true;
-  uint64_t video_edge_ms_ = 0;
 };
 
 }  // namespace now

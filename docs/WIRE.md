@@ -200,7 +200,7 @@ Not on the air: a 16-byte datagram on the local statement socket, every
 | 0 | 2 | magic | `57 4E` |
 | 2 | 1 | version | 1 |
 | 3 | 1 | link | 0 = down, 1 = up |
-| 4 | 4 | capacity_kbps | video capacity in kbit/s; 0 while the link is down |
+| 4 | 4 | capacity_kbps | video capacity in kbit/s: 8000 (the cap) while the link is up, 0 while it is down |
 | 8 | 4 | queue_ms | age in ms of the oldest datagram in the video queue |
 | 12 | 4 | expired | video datagrams dropped at their deadline (or flushed at link-down) since start |
 

@@ -43,7 +43,7 @@ struct Air {
   int drop_every = 0;                 // lose every Nth DATA frame on the air (0: none)
   uint64_t data_aired = 0;
   Statement stmt;                     // a's last statement (every 100 ms)
-  bool ever_short = false;
+  uint64_t up_not_cap = 0;            // statements saying up with anything but the cap
   uint32_t seq = 0;
   // At b:
   uint64_t video = 0, control = 0, max_age = 0, trials_aired = 0;
@@ -96,7 +96,8 @@ struct Air {
     }
     if (t % 100 == 0) {
       stmt = a->statement(t);
-      ever_short |= a->is_short();
+      up_not_cap += stmt.link_up && stmt.capacity_kbps != Link::kCapKbps;
+      up_not_cap += !stmt.link_up && stmt.capacity_kbps != 0;
     }
     Handover h;
     const bool air_free = handover_every <= 1 || t % uint64_t(handover_every) == 0;
@@ -143,7 +144,7 @@ int main() {
     CHECK(air.in_order && air.max_age <= 60);
     CHECK(air.a->loop().troubles() == 0 && air.a->sender().in_flight() < 32);
     CHECK(air.trial_not_group == 0 && air.a->rate_changes() >= 2 && air.judged_across_change == 0);
-    CHECK(air.stmt.link_up && air.stmt.capacity_kbps == 8000 && air.stmt.queue_ms <= 2 && !air.a->is_short());
+    CHECK(air.stmt.link_up && air.stmt.capacity_kbps == 8000 && air.stmt.queue_ms <= 2 && air.up_not_cap == 0);
   }
   // Before link-up, video is flushed, not queued for later (§5.5).
   {
@@ -195,7 +196,6 @@ int main() {
     CHECK(!air.a->sender().link_up(air.t) && air.a->loop().rate() == 2);
     CHECK(air.a->queues().video_age_ms(air.t) == 0);
     CHECK(!air.stmt.link_up && air.stmt.capacity_kbps == 0 && air.stmt.expired > 0);
-    CHECK(!air.ever_short);  // an outage never makes the link short (§6)
     air.a_to_b = air.b_to_a = true;
     air.max_age = 0;
     const uint64_t v0 = air.video;
@@ -203,50 +203,19 @@ int main() {
     CHECK(air.a->sender().link_up(air.t) && air.video - v0 > 900);
     CHECK(air.max_age <= 60 && air.in_order);  // nothing stale after the outage
     CHECK(air.a->loop().rate() == 4);
-    CHECK(air.stmt.link_up && air.stmt.capacity_kbps == 8000 && !air.a->is_short());
+    CHECK(air.stmt.link_up && air.stmt.capacity_kbps == 8000 && air.up_not_cap == 0);
   }
-  // Short: the floor cannot carry what is offered. The air takes one frame
-  // every 2 ms (500/s) and loses one in ten (the loop stays at the floor);
-  // 1000/s is offered. Capacity falls to the delivered rate, 450/s x 1000 B
-  // = 3600 kbit/s, and returns to the cap 2 s after the offer drops.
+  // The floor cannot carry what is offered (the air takes one frame every
+  // 2 ms and loses one in ten, so the loop stays at the floor; 1000/s with
+  // control is offered): video backs up and expires, but the statement still
+  // says the cap. Capacity never follows the radio (operator, 2026-11-20).
   {
     Air air;
     air.handover_every = 2;
     air.drop_every = 10;
-    air.run(1000, 1);
-    CHECK(air.a->loop().rate() == 2 && air.a->is_short());
-    CHECK(air.stmt.capacity_kbps >= 3400 && air.stmt.capacity_kbps <= 3800 && air.stmt.queue_ms >= 40);
-    air.run(1800, 4);  // 250/s: the floor keeps up, the queue drains
-    CHECK(air.a->is_short());
-    air.run(300, 4);
-    CHECK(!air.a->is_short() && air.stmt.capacity_kbps == 8000);
-  }
-  // Short with control flowing too: the figure is the video actually
-  // delivered (control frames scaled out), within 10 %.
-  {
-    Air air;
-    air.handover_every = 2;
-    air.drop_every = 10;
-    air.run(1000, 1, 4);
-    const uint64_t v0 = air.video;
-    air.run(1000, 1, 4);
-    const uint64_t want = (air.video - v0) * 1000 * 8 / 1000;  // kbit/s over that second
-    CHECK(air.a->is_short());
-    CHECK(air.stmt.capacity_kbps * 10 >= want * 9 && air.stmt.capacity_kbps * 10 <= want * 11);
-  }
-  // A one-way outage (b stops hearing a, a still hears b's receipts) at the
-  // floor: the queue backs up behind the bound, but it is an outage, not a
-  // short link.
-  {
-    Air air;
-    air.handover_every = 2;
-    air.drop_every = 10;  // keeps the loop at the floor
-    air.run(1000, 3);
-    CHECK(air.a->loop().rate() == 2);
-    air.a_to_b = false;
-    air.ever_short = false;
-    air.run(900, 3);
-    CHECK(air.a->sender().link_up(air.t) && !air.ever_short && air.stmt.capacity_kbps == 8000);
+    air.run(3000, 1, 4);
+    CHECK(air.a->loop().rate() == 2 && air.stmt.queue_ms >= 40 && air.stmt.expired > 0);
+    CHECK(air.stmt.link_up && air.stmt.capacity_kbps == 8000 && air.up_not_cap == 0);
   }
   // The receiving end restarts (a new epoch): the sender carries on.
   {

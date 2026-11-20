@@ -58,35 +58,12 @@ int main() {
     CHECK(refused == 0 && q.stats().expired[1] > 900);
     CHECK(!q.full(Stream::Video, 2000));
   }
-  // The video queue's empty/non-empty edge moves on every path that changes
-  // it: push, pop, expiry, flush; not on control, not without a change.
-  {
-    TxQueues q;
-    CHECK(q.video_edge_ms() == 0);
-    q.push(Stream::Control, dg(1), 5);
-    CHECK(q.video_edge_ms() == 0);
-    q.push(Stream::Video, dg(1), 10);
-    CHECK(q.video_edge_ms() == 10);
-    q.push(Stream::Video, dg(1), 12);
-    CHECK(q.video_edge_ms() == 10);  // still non-empty: no edge
-    q.pop(20);  // control
-    q.pop(21);
-    CHECK(q.video_edge_ms() == 10);
-    q.pop(22);
-    CHECK(q.video_edge_ms() == 22);  // popped empty
-    q.push(Stream::Video, dg(1), 30);
-    CHECK(q.video_edge_ms() == 30);
-    CHECK(q.video_age_ms(100) == 0 && q.video_edge_ms() == 100);  // expired empty
-    q.push(Stream::Video, dg(1), 110);
-    q.flush_video(120);
-    CHECK(q.video_edge_ms() == 120);  // flushed empty
-  }
   // Link down: the video queue goes to `expired`; control stays.
   {
     TxQueues q;
     for (int i = 0; i < 5; i++) q.push(Stream::Video, dg(1), 0);
     q.push(Stream::Control, dg(2), 0);
-    q.flush_video(0);
+    q.flush_video();
     CHECK(q.video_empty() && q.stats().expired[1] == 5 && !q.empty());
     CHECK(q.video_age_ms(10) == 0);
   }

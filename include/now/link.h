@@ -14,7 +14,6 @@
 #include <cstdint>
 #include <vector>
 
-#include "now/capacity.h"
 #include "now/queue.h"
 #include "now/rate.h"
 #include "now/receiver.h"
@@ -42,6 +41,7 @@ struct LinkConfig {
 
 class Link {
  public:
+  static constexpr uint32_t kCapKbps = 8000;  // D14
   enum class Next : uint8_t { None, Frame, Wrap };
 
   explicit Link(const LinkConfig& c)
@@ -69,14 +69,13 @@ class Link {
   // the process must exit and be restarted (WIRE §3).
   Next next(uint64_t now_ms, bool pacer_ready, Handover* out) {
     const bool up = tx_.link_up(now_ms);
-    if (!up) q_.flush_video(now_ms);
+    if (!up) q_.flush_video();
     if (c_.rate_loop && loop_.tick(up, now_ms)) rate_changed();
     if (!pacer_ready || !tx_.data_allowed(now_ms)) return Next::None;
     auto d = q_.pop(now_ms);
     if (!d) return Next::None;
     const uint32_t c = tx_.take_counter();
     if (!c) return Next::Wrap;
-    frames_++;
     out->stream = d->stream;
     out->counter = c;
     out->mcs = RateLoop::kFloor;
@@ -85,7 +84,6 @@ class Link {
     bool trial = false;
     if (d->stream == Stream::Video) {
       flags = kFlagVideo;
-      video_bytes_ += d->data.size();
       out->mcs = c_.rate_loop ? loop_.rate() : c_.home;
       trial = c_.rate_loop && loop_.on_video(c, now_ms);
     }
@@ -111,39 +109,22 @@ class Link {
     }
     if (r.v.kind == Verdict::Kind::Receipt) {
       r.j = tx_.on_receipt(r.v.receipt, now_ms);
-      // Delivered, straight from the receipt's cumulative `unique` (the
-      // Judgement skips the baseline receipt after a rate change).
-      if (r.v.receipt.peer_epoch == c_.epoch) {
-        const uint32_t u = r.v.receipt.unique;
-        delivered_ += u >= last_unique_ ? u - last_unique_ : u;  // below: the peer restarted
-        last_unique_ = u;
-      }
       if (c_.rate_loop && loop_.on_receipt(r.v.receipt, r.v.receipt_seq, r.j, c_.epoch, now_ms)) rate_changed();
     }
     return r;
   }
 
   // The capacity statement (ARCHITECTURE §6, WIRE §9), every 100 ms.
+  // The capacity is the cap while the link is up and 0 while it is down;
+  // it never follows the radio (operator, 2026-11-20: no "short" state).
   Statement statement(uint64_t now_ms) {
-    CapacityInputs in;
-    in.link_up = tx_.link_up(now_ms);
-    in.at_floor = video_mcs() == RateLoop::kFloor;
-    const uint64_t last = tx_.last_receipt_ms();
-    in.receipts_fresh = last && now_ms <= last + CapacityMeter::kFreshMs &&
-                        tx_.heard_ago() <= CapacityMeter::kFreshHeardAgo;
-    in.delivered = delivered_;
-    in.video_bytes = video_bytes_;
-    in.frames = frames_;
     Statement s;
-    s.queue_ms = q_.video_age_ms(now_ms);  // expires first, so the edge below is current
-    in.video_empty = q_.video_empty();
-    in.video_edge_ms = q_.video_edge_ms();
-    s.link_up = in.link_up;
-    s.capacity_kbps = cap_.tick(now_ms, in);
+    s.link_up = tx_.link_up(now_ms);
+    s.capacity_kbps = s.link_up ? kCapKbps : 0;
+    s.queue_ms = q_.video_age_ms(now_ms);
     s.expired = uint32_t(q_.stats().expired[1]);  // video only, like queue_ms (operator, 2026-11-20)
     return s;
   }
-  bool is_short() const { return cap_.is_short(); }
 
   uint8_t video_mcs() const { return c_.rate_loop ? loop_.rate() : c_.home; }
   uint64_t rate_changes() const { return rate_changes_; }
@@ -173,9 +154,6 @@ class Link {
   Sender tx_;
   RateLoop loop_;
   TxQueues q_;
-  CapacityMeter cap_;
-  uint64_t delivered_ = 0, video_bytes_ = 0, frames_ = 0;
-  uint32_t last_unique_ = 0;
   uint32_t rcpt_seq_ = 0;
   uint64_t rate_changes_ = 0;
 };

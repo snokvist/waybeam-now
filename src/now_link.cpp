@@ -365,7 +365,7 @@ int main(int argc, char** argv) {
     const bool up = l.sender().link_up(now / 1000);
     std::snprintf(line, sizeof line,
         "{\"ev\":\"sec\",\"t\":%u,\"link_up\":%s,\"mcs\":%u,\"in_flight\":%u,\"queue_ms\":%u,"
-        "\"capacity_kbps\":%u,\"short\":%s,"
+        "\"capacity_kbps\":%u,"
         "\"in\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"bad\":%" PRIu64 ",\"expired_video\":%" PRIu64
         ",\"expired_control\":%" PRIu64 ",\"held_video\":%" PRIu64 ",\"held_control\":%" PRIu64 "},"
         "\"tx\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"trials\":%" PRIu64 ",\"send_fail\":%" PRIu64
@@ -376,7 +376,7 @@ int main(int argc, char** argv) {
         "\"out\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"absent\":%" PRIu64 ",\"full\":%" PRIu64
         ",\"errors\":%" PRIu64 ",\"statements\":%" PRIu64 ",\"statements_missed\":%" PRIu64 "}}\n",
         sec_n, up ? "true" : "false", l.video_mcs(), l.sender().in_flight(), queue_ms, stmt.capacity_kbps,
-        l.is_short() ? "true" : "false", qs.queued[1], qs.queued[0],
+        qs.queued[1], qs.queued[0],
         st.in_bad, qs.expired[1], qs.expired[0], st.in_held[1], st.in_held[0], st.sent[1], st.sent[0], st.trials,
         st.send_fail, st.judged_delivered, st.judged_lost, st.judged_retried, l.rate_changes(), l.loop().troubles(),
         l.sender().write_offs(), st.rx_delivered[1], st.rx_delivered[0], st.rx_dup, st.heard,

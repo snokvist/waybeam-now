@@ -570,9 +570,14 @@ Script: `bench/logs/2026-11-20-now-link/statement.sh`.
   short. `queue_ms` (60) and `expired` (to 2180) still show the outage
   while it lasts. 162 statements in 16.1 s, the 100 ms interval. The app
   received 4289 of 6500, worst latency 4.8 ms.
+- **s3 (the short state dropped, operator 2026-11-20):** the capacity is
+  the cap while up and 0 while down. 8000, then 0 while down, then 8000
+  again; `queue_ms` 60 and `expired` rising to 2181 show the outage. 162
+  statements in 16.1 s. The app received 4291 of 6500, worst latency 4.8 ms.
+  The s1 failure cannot recur: nothing lowers the figure while the link is up.
 - **Counterpart:**
-  - a genuinely short link (the floor cannot carry the offer, with no
-    outage) was not produced on air; it needs cell 6's attenuator. It is
-    covered only by `tests/link_test.cpp` (a lossy, rate-limited simulated
-    air) and `tests/capacity_test.cpp`;
+  - a link too weak to carry the cap at the floor was not produced on air
+    (cell 6's attenuator); `tests/link_test.cpp` covers it on a lossy,
+    rate-limited simulated air: the statement stays at the cap while video
+    backs up and expires;
   - one run each, one host.

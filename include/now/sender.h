@@ -133,9 +133,6 @@ class Sender {
   void set_gate_enabled(bool on) { gate_enabled_ = on; }
   bool gated() const { return gate_enabled_ && in_flight() >= kInFlightMax; }
   bool peer_hears() const { return have_receipt_ && heard_ago_ <= kHeardAgoMax; }
-  // The last accepted receipt: when (0: none yet) and its heard_ago.
-  uint64_t last_receipt_ms() const { return have_receipt_ ? last_receipt_ms_ : 0; }
-  uint8_t heard_ago() const { return heard_ago_; }
   uint64_t write_offs() const { return write_offs_; }
 
  private:
