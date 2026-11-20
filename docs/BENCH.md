@@ -871,3 +871,48 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`, both −40 qdB, ch36.
     12-frame burst is about 9.5 ms of air, so a home rate of MCS2 or MCS3
     would likely fail this check.
   - The 2 control datagrams lost were with retry limit 7.
+
+### 2026-11-20 the shipped settings on air: dead peer and check 3 rerun (RTL8812CU ↔ RTL8812BU)
+
+`main` at `26a1119`: lifetime 20 ms, retry limit 16, MCS4, −40 qdB, ch36.
+RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
+`bench/logs/2026-11-20-shipped-deadpeer/` and
+`bench/logs/2026-11-20-shipped-check3/` (`../2026-11-20-redesign-check3/check3.sh`).
+
+- **Dead peer** (`now_bench`, 700/s for 15 s; the peer hears everything
+  and never ACKs, `--no-ack`): **delivered age held at the 20 ms
+  lifetime** on both chips.
+
+  | Sender | Sent | Delivered (unACKed copies) | Age p50 / p99 / max | Send call p50 / p99 / max |
+  |---|---|---|---|---|
+  | 8812CU | 10505 | 10086 | 20.0 / 20.8 / 21.1 ms | 55 / 86 / 1505 µs |
+  | 8812BU | 9696 | 9308 | 20.4 / 21.4 / 21.9 ms | 28 / 55 / 1033 µs |
+
+  - With a 30 ms lifetime and stock settings, the same chips gave 3.3 s
+    (8812CU) and 279 ms (8812BU).
+  - Counterpart: these runs use `now_bench`, not `now_link`, because the
+    dead peer is `now_bench --no-ack`.
+- **Check 3 rerun** (`now_link` both ends, 700 × 1412 B/s for 20 s; the
+  receiving `now_link` is stopped about 4 s in and restarted 0.5 s later):
+  **PASS both ways**.
+
+  | Sender | Delivered | Age p50 / p99 / max | Flushed at link-down | Sender's `tx.lost` |
+  |---|---|---|---|---|
+  | 8812CU | 12622 / 14000 | 1.01 / 4.04 / 7.6 ms | 687 | 0 (was 3476 before the fix) |
+  | 8812BU | 9764 / 14000 | 1.71 / 4.45 / 8.2 ms | 3553 | 0 |
+
+  - The statistics fix holds on air.
+  - **The 8812BU-sending run was down for 5 s after the restart, not 1 s.**
+    The cause is the restarted 8812CU's own bring-up, not the link. As a
+    receiver it printed its first second about 6 s after starting (the
+    8812BU took about 2 s), and the link came up within its first second.
+    A fade without a process restart does not pay this.
+  - **Counterpart: loss the sender does not count.** In the 8812CU run,
+    14000 − 12622 − 687 ≈ 690 frames went into the dead air in the second
+    before link-down. They are neither delivered nor flushed, and the
+    sender books them as nothing: a restarted peer's counters begin after
+    them. This is review finding 4 (statistics only); the receiving
+    application's count is the truth.
+- **Not run:** an RF blank and the attenuator (no attenuator here); the
+  8812BU on a USB 2 port (it needs moving); the 8733BU and 8812EU as
+  senders (unplugged).
