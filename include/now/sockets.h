@@ -10,9 +10,11 @@
 // - Either may be "@name": a Linux abstract socket name (no file; gone when
 //   its socket closes). waybeam_venc's `unix://name` output sends to
 //   "@name", so it feeds `--video-in @name` with no relay.
-// - An output may also be "udp://A.B.C.D:PORT" (IPv4, numeric), for a
-//   reader that only takes UDP, such as waybeam-hub's RTP input (D12, as
-//   ruled 2026-11-20). UDP cannot tell an absent reader: those count as sent.
+// - An output is an absolute path, "@name", or "udp://A.B.C.D:PORT" (IPv4,
+//   numeric, no leading zeros in the port); anything else is refused, so a
+//   misspelt scheme is not taken for a file name. UDP serves a reader that
+//   only takes UDP, such as waybeam-hub's RTP input (D12, as ruled
+//   2026-11-20). UDP cannot tell an absent reader: those count as sent.
 #pragma once
 #include <cstddef>
 #include <cstdint>

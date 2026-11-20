@@ -163,11 +163,17 @@ int main() {
     CHECK(to_udp.ok() && to_udp.send(big.data(), 1412) == DgramOut::Result::Sent && to_udp.sent == 1);
     CHECK(recv(rx_udp, buf.data(), buf.size(), MSG_DONTWAIT | MSG_TRUNC) == 1412 && buf[0] == 9);
     close(rx_udp);
-    DgramOut nobody("udp://127.0.0.1:" + std::to_string(port));  // the reader closed
-    CHECK(nobody.send(d.data(), 10) == DgramOut::Result::Sent);
+    // The reader closed: the same socket still says sent (unconnected, so the
+    // ICMP port-unreachable is never reported), and keeps saying it.
+    for (int i = 0; i < 3; i++) {
+      CHECK(to_udp.send(d.data(), 10) == DgramOut::Result::Sent);
+      usleep(20000);
+    }
     for (const char* bad : {"udp://", "udp://127.0.0.1", "udp://127.0.0.1:", "udp://127.0.0.1:0",
                             "udp://127.0.0.1:65536", "udp://127.0.0.1:5x00", "udp://localhost:5600",
-                            "udp://127.0.0.1:0005600", "udp://:5600"}) {
+                            "udp://127.0.0.1:0005600", "udp://127.0.0.1:05600", "udp://:5600",
+                            "udp:/127.0.0.1:5600", "UDP://127.0.0.1:5600", "tcp://127.0.0.1:5600",
+                            "relative/path"}) {
       DgramOut o(bad);
       CHECK(!o.ok() && o.send(d.data(), 10) == DgramOut::Result::Error);
     }

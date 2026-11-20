@@ -71,7 +71,7 @@ void usage() {
                "  --video-out PATH     send received video datagrams to this socket\n"
                "  --control-out PATH   send received control datagrams to this socket\n"
                "  (a PATH may be @name: an abstract socket; waybeam_venc unix://name sends to @name;\n"
-               "   an output PATH may be udp://A.B.C.D:PORT, e.g. waybeam-hub's RTP input)\n"
+               "   an output is an absolute path, @name, or udp://A.B.C.D:PORT, e.g. waybeam-hub's RTP input)\n"
                "  --statement-out PATH send the capacity statement here every 100 ms (repeatable)\n"
                "  -v                   devourer log at info\n");
 }

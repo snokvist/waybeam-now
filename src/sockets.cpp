@@ -41,10 +41,11 @@ bool socket_is_live(const sockaddr_un& a, socklen_t len) {
   return live;
 }
 
-// "A.B.C.D:PORT", numeric IPv4, port 1..65535.
+// "A.B.C.D:PORT", numeric IPv4, port 1..65535 without leading zeros.
 bool parse_udp(const std::string& s, sockaddr_in* a) {
   const size_t colon = s.rfind(':');
-  if (colon == std::string::npos || colon + 1 >= s.size() || colon + 6 < s.size()) return false;
+  if (colon == std::string::npos || colon + 1 >= s.size() || colon + 6 < s.size() || s[colon + 1] == '0')
+    return false;
   unsigned port = 0;
   for (size_t i = colon + 1; i < s.size(); i++) {
     if (s[i] < '0' || s[i] > '9') return false;
@@ -119,7 +120,8 @@ DgramOut::DgramOut(std::string path) : path_(std::move(path)) {
     if (!parse_udp(path_.substr(6), in)) return;
     alen_ = sizeof *in;
     family = AF_INET;
-  } else if (!fill_addr(path_, reinterpret_cast<sockaddr_un*>(&addr_), &alen_)) {
+  } else if ((path_[0] != '/' && path_[0] != '@') ||  // so a misspelt udp:// is not a file name
+             !fill_addr(path_, reinterpret_cast<sockaddr_un*>(&addr_), &alen_)) {
     return;
   }
   fd_ = socket(family, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
