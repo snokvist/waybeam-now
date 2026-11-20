@@ -887,6 +887,7 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
   |---|---|---|---|---|
   | 8812CU | 10505 | 10086 | 20.0 / 20.8 / 21.1 ms | 55 / 86 / 1505 µs |
   | 8812BU | 9696 | 9308 | 20.4 / 21.4 / 21.9 ms | 28 / 55 / 1033 µs |
+  | 8733BU (`0bda:f72b@1-1.2`, to the 8812BU) | 10501 | 10066 | 20.0 / 20.9 / 21.7 ms | 61 / 388 / 2183 µs |
 
   - With a 30 ms lifetime and stock settings, the same chips gave 3.3 s
     (8812CU) and 279 ms (8812BU).
@@ -900,6 +901,7 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
   |---|---|---|---|---|
   | 8812CU | 12622 / 14000 | 1.01 / 4.04 / 7.6 ms | 687 | 0 (was 3476 before the fix) |
   | 8812BU | 9764 / 14000 | 1.71 / 4.45 / 8.2 ms | 3553 | 0 |
+  | 8733BU (to the 8812BU) | 12616 / 14000 | 1.02 / 3.94 / 6.2 ms | 688 | 0 |
 
   - The statistics fix holds on air.
   - **The 8812BU-sending run was down for 5 s after the restart, not 1 s.**
@@ -913,6 +915,63 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
     sender books them as nothing: a restarted peer's counters begin after
     them. This is review finding 4 (statistics only); the receiving
     application's count is the truth.
+- **Check 2 with the 8733BU sending** (`now_link`, 700 × 1412 B/s, 25 s,
+  to the 8812BU): **17500 / 17500 delivered, p50 1.02, p99 3.89, max 9.5
+  ms**; 61 receipts lost, `queue_ms` 0 throughout, nothing expired.
 - **Not run:** an RF blank and the attenuator (no attenuator here); the
-  8812BU on a USB 2 port (it needs moving); the 8733BU and 8812EU as
-  senders (unplugged).
+  8812BU on a USB 2 port (it needs moving); the 8812EU as sender
+  (unplugged). The 8812CU was unplugged for the 8733BU runs.
+
+### 2026-11-20 cell 4, first run: now_link on the SSC338Q beside real waybeam_venc
+
+- **Camera:** .232, SSC338Q, RTL8812EU `0bda:a81a` at default power.
+- **Software:**
+  - `now_link` cross-built from `main` (`26a1119`) with waybeam-p2p's `cmake/toolchain-ssc338q.cmake` (OpenIPC g++ 13.3) and waybeam-link's armv7 libusb; no code change;
+  - venc `outgoing.server` set to `unix://now-video` (hub stopped; the config is backed up as `/etc/waybeam.json.pre-now-cell4-20261120`).
+- **Ground:** this host, the RTL8733BU `0bda:f72b@1-1.2`, `--video-out udp://127.0.0.1:5600`.
+- **Run:** 68 s, ch36, MCS4. Logs: `bench/logs/2026-11-20-cell4-ssc338q/`.
+
+- **The cost on the SSC338Q is small: PASS.**
+  - `now_link` used 6.6 % CPU, the same as venc, with the board 80 % idle.
+  - That was at 1709 datagrams/s, 2.4 times the design rate.
+  - (The board's load average of 14 is blocked kernel threads, present before the run.)
+- **venc on .232 is set to 19 092 kbit/s CBR** (720p100, 6 slices), not the 8 Mbit/s cap: 1687–1726 datagrams/s.
+- **The link held up as designed when overloaded:**
+  - up all 68 s; `queue_ms` at most 3 ms;
+  - 153 host overflows (all at the start), 0 deadline expiries;
+  - 103 552 of 116 245 delivered (89.1 %);
+  - **13 384 (11.5 %) expired in the chip**, the lifetime at work;
+  - 176 receipts lost of about 2730.
+- **RSSI −17 to −23 dBm** at default power: hot near field.
+- **Counterpart: this is not the design point.**
+  - At 19 Mbit/s the air is nearly saturated, so the 11.5 % says what happens over the cap, not at it.
+  - Latency could not be measured: the two hosts' clocks are not synchronised, and venc's RTP carries no send stamp the tools read.
+  - Still to run: venc at or under 8000 kbit/s.
+
+### 2026-11-20 cell 4 at the design rate: venc 8000 kbit/s, lowest TX power at both ends
+
+- **Setup:** as the first run, but venc `bitrate` 8000 (CBR, 720p100, 6 slices). Power at each chip's floor: the 8812EU at −48 qdB, the 8733BU at −96 qdB.
+- **Run:** 63 s on the camera. Logs: `bench/logs/2026-11-20-cell4-ssc338q-8m/`. The .232 config is left this way for further testing (operator).
+
+- **PASS.**
+  - venc gave 746–762 datagrams/s; the link was up throughout.
+  - `queue_ms` at most 1 ms; 0 overflow.
+  - Deadline expiries: 273, all before link-up (flushed, §5.5), none after.
+  - Lost by the receipts' count: 8 before t = 61 s (about 0.02 %).
+  - Ground delivered 47 864 to `udp://127.0.0.1:5600`.
+  - RSSI about −38 / −36 dBm.
+  - `now_link` 6.3 % CPU, venc 3.1 %, the board 84 % idle.
+- **Finding: the camera's statistics went wrong twice.**
+  - **What happened:**
+    - At t = 58 s, one accepted receipt carried a lower `retried`.
+    - At t = 62 s, one carried `highest`, `unique` and `retried` all far lower, like a receiver that had just started.
+    - The sender's unsigned deltas wrapped: `delivered`, `lost` and `retried` jumped by about 2³².
+  - **No effect on delivery.** The receipt gates nothing (D20).
+  - **Cause not established.** Candidates:
+    - a frame misparsed on the 8812EU's receive path, which logged **468 `rx.parse_abort` in 60 s** (232 in the first run);
+    - a second receiver on ch36 with link id 5742.
+  - **Fix to make:** the sender must not judge a receipt whose cumulative counters go backwards within one epoch. It should count it apart (WIRE §8), so one bad receipt cannot poison the log.
+- **Counterpart:**
+  - one 60 s run, near field;
+  - latency not measured: the hosts' clocks are not synchronised;
+  - venc output is real but the scene was static.
