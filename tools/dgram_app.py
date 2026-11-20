@@ -21,6 +21,14 @@ ap.add_argument("--pps", type=float, default=500)
 ap.add_argument("--len", type=int, default=1400)
 ap.add_argument("--duration", type=float, default=10)
 a = ap.parse_args()
+# "@name": a Linux abstract name, as now_link and waybeam_venc's unix:// use.
+addr = "\0" + a.path[1:] if a.path.startswith("@") else a.path
+
+
+def unlink(path):
+    if not path.startswith("@"):
+        os.unlink(path)
+
 
 if a.mode == "send":
     s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
@@ -30,7 +38,7 @@ if a.mode == "send":
     while time.monotonic() - t0 < a.duration:
         p = struct.pack("<QI", time.monotonic_ns(), n) + bytes(max(0, a.len - 12))
         try:
-            s.sendto(p, a.path)
+            s.sendto(p, addr)
         except OSError:
             fails += 1
         n += 1
@@ -41,11 +49,11 @@ if a.mode == "send":
     print(json.dumps({"ev": "send", "sent": n, "fails": fails}))
 elif a.mode == "stmt":
     try:
-        os.unlink(a.path)
+        unlink(a.path)
     except FileNotFoundError:
         pass
     s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
-    s.bind(a.path)
+    s.bind(addr)
     s.settimeout(0.2)
     t0 = time.monotonic()
     while time.monotonic() - t0 < a.duration:
@@ -59,14 +67,14 @@ elif a.mode == "stmt":
         cap, q, exp = struct.unpack_from("<III", p, 4)
         print(json.dumps({"ev": "stmt", "t": round(time.monotonic() - t0, 3), "link": p[3],
                           "capacity_kbps": cap, "queue_ms": q, "expired": exp}), flush=True)
-    os.unlink(a.path)
+    unlink(a.path)
 else:
     try:
-        os.unlink(a.path)
+        unlink(a.path)
     except FileNotFoundError:
         pass
     s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
-    s.bind(a.path)
+    s.bind(addr)
     s.settimeout(0.2)
     seen, lat, n, ooo, last = set(), [], 0, 0, -1
     t0 = time.monotonic()
@@ -88,4 +96,4 @@ else:
     pc = lambda f: round(lat[min(len(lat) - 1, int(f * len(lat)))], 2) if lat else None
     print(json.dumps({"ev": "recv", "datagrams": n, "unique": len(seen), "out_of_order": ooo,
                       "lat_ms_p50": pc(0.5), "lat_ms_p99": pc(0.99), "lat_ms_max": lat[-1] if lat else None}))
-    os.unlink(a.path)
+    unlink(a.path)

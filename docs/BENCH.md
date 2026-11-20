@@ -581,3 +581,18 @@ Script: `bench/logs/2026-11-20-now-link/statement.sh`.
     rate-limited simulated air: the statement stays at the cap while video
     backs up and expires;
   - one run each, one host.
+
+### 2026-11-20 abstract socket names, waybeam_venc's addressing
+
+`now_link --video-in @venc-video` (an abstract name, as waybeam_venc's
+`outgoing.server=unix://venc-video` sends to) and `--video-out
+@now-rx-video`, driven by `tools/dgram_app.py` with 1412-byte datagrams (a
+1400-byte RTP payload plus its 12-byte header), 500/s for 10 s, 8812BU →
+8733BU, ch36, −40 qdB. Logs: `bench/logs/2026-11-20-abstract/`.
+
+- 5000 / 5000 delivered, in order; p50 1.53 ms, p99 3.81 ms, max 4.8 ms
+  app to app. MCS 2 → 3 → 4 within 2 s, 0 lost, nothing `bad`
+  (oversize) or held.
+- Counterpart: a stand-in for waybeam_venc, not waybeam_venc itself (that
+  is cell 4, on the SSC338Q); `tests/sockets_test.cpp` sends to the name
+  exactly as venc's `output_socket.c` builds the address. One run.

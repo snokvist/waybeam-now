@@ -70,6 +70,7 @@ void usage() {
                "  --control-in PATH    bind: datagrams to send on the control stream\n"
                "  --video-out PATH     send received video datagrams to this socket\n"
                "  --control-out PATH   send received control datagrams to this socket\n"
+               "  (a PATH may be @name: an abstract socket; waybeam_venc unix://name sends to @name)\n"
                "  --statement-out PATH send the capacity statement here every 100 ms (repeatable)\n"
                "  -v                   devourer log at info\n");
 }
