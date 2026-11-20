@@ -48,10 +48,12 @@ Flags per cell:
   The control run is the same with B's responder armed (drop `--no-ack`).
   Then swap the roles.
 - **Cell 2** (saturated, A→B, one run per MCS 2..5): A gets
-  `--pps sat --no-pacer --no-inflight --mcs <m>` (plus `--tx-report` on an
-  88x2 sender); B gets `--pps 0`. Then swap.
-- **Cell 3** (8812BU sender): `--pps 720 --mcs 4 --duration 600` with the
-  in-flight bound on. Check that `tx.in_flight_max` stays under 16.
+  `--pps sat --mcs <m>` (plus `--tx-report` on an 88x2 sender); B gets
+  `--pps 0`. Then swap. Keep the receiver running about 5 s longer than the
+  sender: a sender left talking to nobody fills its chip.
+- **Stock chip** for comparison: add `--lifetime-us 0` (data where devourer
+  puts it, stock EDCA, no lifetime).
+- **Retry-limit sweep** (D21): `--retry 3|7|16`.
 
 Use near-field power: start with `--txpwr-qdb -40` on both ends and check
 `rx.rssi` in the first `sec` line. Aim for -40 to -30 dBm.

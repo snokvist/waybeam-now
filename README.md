@@ -5,22 +5,23 @@ A strictly 1:1, ESP-NOW-style 802.11 link layer on the
 low-to-medium range, robust, low-latency links, and does not care which
 application is sending.
 
-- **Delivery** is the chip's hardware ACK: retry limit 16, retries pinned
-  at the frame's own rate.
-- **Rates** are MCS2–5, one stream, 20 MHz, 5 GHz. Every rate carries the
-  8 Mbit/s cap, so a rate step never changes the stated capacity.
-- **The only sensor** is a cumulative-counter receipt from the peer every
-  25 ms.
-- **A capacity statement** tells an external adaptor what the sender may
-  send. The link never calls into an application.
+- **Delivery** is the chip's hardware ACK and retry, pinned at the frame's
+  own rate. **The chip expires stale frames** (a 20 ms AC-queue lifetime and
+  fast retry); the host never throttles on feedback.
+- **One fixed video rate**, MCS2–5 set by the operator (default MCS4); one
+  stream, 20 MHz, 5 GHz. Every rate carries the 8 Mbit/s cap.
+- **A receipt every 25 ms** is the peer's beacon: link up/down and
+  statistics, never a gate on data.
+- **A capacity statement** says the cap while up, 0 while down. The link
+  never calls into an application.
 
 Target adapters: RTL8733BU, RTL8812BU, RTL8812CU, RTL8812EU.
 
-**Status:** first build. The wire codec, the receiver rules, the sender
-arithmetic, the pacer, the rate loop and the stream queues are built and
-unit-tested. `now_link` is the link over Unix datagram sockets; `now_bench`
-is the bench tool for the kill cells. `now_link --statement-out` publishes
-the capacity statement (`docs/ARCHITECTURE.md` §6) for adaptors.
+**Status:** redesigned 2026-11-20 (`docs/ARCHITECTURE.md`). The wire codec,
+the receiver rules, link up/down and the stream queues are built and
+unit-tested. `now_link` is the link over Unix datagram sockets (and UDP
+out); `now_bench` is the bench tool. devourer is vendored from the snokvist
+fork for its AC-queue knobs (`third_party/README.md`).
 
 ## Build
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// ARCHITECTURE §5.2 / §5.5 / §5.6 stream queues: priority, deadlines, bounds,
-// the link-down flush.
+// ARCHITECTURE §5.2 / §5.5 / §5.6 stream queues: priority, deadlines (D21),
+// drop-oldest bounds (D5), the link-down flush.
 #include "check.h"
 #include "now/queue.h"
 
@@ -20,43 +20,44 @@ int main() {
     CHECK(b && b->data[0] == 1 && c && c->data[0] == 2);
     CHECK(!q.pop(1) && q.empty());
   }
-  // Deadlines: video 60 ms, control 200 ms; at the deadline still sent, past
+  // Deadlines: video 20 ms, control 200 ms; at the deadline still sent, past
   // it dropped and counted.
   {
     TxQueues q;
     q.push(Stream::Video, dg(1), 100);
     q.push(Stream::Control, dg(2), 100);
-    CHECK(q.video_age_ms(160) == 60);
-    CHECK(q.video_age_ms(161) == 0 && q.stats().expired[1] == 1);
+    CHECK(q.video_age_ms(120) == 20);
+    CHECK(q.video_age_ms(121) == 0 && q.stats().expired[1] == 1);
     CHECK(q.pop(300) && q.stats().expired[0] == 0);  // control at 200 ms: still goes
     q.push(Stream::Control, dg(3), 100);
     CHECK(!q.pop(301) && q.stats().expired[0] == 1);
     CHECK(q.stats().expired[0] + q.stats().expired[1] == 2);
   }
-  // Bounds: a full stream refuses the push and keeps what it has; the
-  // other stream is not affected.
+  // Bounds: a push to a full stream drops its oldest, counted in expired and
+  // overflow; the other stream is not affected.
   {
     TxQueues q;
-    for (int i = 0; i < 128; i++) CHECK(q.push(Stream::Video, dg(uint8_t(i)), 0));
-    CHECK(q.full(Stream::Video, 0) && !q.push(Stream::Video, dg(200), 0));
-    CHECK(q.stats().queued[1] == 128 && !q.full(Stream::Control, 0));
-    for (int i = 0; i < 32; i++) CHECK(q.push(Stream::Control, dg(uint8_t(i)), 0));
-    CHECK(q.full(Stream::Control, 0) && !q.push(Stream::Control, dg(9), 0));
+    for (int i = 0; i < 128; i++) q.push(Stream::Video, dg(uint8_t(i)), 0);
+    CHECK(q.stats().expired[1] == 0);
+    q.push(Stream::Video, dg(200), 0);
+    CHECK(q.stats().expired[1] == 1 && q.stats().overflow[1] == 1 && q.stats().queued[1] == 129);
+    for (int i = 0; i < 33; i++) q.push(Stream::Control, dg(uint8_t(i)), 0);
+    CHECK(q.stats().overflow[0] == 1 && q.stats().overflow[1] == 1);
     auto c = q.pop(0);
-    CHECK(c && c->stream == Stream::Control && !q.full(Stream::Control, 0));
+    CHECK(c && c->stream == Stream::Control && c->data[0] == 1);  // 0 was dropped
     for (int i = 0; i < 31; i++) q.pop(0);
     auto a = q.pop(0);
-    CHECK(a && a->stream == Stream::Video && a->data[0] == 0 && !q.full(Stream::Video, 0));
-    CHECK(q.stats().expired[0] + q.stats().expired[1] == 0);
+    CHECK(a && a->stream == Stream::Video && a->data[0] == 1);  // 0 was dropped
+    for (int i = 0; i < 126; i++) q.pop(0);
+    auto last = q.pop(0);
+    CHECK(last && last->data[0] == 200 && !q.pop(0));  // the newest stays
   }
-  // Handover stopped (nothing pops): entries past their deadline expire, so
-  // a steady stream is never held by stale ones, only a real burst holds.
+  // Nothing popping (link down or a blocked send): entries past their
+  // deadline expire, so the queue never fills with stale ones.
   {
     TxQueues q;
-    int refused = 0;
-    for (int i = 0; i < 1000; i++) refused += !q.push(Stream::Video, dg(1), uint64_t(i) * 2);  // 500/s for 2 s
-    CHECK(refused == 0 && q.stats().expired[1] > 900);
-    CHECK(!q.full(Stream::Video, 2000));
+    for (int i = 0; i < 1000; i++) q.push(Stream::Video, dg(1), uint64_t(i) * 2);  // 500/s for 2 s
+    CHECK(q.stats().expired[1] > 980 && q.stats().overflow[1] == 0);
   }
   // Link down: the video queue goes to `expired`; control stays.
   {

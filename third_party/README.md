@@ -7,7 +7,15 @@ below in the same commit.
 
 | Tree | Upstream | Vendored commit | Local delta |
 |---|---|---|---|
-| `devourer/` | https://github.com/OpenIPC/devourer | `3855c89` (master, 2026-11-14, #580) | None. Plain upstream (`git archive`), `reference/` and `.gitmodules` excluded. |
+| `devourer/` | https://github.com/snokvist/devourer, branch `feature/ac-queue-fast-retry` (a fork of https://github.com/OpenIPC/devourer) | `4e3b65b` (2026-11-20) = upstream `3855c89` + 2 commits | The fork's two commits: `23cf1c5` and `4e3b65b`, the opt-in `DeviceConfig::Tx` knobs `data_on_be`, `be_fast_retry` and `ac_lifetime_us` for RTL8733B, Jaguar2 and Jaguar3. `git archive`, `reference/` and `.gitmodules` excluded. |
+
+**Why the fork (operator, 2026-11-20).** The redesign (`docs/ARCHITECTURE.md`
+D20) bounds stale video in the chip with those three knobs, measured on all
+four target chips (`docs/BENCH.md`). Fixes go on the fork first, then here as
+a recorded bump. **Nothing goes upstream to OpenIPC/devourer** until the
+whole solution is tested and verified on all four chips and the operator
+says so; it then goes as one complete change, and this row returns to plain
+upstream.
 
 **History.**
 - **First pin: `182e344`** (2026-10-31, #510), the commit every design-doc
@@ -29,6 +37,8 @@ below in the same commit.
   - That is not separated from the bump by one run
     (`bench/logs/2026-11-20-smoke-devourer-3855c89/`).
 - **devourer #582** (8822B RF18 width re-latch) is still open.
+- **2026-11-20: vendored from the snokvist fork at `4e3b65b`** (upstream
+  `3855c89` plus the AC-queue knobs), for the redesign.
 
 Build integration: `CMakeLists.txt` adds the tree with
 `add_subdirectory(... EXCLUDE_FROM_ALL)` and force-sets the chip groups.

@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // One end of the link, without the radio: the receiver rules (WIRE §7), the
-// sender arithmetic (§8), the rate loop (ARCHITECTURE §5.3) and the stream
-// queues (§5.2), wired together. It builds every frame it hands over and
+// sender rules and link up/down (§8, ARCHITECTURE §5.5) and the stream queues
+// (§5.2), wired together. It builds every frame it hands over and
 // reads every frame it is given, so two Links passing MPDUs to each other in
 // memory are a whole link with no radio (tests/link_test.cpp).
 //
 // The caller owns time, the radio and the threads: it calls receipt_frame()
-// every kReceiptIntervalMs, next() whenever it may send, on_frame() for every received
-// MPDU, and push() for every datagram from an application.
+// every kReceiptIntervalMs, next() whenever it may send, on_frame() for every
+// received MPDU, and push() for every datagram from an application. There is
+// no flow control here (D20): a frame is handed over as soon as it is next and
+// the link is up; the chip's lifetime expires what waits too long.
 //
 // Not thread-safe: the caller serialises every call.
 #pragma once
@@ -15,28 +17,27 @@
 #include <vector>
 
 #include "now/queue.h"
-#include "now/rate.h"
 #include "now/receiver.h"
 #include "now/sender.h"
 #include "now/wire.h"
 
 namespace now {
 
+inline constexpr uint8_t kFloorMcs = 2;  // D16: receipts and control
+inline constexpr uint8_t kTopMcs = 5;    // D15: the home rate is kFloorMcs..kTopMcs
+
 struct Handover {
   Stream stream = Stream::Video;
   uint32_t counter = 0;
-  uint8_t mcs = RateLoop::kFloor;
-  std::vector<uint8_t> mpdu;        // without FCS
-  std::vector<uint8_t> trial_mpdu;  // empty, or the trial copy: send right after, at mcs + 1
+  uint8_t mcs = kFloorMcs;
+  std::vector<uint8_t> mpdu;  // without FCS
 };
 
 struct LinkConfig {
   uint16_t link_id = 0;
   uint8_t role = 0;
   uint32_t epoch = 1;  // WIRE §3: random, never 0
-  uint8_t home = 4;    // the operator's home rate (D15)
-  // Bench cells 1–2 only: video at `home` with no rate loop.
-  bool rate_loop = true;
+  uint8_t home = 4;    // D6: the video rate, kFloorMcs..kTopMcs
 };
 
 class Link {
@@ -47,8 +48,7 @@ class Link {
 
   explicit Link(const LinkConfig& c)
       : c_(c), own_(node_addr(c.link_id, c.role)), peer_(node_addr(c.link_id, c.role ? 0 : 1)),
-        group_(group_addr(c.link_id)), link_(link_addr(c.link_id)), rx_(c.link_id, c.role), tx_(c.epoch),
-        loop_(c.home) {}
+        group_(group_addr(c.link_id)), link_(link_addr(c.link_id)), rx_(c.link_id, c.role), tx_(c.epoch) {}
 
   // The RECEIPT for the interval that ends now, with the next sequence
   // number: group-addressed, at the floor rate (D16).
@@ -59,39 +59,27 @@ class Link {
     return build_mpdu(group_, own_, link_, header(kTypeReceipt, 0, ++rcpt_seq_), b, sizeof b);
   }
 
-  bool full(Stream s, uint64_t now_ms) { return q_.full(s, now_ms); }
-  bool push(Stream s, std::vector<uint8_t> data, uint64_t now_ms) { return q_.push(s, std::move(data), now_ms); }
+  void push(Stream s, std::vector<uint8_t> data, uint64_t now_ms) { q_.push(s, std::move(data), now_ms); }
 
   // What to hand over now, if anything. Link down flushes the queued video
-  // (§5.5) and the loop's timers run first. A frame is taken only while the
-  // pacer allows one and DATA handover is allowed (link up, in-flight bound,
-  // §8); control goes first, at the floor; video at the loop's rate, with a
-  // trial copy when a batch wants one. Wrap: the frame counter would wrap;
-  // the process must exit and be restarted (WIRE §3).
-  Next next(uint64_t now_ms, bool pacer_ready, Handover* out) {
-    const bool up = tx_.link_up(now_ms);
-    if (!up) q_.flush_video();
-    if (c_.rate_loop && loop_.tick(up, now_ms)) rate_changed();
-    if (!pacer_ready || !tx_.data_allowed(now_ms)) return Next::None;
+  // (§5.5) and hands nothing over. Control goes first, at the floor; video at
+  // the home rate. Wrap: the frame counter would wrap; the process must exit
+  // and be restarted (WIRE §3).
+  Next next(uint64_t now_ms, Handover* out) {
+    if (!tx_.link_up(now_ms)) {
+      q_.flush_video();
+      return Next::None;
+    }
     auto d = q_.pop(now_ms);
     if (!d) return Next::None;
     const uint32_t c = tx_.take_counter();
     if (!c) return Next::Wrap;
+    const bool video = d->stream == Stream::Video;
     out->stream = d->stream;
     out->counter = c;
-    out->mcs = RateLoop::kFloor;
-    out->trial_mpdu.clear();
-    uint8_t flags = 0;
-    bool trial = false;
-    if (d->stream == Stream::Video) {
-      flags = kFlagVideo;
-      out->mcs = video_mcs();
-      trial = c_.rate_loop && loop_.on_video(c, now_ms);
-    }
-    build_mpdu(peer_, own_, link_, header(kTypeData, flags, c), d->data.data(), d->data.size(), &out->mpdu);
-    if (trial)  // WIRE §4: the same counter, group-addressed, aired once
-      build_mpdu(group_, own_, link_, header(kTypeData, flags | kFlagTrial, c), d->data.data(), d->data.size(),
-                 &out->trial_mpdu);
+    out->mcs = video ? c_.home : kFloorMcs;
+    build_mpdu(peer_, own_, link_, header(kTypeData, video ? kFlagVideo : 0, c), d->data.data(), d->data.size(),
+               &out->mpdu);
     return Next::Frame;
   }
 
@@ -104,14 +92,8 @@ class Link {
   Rx on_frame(const uint8_t* mpdu, size_t len, uint64_t now_ms) {
     Rx r;
     r.v = rx_.on_frame(mpdu, len);
-    if (r.v.peer_restarted) {
-      tx_.on_peer_restart();
-      loop_.on_peer_restart();
-    }
-    if (r.v.kind == Verdict::Kind::Receipt) {
-      r.j = tx_.on_receipt(r.v.receipt, now_ms);
-      if (c_.rate_loop && loop_.on_receipt(r.v.receipt, r.v.receipt_seq, r.j, c_.epoch, now_ms)) rate_changed();
-    }
+    if (r.v.peer_restarted) tx_.on_peer_restart();
+    if (r.v.kind == Verdict::Kind::Receipt) r.j = tx_.on_receipt(r.v.receipt, now_ms);
     return r;
   }
 
@@ -127,10 +109,8 @@ class Link {
     return s;
   }
 
-  uint8_t video_mcs() const { return c_.rate_loop ? loop_.rate() : c_.home; }
-  uint64_t rate_changes() const { return rate_changes_; }
+  uint8_t video_mcs() const { return c_.home; }
   Sender& sender() { return tx_; }
-  const RateLoop& loop() const { return loop_; }
   TxQueues& queues() { return q_; }
 
  private:
@@ -143,19 +123,12 @@ class Link {
     return h;
   }
 
-  void rate_changed() {  // WIRE §8: the next baseline is past this counter
-    tx_.on_rate_change();
-    rate_changes_++;
-  }
-
   LinkConfig c_;
   Mac own_, peer_, group_, link_;
   Receiver rx_;
   Sender tx_;
-  RateLoop loop_;
   TxQueues q_;
   uint32_t rcpt_seq_ = 0;
-  uint64_t rate_changes_ = 0;
 };
 
 }  // namespace now

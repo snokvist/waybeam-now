@@ -379,8 +379,8 @@ The first design's cells 1–3 have passed on the 8733BU, 8812BU and 8812EU
 5. **Run** checks 2–4 on this bench, then the 8812CU, the attenuator, and the
    SSC338Q.
 
-`now_bench` keeps its `--no-ack`, `--no-inflight` and `--no-pacer` switches
-until checks 2–4 are recorded.
+`now_bench` keeps `--no-ack`, and gains `--retry N` and `--lifetime-us N`
+(0 = the stock chip) for the D21 sweep and stock comparisons.
 
 ## 13. Prior art
 

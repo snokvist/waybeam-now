@@ -292,6 +292,56 @@ struct DeviceConfig {
      * retries re-air at the descriptor rate. See the RetryFallback enum for
      * why there is no floor form. */
     RetryFallback retry_fallback = RetryFallback::Default;
+    /* The three AC-queue knobs below (src/AcTxQueue.h) are honoured by the
+     * RTL8733B, Jaguar2 and Jaguar3 backends; Jaguar1, Kestrel and the
+     * MT7612U ignore them. All default off: descriptors and registers
+     * byte-identical. Measured on one RTL8733BU and one RTL8812BU, 500 fps
+     * of 1400 B at MCS4, retry 16, 10 s runs, near field; Jaguar3
+     * unmeasured. */
+    /* env: DEVOURER_TX_DATA_BE=1 — RTL8733B and Jaguar2: DATA frames
+     * (802.11 type 2) ride the BE queue (descriptor QSEL 0) and its LOW
+     * bulk-OUT endpoint, instead of MGMT (0x12, HIGH); management and
+     * control frames keep MGMT, and a USB-aggregated URB never mixes the two.
+     * Jaguar3 already does this whenever the adapter has three bulk-OUT
+     * endpoints (jaguar3/TxQueueMap.h) and ignores the knob; with fewer it
+     * keeps DATA on MGMT, where ac_lifetime_us cannot reach it. A
+     * SetAmpduMode TID or DEVOURER_TX_QSEL still wins, and on Jaguar2 the
+     * endpoint follows the final QSEL. What it is for: ac_lifetime_us ages
+     * the AC queues only. What it costs on the vendor EDCA, which is why it
+     * comes with be_fast_retry: BE is TXOP-paced on the RTL8733B (about
+     * 310 fps against about 2600 on MGMT without ACKs, src/rtl8733b/
+     * CLAUDE.md), and a frame whose ACKs fail took 95.8 ms (RTL8733BU) and
+     * 63.8 ms (RTL8812BU) over its 17 airings, against 8.4 ms on MGMT, which
+     * re-airs back to back. */
+    bool data_on_be = false;
+    /* env: DEVOURER_TX_BE_FAST_RETRY=1 — at TX bring-up, clear the BE
+     * queue's EDCA TXOP limit and pull its CWmax down to its CWmin
+     * (REG_EDCA_BE_PARAM 0x0508; AIFS and CWmin kept), so retries on BE
+     * re-air the way MGMT's do. Not the hardware "Fast EDCA" thresholds
+     * (REG_FAST_EDCA_*), which it leaves alone. Measured with the peer not
+     * ACKing: the 17-airing chain fell to 9.2 ms on both parts, every copy at
+     * the descriptor rate; TXOP 0 alone left 64 ms (the window still doubles
+     * to 1023 slots), and CWmax alone, under the RTL8733B's 3 ms TXOP, only
+     * about halved it. Healthy link, ACKing peer: +0.2 ms p50 against MGMT,
+     * 0 lost. The counterpart: BE gives up exponential backoff, as MGMT
+     * already has, so it contends harder than stock BE against other
+     * stations' traffic. On a three-endpoint Jaguar3 adapter, whose DATA is
+     * on BE already, it changes retry timing with no queue change. */
+    bool be_fast_retry = false;
+    /* env: DEVOURER_TX_AC_LIFETIME_US — the MAC drops a frame from an AC
+     * queue (VO/VI/BE/BK) once it has been queued this long, mid retry chain
+     * included (REG_LIFETIME_EN 0x0426 bits 0..3, other bits kept;
+     * REG_PKT_LIFE_TIME 0x04C0; 256 us units, rounded up, max ~16.8 s).
+     * 0 = off: no register touched. MGMT is never aged — see data_on_be.
+     * Measured at 30000 with data_on_be + be_fast_retry, a peer that hears
+     * but never ACKs: 4863 (RTL8733BU) and 4868 (RTL8812BU) frames delivered
+     * in 10 s, p99 30.8 and 31.3 ms. Stock (MGMT; the caller capping its
+     * frames in flight at 32): 1074 at 147 ms p50 and 1114 at 279 ms; the
+     * same lifetime on MGMT changed nothing. The counterpart: a frame a
+     * slow-to-ACK peer would still have taken is dropped as well, and the
+     * drop is reported nowhere (the RTL8733B's LIFE_DROP_NUM, 0x04EC[31:16],
+     * read 0 while frames expired) — count delivery at the receiver. */
+    unsigned ac_lifetime_us = 0;
     /* env: DEVOURER_TX_USB_AGG — USB TX aggregation: max frames packed into
      * one bulk-OUT URB by send_packets (0 = off, the default: send_packets
      * degrades to a per-frame loop and every TX path is byte-identical to

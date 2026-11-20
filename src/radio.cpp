@@ -263,7 +263,11 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   im.session.adopt_lock(lock);
 
   devourer::DeviceConfig dc;
-  dc.tx.retry_limit = 16;                                     // §8 "Retry limit 16"
+  dc.tx.retry_limit = cfg.retry_limit;                        // D21
+  // D20, §5.2: stale frames expire in the chip. Off together (bench only).
+  dc.tx.data_on_be = cfg.lifetime_us != 0;
+  dc.tx.be_fast_retry = cfg.lifetime_us != 0;
+  dc.tx.ac_lifetime_us = cfg.lifetime_us;
   dc.tx.retry_fallback = devourer::RetryFallback::Off;        // §5.2 retries at the frame's rate
   dc.tx.ack_timeout_us = 128;
   dc.tx.report = cfg.tx_report ? 1 : 0;
