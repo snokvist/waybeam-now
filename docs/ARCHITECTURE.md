@@ -336,9 +336,10 @@ about half a second of broken video. That is the cost of D5.
 ## 8. What devourer records for the four adapters
 
 One unit each on a near-field bench; a second unit of the same part is not a
-replicate. Sources: devourer as vendored here (`third_party/devourer`, commit
-`182e344`): `docs/scheduled-mac.md`, `docs/rtl8733b.md`, `src/AdapterCaps.h`.
-waybeam-link vendors an older devourer; these citations are to this copy.
+replicate. Sources: devourer at commit `182e344`, where these citations were
+checked: `docs/scheduled-mac.md`, `docs/rtl8733b.md`, `src/AdapterCaps.h`.
+The vendored copy is now `3855c89` (2026-11-20, `third_party/README.md`).
+waybeam-link vendors an older devourer.
 
 | Adapter | Answers ACKs | Solicits ACKs as sender | Notes |
 |---|---|---|---|
