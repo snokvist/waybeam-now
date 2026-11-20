@@ -114,6 +114,15 @@ struct State {
   uint64_t in_held[2] = {};    // times a stream's queue filled and its socket was held
   int64_t rssi_sum = 0;
   uint64_t rssi_n = 0;
+  // Receipts, the in-flight bound's only release (WIRE §8): own sends that
+  // failed; the peer's lost (sequence gaps) and late (over 1.5 intervals
+  // after the one before); times handover stopped at the bound with video
+  // queued. Peaks are per second, reset at each print.
+  uint64_t rcpt_send_fail = 0, rcpt_heard = 0, rcpt_lost = 0, rcpt_late = 0, bound_stalls = 0;
+  uint32_t last_rcpt_seq = 0;
+  uint64_t last_rcpt_us = 0;
+  uint32_t sec_in_flight_max = 0;
+  uint64_t sec_rcpt_gap_max_us = 0, sec_rcpt_tx_gap_max_us = 0;
   explicit State(const LinkConfig& c) : link(c) {}
 };
 
@@ -259,6 +268,8 @@ int main(int argc, char** argv) {
       return ok;
     };
     Handover h;
+    uint64_t last_rcpt_tx = 0;
+    bool at_bound = false;
     while (!g_stop) {
       const uint64_t now = now_us();
       if (now >= next_rcpt) {
@@ -267,7 +278,13 @@ int main(int argc, char** argv) {
           std::lock_guard<std::mutex> lk(st.mu);
           f = st.link.receipt_frame();
         }
-        send(RateLoop::kFloor, f);  // D16
+        const bool ok = send(RateLoop::kFloor, f);  // D16
+        {
+          std::lock_guard<std::mutex> lk(st.mu);
+          st.rcpt_send_fail += !ok;
+          if (last_rcpt_tx) st.sec_rcpt_tx_gap_max_us = std::max(st.sec_rcpt_tx_gap_max_us, now - last_rcpt_tx);
+        }
+        last_rcpt_tx = now;
         next_rcpt += kReceiptIntervalUs;
         if (next_rcpt < now) next_rcpt = now + kReceiptIntervalUs;
         continue;
@@ -276,6 +293,9 @@ int main(int argc, char** argv) {
       {
         std::unique_lock<std::mutex> lk(st.mu);
         n = st.link.next(now / 1000, pacer.ready(now), &h);
+        const bool stalled = n == Link::Next::None && st.link.sender().gated() && !st.link.queues().empty();
+        st.bound_stalls += stalled && !at_bound;
+        at_bound = stalled;
         if (n == Link::Next::None) {
           // Sleep to the next receipt, the pacer, or a wake; at most 1 ms so
           // the gates and timers are re-checked.
@@ -298,6 +318,7 @@ int main(int argc, char** argv) {
       st.sent[size_t(h.stream)]++;
       st.trials += !h.trial_mpdu.empty();
       st.send_fail += !ok + !trial_ok;
+      st.sec_in_flight_max = std::max(st.sec_in_flight_max, st.link.sender().in_flight());
     }
   });
 
@@ -321,6 +342,15 @@ int main(int argc, char** argv) {
         }
         if (v.kind == Verdict::Kind::Receipt) {
           st.cv.notify_one();  // it may have cleared the in-flight gate
+          if (st.rcpt_heard && v.receipt_seq > st.last_rcpt_seq) {  // not across a peer restart
+            st.rcpt_lost += v.receipt_seq - st.last_rcpt_seq - 1;
+            const uint64_t gap = fr.t_us - st.last_rcpt_us;
+            st.rcpt_late += gap > kReceiptIntervalUs * 3 / 2;
+            st.sec_rcpt_gap_max_us = std::max(st.sec_rcpt_gap_max_us, gap);
+          }
+          st.rcpt_heard++;
+          st.last_rcpt_seq = v.receipt_seq;
+          st.last_rcpt_us = fr.t_us;
           if (j.judged) {
             st.judged_delivered += j.delivered;
             st.judged_lost += j.lost;
@@ -368,7 +398,7 @@ int main(int argc, char** argv) {
     const QueueStats& qs = l.queues().stats();
     const Statement s = l.statement(now / 1000);  // link_up, queue_ms, capacity: one reading
     std::snprintf(line, sizeof line,
-        "{\"ev\":\"sec\",\"t\":%u,\"link_up\":%s,\"mcs\":%u,\"in_flight\":%u,\"queue_ms\":%u,"
+        "{\"ev\":\"sec\",\"t\":%u,\"link_up\":%s,\"mcs\":%u,\"in_flight\":%u,\"in_flight_max\":%u,\"queue_ms\":%u,"
         "\"capacity_kbps\":%u,"
         "\"in\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"bad\":%" PRIu64 ",\"expired_video\":%" PRIu64
         ",\"expired_control\":%" PRIu64 ",\"held_video\":%" PRIu64 ",\"held_control\":%" PRIu64 "},"
@@ -377,16 +407,23 @@ int main(int argc, char** argv) {
         ",\"troubles\":%" PRIu64 ",\"write_offs\":%" PRIu64 "},"
         "\"rx\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"dup\":%" PRIu64 ",\"heard\":%" PRIu64
         ",\"rssi\":%.1f},"
+        "\"rcpt\":{\"send_fail\":%" PRIu64 ",\"heard\":%" PRIu64 ",\"lost\":%" PRIu64 ",\"late\":%" PRIu64
+        ",\"gap_max_ms\":%.1f,\"tx_gap_max_ms\":%.1f,\"bound_stalls\":%" PRIu64 "},"
         "\"out\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"absent\":%" PRIu64 ",\"full\":%" PRIu64
         ",\"errors\":%" PRIu64 ",\"statements\":%" PRIu64 ",\"statements_missed\":%" PRIu64 "}}\n",
-        sec_n, s.link_up ? "true" : "false", l.video_mcs(), l.sender().in_flight(), s.queue_ms, s.capacity_kbps,
+        sec_n, s.link_up ? "true" : "false", l.video_mcs(), l.sender().in_flight(), st.sec_in_flight_max, s.queue_ms,
+        s.capacity_kbps,
         qs.queued[1], qs.queued[0],
         st.in_bad, qs.expired[1], qs.expired[0], st.in_held[1], st.in_held[0], st.sent[1], st.sent[0], st.trials,
         st.send_fail, st.judged_delivered, st.judged_lost, st.judged_retried, l.rate_changes(), l.loop().troubles(),
         l.sender().write_offs(), st.rx_delivered[1], st.rx_delivered[0], st.rx_dup, st.heard,
-        st.rssi_n ? double(st.rssi_sum) / double(st.rssi_n) : 0.0, out[1].sent, out[0].sent,
+        st.rssi_n ? double(st.rssi_sum) / double(st.rssi_n) : 0.0, st.rcpt_send_fail, st.rcpt_heard, st.rcpt_lost,
+        st.rcpt_late, double(st.sec_rcpt_gap_max_us) / 1000.0, double(st.sec_rcpt_tx_gap_max_us) / 1000.0,
+        st.bound_stalls, out[1].sent, out[0].sent,
         out[0].absent + out[1].absent, out[0].full + out[1].full, out[0].errors + out[1].errors, stmt_sent,
         stmt_missed);
+    st.sec_in_flight_max = 0;
+    st.sec_rcpt_gap_max_us = st.sec_rcpt_tx_gap_max_us = 0;
     }
     std::fputs(line, stdout);
     std::fflush(stdout);

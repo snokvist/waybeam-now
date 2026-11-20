@@ -124,7 +124,7 @@ Pct pct(std::vector<uint32_t>& v) {
 
 // Per-second counters; everything under State::mu.
 struct Sec {
-  uint64_t data = 0, send_fail = 0, receipts_sent = 0, trials_sent = 0, rate_changes = 0;
+  uint64_t data = 0, send_fail = 0, receipts_sent = 0, rcpt_fail = 0, trials_sent = 0, rate_changes = 0;
   std::vector<uint32_t> send_us;
   uint32_t in_flight = 0, in_flight_max = 0;
   uint64_t judged = 0, delivered = 0, lost = 0, tail_lost = 0, retried = 0;
@@ -257,11 +257,12 @@ int main(int argc, char** argv) {
           f = st.link.receipt_frame();
         }
         uint64_t dur;
-        timed_send(RateLoop::kFloor, f, &dur);  // D16
+        const bool ok = timed_send(RateLoop::kFloor, f, &dur);  // D16
         next_rcpt += kReceiptIntervalUs;
         if (next_rcpt < now) next_rcpt = now + kReceiptIntervalUs;
         std::lock_guard<std::mutex> lk(st.mu);
         st.sec.receipts_sent++;
+        st.sec.rcpt_fail += !ok;
         continue;
       }
       Link::Next n;
@@ -423,7 +424,7 @@ int main(int argc, char** argv) {
     }
     std::printf(
         "{\"ev\":\"sec\",\"t\":%u,\"role\":%u,"
-        "\"tx\":{\"data\":%" PRIu64 ",\"send_fail\":%" PRIu64 ",\"rcpt_sent\":%" PRIu64 ",\"send_us_p50\":%" PRIu64
+        "\"tx\":{\"data\":%" PRIu64 ",\"send_fail\":%" PRIu64 ",\"rcpt_sent\":%" PRIu64 ",\"rcpt_fail\":%" PRIu64 ",\"send_us_p50\":%" PRIu64
         ",\"send_us_p99\":%" PRIu64 ",\"send_us_max\":%" PRIu64 ",\"in_flight\":%u,\"in_flight_max\":%u,"
         "\"gated\":%s,\"write_offs\":%" PRIu64 ",\"link_up\":%s,\"peer_hears\":%s,\"judged\":%" PRIu64
         ",\"delivered\":%" PRIu64 ",\"lost\":%" PRIu64 ",\"tail_lost\":%" PRIu64 ",\"retried\":%" PRIu64
@@ -435,7 +436,7 @@ int main(int argc, char** argv) {
         ",\"q_drop\":%" PRIu64 ",\"crc\":%" PRIu64 ",\"foreign\":%" PRIu64
         ",\"rates\":{%s},\"rates_retry\":{%s}},"
         "\"txr\":{\"n\":%" PRIu64 ",\"airings_mean\":%.3f,\"retry_drops\":%" PRIu64 ",\"rates\":{%s}}}\n",
-        sec_n, o.role, s.data, s.send_fail, s.receipts_sent, sp.p50, sp.p99, sp.max, s.in_flight, s.in_flight_max,
+        sec_n, o.role, s.data, s.send_fail, s.receipts_sent, s.rcpt_fail, sp.p50, sp.p99, sp.max, s.in_flight, s.in_flight_max,
         gated ? "true" : "false", write_offs, up ? "true" : "false", hears ? "true" : "false", s.judged, s.delivered,
         s.lost, s.tail_lost, s.retried, s.delivered * o.len * 8 / 1000, ts.submitted - ts_prev.submitted,
         ts.failed - ts_prev.failed, ts.inflight, rate, s.trials_sent, s.rate_changes, troubles, s.heard, s.rx_delivered, s.rx_bytes * 8 / 1000, s.dup, s.retry_any,
