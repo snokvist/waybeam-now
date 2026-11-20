@@ -538,3 +538,14 @@ with a new epoch.
   against a `queue_ms` of 60. The rest waited in the kernel socket queue
   (this host's `max_dgram_qlen` is 512) and in the chip. As ARCHITECTURE §7
   now says, that wait is not counted in the deadline or in `queue_ms`.
+
+**After `now::Link`** (`d20e699`, the review's refactor: `now_link` and
+`now_bench` both drive one core class). Regression on the same rig,
+8812BU → 8733BU, one run each. Logs: `bench/logs/2026-11-20-rate-loop/r1-*`,
+`bench/logs/2026-11-20-link-refactor/`, `bench/logs/2026-11-20-now-link/k5-*`.
+
+| Run | Before | After |
+|---|---|---|
+| `now_bench --loop`, home MCS4, 500/s | MCS4 within 1 s, 0 lost | MCS4 within 1 s, 4975 / 4975, 0 lost |
+| `now_bench`, saturated, fixed MCS2, gates off (cell 2 shape) | 13.9 Mbit/s | 14.0 Mbit/s |
+| `now_link` socket to socket, 500/s + control | 5000 / 5000, p50 1.53 ms | 5000 / 5000, 100 / 100, p50 1.52 ms |

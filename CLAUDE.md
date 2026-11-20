@@ -27,6 +27,8 @@ Design history before this repo: waybeam-p2p PR #23.
   - `pacer.h`: airtime model + pacer
   - `rate.h`: ARCHITECTURE §5.3 rate loop + WIRE §8 trial batches
   - `queue.h`: the two stream queues (bounds, deadlines, priority)
+  - `link.h`: one end of the link without the radio (all of the above wired
+    together; `now_link` and `now_bench` drive it)
 - `include/now/radio.h` and `src/radio.cpp` are the devourer glue, forked from
   waybeam-p2p. `include/now/sockets.h` and `src/sockets.cpp` are the Unix
   datagram socket glue (§7).
