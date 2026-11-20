@@ -165,14 +165,14 @@ hears; retry share is the rise in `retried` over delivered. The first
 receipt after a start, a link-up or a peer restart sets the baseline and is
 not counted.
 
-A receipt about this end's epoch whose counters cannot be true is rejected
-whole, for liveness as well as statistics, and counted: `highest` above
+A receipt about this end's epoch whose counters cannot be true is not used
+for statistics, and is counted: `highest` above
 this end's own counter, `unique` above `highest`, `retried` above `unique`,
 or, against the baseline, any of the three lower. Within one peer epoch
 they only rise; a peer restart is seen in its new epoch (§7.4) before its
 first receipt is read. A rejection also drops the baseline, since the
-baseline may be the receipt that was wrong: the next receipt sets it again,
-so one bad receipt costs one interval of statistics, never the link.
+baseline may be the receipt that was wrong: the next receipt sets it again.
+It still counts for liveness: statistics never cost the link.
 
 Nothing here gates DATA while the link is up. Receipts are always sent.
 

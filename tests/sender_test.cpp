@@ -134,7 +134,7 @@ int main() {
     CHECK(j.judged && j.delivered == 9 && j.lost == 1);
   }
 
-  // A receipt whose counters cannot be true is rejected whole; the next one
+  // A receipt whose counters cannot be true is not used; the next one
   // sets a new baseline (bench 2026-11-20: such receipts wrapped delivered,
   // lost and retried by 2^32).
   {
@@ -163,14 +163,15 @@ int main() {
     CHECK(s.on_receipt(rcpt(5, 5, 6), 0).rejected);
     CHECK(!s.on_receipt(rcpt(10, 10, 10), 0).rejected);
   }
-  // A rejected receipt is not news: it neither raises the link nor keeps it up.
+  // Statistics never cost the link: a peer whose `highest` stays ahead of
+  // our counter (one misread frame number at its end) has every receipt
+  // rejected, and the link stays up on them (review 2026-11-20: rejecting
+  // them whole took the link down for good, the counter never caught up).
   {
     Sender s(kEpoch);
-    CHECK(s.on_receipt(rcpt(1, 1), 0).rejected && !s.link_up(0));
-    s.on_receipt(rcpt(0, 0), 100);
-    CHECK(s.link_up(100));
-    s.on_receipt(rcpt(1, 1), 1000);
-    CHECK(!s.link_up(1101));
+    CHECK(s.on_receipt(rcpt(70000, 1), 0).rejected && s.link_up(0));
+    for (uint64_t t = 25; t <= 5000; t += 25) CHECK(s.on_receipt(rcpt(70000, 1), t).rejected);
+    CHECK(s.link_up(5000));
   }
   // A wrong receipt that looked plausible became the baseline: the genuine
   // ones after it read as lower. One is rejected, the next sets a new

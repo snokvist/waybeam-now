@@ -20,7 +20,7 @@ namespace now {
 // log only.
 struct Judgement {
   bool judged = false;     // false: a baseline-setting receipt, not about our epoch, or rejected
-  bool rejected = false;   // about our epoch, but its counters cannot be true: ignored whole
+  bool rejected = false;   // about our epoch, but its counters cannot be true: not used
   uint32_t delivered = 0;  // rise in `unique`
   uint32_t lost = 0;       // rise in `highest` minus rise in `unique`
   uint32_t retried = 0;    // rise in `retried`
@@ -48,18 +48,19 @@ class Sender {
 
   Judgement on_receipt(const Receipt& r, uint64_t now_ms) {
     Judgement j;
-    // §8: counters that cannot be true: ignored whole, and the baseline
-    // dropped, since it may be the bad one; the next receipt sets it again.
-    if (!plausible(r)) {
-      j.rejected = true;
-      baseline_valid_ = false;
-      return j;
-    }
     last_receipt_ms_ = now_ms;
     have_receipt_ = true;
     heard_ago_ = r.heard_ago;
     update_link(now_ms);
     if (r.peer_epoch != epoch_) return j;
+    // §8: counters that cannot be true are not used, and the baseline is
+    // dropped, since it may be the wrong one; the next receipt sets it again.
+    // Liveness is kept: statistics must never cost the link.
+    if (!plausible(r)) {
+      j.rejected = true;
+      baseline_valid_ = false;
+      return j;
+    }
     if (baseline_valid_) {
       j.judged = true;
       j.delivered = r.unique - base_.unique;
@@ -85,11 +86,10 @@ class Sender {
   bool peer_hears() const { return have_receipt_ && heard_ago_ <= kHeardAgoMax; }
 
  private:
-  // About our epoch: the peer cannot have heard a frame not yet handed over;
-  // it counts one `unique` per new `highest` and one `retried` per `unique`;
-  // and within one of its epochs, all three only rise.
+  // The peer cannot have heard a frame not yet handed over; it counts one
+  // `unique` per new `highest` and one `retried` per `unique`; and within
+  // one of its epochs, all three only rise.
   bool plausible(const Receipt& r) const {
-    if (r.peer_epoch != epoch_) return true;
     if (r.highest > counter_ || r.unique > r.highest || r.retried > r.unique) return false;
     return !baseline_valid_ ||
            (r.highest >= base_.highest && r.unique >= base_.unique && r.retried >= base_.retried);
