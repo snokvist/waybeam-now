@@ -85,9 +85,14 @@ class Adapter {
   void set_tx_report_sink(std::function<void(const devourer::TxReport&)> sink);
 
   const char* chip_name() const;
-  // How long the send in progress has been running; 0 when none is. A send
-  // stuck past 2 s ends the process (ARCHITECTURE §5.5): the caller checks.
+  // How long the send in progress has been running; 0 when none is. One
+  // sending thread is assumed (both binaries have one).
   uint64_t send_stuck_us() const;
+  static constexpr uint64_t kSendStuckUs = 2000000;  // ARCHITECTURE §5.5
+  // The main loop's watchdogs: a send stuck past kSendStuckUs is logged and
+  // ends the process at once (_exit(4), a wedged send cannot be joined); a
+  // failed RX worker (rx_failed) is logged and returns true, for exit code 2.
+  bool watchdog() const;
   devourer::TxStats tx_stats();
 
   struct Counters {

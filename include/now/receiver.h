@@ -34,6 +34,8 @@ struct Verdict {
   // Receipt: the decoded receipt and its sequence number, for the sender side.
   Receipt receipt;
   uint32_t receipt_seq = 0;
+  // From this link's peer: everything but a frame §7.1–§7.3 rejects.
+  bool heard() const { return drop != Drop::Foreign && drop != Drop::BadMagic && drop != Drop::Malformed; }
 };
 
 class Receiver {

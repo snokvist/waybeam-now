@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <deque>
 #include <chrono>
 #include <cinttypes>
 #include <condition_variable>
@@ -42,8 +43,7 @@ using namespace now;
 
 namespace {
 
-constexpr uint64_t kReceiptIntervalUs = 25000;  // WIRE §7
-constexpr uint64_t kSendStuckUs = 2000000;       // ARCHITECTURE §5.5
+constexpr uint64_t kReceiptIntervalUs = Link::kReceiptIntervalMs * 1000;
 constexpr int kQlenWant = 256;                   // §7: waybeam_venc's own figure
 constexpr uint64_t kStatementIntervalUs = 100000;  // WIRE §9
 
@@ -150,8 +150,8 @@ int main(int argc, char** argv) {
     logger->warn("net.unix.max_dgram_qlen is {} (< {}): a sender to this link's sockets waits when its queue is full",
                  qlen, kQlenWant);
   DgramOut out[2] = {DgramOut(o.control_out), DgramOut(o.video_out)};
-  std::vector<std::unique_ptr<DgramOut>> stmt_out;
-  for (const auto& p : o.statement_out) stmt_out.push_back(std::make_unique<DgramOut>(p));
+  std::deque<DgramOut> stmt_out;  // DgramOut does not move; a deque never moves its elements
+  for (const auto& p : o.statement_out) stmt_out.emplace_back(p);
   bool bad = false;
   auto check = [&bad](const DgramOut& d, const std::string& name) {
     if (d.ok()) return;
@@ -160,7 +160,7 @@ int main(int argc, char** argv) {
   };
   check(out[0], o.control_out);
   check(out[1], o.video_out);
-  for (size_t i = 0; i < stmt_out.size(); i++) check(*stmt_out[i], o.statement_out[i]);
+  for (size_t i = 0; i < stmt_out.size(); i++) check(stmt_out[i], o.statement_out[i]);
   if (bad) return 64;
 
   RadioCfg cfg;
@@ -314,7 +314,7 @@ int main(int argc, char** argv) {
         const Link::Rx r = st.link.on_frame(fr.mpdu.data(), fr.mpdu.size(), fr.t_us / 1000);
         v = r.v;
         const Judgement& j = r.j;
-        if (v.drop != Drop::Foreign && v.drop != Drop::BadMagic && v.drop != Drop::Malformed) {
+        if (v.heard()) {
           st.heard++;
           st.rssi_sum += fr.rssi_dbm;
           st.rssi_n++;
@@ -336,14 +336,7 @@ int main(int argc, char** argv) {
       if (v.kind == Verdict::Kind::Deliver) out[v.video ? 1 : 0].send(v.payload, v.payload_len);
     }
     const uint64_t now = now_us();
-    if (const uint64_t stuck = ad->send_stuck_us(); stuck > kSendStuckUs) {
-      logger->error("send stuck for {} ms; exiting (ARCHITECTURE §5.5)", stuck / 1000);
-      std::fflush(nullptr);
-      _exit(4);
-    }
-    std::string why;
-    if (ad->rx_failed(&why)) {
-      logger->error("RX worker failed: {}", why);
+    if (ad->watchdog()) {
       exit_code = 2;
       g_stop = true;
     }
@@ -356,7 +349,7 @@ int main(int argc, char** argv) {
       }
       uint8_t b[kStatementLen];
       encode_statement(stmt, b);
-      for (auto& so : stmt_out) so->send(b, sizeof b);  // absent or full: that one is missed
+      for (auto& so : stmt_out) so.send(b, sizeof b);  // absent or full: that one is missed
     }
     if (now < next_sec) continue;
     next_sec += 1000000;
@@ -366,15 +359,14 @@ int main(int argc, char** argv) {
     char line[2048];
     uint64_t stmt_sent = 0, stmt_missed = 0;
     for (const auto& so : stmt_out) {
-      stmt_sent += so->sent;
-      stmt_missed += so->absent + so->full + so->errors;
+      stmt_sent += so.sent;
+      stmt_missed += so.absent + so.full + so.errors;
     }
     {
     std::lock_guard<std::mutex> lk(st.mu);
     Link& l = st.link;
     const QueueStats& qs = l.queues().stats();
-    const uint32_t queue_ms = l.queues().video_age_ms(now / 1000);
-    const bool up = l.sender().link_up(now / 1000);
+    const Statement s = l.statement(now / 1000);  // link_up, queue_ms, capacity: one reading
     std::snprintf(line, sizeof line,
         "{\"ev\":\"sec\",\"t\":%u,\"link_up\":%s,\"mcs\":%u,\"in_flight\":%u,\"queue_ms\":%u,"
         "\"capacity_kbps\":%u,"
@@ -387,7 +379,7 @@ int main(int argc, char** argv) {
         ",\"rssi\":%.1f},"
         "\"out\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"absent\":%" PRIu64 ",\"full\":%" PRIu64
         ",\"errors\":%" PRIu64 ",\"statements\":%" PRIu64 ",\"statements_missed\":%" PRIu64 "}}\n",
-        sec_n, up ? "true" : "false", l.video_mcs(), l.sender().in_flight(), queue_ms, stmt.capacity_kbps,
+        sec_n, s.link_up ? "true" : "false", l.video_mcs(), l.sender().in_flight(), s.queue_ms, s.capacity_kbps,
         qs.queued[1], qs.queued[0],
         st.in_bad, qs.expired[1], qs.expired[0], st.in_held[1], st.in_held[0], st.sent[1], st.sent[0], st.trials,
         st.send_fail, st.judged_delivered, st.judged_lost, st.judged_retried, l.rate_changes(), l.loop().troubles(),
