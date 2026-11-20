@@ -170,6 +170,17 @@ int main() {
     s.on_receipt(rcpt(1, 1), 1000);
     CHECK(!s.link_up(1101));
   }
+  // After an outage the baseline is gone whether or not anyone asked
+  // link_up() in between: the first receipt is not held against the last.
+  {
+    Sender s(kEpoch);
+    s.on_receipt(rcpt(0, 0), 0);
+    send(s, 100);
+    s.on_receipt(rcpt(100, 100), 25);
+    send(s, 10);
+    auto j = s.on_receipt(rcpt(110, 4), 2025);  // no link_up() since 25
+    CHECK(!j.rejected && !j.judged && s.link_up(2025));
+  }
   // Lower counters after a peer restart are the new receiver's, not rejected.
   {
     Sender s(kEpoch);
