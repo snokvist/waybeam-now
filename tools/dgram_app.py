@@ -4,16 +4,18 @@
 
   dgram_app.py send PATH --pps N --len L --duration S
   dgram_app.py recv PATH --duration S
+  dgram_app.py stmt PATH --duration S
 
 `send` writes one datagram per frame: CLOCK_MONOTONIC ns (8 B), a sequence
 number (4 B), filler. `recv` binds PATH and prints one JSON summary line:
 datagrams, unique, out of order, and send-to-delivery latency. Latency is
-only meaningful with both ends on one host.
+only meaningful with both ends on one host. `stmt` binds PATH and prints each
+capacity statement (WIRE §9) as one JSON line, with its arrival time.
 """
 import argparse, json, os, socket, struct, time
 
 ap = argparse.ArgumentParser()
-ap.add_argument("mode", choices=["send", "recv"])
+ap.add_argument("mode", choices=["send", "recv", "stmt"])
 ap.add_argument("path")
 ap.add_argument("--pps", type=float, default=500)
 ap.add_argument("--len", type=int, default=1400)
@@ -37,6 +39,27 @@ if a.mode == "send":
         if d > 0:
             time.sleep(d)
     print(json.dumps({"ev": "send", "sent": n, "fails": fails}))
+elif a.mode == "stmt":
+    try:
+        os.unlink(a.path)
+    except FileNotFoundError:
+        pass
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    s.bind(a.path)
+    s.settimeout(0.2)
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < a.duration:
+        try:
+            p = s.recv(64)
+        except socket.timeout:
+            continue
+        if len(p) != 16 or p[:3] != b"\x57\x4e\x01":
+            print(json.dumps({"ev": "bad_statement", "len": len(p)}))
+            continue
+        cap, q, exp = struct.unpack_from("<III", p, 4)
+        print(json.dumps({"ev": "stmt", "t": round(time.monotonic() - t0, 3), "link": p[3],
+                          "capacity_kbps": cap, "queue_ms": q, "expired": exp}), flush=True)
+    os.unlink(a.path)
 else:
     try:
         os.unlink(a.path)

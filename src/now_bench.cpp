@@ -6,7 +6,7 @@
 // arithmetic (WIRE §8), and prints one NDJSON line a second on stdout plus a
 // summary line at exit. Logs go to stderr.
 //
-// Not the link: no sockets, no rate loop, no capacity statement (§12). The
+// Not the link: no sockets, no capacity statement (that is now_link). The
 // DATA payload carries the host monotonic µs at handover, so `lat_us` is
 // handover-to-delivery — meaningful only when both ends run on ONE host.
 #include <signal.h>

@@ -39,6 +39,11 @@ struct Air {
   uint64_t t = 0;
   bool a_to_b = true, b_to_a = true;  // false: that direction is cut
   bool b_deaf_data = false;           // b hears receipts but not a's DATA (no ACK on air)
+  int handover_every = 1;             // the air takes one DATA frame per this many ms (1: unlimited)
+  int drop_every = 0;                 // lose every Nth DATA frame on the air (0: none)
+  uint64_t data_aired = 0;
+  Statement stmt;                     // a's last statement (every 100 ms)
+  uint64_t up_not_cap = 0;            // statements saying up with anything but the cap
   uint32_t seq = 0;
   // At b:
   uint64_t video = 0, control = 0, max_age = 0, trials_aired = 0;
@@ -54,6 +59,7 @@ struct Air {
 
   void to_b(const std::vector<uint8_t>& f, bool data) {
     if (!a_to_b || (data && b_deaf_data)) return;
+    if (data && drop_every && ++data_aired % uint64_t(drop_every) == 0) return;
     auto r = b->on_frame(f.data(), f.size(), t);
     if (r.v.kind != Verdict::Kind::Deliver) return;
     (r.v.video ? video : control)++;
@@ -88,8 +94,14 @@ struct Air {
         }
       }
     }
+    if (t % 100 == 0) {
+      stmt = a->statement(t);
+      up_not_cap += stmt.link_up && stmt.capacity_kbps != Link::kCapKbps;
+      up_not_cap += !stmt.link_up && stmt.capacity_kbps != 0;
+    }
     Handover h;
-    while (a->next(t, true, &h) == Link::Next::Frame) {
+    const bool air_free = handover_every <= 1 || t % uint64_t(handover_every) == 0;
+    while (air_free && a->next(t, true, &h) == Link::Next::Frame) {
       handed[size_t(h.stream)]++;
       if (h.stream == Stream::Video) {
         last_video_mcs = h.mcs;
@@ -98,6 +110,10 @@ struct Air {
         control_not_floor += h.mcs != RateLoop::kFloor;
       }
       to_b(h.mpdu, true);
+      if (handover_every > 1) {  // one frame per slot on a limited air
+        if (!h.trial_mpdu.empty()) to_b(h.trial_mpdu, true);
+        break;
+      }
       if (!h.trial_mpdu.empty()) {
         trials_aired++;
         const Mac g = group_addr(0x5742);
@@ -128,6 +144,7 @@ int main() {
     CHECK(air.in_order && air.max_age <= 60);
     CHECK(air.a->loop().troubles() == 0 && air.a->sender().in_flight() < 32);
     CHECK(air.trial_not_group == 0 && air.a->rate_changes() >= 2 && air.judged_across_change == 0);
+    CHECK(air.stmt.link_up && air.stmt.capacity_kbps == 8000 && air.stmt.queue_ms <= 2 && air.up_not_cap == 0);
   }
   // Before link-up, video is flushed, not queued for later (§5.5).
   {
@@ -178,6 +195,7 @@ int main() {
     air.run(1500);
     CHECK(!air.a->sender().link_up(air.t) && air.a->loop().rate() == 2);
     CHECK(air.a->queues().video_age_ms(air.t) == 0);
+    CHECK(!air.stmt.link_up && air.stmt.capacity_kbps == 0 && air.stmt.expired > 0);
     air.a_to_b = air.b_to_a = true;
     air.max_age = 0;
     const uint64_t v0 = air.video;
@@ -185,6 +203,19 @@ int main() {
     CHECK(air.a->sender().link_up(air.t) && air.video - v0 > 900);
     CHECK(air.max_age <= 60 && air.in_order);  // nothing stale after the outage
     CHECK(air.a->loop().rate() == 4);
+    CHECK(air.stmt.link_up && air.stmt.capacity_kbps == 8000 && air.up_not_cap == 0);
+  }
+  // The floor cannot carry what is offered (the air takes one frame every
+  // 2 ms and loses one in ten, so the loop stays at the floor; 1000/s with
+  // control is offered): video backs up and expires, but the statement still
+  // says the cap. Capacity never follows the radio (operator, 2026-11-20).
+  {
+    Air air;
+    air.handover_every = 2;
+    air.drop_every = 10;
+    air.run(3000, 1, 4);
+    CHECK(air.a->loop().rate() == 2 && air.stmt.queue_ms >= 40 && air.stmt.expired > 0);
+    CHECK(air.stmt.link_up && air.stmt.capacity_kbps == 8000 && air.up_not_cap == 0);
   }
   // The receiving end restarts (a new epoch): the sender carries on.
   {
@@ -194,6 +225,13 @@ int main() {
     const uint64_t v0 = air.video;
     air.run(2000);
     CHECK(air.video - v0 > 900 && air.a->sender().link_up(air.t) && air.a->loop().rate() == 4);
+  }
+  // The statement's `expired` is video only (operator, 2026-11-20).
+  {
+    Link l(cfg(0, 0xA1));
+    l.push(Stream::Control, dg(0, 0, 50), 0);
+    const Statement s = l.statement(300);  // control past its 200 ms deadline
+    CHECK(l.queues().stats().expired[0] == 1 && s.expired == 0);
   }
   return check_done("link");
 }

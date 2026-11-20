@@ -41,6 +41,7 @@ struct LinkConfig {
 
 class Link {
  public:
+  static constexpr uint32_t kCapKbps = 8000;  // D14
   enum class Next : uint8_t { None, Frame, Wrap };
 
   explicit Link(const LinkConfig& c)
@@ -111,6 +112,18 @@ class Link {
       if (c_.rate_loop && loop_.on_receipt(r.v.receipt, r.v.receipt_seq, r.j, c_.epoch, now_ms)) rate_changed();
     }
     return r;
+  }
+
+  // The capacity statement (ARCHITECTURE §6, WIRE §9), every 100 ms.
+  // The capacity is the cap while the link is up and 0 while it is down;
+  // it never follows the radio (operator, 2026-11-20: no "short" state).
+  Statement statement(uint64_t now_ms) {
+    Statement s;
+    s.link_up = tx_.link_up(now_ms);
+    s.capacity_kbps = s.link_up ? kCapKbps : 0;
+    s.queue_ms = q_.video_age_ms(now_ms);
+    s.expired = uint32_t(q_.stats().expired[1]);  // video only, like queue_ms (operator, 2026-11-20)
+    return s;
   }
 
   uint8_t video_mcs() const { return c_.rate_loop ? loop_.rate() : c_.home; }

@@ -40,7 +40,6 @@ Design history before this repo: waybeam-p2p PR #23.
 - `third_party/devourer` is vendored. **Never edit it.** Provenance is in
   `third_party/README.md`.
 
-Not built yet (ARCHITECTURE §12): the capacity statement output.
 
 ## Build and test
 

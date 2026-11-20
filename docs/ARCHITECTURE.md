@@ -37,7 +37,7 @@ fragmentation, USB batching.
 | D4 | Sender applications are steered by pluggable adaptors, one per application, outside the link. |
 | D5 | Backpressure is not the feedback lever: it causes delay and frame decimation. (Clarified 2026-11-20: backpressure inside the link is allowed; it must not be the way the encoder learns to slow down. That is the capacity statement.) |
 | D6 | Rate goal: the fastest rate that works, plus one robustness lever. |
-| D7 | Publish one capacity figure. (First ruled as an instantaneous and a sustained figure; the sustained one was dropped once every rate carried the cap.) |
+| D7 | Publish one capacity figure. (First ruled as an instantaneous and a sustained figure; the sustained one was dropped once every rate carried the cap. 2026-11-20: the figure is the cap or 0, link up or down; it never follows the radio, §6.) |
 | D8 | Adaptors are separate processes; the boundary must be lean (low-power embedded). |
 | D9 | Its own repository, `snokvist/waybeam-now` (2026-11-19; first ruled: inside waybeam-p2p). |
 | D10 | Target adapters: RTL8733BU, RTL8812BU, RTL8812CU, RTL8812EU. The protocol works on their lowest common denominator. |
@@ -287,30 +287,31 @@ rested on a knob whose step varies about fourfold across the four chips.
 ## 6. The capacity statement
 
 One fixed, versioned record, sent as a datagram to a short configured list
-of socket names on every receipt interval. A reader that is absent or full
+of socket names every 100 ms (every fourth receipt interval, WIRE §9). A reader that is absent or full
 misses one; the next carries the whole state. Its absence means the link
 process is gone.
 
 | Field | Meaning |
 |---|---|
 | link | up or down |
-| capacity_kbps | video capacity: the cap while the link is up and healthy, 0 while it is down, and the delivered rate while it is short (below) |
+| capacity_kbps | video capacity: the cap while the link is up, 0 while it is down |
 | queue_ms | age of the oldest datagram in the video queue |
-| expired | cumulative datagrams dropped at their deadline |
+| expired | cumulative video datagrams dropped at their deadline (or flushed at link-down) |
 
-The link is **short** when it is up, the rate loop is at the floor, and the
-video queue has not emptied for 200 ms. While short, capacity is the frames
-the receipts show delivered per second, times the mean size of the video
-datagrams handed over in that span. It returns to the cap once the video
-queue has stayed empty for 2 s, so that it does not flap. An outage never
-makes the link short: receipt silence and link-down do not count, and the
-link comes back up at the cap.
+The capacity never follows the radio (operator, 2026-11-20): it is the cap
+while the link is up and 0 while it is down, nothing in between. Every rate
+carries the cap (D15), so only a link at the edge of its range cannot, and
+waybeam-now is not a range link. There, video backs up and expires at its
+deadline, which `queue_ms` and `expired` show, until the radio recovers or
+the link goes down. (First built with a "short" state that lowered the
+figure to the delivered rate when even the floor could not carry the cap.
+It could only learn the radio's limit by overshooting it, so with an encoder
+that obeyed it, it flapped, and each change costs a keyframe. Dropped.)
 
-In normal operation the capacity sits at the cap and the encoder is never
-disturbed: not by a rate step, a frame burst or a keyframe. It falls only
-when the floor itself cannot deliver. waybeam_venc takes about 0.5 s to
-settle a bitrate write and emits a keyframe when it does, so that event is
-about half a second of broken video. That is the cost of D5.
+So the encoder is never disturbed by the link: not by a rate step, a frame
+burst, a keyframe or a weak radio. waybeam_venc takes about 0.5 s to settle
+a bitrate write and emits a keyframe when it does; with this rule it never
+has to.
 
 ## 7. Local interface, adaptors and configuration (D12)
 
@@ -413,7 +414,7 @@ Sources: `docs/rtl8733b.md` ("Runtime TX power"), `docs/8822e-quirks.md`,
 | No USB batching | off | Cell 4: CPU on the CV610 too high |
 | TX power | devourer's default for the chip | A receiver overloaded at the working distance, or logged RSSI short of the target at the longest one |
 | In-flight write-off | when stopped, the peer hears this end and `highest` stands still (2026-11-20; was a 500 ms timer) | Cell 5: DATA still stopped after a peer returns |
-| Short-capacity release | video queue empty for 2 s, or link-up; an outage never enters short | Capacity flapping with real waybeam_venc |
+| Capacity figure | the cap while up, 0 while down; no "short" state (2026-11-20) | A deployment that needs range: video breaking at the edge where a lower bitrate would carry it |
 | How it is built | its own repo, one binary, flags for configuration | A second consumer that needs to embed it |
 
 Not shown by any of this: every delivery number quoted here is near field
@@ -470,7 +471,8 @@ and `docs/WIRE_V2.md` are there to draw on).
    batches (`include/now/rate.h`, `now_bench --loop`).
 5. Done (2026-11-20): the link over Unix datagram sockets, both streams
    (`src/now_link.cpp`, `include/now/queue.h`, `include/now/sockets.h`).
-   Next: the capacity statement.
+6. Done (2026-11-20): the capacity statement (`now_link --statement-out`;
+   the cap while up, 0 while down).
 
 Sources outside this repo, for anyone checking a citation: waybeam-p2p
 (`docs/DESIGN.md`, `include/p2p/`, `src/radio.cpp`), waybeam-link
