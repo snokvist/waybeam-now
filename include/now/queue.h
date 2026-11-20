@@ -5,9 +5,9 @@
 // of both.
 //
 // - Bounds: video 128 datagrams, control 32. A push to a full stream drops
-//   its oldest datagram (D5, operator 2026-11-20), counted in `expired` and
-//   in `overflow`, so the reader never stops reading and no age hides in the
-//   kernel socket queue.
+//   its oldest datagram (D5, operator 2026-11-20), counted in `overflow`
+//   (not `expired`, which WIRE §9 defines as deadline or flush), so the
+//   reader never stops reading and no age hides in the kernel socket queue.
 // - Deadlines (D21): a video datagram older than 20 ms, a control one older
 //   than 200 ms, is dropped at the next push, pop or age read, counted in
 //   `expired`.
@@ -33,8 +33,8 @@ struct Datagram {
 
 struct QueueStats {
   uint64_t queued[2] = {};    // by Stream
-  uint64_t expired[2] = {};   // dropped unsent: deadline, overflow or link-down flush
-  uint64_t overflow[2] = {};  // of `expired`, oldest dropped by a push to a full stream
+  uint64_t expired[2] = {};   // dropped unsent: deadline or link-down flush
+  uint64_t overflow[2] = {};  // dropped unsent: the oldest, by a push to a full stream
 };
 
 class TxQueues {
@@ -48,7 +48,6 @@ class TxQueues {
     auto& q = q_[idx(s)];
     if (q.size() >= kCap[idx(s)]) {
       q.pop_front();
-      st_.expired[idx(s)]++;
       st_.overflow[idx(s)]++;
     }
     q.push_back(Datagram{s, std::move(data), now_ms});

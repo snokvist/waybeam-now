@@ -153,7 +153,7 @@ int main(int argc, char** argv) {
   }
   const int qlen = unix_max_dgram_qlen();
   if (qlen >= 0 && qlen < kQlenWant)
-    logger->warn("net.unix.max_dgram_qlen is {} (< {}): a sender to this link's sockets waits when its queue is full",
+    logger->warn("net.unix.max_dgram_qlen is {} (< {}): a burst longer than that waits in the kernel until the reader drains it",
                  qlen, kQlenWant);
   DgramOut out[2] = {DgramOut(o.control_out), DgramOut(o.video_out)};
   std::deque<DgramOut> stmt_out;  // DgramOut does not move; a deque never moves its elements

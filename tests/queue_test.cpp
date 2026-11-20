@@ -33,14 +33,14 @@ int main() {
     CHECK(!q.pop(301) && q.stats().expired[0] == 1);
     CHECK(q.stats().expired[0] + q.stats().expired[1] == 2);
   }
-  // Bounds: a push to a full stream drops its oldest, counted in expired and
-  // overflow; the other stream is not affected.
+  // Bounds: a push to a full stream drops its oldest, counted in overflow
+  // (not expired); the other stream is not affected.
   {
     TxQueues q;
     for (int i = 0; i < 128; i++) q.push(Stream::Video, dg(uint8_t(i)), 0);
     CHECK(q.stats().expired[1] == 0);
     q.push(Stream::Video, dg(200), 0);
-    CHECK(q.stats().expired[1] == 1 && q.stats().overflow[1] == 1 && q.stats().queued[1] == 129);
+    CHECK(q.stats().expired[1] == 0 && q.stats().overflow[1] == 1 && q.stats().queued[1] == 129);
     for (int i = 0; i < 33; i++) q.push(Stream::Control, dg(uint8_t(i)), 0);
     CHECK(q.stats().overflow[0] == 1 && q.stats().overflow[1] == 1);
     auto c = q.pop(0);

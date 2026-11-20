@@ -42,6 +42,25 @@ devourer::TxMode ht(uint8_t mcs) {
   return m;  // BCC, long GI, no STBC: the defaults
 }
 
+// Bulk-OUT endpoints on the Wi-Fi interface, counted as devourer's
+// UsbTransport does (altsetting 0). -1 if the descriptor cannot be read.
+int bulk_out_count(libusb_device_handle* h, int iface) {
+  libusb_config_descriptor* c = nullptr;
+  if (libusb_get_active_config_descriptor(libusb_get_device(h), &c) != 0 || !c) return -1;
+  int n = 0;
+  for (uint8_t i = 0; i < c->bNumInterfaces; i++) {
+    if (c->interface[i].num_altsetting < 1) continue;
+    const libusb_interface_descriptor& d = c->interface[i].altsetting[0];
+    if (d.bInterfaceNumber != iface) continue;
+    for (uint8_t j = 0; j < d.bNumEndpoints; j++) {
+      const auto& e = d.endpoint[j];
+      n += (e.bmAttributes & 0x3) == LIBUSB_ENDPOINT_TRANSFER_TYPE_BULK && !(e.bEndpointAddress & LIBUSB_ENDPOINT_IN);
+    }
+  }
+  libusb_free_config_descriptor(c);
+  return n;
+}
+
 uint32_t draw_epoch() {
   std::random_device rd;
   uint32_t r = 0;
@@ -261,6 +280,17 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
                                         : std::string("claim/reset failed: ") + libusb_error_name(rc));
   }
   im.session.adopt_lock(lock);
+
+  // D20 rests on the AC lifetime, which reaches DATA only on the BE queue's
+  // own endpoint. With fewer than three bulk-OUT endpoints devourer keeps
+  // DATA on the first one without a word (Jaguar3 on MGMT; Jaguar2/8733B on
+  // a queue/endpoint mismatch), and nothing would bound stale video.
+  if (cfg.lifetime_us != 0) {
+    const int eps = bulk_out_count(handle, devourer::find_wifi_interface(handle));
+    if (eps < 3)
+      return fail("adapter has " + std::to_string(eps) +
+                  " bulk-OUT endpoints; the chip lifetime (D20) needs 3, so stale video would not expire");
+  }
 
   devourer::DeviceConfig dc;
   dc.tx.retry_limit = cfg.retry_limit;                        // D21

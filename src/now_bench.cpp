@@ -42,11 +42,11 @@ struct Opts {
   uint8_t channel = 36;
   uint8_t mcs = 4;      // the video rate (D6)
   uint32_t pps = 0;     // 0 = no DATA (receipts only)
-  bool sat = false;     // saturate: send DATA as fast as the gates allow
+  bool sat = false;     // saturate: keep one video datagram queued, so DATA goes as fast as the send call returns
   size_t len = 1400;
   std::optional<int> txpwr_qdb;
   uint32_t duration_s = 10;
-  uint8_t retry = 7;             // D21, for the sweep that sets it
+  uint8_t retry = 16;            // D21, for the attenuator sweep
   unsigned lifetime_us = 20000;  // D20/D21; 0: stock queue and EDCA, for comparison
   bool ack = true;      // arm the ACK responder on our node address
   bool tx_report = false;
@@ -64,7 +64,7 @@ void usage() {
                "  --len N            DATA payload bytes, %zu..%zu (default 1400)\n"
                "  --txpwr-qdb N      TX power offset, quarter dB, relative to the chip default\n"
                "  --duration S       seconds (default 10)\n"
-               "  --retry N          retry limit (default 7, D21)\n"
+               "  --retry N          retry limit (default 16, D21)\n"
                "  --lifetime-us N    chip AC lifetime (default 20000, D21); 0 = stock queue and EDCA\n"
                "  --no-ack           do not arm the ACK responder (forces the peer's retries)\n"
                "  --tx-report        per-frame CCX reports (88x2 parts; the 8733BU has none)\n"

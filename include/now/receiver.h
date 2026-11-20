@@ -74,7 +74,7 @@ class Receiver {
     if (!has_peer_ || h.epoch != peer_epoch_) {
       has_peer_ = true;
       peer_epoch_ = h.epoch;
-      highest_ = unique_ = retried_ = trials_ = 0;
+      highest_ = unique_ = retried_ = 0;
       last_receipt_seq_ = 0;
       v.peer_restarted = true;
     }
@@ -82,7 +82,6 @@ class Receiver {
     heard_this_interval_ = true;
     // §7.6
     if (h.type == kTypeData) {
-      if (h.flags & kFlagTrial) trials_++;
       if (h.counter > highest_) {
         highest_ = h.counter;
         unique_++;
@@ -121,7 +120,6 @@ class Receiver {
     r.highest = highest_;
     r.unique = unique_;
     r.retried = retried_;
-    r.trials = trials_;
     if (!has_peer_) {
       r.heard_ago = 255;
     } else if (heard_this_interval_) {
@@ -146,7 +144,7 @@ class Receiver {
   Mac own_, peer_, group_, link_;
   bool has_peer_ = false;
   uint32_t peer_epoch_ = 0;
-  uint32_t highest_ = 0, unique_ = 0, retried_ = 0, trials_ = 0;
+  uint32_t highest_ = 0, unique_ = 0, retried_ = 0;
   uint32_t last_receipt_seq_ = 0;
   bool heard_this_interval_ = false;
   uint32_t since_heard_ = 1;

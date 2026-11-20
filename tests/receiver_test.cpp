@@ -64,13 +64,14 @@ int main() {
     CHECK(r.heard_ago == 1);
     r = rx.make_receipt();
     CHECK(r.heard_ago == 2);
-    // A trial copy: group-addressed, counted, delivered if new.
+    // The trial flag is reserved (WIRE §3): a flagged frame is plain DATA,
+    // and `trials` is sent as 0.
     v = feed(rx, data(0xAAAA, 5, true, false, 100, true));
     CHECK(v.kind == Verdict::Kind::Deliver);
     v = feed(rx, data(0xAAAA, 5, true, false, 100, true));
     CHECK(v.kind == Verdict::Kind::Drop && v.drop == Drop::Duplicate);
     r = rx.make_receipt();
-    CHECK(r.heard_ago == 0 && r.trials == 2 && r.unique == 4);
+    CHECK(r.heard_ago == 0 && r.trials == 0 && r.unique == 4);
 
     // Epoch change: the peer restarted. Counters reset; counter 1 is new again.
     v = feed(rx, data(0xBBBB, 1));

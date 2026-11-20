@@ -825,11 +825,18 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`, both −40 qdB, ch36.
   | 7 | 16701 | 16690 | **11** | 7 (at the limit) | 1.092 | 1.66 / 4.63 / 11.3 ms |
   | 16 | 16750 | 16750 | **0** | 9 | 1.065 | 1.66 / 4.56 / 8.0 ms |
 
-  - At near field some frames need 9 retries: the 8812CU's ACK responder
-    misses about 11 % (cell 1).
-  - A limit of 7 drops them and buys no latency.
-  - **This overturns D21's provisional 7 on this pair, pending the
-    operator's ruling.** The attenuator sweep is still to come.
+  - At near field some frames need 9 retries. The sender is the 8812BU,
+    retrying toward the 8812CU's ACK responder, which misses about 11 % of
+    frames (cell 1).
+  - A limit of 7 dropped 11, spread over 10 of the 25 seconds (one or two
+    per second), and bought no latency.
+  - Counterpart: the two runs saw slightly different air (1.092 against
+    1.065 airings per frame). The logs keep only the largest retry count,
+    not how many frames went past 7, so on the retry-16 run's air a limit
+    of 7 might have dropped fewer than 11. Two 25 s runs at near field.
+  - **Operator ruling, 2026-11-20: D21's retry limit is 16** (the chip
+    lifetime, not the retry limit, now bounds age). The attenuator sweep
+    is still to confirm it, judged on latency p99 as well as loss.
 - **Check 3, freshness after an outage (8812CU sends): PASS.**
   - The receiving `now_link` was stopped about 4.5 s into the video and
     restarted, a peer restart.
@@ -839,6 +846,9 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`, both −40 qdB, ch36.
     outage).
   - **No datagram delivered at any time was older than 6.3 ms**
     (p99 3.92 ms), against a budget of 20 + 20 ms.
+  - Counterpart: one run, the 8812CU sending, retry limit 7. The log
+    predates the fix below (`tx.lost` reads 3476); the fix is unit-tested,
+    not yet rerun on air.
   - The run exposed a statistics bug, fixed in the same branch: after the
     restart the sender booked 3475 frames as "lost" (all those sent before
     the outage). A fresh receiver's `highest` starts at the first frame it
@@ -857,4 +867,7 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`, both −40 qdB, ch36.
   - Control is first in the host queue but shares the chip's BE queue with
     video, so it can wait behind one burst. RC goes ground to camera, where
     no video queues.
+  - Counterpart: one run, at MCS4 only, 1.7 ms inside the line. At MCS2 a
+    12-frame burst is about 9.5 ms of air, so a home rate of MCS2 or MCS3
+    would likely fail this check.
   - The 2 control datagrams lost were with retry limit 7.
