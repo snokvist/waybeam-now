@@ -2,6 +2,8 @@
 // ARCHITECTURE §7 local interface, headless: binding (stale replaced, live
 // and non-socket refused, cleanup that spares a successor), round trip,
 // oversize and empty datagrams, and the never-waiting output.
+#include <arpa/inet.h>
+#include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -144,6 +146,35 @@ int main() {
     CHECK(again.bind("@" + name, &err));  // freed on close
     DgramIn empty;
     CHECK(!empty.bind("@", &err));
+  }
+
+  // UDP outputs: to a bound receiver on loopback; malformed specs refused
+  // up front; no reader is not detectable (sent).
+  {
+    const int rx_udp = socket(AF_INET, SOCK_DGRAM, 0);
+    sockaddr_in la{};
+    la.sin_family = AF_INET;
+    la.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t ll = sizeof la;
+    CHECK(::bind(rx_udp, reinterpret_cast<sockaddr*>(&la), sizeof la) == 0);
+    CHECK(getsockname(rx_udp, reinterpret_cast<sockaddr*>(&la), &ll) == 0);
+    const unsigned port = ntohs(la.sin_port);
+    DgramOut to_udp("udp://127.0.0.1:" + std::to_string(port));
+    CHECK(to_udp.ok() && to_udp.send(big.data(), 1412) == DgramOut::Result::Sent && to_udp.sent == 1);
+    CHECK(recv(rx_udp, buf.data(), buf.size(), MSG_DONTWAIT | MSG_TRUNC) == 1412 && buf[0] == 9);
+    close(rx_udp);
+    DgramOut nobody("udp://127.0.0.1:" + std::to_string(port));  // the reader closed
+    CHECK(nobody.send(d.data(), 10) == DgramOut::Result::Sent);
+    for (const char* bad : {"udp://", "udp://127.0.0.1", "udp://127.0.0.1:", "udp://127.0.0.1:0",
+                            "udp://127.0.0.1:65536", "udp://127.0.0.1:5x00", "udp://localhost:5600",
+                            "udp://127.0.0.1:0005600", "udp://:5600"}) {
+      DgramOut o(bad);
+      CHECK(!o.ok() && o.send(d.data(), 10) == DgramOut::Result::Error);
+    }
+    DgramOut edge("udp://10.0.0.1:65535");
+    CHECK(edge.ok());
+    DgramOut too_long("@" + std::string(200, 'x'));
+    CHECK(!too_long.ok());
   }
 
   unlink(file.c_str());

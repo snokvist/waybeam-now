@@ -10,10 +10,15 @@
 // - Either may be "@name": a Linux abstract socket name (no file; gone when
 //   its socket closes). waybeam_venc's `unix://name` output sends to
 //   "@name", so it feeds `--video-in @name` with no relay.
+// - An output may also be "udp://A.B.C.D:PORT" (IPv4, numeric), for a
+//   reader that only takes UDP, such as waybeam-hub's RTP input (D12, as
+//   ruled 2026-11-20). UDP cannot tell an absent reader: those count as sent.
 #pragma once
 #include <cstddef>
 #include <cstdint>
 #include <string>
+
+#include <sys/socket.h>
 
 namespace now {
 
@@ -48,6 +53,9 @@ class DgramOut {
 
   // An empty path: an output nobody configured; send() is then a no-op Sent.
   explicit DgramOut(std::string path);
+  // False if the path is malformed or the socket could not be made; send()
+  // then returns Error. Checked at startup.
+  bool ok() const { return path_.empty() || fd_ >= 0; }
   ~DgramOut();
   DgramOut(const DgramOut&) = delete;
   DgramOut& operator=(const DgramOut&) = delete;
@@ -59,6 +67,8 @@ class DgramOut {
  private:
   std::string path_;
   int fd_ = -1;
+  sockaddr_storage addr_{};
+  socklen_t alen_ = 0;
 };
 
 // net.unix.max_dgram_qlen (§7): a receiving socket's queue depth, read when

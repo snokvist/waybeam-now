@@ -596,3 +596,18 @@ Script: `bench/logs/2026-11-20-now-link/statement.sh`.
 - Counterpart: a stand-in for waybeam_venc, not waybeam_venc itself (that
   is cell 4, on the SSC338Q); `tests/sockets_test.cpp` sends to the name
   exactly as venc's `output_socket.c` builds the address. One run.
+
+### 2026-11-20 UDP output, as waybeam-hub's RTP input is fed
+
+The receiving `now_link --video-out udp://127.0.0.1:5600` (D12 as ruled
+2026-11-20); the sender's `--video-in @venc-video`; `tools/dgram_app.py`
+sending 1412-byte datagrams at 500/s for 10 s and receiving on UDP 5600.
+8812BU → 8733BU, ch36, −40 qdB. Logs: `bench/logs/2026-11-20-udp-out/`.
+
+- 5000 / 5000 delivered, in order; p50 1.53 ms, p99 3.87 ms, max 4.8 ms
+  app to app. MCS4 within 2 s, 0 lost. Output counters: 0 full, 0 errors.
+- A malformed output (`udp://localhost:5600`: names are not resolved) is
+  refused at startup, before the adapter is claimed.
+- Counterpart: a stand-in reader, not waybeam-hub. UDP cannot tell an
+  absent reader, so `out.absent` stays 0 on a UDP output whether or not
+  anything listens. One run.
