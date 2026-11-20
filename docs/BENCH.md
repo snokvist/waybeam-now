@@ -691,3 +691,29 @@ territory. The 8812EU hears the 8812BU at about −42 dBm. Logs:
     ruling.
   - Counterpart: 500/s on the 8733BU ↔ 8812BU pair never came near the
     bound (about 13 frames per interval).
+
+### 2026-11-20 devourer fork trial on the RTL8812EU (Jaguar3)
+
+The fork's three knobs (`data_on_be`, `be_fast_retry`, `ac_lifetime_us` =
+30 ms; snokvist/devourer `feature/ac-queue-fast-retry` at `4e3b65b`) on the
+RTL8812EU `0bda:a81a@1-1` as sender at −48 qdB, 500/s, MCS4, 1400 B, 10 s.
+The RTL8812BU `0bda:b812@6-1` receives and logs every copy. Method and
+summary: `trial-eu.sh`, the 8812EU variant of the entry above's `trial.sh`.
+Logs: `bench/logs/2026-11-20-devourer-fork-trial/e1`–`e4`.
+
+| 8812EU sender | Peer ACKs | Chain p50 | Handover→delivery p50 / p99 max |
+|---|---|---|---|
+| stock | no | 64.8 ms | **3748 / 7078 ms** |
+| all three, 30 ms | no | 9.2 ms | **29.4 / 30.9 ms** |
+| all three, 30 ms | yes | — | 0.97 / 4.8 ms |
+| stock | yes | — | 0.96 / 4.3 ms |
+
+- **The stock 8812EU has the slow BE retry chains** that the 8733BU and
+  8812BU entry predicted for Jaguar3 (64.8 ms). With a peer that hears but
+  never ACKs, it delivers video **3.7 s old at p50**. The in-flight bound of
+  32 limits frames, not age: 32 frames × tens of ms, behind a chip queue.
+- **With the knobs, the chip's lifetime cuts every dead chain at 30 ms**, as
+  on the 8733BU and the 8812BU. A healthy link costs nothing measurable.
+- Every Retry copy is at MCS4 (rate code 16).
+- Counterpart: one unit, near field, single 10 s runs. The 8812CU is still
+  not run.
