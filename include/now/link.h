@@ -76,6 +76,7 @@ class Link {
     if (!d) return Next::None;
     const uint32_t c = tx_.take_counter();
     if (!c) return Next::Wrap;
+    frames_++;
     out->stream = d->stream;
     out->counter = c;
     out->mcs = RateLoop::kFloor;
@@ -85,7 +86,6 @@ class Link {
     if (d->stream == Stream::Video) {
       flags = kFlagVideo;
       video_bytes_ += d->data.size();
-      video_frames_++;
       out->mcs = c_.rate_loop ? loop_.rate() : c_.home;
       trial = c_.rate_loop && loop_.on_video(c, now_ms);
     }
@@ -111,7 +111,13 @@ class Link {
     }
     if (r.v.kind == Verdict::Kind::Receipt) {
       r.j = tx_.on_receipt(r.v.receipt, now_ms);
-      if (r.j.judged) delivered_ += r.j.delivered;
+      // Delivered, straight from the receipt's cumulative `unique` (the
+      // Judgement skips the baseline receipt after a rate change).
+      if (r.v.receipt.peer_epoch == c_.epoch) {
+        const uint32_t u = r.v.receipt.unique;
+        delivered_ += u >= last_unique_ ? u - last_unique_ : u;  // below: the peer restarted
+        last_unique_ = u;
+      }
       if (c_.rate_loop && loop_.on_receipt(r.v.receipt, r.v.receipt_seq, r.j, c_.epoch, now_ms)) rate_changed();
     }
     return r;
@@ -127,7 +133,7 @@ class Link {
                         tx_.heard_ago() <= CapacityMeter::kFreshHeardAgo;
     in.delivered = delivered_;
     in.video_bytes = video_bytes_;
-    in.video_frames = video_frames_;
+    in.frames = frames_;
     Statement s;
     s.queue_ms = q_.video_age_ms(now_ms);  // expires first, so the edge below is current
     in.video_empty = q_.video_empty();
@@ -168,7 +174,8 @@ class Link {
   RateLoop loop_;
   TxQueues q_;
   CapacityMeter cap_;
-  uint64_t delivered_ = 0, video_bytes_ = 0, video_frames_ = 0;
+  uint64_t delivered_ = 0, video_bytes_ = 0, frames_ = 0;
+  uint32_t last_unique_ = 0;
   uint32_t rcpt_seq_ = 0;
   uint64_t rate_changes_ = 0;
 };

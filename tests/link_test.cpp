@@ -215,11 +215,38 @@ int main() {
     air.drop_every = 10;
     air.run(1000, 1);
     CHECK(air.a->loop().rate() == 2 && air.a->is_short());
-    CHECK(air.stmt.capacity_kbps >= 3200 && air.stmt.capacity_kbps <= 4000 && air.stmt.queue_ms >= 40);
+    CHECK(air.stmt.capacity_kbps >= 3400 && air.stmt.capacity_kbps <= 3800 && air.stmt.queue_ms >= 40);
     air.run(1800, 4);  // 250/s: the floor keeps up, the queue drains
     CHECK(air.a->is_short());
     air.run(300, 4);
     CHECK(!air.a->is_short() && air.stmt.capacity_kbps == 8000);
+  }
+  // Short with control flowing too: the figure is the video actually
+  // delivered (control frames scaled out), within 10 %.
+  {
+    Air air;
+    air.handover_every = 2;
+    air.drop_every = 10;
+    air.run(1000, 1, 4);
+    const uint64_t v0 = air.video;
+    air.run(1000, 1, 4);
+    const uint64_t want = (air.video - v0) * 1000 * 8 / 1000;  // kbit/s over that second
+    CHECK(air.a->is_short());
+    CHECK(air.stmt.capacity_kbps * 10 >= want * 9 && air.stmt.capacity_kbps * 10 <= want * 11);
+  }
+  // A one-way outage (b stops hearing a, a still hears b's receipts) at the
+  // floor: the queue backs up behind the bound, but it is an outage, not a
+  // short link.
+  {
+    Air air;
+    air.handover_every = 2;
+    air.drop_every = 10;  // keeps the loop at the floor
+    air.run(1000, 3);
+    CHECK(air.a->loop().rate() == 2);
+    air.a_to_b = false;
+    air.ever_short = false;
+    air.run(900, 3);
+    CHECK(air.a->sender().link_up(air.t) && !air.ever_short && air.stmt.capacity_kbps == 8000);
   }
   // The receiving end restarts (a new epoch): the sender carries on.
   {

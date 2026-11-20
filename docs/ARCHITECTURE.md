@@ -287,7 +287,7 @@ rested on a knob whose step varies about fourfold across the four chips.
 ## 6. The capacity statement
 
 One fixed, versioned record, sent as a datagram to a short configured list
-of socket names on every receipt interval. A reader that is absent or full
+of socket names every 100 ms (every fourth receipt interval, WIRE §9). A reader that is absent or full
 misses one; the next carries the whole state. Its absence means the link
 process is gone.
 
