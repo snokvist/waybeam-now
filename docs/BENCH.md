@@ -264,9 +264,9 @@ Not runnable yet: needs the rate loop and an attenuator.
   - Runs 1 and 6 were invalid: an empty env var parsed as QSEL 0. They are
     kept in `invalid/` and excluded here.
 
-| Run | Queue / endpoint | Peer ACKs | Lifetime | Handed over | Delivered (receiver) | Airings heard/s | Handover→delivery p50 / p99 |
+| Run | Queue / endpoint | Peer ACKs | Lifetime | Handed over (sender, middle 8 s) | Delivered (receiver, whole run) | Airings heard/s | Handover→delivery p50 / p99 |
 |---|---|---|---|---|---|---|---|
-| 9 | MGQ / EP0 (stock) | yes | — | 4000 | 4999 incl. receipts, 0 lost | — | 0.78 ms / 4 ms |
+| 9 | MGQ / EP0 (stock) | yes | — | 4000 | 4999, 0 lost | — | 0.78 ms / 4 ms |
 | 2 | BE / EP2 | yes | — | 4000 | 4998, 0 lost | — | 0.93 ms / 4 ms |
 | 3 | BE / EP0 | yes | — | 4000 | 4998, 0 lost | — | 0.94 ms / 4 ms |
 | 7 | MGQ / EP0 | no | — | 861 | 1081 | ~1 870 | 147 ms / 157 ms |
