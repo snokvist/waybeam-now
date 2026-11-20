@@ -20,17 +20,13 @@
 #include <cstring>
 #include <map>
 #include <mutex>
-#include <random>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "now/link.h"
 #include "now/pacer.h"
 #include "now/radio.h"
-#include "now/rate.h"
-#include "now/receiver.h"
-#include "now/sender.h"
-#include "now/wire.h"
 
 using namespace now;
 
@@ -115,21 +111,6 @@ bool parse(int argc, char** argv, Opts* o) {
   return true;
 }
 
-devourer::TxMode ht(uint8_t mcs) {
-  devourer::TxMode m;
-  m.mode = devourer::TxMode::Mode::HT;
-  m.ht_mcs = mcs;
-  m.bw_mhz = 20;
-  return m;  // BCC, long GI, no STBC: the defaults
-}
-
-uint32_t draw_epoch() {
-  std::random_device rd;
-  uint32_t r = 0;
-  while (r == 0) r = uint32_t(rd());
-  return r;
-}
-
 struct Pct {
   uint64_t p50 = 0, p99 = 0, max = 0;
 };
@@ -161,19 +142,12 @@ struct Sec {
 
 struct State {
   std::mutex mu;
-  Receiver rx;
-  Sender tx;
-  RateLoop loop;
+  Link link;
   Sec sec;
   std::vector<uint32_t> all_send_us, all_lat_us;
   uint64_t tot_data = 0, tot_delivered = 0, tot_lost = 0, tot_retried = 0, tot_rx_delivered = 0;
   uint64_t tot_retry_any = 0, tot_retry_first = 0;
-  State(uint16_t id, uint8_t role, uint32_t epoch, uint8_t home) : rx(id, role), tx(epoch), loop(home) {}
-  // The video rate now; a loop step rebases the sender (WIRE §8). Caller holds mu.
-  void rate_changed() {
-    tx.on_rate_change();
-    sec.rate_changes++;
-  }
+  explicit State(const LinkConfig& c) : link(c) {}
 };
 
 // TX reports arrive on the backend's C2H thread: atomics only.
@@ -199,8 +173,7 @@ int main(int argc, char** argv) {
     return 64;
   }
   auto logger = std::make_shared<Logger>();
-  const Mac own = node_addr(o.link_id, o.role), peer = node_addr(o.link_id, o.role ? 0 : 1);
-  const Mac group = group_addr(o.link_id), link = link_addr(o.link_id);
+  const Mac own = node_addr(o.link_id, o.role);
 
   RadioCfg cfg;
   cfg.channel = o.channel;
@@ -249,114 +222,88 @@ int main(int argc, char** argv) {
   signal(SIGINT, on_signal);
   signal(SIGTERM, on_signal);
 
-  const uint32_t epoch = draw_epoch();
-  State st(o.link_id, o.role, epoch, o.mcs);
-  st.tx.set_gate_enabled(o.inflight);
-  std::atomic<uint64_t> send_started_us{0};
+  LinkConfig lc;
+  lc.link_id = o.link_id;
+  lc.role = o.role;
+  lc.epoch = draw_epoch();
+  lc.home = o.mcs;
+  lc.rate_loop = o.loop;
+  State st(lc);
+  st.link.sender().set_gate_enabled(o.inflight);
   std::atomic<int> exit_code{0};
 
-  // TX thread: receipts first, then DATA through the gates.
+  // TX thread: receipts first, then DATA through Link::next() (the gates
+  // unless --no-inflight, the pacer unless --no-pacer). The bench is the
+  // application: it queues one video datagram per --pps tick, or keeps one
+  // queued when saturating, and stamps the handover time into each frame.
   std::thread txt([&] {
     Pacer pacer;
-    const devourer::TxMode floor_mode = ht(kFloorMcs);
-    const size_t data_mpdu = kHdrsLen + o.len + kFcsLen;
-    const double rcpt_air = airtime_us(kHdrsLen + kReceiptLen + kFcsLen, kFloorMcs);
     const uint64_t data_gap_us = o.pps ? 1000000 / o.pps : 0;
-    uint32_t rcpt_seq = 0;
     uint64_t next_rcpt = now_us(), next_data = now_us();
     std::vector<uint8_t> payload(o.len);
     for (size_t i = kMinBenchPayload; i < o.len; i++) payload[i] = uint8_t(i);
-    auto timed_send = [&](const devourer::TxMode& m, const std::vector<uint8_t>& f, uint64_t* dur) {
+    auto timed_send = [&](uint8_t mcs, const std::vector<uint8_t>& f, uint64_t* dur) {
       const uint64_t t0 = now_us();
-      send_started_us = t0;
-      const bool ok = ad->send(m, f.data(), f.size());
-      send_started_us = 0;
+      const bool ok = ad->send(ht(mcs), f.data(), f.size());
       *dur = now_us() - t0;
+      pacer.sent(now_us(), airtime_us(f.size() + kFcsLen, mcs));
       return ok;
     };
+    Handover h;
     while (!g_stop) {
       uint64_t now = now_us();
       if (now >= next_rcpt) {
-        Receipt r;
+        std::vector<uint8_t> f;
         {
           std::lock_guard<std::mutex> lk(st.mu);
-          r = st.rx.make_receipt();
+          f = st.link.receipt_frame();
         }
-        LinkHeader h;
-        h.type = kTypeReceipt;
-        h.epoch = epoch;
-        h.counter = ++rcpt_seq;
-        uint8_t b[kReceiptLen];
-        encode_receipt(r, b);
-        auto f = build_mpdu(group, own, link, h, b, sizeof b);
         uint64_t dur;
-        timed_send(floor_mode, f, &dur);
-        pacer.sent(now_us(), rcpt_air);
+        timed_send(kFloorMcs, f, &dur);
         next_rcpt += kReceiptIntervalUs;
         if (next_rcpt < now) next_rcpt = now + kReceiptIntervalUs;
         std::lock_guard<std::mutex> lk(st.mu);
         st.sec.receipts_sent++;
         continue;
       }
-      const bool want_data = (o.sat || (o.pps && now >= next_data)) && (!o.pacer || pacer.ready(now));
-      if (want_data) {
-        uint32_t c = 0;
-        bool allowed, trial = false;
-        uint8_t mcs = o.mcs;
-        {
-          std::lock_guard<std::mutex> lk(st.mu);
-          const uint64_t ms = now_us() / 1000;
-          if (o.loop && st.loop.tick(st.tx.link_up(ms), ms)) st.rate_changed();
-          allowed = st.tx.data_allowed(ms);
-          if (allowed) c = st.tx.take_counter();
-          if (c && o.loop) {
-            mcs = st.loop.rate();
-            trial = st.loop.on_video(c, ms);
-          }
-        }
-        if (allowed && !c) {
-          logger->error("frame counter would wrap; exiting for a restart (WIRE §3)");
-          exit_code = 5;
-          g_stop = true;
-          break;
-        }
-        // A gate or link-down stall is not replayed as a burst afterwards.
-        if (!allowed && o.pps && next_data + data_gap_us < now) next_data = now;
-        if (c) {
-          LinkHeader h;
-          h.type = kTypeData;
-          h.flags = kFlagVideo;
-          h.epoch = epoch;
-          h.counter = c;
-          const uint64_t t = now_us();
-          std::memcpy(payload.data(), &t, 8);
-          std::memcpy(payload.data() + 8, &c, 4);
-          auto f = build_mpdu(peer, own, link, h, payload.data(), payload.size());
-          uint64_t dur;
-          const bool ok = timed_send(ht(mcs), f, &dur);
-          if (o.pacer) pacer.sent(now_us(), airtime_us(data_mpdu, mcs));
-          bool trial_ok = true;
-          if (trial) {  // WIRE §4: right after the frame it copies, group-addressed, aired once
-            h.flags |= kFlagTrial;
-            auto tf = build_mpdu(group, own, link, h, payload.data(), payload.size());
-            uint64_t tdur;
-            trial_ok = timed_send(ht(uint8_t(mcs + 1)), tf, &tdur);  // RateLoop::trial_rate()
-            if (o.pacer) pacer.sent(now_us(), airtime_us(data_mpdu, uint8_t(mcs + 1)));
-          }
+      Link::Next n;
+      {
+        std::lock_guard<std::mutex> lk(st.mu);
+        const uint64_t ms = now / 1000;
+        if (o.sat ? st.link.queues().video_empty() : (o.pps && now >= next_data)) {
+          st.link.push(Stream::Video, payload, ms);
           if (o.pps) {
             next_data += data_gap_us;
-            if (next_data + data_gap_us < now) next_data = now;  // a slow send does not become a burst
+            if (next_data + data_gap_us < now) next_data = now;  // a stall does not become a burst
           }
-          std::lock_guard<std::mutex> lk(st.mu);
-          st.sec.data++;
-          st.tot_data++;
-          if (trial) st.sec.trials_sent++;
-          if (!trial_ok) st.sec.send_fail++;
-          if (!ok) st.sec.send_fail++;
-          st.sec.send_us.push_back(uint32_t(std::min<uint64_t>(dur, UINT32_MAX)));
-          if (st.all_send_us.size() < kMaxSamples) st.all_send_us.push_back(uint32_t(std::min<uint64_t>(dur, UINT32_MAX)));
-          continue;
         }
+        n = st.link.next(ms, !o.pacer || pacer.ready(now), &h);
+      }
+      if (n == Link::Next::Wrap) {
+        logger->error("frame counter would wrap; exiting for a restart (WIRE §3)");
+        exit_code = 5;
+        g_stop = true;
+        break;
+      }
+      if (n == Link::Next::Frame) {
+        // Handover time and counter into the payload (and its trial copy).
+        const uint64_t t = now_us();
+        for (auto* f : {&h.mpdu, &h.trial_mpdu})
+          if (f->size() >= kHdrsLen + kMinBenchPayload) {
+            std::memcpy(f->data() + kHdrsLen, &t, 8);
+            std::memcpy(f->data() + kHdrsLen + 8, &h.counter, 4);
+          }
+        uint64_t dur, tdur;
+        const bool ok = timed_send(h.mcs, h.mpdu, &dur);
+        const bool trial_ok = h.trial_mpdu.empty() || timed_send(uint8_t(h.mcs + 1), h.trial_mpdu, &tdur);
+        std::lock_guard<std::mutex> lk(st.mu);
+        st.sec.data++;
+        st.tot_data++;
+        st.sec.trials_sent += !h.trial_mpdu.empty();
+        st.sec.send_fail += !ok + !trial_ok;
+        st.sec.send_us.push_back(uint32_t(std::min<uint64_t>(dur, UINT32_MAX)));
+        if (st.all_send_us.size() < kMaxSamples) st.all_send_us.push_back(uint32_t(std::min<uint64_t>(dur, UINT32_MAX)));
+        continue;
       }
       // Nothing to send now: sleep to the next event, at most 1 ms.
       uint64_t until = next_rcpt;
@@ -374,12 +321,14 @@ int main(int argc, char** argv) {
   devourer::TxStats ts_prev = ad->tx_stats();
   uint64_t txr_n_prev = 0, txr_air_prev = 0, txr_drop_prev = 0;
   uint64_t rate_prev[128] = {};
+  uint64_t rate_changes_prev = 0;
   auto c_prev = ad->counters();
   RxFrame fr;
   while (!g_stop) {
     if (ad->pop_rx(&fr, 20)) {
       std::lock_guard<std::mutex> lk(st.mu);
-      Verdict v = st.rx.on_frame(fr.mpdu.data(), fr.mpdu.size());
+      const Link::Rx r = st.link.on_frame(fr.mpdu.data(), fr.mpdu.size(), fr.t_us / 1000);
+      const Verdict& v = r.v;
       if (v.drop != Drop::Foreign && v.drop != Drop::BadMagic && v.drop != Drop::Malformed) {
         st.sec.heard++;
         st.sec.rssi_sum += fr.rssi_dbm;
@@ -388,10 +337,6 @@ int main(int argc, char** argv) {
           st.sec.retry_any++;
           st.tot_retry_any++;
         }
-      }
-      if (v.peer_restarted) {
-        st.tx.on_peer_restart();
-        st.loop.on_peer_restart();
       }
       if (v.kind == Verdict::Kind::Deliver || v.drop == Drop::Duplicate)
         (v.retry_bit ? st.sec.rx_rate_retry : st.sec.rx_rate)[fr.rate]++;
@@ -414,8 +359,7 @@ int main(int argc, char** argv) {
         }
       } else if (v.kind == Verdict::Kind::Receipt) {
         st.sec.receipts++;
-        Judgement j = st.tx.on_receipt(v.receipt, fr.t_us / 1000);
-        if (o.loop && st.loop.on_receipt(v.receipt, v.receipt_seq, j, epoch, fr.t_us / 1000)) st.rate_changed();
+        const Judgement& j = r.j;
         st.sec.in_flight = j.in_flight;
         st.sec.in_flight_max = std::max(st.sec.in_flight_max, j.in_flight);
         if (j.judged) {
@@ -433,10 +377,9 @@ int main(int argc, char** argv) {
       }
     }
     // Watchdogs: a send stuck past 2 s, or the RX worker gone (device lost).
-    const uint64_t ss = send_started_us.load();  // before `now`: ss <= now
     const uint64_t now = now_us();
-    if (ss && now > ss && now - ss > kSendStuckUs) {
-      logger->error("send stuck for {} ms; exiting (ARCHITECTURE §5.5)", (now - ss) / 1000);
+    if (const uint64_t stuck = ad->send_stuck_us(); stuck > kSendStuckUs) {
+      logger->error("send stuck for {} ms; exiting (ARCHITECTURE §5.5)", stuck / 1000);
       std::fflush(nullptr);
       _exit(4);
     }
@@ -459,12 +402,15 @@ int main(int argc, char** argv) {
       std::lock_guard<std::mutex> lk(st.mu);
       s = std::move(st.sec);
       st.sec = Sec{};
-      up = st.tx.link_up(now / 1000);
-      hears = st.tx.peer_hears();
-      gated = st.tx.gated();
-      write_offs = st.tx.write_offs();
-      troubles = st.loop.troubles();
-      rate = o.loop ? st.loop.rate() : o.mcs;
+      Sender& tx = st.link.sender();
+      up = tx.link_up(now / 1000);
+      hears = tx.peer_hears();
+      gated = tx.gated();
+      write_offs = tx.write_offs();
+      troubles = st.link.loop().troubles();
+      rate = st.link.video_mcs();
+      s.rate_changes = st.link.rate_changes() - rate_changes_prev;
+      rate_changes_prev = st.link.rate_changes();
     }
     const Pct sp = pct(s.send_us), lp = pct(s.lat_us);
     const devourer::TxStats ts = ad->tx_stats();
