@@ -65,10 +65,15 @@ Or use the `/build-test` skill.
 - Never quote a favourable number without its adversarial counterpart in
   the same breath. Recount numbers from the raw per-second lines; don't
   trust summaries.
-- Guardrails (ARCHITECTURE §10): one rate list, one sensor, two streams, one
-  tuning knob. The core is about 1.5k lines; if it doubles, ask what crept in.
-- A devourer fix goes upstream (OpenIPC/devourer) first, then into the
-  vendored copy as a recorded delta.
+- Guardrails (ARCHITECTURE §10): let the chip deliver and expire; the host
+  orders, prioritises, watches liveness and counts, and never throttles on
+  feedback. One fixed rate per stream, one beacon that never gates DATA, two
+  streams. The core is about 1k lines; if it grows, ask what crept in.
+- devourer is vendored from the snokvist fork, branch
+  `feature/ac-queue-fast-retry` (operator, 2026-11-20). Fixes go on that fork
+  first, then into `third_party/devourer` as a recorded bump. Nothing goes
+  upstream to OpenIPC/devourer until the whole solution is verified on all
+  four chips and the operator says so; then it goes as one complete change.
 - Never commit to `main`. Use a branch (`feature/`, `fix/`, `bench/`) and a PR.
   Stage paths explicitly (no `git add -u`/`-A`).
 

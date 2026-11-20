@@ -7,10 +7,13 @@ Codec and receiver/sender rules: `include/now/`, tested against section 10.
 On the radio: see `docs/BENCH.md`.
 
 Amended 2026-11-20 by operator ruling, before any deployment, for outage
-handling: the receipt interval is 25 ms (was 100), the in-flight bound is
-checked before every handover, the write-off follows the receipts instead of
-a 500 ms timer, tail loss waits four receipts (100 ms, as before), and trial
-batches open at most every 100 ms. No byte changed.
+handling: the receipt interval is 25 ms (was 100). No byte changed.
+
+Amended again 2026-11-20 by the redesign (ARCHITECTURE D6, D20): video goes
+at one fixed rate; there are no trial copies; the receipt is a liveness and
+statistics beacon; the in-flight bound, write-off and tail-loss rules are
+removed (section 8). No byte changed. The trial flag and the receipt's
+`trials` field are reserved: sent as 0, and ignored when read.
 
 ## 1. Addresses
 
@@ -52,7 +55,7 @@ solicits an ACK and a group addr1 never does (devourer
 |---|---|---|---|
 | 0 | 1 | magic | `4E` |
 | 1 | 1 | version and type | high nibble: version, 1. Low nibble: type, 0 = DATA, 1 = RECEIPT |
-| 2 | 1 | flags | bit 0: stream, 0 = control, 1 = video. Bit 1: trial copy. DATA only. Other bits are sent as 0 and ignored on receipt |
+| 2 | 1 | flags | bit 0: stream, 0 = control, 1 = video. Bit 1: trial copy (reserved since 2026-11-20: sent as 0). DATA only. Other bits are sent as 0 and ignored on receipt |
 | 3 | 1 | reserved | sent as 0, ignored on receipt |
 | 4 | 4 | epoch | the sender's epoch: random, never 0, drawn once at process start and never changed |
 | 8 | 4 | counter | DATA: the frame counter. RECEIPT: the receipt's own sequence number |
@@ -88,7 +91,7 @@ header. On the air it is 64 bytes with the FCS.
 | 4 | 4 | highest | highest DATA frame counter delivered in that epoch. 0 if none |
 | 8 | 4 | unique | DATA frames delivered in that epoch |
 | 12 | 4 | retried | of those, how many were delivered from a copy with the 802.11 Retry bit set |
-| 16 | 4 | trials | trial copies received in that epoch, delivered or not |
+| 16 | 4 | trials | trial copies received in that epoch, delivered or not (reserved since 2026-11-20; 0 while no peer sends trials) |
 | 20 | 1 | heard_ago | receipt intervals since this end last heard the peer. 0 = within the current interval; saturates at 255; 255 whenever no peer epoch is held |
 | 21 | 3 | reserved | sent as 0, ignored on receipt |
 
@@ -105,10 +108,9 @@ set at bring-up. Power is not carried in any frame.
 
 | Frame | Rate |
 |---|---|
-| DATA, video stream | the rate the loop has chosen: MCS2, 3, 4 or 5 |
+| DATA, video stream | the home rate, set by the operator: MCS2, 3, 4 or 5 |
 | DATA, control stream | MCS2 |
 | RECEIPT | MCS2 |
-| trial copy | one step above the rate in use |
 
 ## 7. Receiver rules
 
@@ -144,51 +146,23 @@ For each received frame, in order:
 Every 25 ms (the receipt interval) the receiver sends one RECEIPT with its
 current values, whether or not anything arrived.
 
-## 8. Sender arithmetic
+## 8. Sender rules
 
-State held: the frame counter; a write-off mark `W`, 0 at start; a baseline
-(the counters of the last receipt judged, and this end's own counter when it
-arrived); and the open trial batch, if any.
+State held: the frame counter, and the last receipt accepted.
 
 From every accepted receipt, whatever its `peer_epoch`:
 
-- **The peer hears this end** if `heard_ago` is 40 or less (1 s).
+- **The peer hears this end** if `heard_ago` is 40 or less (1 s). Link up
+  and down follow from that (ARCHITECTURE §5.5). From down, the receipt must
+  say `heard_ago` 1 or less.
 
-The four counters are read only when `peer_epoch` is this end's own epoch.
+The counters are read only when `peer_epoch` is this end's own epoch, and
+only for statistics. Between two accepted receipts, delivered is the rise in
+`unique`; lost is the rise in `highest` minus the rise in `unique`; retry
+share is the rise in `retried` over delivered. The first receipt after a
+start, a link-up or a peer restart sets the baseline and is not counted.
 
-- **Baseline.** Only differences between receipts are used. The first
-  receipt after a start, a link-up, a peer restart or a rate change sets
-  the baseline and is not judged. After a rate change, that is the first
-  receipt whose `highest` has passed the counter at which the rate changed.
-- **Per interval:** delivered = the rise in `unique`; lost = the rise in
-  `highest` minus the rise in `unique`, counted from max(previous
-  `highest`, `W`); retry share = the rise in `retried` over delivered.
-- **Tail loss:** frames with a counter above `highest` that were handed
-  over before the receipt four back arrived (about 100 ms) count as lost.
-  A younger frame may only be queued behind a long retry chain. Each frame is
-  counted lost once: when `highest` later passes it, it is not counted
-  again.
-- **In flight** = this end's counter - max(`highest` of the last accepted
-  receipt, `W`), checked before every DATA handover. A frame is handed over
-  only while fewer than 32 are in flight. With no receipts arriving (a
-  fade), handover stops after 32 frames, so the chip never holds more than
-  that, whatever its own FIFO depth. Receipts are always sent.
-- **The write-off mark** `W` is set to the current counter at link-up, when
-  the peer restarts, and when an accepted receipt finds DATA handover
-  stopped, says `heard_ago` 0, and shows the same `highest` as the receipt
-  before it: the peer hears this end and nothing more arrived, so the
-  frames above `highest` spent their retry chains in a fade. Handover then
-  resumes. While `highest` still rises (a long chain, a deaf ACK) nothing
-  is written off.
-- **Trials,** one batch at a time. A batch opens when a receipt is accepted,
-  none is open, and none opened in the last 100 ms: each of the next 8
-  video frames handed over gets a copy. It closes at the first receipt whose `highest` is above the counter
-  of its last copy; arrived = `trials` then, minus `trials` at the opening
-  receipt. A rate change or a trouble event discards the open batch and the
-  history.
-
-The statistics cover both streams. Control is a small share and always at
-the floor rate.
+Nothing here gates DATA while the link is up. Receipts are always sent.
 
 ## 9. The capacity statement
 
