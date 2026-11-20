@@ -303,6 +303,7 @@ void Adapter::Impl::on_packet(const Packet& p) {
   RxFrame f;
   f.t_us = now_us();
   f.rssi_dbm = int8_t(std::max(-127, std::min(127, int(at.rssi[0]) - kRssiBiasDb)));
+  f.rate = at.data_rate;
   f.mpdu.assign(d, d + len);
   push(std::move(f));
 }

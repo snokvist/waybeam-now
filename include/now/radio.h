@@ -55,6 +55,7 @@ struct RadioCfg {
 struct RxFrame {
   uint64_t t_us = 0;       // host monotonic µs at the callback
   int8_t rssi_dbm = -127;  // RxAtrib.rssi[0] - 110
+  uint16_t rate = 0;       // RxAtrib.data_rate: the chip's rate code for this airing
   std::vector<uint8_t> mpdu;
 };
 

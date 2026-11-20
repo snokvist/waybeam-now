@@ -303,3 +303,94 @@ Not runnable yet: needs the rate loop and an attenuator.
 - **Not changed.** ARCHITECTURE §5.2 still says lifetime is not used. Using
   it means moving data to an AC queue on the 8733B and 8822B, and finding 3
   must be explained or fixed first.
+
+### 2026-11-20 why BE-queue retries are slow, and the fix (RTL8733BU and RTL8812BU)
+
+- **Follows the entry above.** That entry suspected rate fallback. It is
+  **ruled out**: the receiver's new per-airing rate histogram (`rx.rates` /
+  `rx.rates_retry` in `now_bench`) shows every first airing and every Retry
+  copy at rate code 16 (MCS4) on both queues (runs 12 and 13).
+- **The record behind the operator's recollection exists, but upstream
+  only.** devourer master's `src/rtl8733b/CLAUDE.md` (added in `3d92c86`,
+  2026-11-09, after our `182e344`) records that without ACKs the 8733B's
+  data queues are paced by the EDCA TXOP limit: BE about 310 frames/s, VO
+  about 600, and the management queue about 2600. That makes the management
+  queue the queue on which fast injection works. Zeroing BE's TXOP took BE
+  to 1446/s. Upstream already zeroes it, but only inside `SetAmpduMode`.
+- **Method.**
+  - The receiver logs the host time of every copy it hears (scratch patch
+    `NOW_EXP_DUMP`).
+  - `gaps.py` reports the per-frame chain (first to last copy) and the
+    median gap at each retry index.
+  - Sender at 500/s, MCS4, 1400 B; the receiver never ACKs (`--no-ack`).
+  - The 8812BU's queue and registers are set through devourer's own
+    `debug.tx_qsel` and `debug.replay_wseq`, wired from env in the scratch
+    `radio.cpp`. Patch: `bench/patches/2026-11-20-8733b-qsel-lifetime-edca.diff`.
+    Logs: `bench/logs/2026-11-20-8733bu-qsel/`.
+  - The 8733BU batches received frames to the host, so its per-index gaps
+    are blurred. Its chain lengths hold.
+
+| Run | Sender | Queue | BE EDCA (0x0508) | Lifetime | Chain p50 | Retry gap p50 |
+|---|---|---|---|---|---|---|
+| 15 | 8733BU | MGQ | — | — | 8.4 ms | 512 µs, constant |
+| 14 | 8733BU | BE | default `0x005EA42B` (TXOP 3.0 ms, CW 15–1023) | — | 95.8 ms | ~3.0 ms for retries 1–5, then ~8 ms |
+| 17 | 8733BU | BE | `0x0000A42B` (TXOP 0) | — | 64.4 ms | 0.6 ms, then doubling to ~5 ms |
+| 16 | 8733BU | BE | `0x0000442B` (TXOP 0, CWmax = CWmin = 15) | — | **9.3 ms** | 576 µs, constant |
+| 20 | 8812BU | MGQ | — | — | 8.4 ms | — |
+| 21 | 8812BU | BE | default `0x0000A42B` (TXOP already 0) | — | 63.8 ms | — |
+| 22 | 8812BU | BE | `0x0000442B` | — | **9.4 ms** | — |
+
+- **The cause is two things, and both are needed.**
+  - On the 8733B, BE holds each launch for TXOP 0x5E × 32 µs = 3.0 ms,
+    retries included.
+  - On both chips, BE's contention window doubles on every retry up to
+    1023 slots.
+  - The management queue does neither: it retries back to back, 512 µs
+    apart at MCS4.
+  - TXOP 0 alone still leaves a 64 ms chain. With CWmax at 15 and the
+    default TXOP, airings rose only to about 385/s (run 11).
+- **The fix, end to end**: data on BE, BE EDCA `0x0000442B`, and AC
+  lifetime 30 ms (0x0426 |= 0x0F, 0x04C0 = 0x00750075).
+
+| Run | Sender | Peer ACKs | Delivered at the receiver | Handover→delivery p50 / p99 |
+|---|---|---|---|---|
+| 9 | 8733BU MGQ (stock) | yes | 4999, 0 lost | 0.78 / 4 ms |
+| 18 | 8733BU fix | yes | 4999, 0 lost | 0.97 / 4 ms |
+| 7 | 8733BU MGQ (stock) | no | 1081 | 147 / 157 ms |
+| 19 | 8733BU fix | no | 4774 | 29.1 / 30 ms |
+| 25 | 8812BU MGQ (stock) | yes | 4986 (4000/4000 sender-side), 1.002 airings/frame | 1.48 ms p50 |
+| 24 | 8812BU fix | yes | 4986 (3999/4000 sender-side), 1.004 airings/frame, final rate MCS4 | 1.67 ms p50 |
+| 23 | 8812BU fix | no | 4824 | 29.5 / 31 ms |
+
+- **What it changes.**
+  - The healthy link costs 0.2 ms at p50.
+  - With a peer that hears but never ACKs (finding A's regime), the
+    lifetime cuts each dead chain at 30 ms. Newer frames get their first
+    airing, which the peer hears, so video flows near the offered rate at a
+    30 ms bound instead of 147 ms (8733BU) or about 1 s (8812BU,
+    `docs/BENCH.md` finding A).
+  - Both chips now give the same numbers (D10).
+- **Defaults observed on the 8812BU:** 0x0426 = 0x10 (bit 4 only), 0x04C0 =
+  `0x10001000`, 0x0508 = `0x0000A42B`.
+- **Counterpart.**
+  - One unit of each, near field, 10 s runs, a shared channel.
+  - The 8812CU and 8812EU are untested. devourer already puts their data on
+    BE when an adapter has 3 or more bulk-OUT endpoints
+    (`jaguar3/TxQueueMap.h`), so **they may already have the slow BE retry
+    chains today**. That is their cell 1/2 question.
+  - A CWmax of 15 gives up exponential backoff, as the management queue
+    already does. Against other stations on the channel it is less polite
+    than stock BE.
+  - The lifetime also cuts chains of frames that a live but weak peer would
+    eventually have ACKed. With the 60 ms video deadline that is intended,
+    but it is a change of contract.
+- **Upstream (devourer), proposed, not filed.** These would be opt-in
+  `DeviceConfig` knobs, each with the stock behaviour as default:
+  - data on an AC queue without A-MPDU (master already has the 8733B
+    plumbing, `TxDescConfig::qsel` and `ep_for_qsel`);
+  - a BE EDCA override, or a "fast retry" flag that sets TXOP 0 and
+    CWmax = CWmin;
+  - an AC packet lifetime in µs.
+
+  The case for upstream is this table. It needs a waybeam-now devourer bump
+  (62 commits) to consume.
