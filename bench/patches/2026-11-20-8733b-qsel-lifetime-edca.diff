@@ -56,3 +56,56 @@
    const uint8_t rate_hw = usb_frame[0x10] & 0x7f;
    const uint8_t rate_id = usb_frame[0x06] & 0x1f;
    const uint8_t bandwidth = (usb_frame[0x14] >> 5) & 0x3;
+--- third_party/devourer/src/jaguar2/RtlJaguar2Device.cpp	2026-10-31 13:06:47.711809026 +0100
++++ third_party/devourer/src/jaguar2/RtlJaguar2Device.cpp	2026-11-20 07:32:54.982931544 +0100
+@@ -366,8 +366,11 @@
+   unsigned addr, width;
+   unsigned long long val;
+   size_t n = 0;
++  _logger->warn("EXP J2 before replay: 0x0426={:#x} 0x04C0={:#x} 0x0508={:#x}", _device.rtw_read8(0x0426), _device.rtw_read32(0x04C0), _device.rtw_read32(0x0508));
+   while (fscanf(fp, "%x %u %llx", &addr, &width, &val) == 3) {
+-    if (width == 1)
++    if (width == 5)  // EXPERIMENT: OR into an 8-bit register
++      _device.rtw_write8(static_cast<uint16_t>(addr), static_cast<uint8_t>(_device.rtw_read8(static_cast<uint16_t>(addr)) | val));
++    else if (width == 1)
+       _device.rtw_write8(static_cast<uint16_t>(addr),
+                          static_cast<uint8_t>(val));
+     else if (width == 2)
+@@ -380,6 +383,7 @@
+       _logger->info("replay_wseq: {} writes applied", n);
+   }
+   fclose(fp);
++  _logger->warn("EXP J2 after replay: 0x0426={:#x} 0x04C0={:#x} 0x0508={:#x}", _device.rtw_read8(0x0426), _device.rtw_read32(0x04C0), _device.rtw_read32(0x0508));
+   _logger->info("replay_wseq: DONE — {} writes from {}", n,
+                 _cfg.debug.replay_wseq);
+ }
+--- src/radio.cpp	2026-11-20 07:27:33.216540573 +0100
++++ src/radio.cpp	2026-11-20 07:31:38.438852191 +0100
+@@ -255,6 +255,8 @@
+   dc.rx.enable_with_tx = true;
+   dc.rx.keep_corrupted = false;
+   dc.rx.pool_exhaust = devourer::PoolExhaust::Backpressure;
++  if (const char* e = getenv("NOW_EXP_J2_QSEL"); e && *e) dc.debug.tx_qsel = uint8_t(strtol(e, nullptr, 0));  // EXPERIMENT
++  if (const char* e = getenv("NOW_EXP_WSEQ"); e && *e) dc.debug.replay_wseq = e;                               // EXPERIMENT
+ 
+   WiFiDriver driver(logger);
+   auto dev = driver.CreateRadio(handle, ctx, lock, dc);
+--- src/now_bench.cpp	2026-11-20 07:27:33.216813166 +0100
++++ src/now_bench.cpp	2026-11-20 07:28:49.498456043 +0100
+@@ -362,8 +362,15 @@
+         }
+       }
+       if (v.peer_restarted) st.tx.on_peer_restart();
+-      if (v.kind == Verdict::Kind::Deliver || v.drop == Drop::Duplicate)
++      if (v.kind == Verdict::Kind::Deliver || v.drop == Drop::Duplicate) {
+         (v.retry_bit ? st.sec.rx_rate_retry : st.sec.rx_rate)[fr.rate]++;
++        static const bool dump = (getenv("NOW_EXP_DUMP") && *getenv("NOW_EXP_DUMP"));  // EXPERIMENT
++        if (dump && fr.mpdu.size() >= 36) {
++          uint32_t ctr;
++          std::memcpy(&ctr, fr.mpdu.data() + 32, 4);
++          std::fprintf(stderr, "D %u %d %" PRIu64 "\n", ctr, v.retry_bit ? 1 : 0, fr.t_us);
++        }
++      }
+       if (v.kind == Verdict::Kind::Deliver) {
+         st.sec.rx_delivered++;
+         st.tot_rx_delivered++;

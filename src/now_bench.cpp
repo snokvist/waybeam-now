@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <random>
 #include <string>
@@ -147,6 +148,10 @@ struct Sec {
   int64_t rssi_sum = 0;
   uint64_t rssi_n = 0;
   std::vector<uint32_t> lat_us;
+  // Unicast DATA heard, by the chip's RX rate code: first airings and Retry
+  // copies apart, so a sender without tx.report still shows whether its
+  // retries stay at the frame's rate (cell 2).
+  std::map<uint16_t, uint64_t> rx_rate, rx_rate_retry;
 };
 
 struct State {
@@ -357,6 +362,8 @@ int main(int argc, char** argv) {
         }
       }
       if (v.peer_restarted) st.tx.on_peer_restart();
+      if (v.kind == Verdict::Kind::Deliver || v.drop == Drop::Duplicate)
+        (v.retry_bit ? st.sec.rx_rate_retry : st.sec.rx_rate)[fr.rate]++;
       if (v.kind == Verdict::Kind::Deliver) {
         st.sec.rx_delivered++;
         st.tot_rx_delivered++;
@@ -428,6 +435,12 @@ int main(int argc, char** argv) {
     const devourer::TxStats ts = ad->tx_stats();
     const auto c = ad->counters();
     const uint64_t tn = txr.n.load(), ta = txr.airings.load(), td = txr.retry_drops.load();
+    auto hist = [](const std::map<uint16_t, uint64_t>& m) {
+      std::string out;
+      for (const auto& [r, n] : m) out += (out.empty() ? "" : ",") + std::string("\"") + std::to_string(r) + "\":" + std::to_string(n);
+      return out;
+    };
+    const std::string rxr = hist(s.rx_rate), rxrr = hist(s.rx_rate_retry);
     std::string rates;
     for (int r = 0; r < 128; r++) {
       const uint64_t v = txr.rate[r].load();
@@ -446,7 +459,8 @@ int main(int argc, char** argv) {
         "\"rx\":{\"heard\":%" PRIu64 ",\"delivered\":%" PRIu64 ",\"goodput_kbps\":%" PRIu64 ",\"dup\":%" PRIu64
         ",\"retry_any\":%" PRIu64 ",\"retry_first\":%" PRIu64 ",\"receipts\":%" PRIu64
         ",\"rssi\":%.1f,\"lat_us_p50\":%" PRIu64 ",\"lat_us_p99\":%" PRIu64 ",\"lat_us_max\":%" PRIu64
-        ",\"q_drop\":%" PRIu64 ",\"crc\":%" PRIu64 ",\"foreign\":%" PRIu64 "},"
+        ",\"q_drop\":%" PRIu64 ",\"crc\":%" PRIu64 ",\"foreign\":%" PRIu64
+        ",\"rates\":{%s},\"rates_retry\":{%s}},"
         "\"txr\":{\"n\":%" PRIu64 ",\"airings_mean\":%.3f,\"retry_drops\":%" PRIu64 ",\"rates\":{%s}}}\n",
         sec_n, o.role, s.data, s.send_fail, s.receipts_sent, sp.p50, sp.p99, sp.max, s.in_flight, s.in_flight_max,
         gated ? "true" : "false", write_offs, up ? "true" : "false", hears ? "true" : "false", s.judged, s.delivered,
@@ -454,6 +468,7 @@ int main(int argc, char** argv) {
         ts.failed - ts_prev.failed, ts.inflight, s.heard, s.rx_delivered, s.rx_bytes * 8 / 1000, s.dup, s.retry_any,
         s.retry_first, s.receipts, s.rssi_n ? double(s.rssi_sum) / double(s.rssi_n) : 0.0, lp.p50, lp.p99, lp.max,
         c.rx_dropped_q - c_prev.rx_dropped_q, c.rx_crc - c_prev.rx_crc, c.rx_foreign - c_prev.rx_foreign,
+        rxr.c_str(), rxrr.c_str(),
         tn - txr_n_prev, tn > txr_n_prev ? double(ta - txr_air_prev) / double(tn - txr_n_prev) : 0.0,
         td - txr_drop_prev, rates.c_str());
     std::fflush(stdout);

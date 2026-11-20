@@ -172,10 +172,12 @@ Both ends run the same program. Nothing flows from an adaptor to the link.
   - The chips can also expire queued frames by age (register 0x0426 enable,
     0x04C0 lifetime, 256 µs units), but only on the four AC queues. devourer
     puts data on the management queue on the 8733B and 8822B, so using it
-    needs a devourer change upstream first. Not used. On the 8733BU, the BE
-    queue with a 30 ms lifetime held handover→delivery under 33 ms with a
-    deaf peer, but its retries aired about 10× slower than the management
-    queue's (`docs/BENCH.md`, 2026-11-20).
+    needs a devourer change upstream first. Not used yet. Measured
+    2026-11-20 on the 8733BU and 8812BU (`docs/BENCH.md`): BE with a
+    30 ms lifetime and its EDCA set to TXOP 0 and CWmax = CWmin retries as
+    fast as the management queue (9.3 against 8.4 ms per 17-airing chain)
+    and holds handover→delivery to 30 ms with a deaf peer on both chips.
+    Without that EDCA, BE chains take 64 to 96 ms.
 - Expiry and priority apply to the link's own queue, ahead of the pacer. A
   video datagram older than 60 ms, or a control datagram older than 200 ms,
   is dropped and counted. Order: receipts, control, video.
@@ -334,9 +336,10 @@ about half a second of broken video. That is the cost of D5.
 ## 8. What devourer records for the four adapters
 
 One unit each on a near-field bench; a second unit of the same part is not a
-replicate. Sources: devourer as vendored here (`third_party/devourer`, commit
-`182e344`): `docs/scheduled-mac.md`, `docs/rtl8733b.md`, `src/AdapterCaps.h`.
-waybeam-link vendors an older devourer; these citations are to this copy.
+replicate. Sources: devourer at commit `182e344`, where these citations were
+checked: `docs/scheduled-mac.md`, `docs/rtl8733b.md`, `src/AdapterCaps.h`.
+The vendored copy is now `3855c89` (2026-11-20, `third_party/README.md`).
+waybeam-link vendors an older devourer.
 
 | Adapter | Answers ACKs | Solicits ACKs as sender | Notes |
 |---|---|---|---|
