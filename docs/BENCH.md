@@ -443,3 +443,34 @@ Not runnable yet: needs the rate loop and an attenuator.
     - peer not ACKing: 9.2 ms chains, 4844 delivered, p99 31.2 ms;
     - healthy: p50 1.66 ms, 0 lost;
     - `data_on_be` alone, healthy: p50 1.67 ms.
+
+### 2026-11-20 rate loop on air: RTL8812BU ↔ RTL8733BU
+
+`now_bench --loop` (ARCHITECTURE §5.3, `include/now/rate.h`), one unit of
+each chip on .242, near field, ch36, −40 qdB, 500 frames/s of 1400 B, single
+10 s runs. Raw logs and the script: `bench/logs/2026-11-20-rate-loop/`
+(`loop.sh <tag> <733|812> <home> [noack]`).
+
+| Sender | Home | Peer ACKs | MCS each second | Trial copies | Rate changes | Troubles | Sent / receiver delivered | Lost (sender's count) |
+|---|---|---|---|---|---|---|---|---|
+| 8812BU | MCS4 | yes | 4 × 10 | 48, all in second 1 | 2 | 0 | 4986 / 4986 | 0 |
+| 8733BU | MCS5 | yes | 5 × 10 | 72, all in second 1 | 3 | 0 | 4998 / 4998 | 0 |
+| 8812BU | MCS4 | no (`--no-ack`) | 2 × 10 | 1 | 0 | 275 | 719 / 719 | 702 |
+
+- **Healthy: floor to home in under a second, one step per three batches,**
+  and no trials once at home. The 8812BU receiver saw the 8733BU's frames
+  at MCS2/3/4 (about 175 each, the climb) and 4543 at MCS5.
+- **Deaf peer: the loop holds the floor and never trials.** Every 17-airing
+  chain makes the sender book loss, so every clean receipt is a trouble.
+  That is the right action: the rate is not the problem.
+- **The deaf run's "lost 702" is the tail rule, not the loop.** The
+  receiver delivered all 719. Each frame waits behind up to 32 full chains
+  (about 480 ms at MCS2), past the 100 ms tail age, so WIRE §8 books it lost
+  before it lands. The chip-side AC lifetime (the devourer fork knobs, not
+  adopted) would turn that delay into real loss at 30 ms.
+- **Counterpart:**
+  - the trouble path on air was seen only with a deaf peer; a marginal link
+    (retry share over 20 %, scattered loss) needs the attenuator of cell 6;
+  - no receipt gaps or outages were provoked on air; those rules are
+    covered only by `tests/rate_test.cpp`;
+  - one run per row; the 8812CU/EU are not run.
