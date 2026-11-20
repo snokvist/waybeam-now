@@ -2,7 +2,7 @@
 // now_bench: the tool for bench cells 1 and 2 (docs/BENCH.md). Both ends run
 // the same binary with opposite roles. Each end sends unicast DATA to WIRE v1
 // (counter + epoch, hardware ACK, retry 16 pinned at the rate) and a RECEIPT
-// every 100 ms at MCS2, runs the receiver rules (WIRE §7) and the sender
+// every 25 ms at MCS2, runs the receiver rules (WIRE §7) and the sender
 // arithmetic (WIRE §8), and prints one NDJSON line a second on stdout plus a
 // summary line at exit. Logs go to stderr.
 //
@@ -34,7 +34,7 @@ using namespace now;
 
 namespace {
 
-constexpr uint64_t kReceiptIntervalUs = 100000;  // ARCHITECTURE §5.3
+constexpr uint64_t kReceiptIntervalUs = 25000;  // WIRE §7
 constexpr uint64_t kSendStuckUs = 2000000;       // ARCHITECTURE §5.5
 constexpr uint8_t kFloorMcs = 2;                 // D16
 constexpr size_t kMinBenchPayload = 12;          // t_us (8) + counter (4)

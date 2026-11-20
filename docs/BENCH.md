@@ -179,3 +179,58 @@ Not runnable yet: needs the rate loop and an attenuator.
 - **Not changed.** The §9 rows "In-flight bound 32" and "In-flight
   write-off 500 ms" are left as they are, pending the operator.
 
+
+### 2026-11-20 outage handling: operator ruling, simulation, and on-air smoke
+
+- **Ruling** (operator, 2026-11-20): build the outage changes that a code
+  review proposed. The review found finding A in the outage case: during a
+  fade no receipt arrives, so the in-flight bound, checked only on receipt
+  arrival, never tripped. The chip FIFO set the backlog, and the four chips
+  stopped behaving alike (D10). The changes are in ARCHITECTURE §5.2, §5.3,
+  §5.5, §6 and §9, and in WIRE §7, §8 and §9:
+  - receipts every 25 ms;
+  - the bound checked before every handover;
+  - write-off driven by the receipts;
+  - tail loss at four receipts (100 ms);
+  - up-edge on `heard_ago` ≤ 1;
+  - no step-down after a receipt gap;
+  - outages never make capacity short;
+  - flush on link-down.
+- **Simulation**, not on air. A both-way blank at 714 frames/s, MCS4, with a
+  chip FIFO of 16 frames (8733BU) or 121 (8822B), using the review's
+  timeline model driving the real `Sender`/`Receiver`.
+
+  The age of the first DATA delivered after the blank:
+
+  | Blank | Before, FIFO 16 | Before, FIFO 121 | After, either FIFO |
+  |---|---|---|---|
+  | 100 ms | 86 ms | 86 ms | 86 ms |
+  | 200 ms | 153 ms | 171 ms | 0.5 ms (first DATA at +9.7 ms) |
+  | 500 ms | 135 ms | 426 ms | 0.5 ms |
+  | 1000 ms | 138 ms | 852 ms | 0.5 ms |
+  | 1500 ms | 0.5 ms (link went down) | 1107 ms | 0.5 ms |
+
+  After the change, both FIFOs give identical numbers at every blank length.
+  Blanks under about 200 ms still deliver frames that were queued before the
+  blank, aged up to the blank's length. Those frames have not finished their
+  retry chains. Only chip TX lifetime would bound that (ARCHITECTURE §5.2;
+  not used yet).
+- **On air**, RTL8733BU `0bda:f72b@1-1.2` ↔ RTL8812BU `0bda:b812@6-1`, ch36,
+  `--txpwr-qdb -40`. Logs are in `bench/logs/2026-11-20-smoke-outage-gate*`.
+  - **500 frames/s both ways** (`-2`): 0 lost, in-flight max 18 and 23, 40
+    receipts/s.
+  - **First run, before tail loss moved to four receipts** (no suffix): every
+    interference burst booked 13 to 61 frames/s of "tail loss". The receiver
+    showed those same frames delivered 40 to 65 ms late. That is why the tail
+    age is 100 ms, as it effectively was with 100 ms receipts.
+  - **714 frames/s one way, each direction** (`-cap-oneway`): exactly 714/s, in-flight
+    max 4, 0 lost. The bound does not throttle a clear link at the cap.
+  - **714 frames/s both ways at once** (`-cap`): 641 and 653/s handed over,
+    in-flight max 30, p99 handover→delivery about 85 ms. With the bound off
+    (`-cap-nogate`), run right after: 283 and 361/s, in-flight up to 187, p99
+    139 and 593 ms.
+- **Counterpart**:
+  - These were sequential runs on a shared channel whose busyness changed
+    between them. The bound-on/off pair is suggestive, not controlled.
+  - No outage was made on air; outage behaviour is simulated.
+  - Duplex at twice the cap is outside the design's operating point.
