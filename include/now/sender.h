@@ -48,13 +48,11 @@ class Sender {
 
   Judgement on_receipt(const Receipt& r, uint64_t now_ms) {
     Judgement j;
-    // §8: counters about our epoch that cannot be true mean the receipt is
-    // not our peer's own (bench 2026-11-20: two such receipts wrapped the
-    // statistics by 2^32). Ignored whole: no liveness, no statistics. The
-    // link is settled first: after a link-down the baseline is gone.
-    update_link(now_ms);
-    if (r.peer_epoch == epoch_ && !plausible(r)) {
+    // §8: counters that cannot be true: ignored whole, and the baseline
+    // dropped, since it may be the bad one; the next receipt sets it again.
+    if (!plausible(r)) {
       j.rejected = true;
+      baseline_valid_ = false;
       return j;
     }
     last_receipt_ms_ = now_ms;
@@ -87,10 +85,11 @@ class Sender {
   bool peer_hears() const { return have_receipt_ && heard_ago_ <= kHeardAgoMax; }
 
  private:
-  // The peer cannot have heard a frame not yet handed over; it counts one
-  // `unique` per new `highest` and one `retried` per `unique`; and within
-  // one of its epochs, all three only rise.
+  // About our epoch: the peer cannot have heard a frame not yet handed over;
+  // it counts one `unique` per new `highest` and one `retried` per `unique`;
+  // and within one of its epochs, all three only rise.
   bool plausible(const Receipt& r) const {
+    if (r.peer_epoch != epoch_) return true;
     if (r.highest > counter_ || r.unique > r.highest || r.retried > r.unique) return false;
     return !baseline_valid_ ||
            (r.highest >= base_.highest && r.unique >= base_.unique && r.retried >= base_.retried);
@@ -104,12 +103,12 @@ class Sender {
     // Up again only on fresh news: a receipt that sat in the peer's chip
     // through the fade says an old heard_ago and must not raise the link.
     const bool up = up_ ? stays : stays && heard_ago_ <= kHeardAgoUp;
-    if (up != up_) new_start();
+    if (up && !up_) new_start();
     up_ = up;
   }
 
-  // A peer restart, a link-up or a link-down: a fresh baseline, and loss
-  // counted only from frames handed over after this point.
+  // A peer restart or a link-up: a fresh baseline, and loss counted only
+  // from frames handed over after this point.
   void new_start() {
     baseline_valid_ = false;
     mark_ = counter_;
@@ -117,7 +116,7 @@ class Sender {
 
   uint32_t epoch_;
   uint32_t counter_ = 0;
-  uint32_t mark_ = 0;  // own counter at the last peer restart or link edge
+  uint32_t mark_ = 0;  // own counter at the last peer restart or link-up
   Receipt base_;
   bool baseline_valid_ = false;
   bool have_receipt_ = false;

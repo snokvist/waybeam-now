@@ -119,7 +119,8 @@ int main() {
     auto j = s.on_receipt(rcpt(110, 10), 75);
     CHECK(j.judged && j.delivered == 10 && j.lost == 0);
   }
-  // The same across a link-down and up (the old peer went silent, a new one came).
+  // The same across a link-down and up: frames handed over into the outage
+  // are not booked as lost.
   {
     Sender s(kEpoch);
     s.on_receipt(rcpt(0, 0), 0);
@@ -127,29 +128,30 @@ int main() {
     s.on_receipt(rcpt(100, 100), 25);
     CHECK(!s.link_up(2000));
     send(s, 50);  // handed over into the outage
-    s.on_receipt(rcpt(0, 0), 2025);  // up again: baseline
+    s.on_receipt(rcpt(100, 100), 2025);  // up again, heard none of them: baseline
     send(s, 10);
-    auto j = s.on_receipt(rcpt(160, 9), 2050);
+    auto j = s.on_receipt(rcpt(160, 109), 2050);
     CHECK(j.judged && j.delivered == 9 && j.lost == 1);
   }
 
-  // A receipt whose counters cannot be true is rejected whole and the next
-  // good one is judged from the last good one (bench 2026-11-20: one such
-  // receipt wrapped delivered, lost and retried by 2^32).
+  // A receipt whose counters cannot be true is rejected whole; the next one
+  // sets a new baseline (bench 2026-11-20: such receipts wrapped delivered,
+  // lost and retried by 2^32).
   {
     Sender s(kEpoch);
     s.on_receipt(rcpt(0, 0), 0);
     send(s, 20);
     s.on_receipt(rcpt(20, 18, 4), 25);
     send(s, 10);
-    auto j = s.on_receipt(rcpt(30, 28, 3), 50);  // retried went down
-    CHECK(j.rejected && !j.judged);
-    j = s.on_receipt(rcpt(30, 2, 0), 75);  // like a fresh receiver, same epoch
-    CHECK(j.rejected && !j.judged);
-    j = s.on_receipt(rcpt(19, 18, 4), 100);  // highest went down
-    CHECK(j.rejected && !j.judged);
-    j = s.on_receipt(rcpt(30, 28, 5), 125);
-    CHECK(j.judged && !j.rejected && j.delivered == 10 && j.lost == 0 && j.retried == 1);
+    CHECK(s.on_receipt(rcpt(30, 28, 3), 50).rejected);  // retried went down
+    s.on_receipt(rcpt(30, 28, 4), 55);                  // a new baseline
+    CHECK(s.on_receipt(rcpt(30, 2, 0), 75).rejected);   // like a fresh receiver, same epoch
+    s.on_receipt(rcpt(30, 28, 4), 80);
+    CHECK(s.on_receipt(rcpt(19, 18, 4), 100).rejected);  // highest went down
+    s.on_receipt(rcpt(30, 28, 4), 105);
+    send(s, 10);
+    auto j = s.on_receipt(rcpt(40, 38, 5), 125);
+    CHECK(j.judged && j.delivered == 10 && j.lost == 0 && j.retried == 1);
   }
   // Impossible on its own, baseline or not: a frame not yet sent, more
   // unique than highest, more retried than unique.
@@ -170,16 +172,22 @@ int main() {
     s.on_receipt(rcpt(1, 1), 1000);
     CHECK(!s.link_up(1101));
   }
-  // After an outage the baseline is gone whether or not anyone asked
-  // link_up() in between: the first receipt is not held against the last.
+  // A wrong receipt that looked plausible became the baseline: the genuine
+  // ones after it read as lower. One is rejected, the next sets a new
+  // baseline, and the link never notices.
   {
     Sender s(kEpoch);
     s.on_receipt(rcpt(0, 0), 0);
     send(s, 100);
-    s.on_receipt(rcpt(100, 100), 25);
+    s.on_receipt(rcpt(100, 100, 50), 25);  // wrong: retried far too high
     send(s, 10);
-    auto j = s.on_receipt(rcpt(110, 4), 2025);  // no link_up() since 25
-    CHECK(!j.rejected && !j.judged && s.link_up(2025));
+    CHECK(s.on_receipt(rcpt(110, 110, 3), 50).rejected);
+    auto j = s.on_receipt(rcpt(110, 110, 3), 75);
+    CHECK(!j.rejected && !j.judged);
+    send(s, 10);
+    j = s.on_receipt(rcpt(120, 120, 4), 100);
+    CHECK(j.judged && j.delivered == 10 && j.retried == 1);
+    CHECK(s.link_up(1050));
   }
   // Lower counters after a peer restart are the new receiver's, not rejected.
   {
