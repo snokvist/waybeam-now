@@ -27,7 +27,7 @@ find_package(Threads REQUIRED)
 
 add_compile_options(-Wall -Wextra -Wno-unused-parameter)
 
-# Pure core: header-only, no devourer, no I/O (include/now/{wire,receiver,sender,pacer,rate,queue}.h).
+# Pure core: header-only, no devourer, no I/O (include/now/{wire,receiver,sender,queue,link}.h).
 add_library(now_core INTERFACE)
 target_include_directories(now_core INTERFACE include)
 
@@ -45,7 +45,7 @@ add_executable(now_link src/now_link.cpp)
 target_link_libraries(now_link PRIVATE now_io)
 
 enable_testing()
-foreach(t wire receiver sender pacer rate queue link)
+foreach(t wire receiver sender queue link)
   add_executable(${t}_test tests/${t}_test.cpp)
   target_link_libraries(${t}_test PRIVATE now_core)
   add_test(NAME ${t} COMMAND ${t}_test)

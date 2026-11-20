@@ -1,0 +1,79 @@
+#ifndef DEVOURER_AC_TX_QUEUE_H
+#define DEVOURER_AC_TX_QUEUE_H
+
+#include <algorithm>
+#include <cstdint>
+
+#include "DeviceConfig.h"
+#include "RtlAdapter.h"
+
+namespace devourer {
+
+/* The access-category (AC) queue registers behind DeviceConfig::Tx::
+ * data_on_be / be_fast_retry / ac_lifetime_us. The addresses and field
+ * layouts are the halmac 88xx ones, identical on the RTL8733B, Jaguar2
+ * (8822B/8821C) and Jaguar3 (8822C/8822E), the three backends that apply
+ * them. Pure arithmetic plus the apply, pinned headless against a fake
+ * transport by tests/ac_tx_queue_selftest.cpp. */
+
+/* True for an 802.11 DATA frame (Frame Control type bits = 2), given the
+ * first Frame Control byte: the frames data_on_be moves. Same predicate as
+ * jaguar3::dot11_is_data, kept here so the RTL8733B and Jaguar2 backends
+ * need no other generation's header. */
+constexpr bool dot11_is_data(uint8_t fc0) { return ((fc0 >> 2) & 0x3) == 0x2; }
+
+inline constexpr uint16_t kRegEdcaBeParam = 0x0508;
+/* REG_LIFETIME_EN: bits 0..3 enable the packet lifetime of the VO, VI, BE
+ * and BK queues. The other bits belong to other features (bit 4
+ * EN_CTRL_RTYBIT, bit 5 the BA parser) and are preserved. The MGMT/HIGH
+ * queues have no lifetime here. */
+inline constexpr uint16_t kRegLifetimeEn = 0x0426;
+inline constexpr uint8_t kLifetimeEnAc = 0x0f;
+/* REG_PKT_LIFE_TIME: [15:0] the VO/VI lifetime, [31:16] the BE/BK one. */
+inline constexpr uint16_t kRegPktLifeTime = 0x04c0;
+/* Lifetime unit: 256 us on all three generations (the vendor drivers'
+ * tx_aclt_unit_factor 8 x 32 us; halmac converts with `us >> 8`). */
+inline constexpr unsigned kLifetimeUnitUs = 256;
+
+/* An EDCA parameter word ([7:0] AIFS, [11:8] ECWmin, [15:12] ECWmax,
+ * [26:16] TXOP limit in 32 us units) with the TXOP limit cleared and ECWmax
+ * pulled down to ECWmin; AIFS and ECWmin are kept. Retries of an
+ * ACK-requested frame then re-air after one AIFS plus a CWmin backoff each,
+ * instead of holding a TXOP and doubling the window up to CWmax. */
+constexpr uint32_t edca_fast_retry(uint32_t edca) {
+  return (edca & 0x00000fffu) | ((edca & 0x00000f00u) << 4);
+}
+
+/* REG_PKT_LIFE_TIME for a lifetime in microseconds, the same value in both
+ * halves: rounded up to the unit, clamped to the 16-bit field (~16.8 s).
+ * 0 us stays 0 (callers do not enable a zero lifetime). */
+constexpr uint32_t pkt_life_time_reg(unsigned us) {
+  const uint32_t units = static_cast<uint32_t>(std::min<uint64_t>(
+      0xffffu, (uint64_t{us} + kLifetimeUnitUs - 1) / kLifetimeUnitUs));
+  return (units << 16) | units;
+}
+
+/* Programs be_fast_retry and ac_lifetime_us. Called once per TX bring-up,
+ * after the backend's EDCA init and before a configured SetAmpduMode is
+ * re-applied (the A-MPDU mode then saves and restores the value set here)
+ * and before the debug register replay (which keeps the last word). Neither
+ * option set: no register access. Returns false if a register write failed;
+ * the backends then fail the bring-up, as for a configured ACK responder. */
+inline bool apply_ac_tx_queue(RtlAdapter &dev, const DeviceConfig::Tx &tx) {
+  bool ok = true;
+  if (tx.be_fast_retry)
+    ok &= dev.rtw_write32(kRegEdcaBeParam,
+                          edca_fast_retry(dev.rtw_read32(kRegEdcaBeParam)));
+  if (tx.ac_lifetime_us > 0) {
+    ok &= dev.rtw_write32(kRegPktLifeTime,
+                          pkt_life_time_reg(tx.ac_lifetime_us));
+    ok &= dev.rtw_write8(kRegLifetimeEn,
+                         static_cast<uint8_t>(dev.rtw_read8(kRegLifetimeEn) |
+                                              kLifetimeEnAc));
+  }
+  return ok;
+}
+
+} // namespace devourer
+
+#endif /* DEVOURER_AC_TX_QUEUE_H */

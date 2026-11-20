@@ -792,3 +792,82 @@ Logs: `bench/logs/2026-11-20-cell1-8812cu-8812bu/`,
   This is ARCHITECTURE check 1 (redesign) done.
 - **Counterpart:** one unit, near field, single runs. Every Retry copy is at
   MCS4.
+
+### 2026-11-20 the redesign on air: checks 2–4 and a retry-limit comparison
+
+`feature/redesign` (`docs/ARCHITECTURE.md` D20/D21):
+- devourer fork knobs on, lifetime 20 ms, retry limit 7;
+- no pacer, no in-flight bound, no rate loop;
+- video at MCS4, host video deadline 20 ms.
+
+RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`, both −40 qdB, ch36.
+`now_link` with `@venc-video` in and `udp://127.0.0.1:5600` out, at 700 ×
+1412 B/s. Logs: `bench/logs/2026-11-20-redesign-check2/`, `-check3/`,
+`-check4/`, `-retry/`.
+
+- **Check 2, the tail without the bound (25 s each way): PASS on latency.**
+
+  | Video sender | delivered | p50 | p99 | max | receipts lost by the sender | queue_ms |
+  |---|---|---|---|---|---|---|
+  | 8812CU | 17497 / 17500 | 1.00 ms | 3.77 ms | 7.3 ms | 119 of ~1348, gap up to 75 ms | 0 throughout |
+  | 8812BU | 17497 / 17500 | 1.70 ms | 4.66 ms | 13.2 ms | 36, gap up to 50 ms | 0 throughout |
+
+  - Against the first design on the same traffic, p99 was 21–31 ms (8812EU)
+    and 4.9–6.0 ms (8812BU), with 37–47 bound stalls per 25 s.
+  - Receipt loss no longer touches latency.
+  - Counterpart: **3 datagrams lost each way.** The first design with retry
+    limit 16 lost 0 of 17 500, which motivated the comparison below.
+- **Retry limit 7 against 16** (`now_bench`, 8812BU → 8812CU, 700/s, MCS4,
+  25 s, `--tx-report`):
+
+  | Retry limit | Sent | Delivered | Retry drops (tx.report) | Most retries used | Airings/frame | Latency p50 / p99 / max |
+  |---|---|---|---|---|---|---|
+  | 7 | 16701 | 16690 | **11** | 7 (at the limit) | 1.092 | 1.66 / 4.63 / 11.3 ms |
+  | 16 | 16750 | 16750 | **0** | 9 | 1.065 | 1.66 / 4.56 / 8.0 ms |
+
+  - At near field some frames need 9 retries. The sender is the 8812BU,
+    retrying toward the 8812CU's ACK responder, which misses about 11 % of
+    frames (cell 1).
+  - A limit of 7 dropped 11, spread over 10 of the 25 seconds (one or two
+    per second), and bought no latency.
+  - Counterpart: the two runs saw slightly different air (1.092 against
+    1.065 airings per frame). The logs keep only the largest retry count,
+    not how many frames went past 7, so on the retry-16 run's air a limit
+    of 7 might have dropped fewer than 11. Two 25 s runs at near field.
+  - **Operator ruling, 2026-11-20: D21's retry limit is 16** (the chip
+    lifetime, not the retry limit, now bounds age). The attenuator sweep
+    is still to confirm it, judged on latency p99 as well as loss.
+- **Check 3, freshness after an outage (8812CU sends): PASS.**
+  - The receiving `now_link` was stopped about 4.5 s into the video and
+    restarted, a peer restart.
+  - The link went down within 1 s (statement 0) and the video was flushed:
+    686 expired.
+  - It came back up 1 s later. 12 617 / 14 000 delivered (the gap is the
+    outage).
+  - **No datagram delivered at any time was older than 6.3 ms**
+    (p99 3.92 ms), against a budget of 20 + 20 ms.
+  - Counterpart: one run, the 8812CU sending, retry limit 7. The log
+    predates the fix below (`tx.lost` reads 3476); the fix is unit-tested,
+    not yet rerun on air.
+  - The run exposed a statistics bug, fixed in the same branch: after the
+    restart the sender booked 3475 frames as "lost" (all those sent before
+    the outage). A fresh receiver's `highest` starts at the first frame it
+    hears, and the write-off mark that used to absorb this went with the
+    bound. Loss now counts from the counter at the last link-up or peer
+    restart (WIRE §8), and `sender_test` holds both cases.
+  - Not run: a 100–300 ms RF blank (needs the attenuator).
+- **Check 4, control without a pacer: PASS, narrowly.**
+  - Video 700/s in 12-datagram bursts, control 50/s × 100 B, 20 s, the
+    8812CU sending; control goes out on `udp://127.0.0.1:5601`.
+  - Control: 998 / 1000, **p50 0.84, p99 8.28, max 9.9 ms** against the
+    10 ms line.
+  - Video: 14 004 / 14 004, p50 4.22, p99 10.16, max 13.5 ms. Inside a
+    burst, later frames wait for the earlier ones; a 12-frame burst is about
+    6 ms of air at MCS4.
+  - Control is first in the host queue but shares the chip's BE queue with
+    video, so it can wait behind one burst. RC goes ground to camera, where
+    no video queues.
+  - Counterpart: one run, at MCS4 only, 1.7 ms inside the line. At MCS2 a
+    12-frame burst is about 9.5 ms of air, so a home rate of MCS2 or MCS3
+    would likely fail this check.
+  - The 2 control datagrams lost were with retry limit 7.

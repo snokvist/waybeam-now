@@ -12,8 +12,11 @@
 //      serialised under one TX mutex.
 //
 // Fixed radio parameters (docs/ARCHITECTURE.md §3, §5.2): HT 20 MHz on a 5 GHz
-// channel, retry limit 16 pinned at the frame's own rate (RetryFallback::Off),
-// no_cancel_multipkt, no USB TX aggregation. The ACK responder is armed on the
+// channel, retries pinned at the frame's own rate (RetryFallback::Off),
+// no_cancel_multipkt, no USB TX aggregation. Stale frames are the chip's to
+// expire (D20): data on the BE queue, BE fast retry, and the AC lifetime.
+// The retry limit and lifetime are flags on now_bench only, for the
+// attenuator sweep (D21); now_link uses the defaults. The ACK responder is armed on the
 // derived node address (docs/WIRE.md §1), never the factory MAC.
 #pragma once
 #include <cstddef>
@@ -48,6 +51,10 @@ struct RadioCfg {
   std::optional<Mac> ack_addr;     // SetAckResponder(this) after bring-up; nullopt = do not answer
   std::optional<int> txpwr_offset_qdb;  // SetTxPowerOffsetQdb after InitWrite (D19)
   bool tx_report = false;          // DeviceConfig tx.report: per-frame CCX reports (not on the 8733BU)
+  uint8_t retry_limit = 16;        // D21
+  // D20/D21: the chip drops a frame queued longer than this. 0: stock queue
+  // and EDCA (data on MGMT where devourer puts it), for bench comparison only.
+  unsigned lifetime_us = 20000;
   Logger::Level log_level = Logger::Level::Warn;
 };
 

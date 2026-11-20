@@ -4,13 +4,13 @@
 // stream. Receipts are not queued; the sender sends them on their timer ahead
 // of both.
 //
-// - Bounds: video 128 datagrams, control 32. A full stream is held, not
-//   dropped: the reader stops reading that stream's socket until there is
-//   room, so the application's next send waits in the kernel (backpressure
-//   inside the link is allowed; D5 rules it out only as the feedback to the
-//   encoder, which is the capacity statement). The other stream is not held.
-// - Deadlines: a video datagram older than 60 ms, a control one older than
-//   200 ms, is dropped at the next push, pop or age read, counted in `expired`.
+// - Bounds: video 128 datagrams, control 32. A push to a full stream drops
+//   its oldest datagram (D5, operator 2026-11-20), counted in `overflow`
+//   (not `expired`, which WIRE §9 defines as deadline or flush), so the
+//   reader never stops reading and no age hides in the kernel socket queue.
+// - Deadlines (D21): a video datagram older than 20 ms, a control one older
+//   than 200 ms, is dropped at the next push, pop or age read, counted in
+//   `expired`.
 // - Link down flushes the video queue into `expired` (§5.5), so the link comes
 //   back with fresh video.
 //
@@ -32,29 +32,26 @@ struct Datagram {
 };
 
 struct QueueStats {
-  uint64_t queued[2] = {};   // by Stream
-  uint64_t expired[2] = {};  // deadline or link-down flush
+  uint64_t queued[2] = {};    // by Stream
+  uint64_t expired[2] = {};   // dropped unsent: deadline or link-down flush
+  uint64_t overflow[2] = {};  // dropped unsent: the oldest, by a push to a full stream
 };
 
 class TxQueues {
  public:
   static constexpr size_t kCap[2] = {32, 128};          // control, video
-  static constexpr uint64_t kDeadlineMs[2] = {200, 60};  // control, video
+  static constexpr uint64_t kDeadlineMs[2] = {200, 20};  // control, video
 
-  // Is stream `s` at its bound, after expiry? The reader holds it while so.
-  // Expiry first: while DATA handover is stopped nothing pops, and a stream
-  // must not be held by entries already past their deadline.
-  bool full(Stream s, uint64_t now_ms) {
+  // Queues the datagram, after expiry; a full stream drops its oldest first.
+  void push(Stream s, std::vector<uint8_t> data, uint64_t now_ms) {
     expire(now_ms);
-    return q_[idx(s)].size() >= kCap[idx(s)];
-  }
-
-  // False, and nothing queued, if the stream is full: check full() first.
-  bool push(Stream s, std::vector<uint8_t> data, uint64_t now_ms) {
-    if (full(s, now_ms)) return false;
-    q_[idx(s)].push_back(Datagram{s, std::move(data), now_ms});
+    auto& q = q_[idx(s)];
+    if (q.size() >= kCap[idx(s)]) {
+      q.pop_front();
+      st_.overflow[idx(s)]++;
+    }
+    q.push_back(Datagram{s, std::move(data), now_ms});
     st_.queued[idx(s)]++;
-    return true;
   }
 
   // The next datagram to hand over, control first, after dropping what has

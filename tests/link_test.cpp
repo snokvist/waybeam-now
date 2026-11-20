@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // A whole link with no radio: two Links passing MPDUs in memory, 1 ms steps,
 // receipts every 25 ms. Covers what the sender thread decides (ARCHITECTURE
-// §5.2–§5.5, WIRE §6–§8): priority and rates, the rate loop's climb, link-up,
-// the in-flight bound, an outage and its link-down flush, a peer restart.
+// §5.2–§5.5, WIRE §6–§8): priority and rates, link-up, no flow control on a
+// lost receipt (D20), an outage and its link-down flush, a slow air and the
+// host deadline, a peer restart, and the statement.
 #include <algorithm>
 #include <cstring>
 #include <cstdio>
@@ -16,13 +17,12 @@ using namespace now;
 
 namespace {
 
-LinkConfig cfg(uint8_t role, uint32_t epoch, uint8_t home = 4, bool loop = true) {
+LinkConfig cfg(uint8_t role, uint32_t epoch, uint8_t home = 4) {
   LinkConfig c;
   c.link_id = 0x5742;
   c.role = role;
   c.epoch = epoch;
   c.home = home;
-  c.rate_loop = loop;
   return c;
 }
 
@@ -39,27 +39,24 @@ struct Air {
   uint64_t t = 0;
   bool a_to_b = true, b_to_a = true;  // false: that direction is cut
   bool b_deaf_data = false;           // b hears receipts but not a's DATA (no ACK on air)
+  int lose_rcpt_every = 0;            // lose every Nth receipt from b to a (0: none)
   int handover_every = 1;             // the air takes one DATA frame per this many ms (1: unlimited)
-  int drop_every = 0;                 // lose every Nth DATA frame on the air (0: none)
-  uint64_t data_aired = 0;
+  uint64_t rcpt_n = 0;
   Statement stmt;                     // a's last statement (every 100 ms)
-  uint64_t up_not_cap = 0;            // statements saying up with anything but the cap
+  uint64_t up_not_cap = 0;            // statements saying anything but the cap while up, 0 while down
   uint32_t seq = 0;
   // At b:
-  uint64_t video = 0, control = 0, max_age = 0, trials_aired = 0;
+  uint64_t video = 0, control = 0, max_age = 0;
   uint32_t last_seq = 0;
   bool in_order = true;
   // At a:
-  uint64_t handed[2] = {}, video_at_floor = 0, control_not_floor = 0;
-  uint8_t last_video_mcs = 0;
-  uint64_t trial_not_group = 0, judged_across_change = 0, rc_seen = 0;
+  uint64_t handed[2] = {}, video_not_home = 0, control_not_floor = 0, max_queue_ms = 0;
 
-  Air(uint8_t home = 4, bool loop = true)
-      : a(std::make_unique<Link>(cfg(0, 0xA1, home, loop))), b(std::make_unique<Link>(cfg(1, 0xB1))) {}
+  explicit Air(uint8_t home = 4)
+      : a(std::make_unique<Link>(cfg(0, 0xA1, home))), b(std::make_unique<Link>(cfg(1, 0xB1))), home_(home) {}
 
   void to_b(const std::vector<uint8_t>& f, bool data) {
     if (!a_to_b || (data && b_deaf_data)) return;
-    if (data && drop_every && ++data_aired % uint64_t(drop_every) == 0) return;
     auto r = b->on_frame(f.data(), f.size(), t);
     if (r.v.kind != Verdict::Kind::Deliver) return;
     (r.v.video ? video : control)++;
@@ -83,68 +80,71 @@ struct Air {
     if (t % Link::kReceiptIntervalMs == 0) {
       const auto ra = a->receipt_frame(), rb = b->receipt_frame();
       to_b(ra, false);
-      if (b_to_a) {
-        // WIRE §8: the first receipt after a rate change sets the baseline,
-        // it is not judged across the change.
-        const bool changed = a->rate_changes() != rc_seen;
-        const auto r = a->on_frame(rb.data(), rb.size(), t);
-        if (changed && r.v.kind == Verdict::Kind::Receipt) {
-          judged_across_change += r.j.judged;
-          rc_seen = a->rate_changes();
-        }
-      }
+      const bool lost = lose_rcpt_every && ++rcpt_n % uint64_t(lose_rcpt_every) == 0;
+      if (b_to_a && !lost) a->on_frame(rb.data(), rb.size(), t);
     }
     if (t % 100 == 0) {
       stmt = a->statement(t);
-      up_not_cap += stmt.link_up && stmt.capacity_kbps != Link::kCapKbps;
-      up_not_cap += !stmt.link_up && stmt.capacity_kbps != 0;
+      up_not_cap += stmt.link_up ? stmt.capacity_kbps != Link::kCapKbps : stmt.capacity_kbps != 0;
     }
-    Handover h;
     const bool air_free = handover_every <= 1 || t % uint64_t(handover_every) == 0;
-    while (air_free && a->next(t, true, &h) == Link::Next::Frame) {
+    Handover h;
+    while (air_free && a->next(t, &h) == Link::Next::Frame) {
       handed[size_t(h.stream)]++;
-      if (h.stream == Stream::Video) {
-        last_video_mcs = h.mcs;
-        video_at_floor += h.mcs == RateLoop::kFloor;
-      } else {
-        control_not_floor += h.mcs != RateLoop::kFloor;
-      }
+      if (h.stream == Stream::Video) video_not_home += h.mcs != home_;
+      else control_not_floor += h.mcs != kFloorMcs;
       to_b(h.mpdu, true);
-      if (handover_every > 1) {  // one frame per slot on a limited air
-        if (!h.trial_mpdu.empty()) to_b(h.trial_mpdu, true);
-        break;
-      }
-      if (!h.trial_mpdu.empty()) {
-        trials_aired++;
-        const Mac g = group_addr(0x5742);
-        trial_not_group += std::memcmp(h.trial_mpdu.data() + 4, g.data(), 6) != 0;  // addr1
-        to_b(h.trial_mpdu, true);
-      }
+      if (handover_every > 1) break;  // one frame per slot on a limited air
     }
+    max_queue_ms = std::max<uint64_t>(max_queue_ms, a->queues().video_age_ms(t));
   }
   void run(int ms, int video_every = 2, int control_every = 0) {
     for (int i = 0; i < ms; i++) step(video_every, control_every);
   }
+
+ private:
+  uint8_t home_;
 };
 
 }  // namespace
 
 int main() {
-  // Healthy: link up within a few receipts, the loop climbs to home and stays,
-  // control at the floor, everything delivered once up, in order, fresh.
+  // Healthy: link up within a few receipts; everything delivered once up, in
+  // order, the moment it is pushed; video at home, control at the floor.
   {
     Air air(4);
     air.run(100);
     CHECK(air.a->sender().link_up(air.t));
     const uint64_t v0 = air.video, h0 = air.handed[1];
     air.run(3000, 2, 100);
-    CHECK(air.video - v0 == air.handed[1] - h0 && air.handed[1] - h0 >= 1490);
-    CHECK(air.control == air.handed[0] && air.control >= 29 && air.control_not_floor == 0);
-    CHECK(air.last_video_mcs == 4 && air.a->loop().rate() == 4 && air.trials_aired > 0);
-    CHECK(air.in_order && air.max_age <= 60);
-    CHECK(air.a->loop().troubles() == 0 && air.a->sender().in_flight() < 32);
-    CHECK(air.trial_not_group == 0 && air.a->rate_changes() >= 2 && air.judged_across_change == 0);
-    CHECK(air.stmt.link_up && air.stmt.capacity_kbps == 8000 && air.stmt.queue_ms <= 2 && air.up_not_cap == 0);
+    CHECK(air.video - v0 == air.handed[1] - h0 && air.handed[1] - h0 == 1500);
+    CHECK(air.control == air.handed[0] && air.control >= 29);
+    CHECK(air.video_not_home == 0 && air.control_not_floor == 0);
+    CHECK(air.in_order && air.max_age == 0 && air.max_queue_ms == 0);
+    CHECK(air.stmt.link_up && air.stmt.capacity_kbps == 8000 && air.stmt.queue_ms == 0 && air.up_not_cap == 0);
+  }
+  // Lost receipts (1 in 10, more than the bench's worst 8 %) never hold
+  // video back: every frame is handed over the moment it is pushed (D20).
+  // The first design stalled here, once per lost receipt at the cap.
+  {
+    Air air;
+    air.lose_rcpt_every = 10;
+    air.run(100);
+    air.max_queue_ms = 0;
+    const uint64_t h0 = air.handed[1];
+    air.run(5000, 1);  // 1000 frames/s
+    CHECK(air.handed[1] - h0 == 5000 && air.max_queue_ms == 0 && air.max_age == 0);
+    CHECK(air.a->sender().link_up(air.t) && air.up_not_cap == 0);
+  }
+  // A deaf peer (hears receipts, not DATA): the link stays up and handover
+  // goes on; stale frames are the chip's to expire, not the host's to hold.
+  {
+    Air air;
+    air.run(200);
+    air.b_deaf_data = true;
+    const uint64_t h0 = air.handed[1];
+    air.run(1000);
+    CHECK(air.handed[1] - h0 == 500 && air.a->sender().link_up(air.t) && air.max_queue_ms == 0);
   }
   // Before link-up, video is flushed, not queued for later (§5.5).
   {
@@ -153,68 +153,42 @@ int main() {
     air.run(500);
     CHECK(air.video == 0 && air.handed[1] == 0 && air.a->queues().stats().expired[1] >= 240);
   }
-  // Control first, at the floor, ahead of queued video.
+  // Control first, at the floor, ahead of queued video, at the home rate.
   {
-    Air air;
+    Air air(5);
     air.run(200);
     air.a->push(Stream::Video, dg(air.t, 9000), air.t);
     air.a->push(Stream::Control, dg(air.t, 0, 50), air.t);
     Handover h;
-    CHECK(air.a->next(air.t, true, &h) == Link::Next::Frame && h.stream == Stream::Control && h.mcs == 2);
-    CHECK(air.a->next(air.t, true, &h) == Link::Next::Frame && h.stream == Stream::Video);
-    CHECK(air.a->next(air.t, false, &h) == Link::Next::None);  // pacer says no
-  }
-  // Fixed rate (bench cells 1–2): video at `home`, no trial copies.
-  {
-    Air air(5, false);
-    air.run(2000);
-    CHECK(air.last_video_mcs == 5 && air.trials_aired == 0 && air.video_at_floor == 0);
-  }
-  // A deaf peer (hears receipts, not DATA): handover stops at 32 in flight,
-  // the loop holds the floor.
-  {
-    Air air;
-    air.run(200);
-    air.b_deaf_data = true;
-    uint32_t max_in_flight = 0;
-    for (int i = 0; i < 500; i++) {
-      air.step();
-      max_in_flight = std::max(max_in_flight, air.a->sender().in_flight());
-    }
-    CHECK(max_in_flight == 32);  // reached, never passed
-    CHECK(air.a->loop().rate() == 2);
-    // A write-off (peer hears us, nothing more delivered) reopens handover.
-    CHECK(air.a->sender().write_offs() > 0);
+    CHECK(air.a->next(air.t, &h) == Link::Next::Frame && h.stream == Stream::Control && h.mcs == kFloorMcs);
+    CHECK(air.a->next(air.t, &h) == Link::Next::Frame && h.stream == Stream::Video && h.mcs == 5);
+    CHECK(air.a->next(air.t, &h) == Link::Next::None);
   }
   // Outage both ways for 1.5 s: down within about a second, the queued video
-  // flushed, then up again with fresh video and the loop climbing again.
+  // flushed, statement 0; then up again with fresh video.
   {
     Air air;
     air.run(1000);
     air.a_to_b = air.b_to_a = false;
     air.run(1500);
-    CHECK(!air.a->sender().link_up(air.t) && air.a->loop().rate() == 2);
-    CHECK(air.a->queues().video_age_ms(air.t) == 0);
+    CHECK(!air.a->sender().link_up(air.t) && air.a->queues().video_age_ms(air.t) == 0);
     CHECK(!air.stmt.link_up && air.stmt.capacity_kbps == 0 && air.stmt.expired > 0);
     air.a_to_b = air.b_to_a = true;
     air.max_age = 0;
     const uint64_t v0 = air.video;
     air.run(2000);
     CHECK(air.a->sender().link_up(air.t) && air.video - v0 > 900);
-    CHECK(air.max_age <= 60 && air.in_order);  // nothing stale after the outage
-    CHECK(air.a->loop().rate() == 4);
+    CHECK(air.max_age <= 20 && air.in_order);  // nothing older than the host deadline
     CHECK(air.stmt.link_up && air.stmt.capacity_kbps == 8000 && air.up_not_cap == 0);
   }
-  // The floor cannot carry what is offered (the air takes one frame every
-  // 2 ms and loses one in ten, so the loop stays at the floor; 1000/s with
-  // control is offered): video backs up and expires, but the statement still
-  // says the cap. Capacity never follows the radio (D7).
+  // The air carries less than is offered (one frame per 2 ms, 1000/s
+  // offered): video backs up and expires at the 20 ms host deadline; nothing
+  // delivered is older; the statement still says the cap (D7).
   {
     Air air;
     air.handover_every = 2;
-    air.drop_every = 10;
-    air.run(3000, 1, 4);
-    CHECK(air.a->loop().rate() == 2 && air.stmt.queue_ms >= 40 && air.stmt.expired > 0);
+    air.run(3000, 1);
+    CHECK(air.stmt.queue_ms >= 10 && air.stmt.expired > 0 && air.max_age <= 20);
     CHECK(air.stmt.link_up && air.stmt.capacity_kbps == 8000 && air.up_not_cap == 0);
   }
   // The receiving end restarts (a new epoch): the sender carries on.
@@ -224,7 +198,7 @@ int main() {
     air.b = std::make_unique<Link>(cfg(1, 0xB2));
     const uint64_t v0 = air.video;
     air.run(2000);
-    CHECK(air.video - v0 > 900 && air.a->sender().link_up(air.t) && air.a->loop().rate() == 4);
+    CHECK(air.video - v0 > 900 && air.a->sender().link_up(air.t));
   }
   // The statement's `expired` is video only, like `queue_ms`.
   {

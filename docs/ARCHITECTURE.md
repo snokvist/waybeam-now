@@ -53,7 +53,7 @@ batching.
 | D18 | Open questions are closed with best guesses so a build can start; the bench decides. |
 | D19 | Transmit power is fixed: one level, set by the operator. |
 | D20 | 2026-11-20 redesign: stale video is bounded inside the chip (AC-queue lifetime and fast retry, §5.2), not by host flow control. The in-flight bound, write-off, tail-loss arithmetic and pacer are removed. The receipt is a liveness and statistics beacon and never holds DATA back while the link is up. |
-| D21 | 2026-11-20 redesign: the video age budget is 20 ms in the host queue plus 20 ms in the chip (first: 60 ms in the host). The retry limit is provisionally 7 (first: 16), to be set by an attenuator sweep. |
+| D21 | 2026-11-20 redesign: the video age budget is 20 ms in the host queue plus 20 ms in the chip (first: 60 ms in the host). Retry limit 16 (operator, 2026-11-20, after bench: 7 dropped frames at near field and bought no latency, since the chip lifetime is now the age bound); the attenuator sweep confirms it. |
 
 ## 3. Radio mode and rates
 
@@ -127,9 +127,11 @@ link except datagrams.
 ### 5.2 Delivery, deadlines and priority
 
 - **Delivery is the chip's ACK and retry**, pinned at the frame's own rate
-  (`RetryFallback::Off`). Retry limit provisionally 7 (D21): a chain of 8
-  airings is about 4.4 ms at MCS4 with fast retry, against 9.3 ms for 17.
-  The limit is also the longest one frame holds up the frames behind it.
+  (`RetryFallback::Off`). Retry limit 16 (D21): a full chain of 17 airings
+  is about 9.3 ms at MCS4 with fast retry (about 15 ms at MCS2), inside the
+  lifetime. It is also the longest one frame holds up the frames behind it.
+  A limit of 7 was tried and dropped frames at near field, where some need
+  9 retries, with no latency gain (`docs/BENCH.md`, the redesign on air).
 - **Stale video is bounded inside the chip** (D20). Video goes on the BE
   queue with:
   - the **AC-queue lifetime** at 20 ms: the chip drops a frame that has
@@ -138,17 +140,28 @@ link except datagrams.
     takes 64–96 ms per retry chain.
 
   These are the devourer knobs `data_on_be`, `be_fast_retry` and
-  `ac_lifetime_us`. Measured with a 30 ms lifetime and a peer that never
-  ACKs, against stock (`docs/BENCH.md`):
+  `ac_lifetime_us`. Measured through `now_bench` with a **30 ms lifetime,
+  retry limit 16**, 500/s at MCS4, and a peer that never ACKs, against
+  stock (`docs/BENCH.md`):
 
   | Chip | Stock: delivered age | With the knobs: delivered age p50 / p99 max |
   |---|---|---|
   | 8733BU | 147 ms | 29.4 / 30.8 ms |
   | 8812BU | 279 ms (in-flight bound on) | 29.8 / 31.3 ms |
+  | 8812CU | 3.3 s p50 | 29.4 / 30.9 ms |
   | 8812EU | 3.7 s p50 | 29.4 / 30.9 ms |
 
-  A healthy link costs nothing measurable. With the knobs, the 8812EU's send
-  call no longer blocks on a dead peer: 63 µs against 53 ms.
+  On a healthy link the knobs cost about 0.2 ms at p50 on the 8733BU and
+  8812BU (0.78 → 0.97 and 1.48 → 1.67 ms) and nothing on the 8812CU and
+  8812EU. With them, the send call no longer blocks on a dead peer: 57–63 µs
+  against 53–63 ms on the 8812CU and 8812EU.
+- **The lifetime needs three bulk-OUT endpoints.** With fewer, devourer
+  keeps DATA on an endpoint the lifetime does not reach, silently, so
+  `src/radio.cpp` refuses to open such an adapter. All four bench adapters
+  have three.
+- **Not yet shown at the shipped 20 ms:** the dead-peer table through
+  `now_link`, the 8733BU and 8812BU as senders, and an RF blank (checks 3
+  and 5).
 - **The host does not throttle.** There is no pacer and no in-flight bound
   (D20). A frame goes to the radio as soon as it is next in priority order
   and the link is up. The send call blocking (a full chip FIFO) is the only
@@ -315,11 +328,11 @@ vendored commit (`third_party/README.md`).
 | Guess | Value | Overturned by |
 |---|---|---|
 | Home rate default | MCS4 | Cell 6 |
-| Retry limit | 7 (provisional) | Cell 6: a sweep of 3, 7 and 16 near the MCS4 edge, comparing receiver loss with latency p99 |
+| Retry limit | 16 | Cell 6: a sweep of 3, 7 and 16 near the MCS4 edge, comparing receiver loss with latency p99 |
 | Chip lifetime (video) | 20 ms | Check 2: `expired` or receiver loss rising on a healthy link |
 | Host video deadline | 20 ms | Same, with real waybeam_venc on keyframes |
 | Control deadline | 200 ms | Cell 5 |
-| No pacer | — | Check 4: control p99 over 10 ms with video at the cap |
+| No pacer | — | Check 4: control p99 over 10 ms with video at the cap (passed at MCS4 only, p99 8.3 ms; a home rate of MCS2 or 3 lengthens a burst to about 9.5 ms and likely fails it) |
 | Receipt interval | 25 ms | Cell 4: receive cost on the SSC338Q too high |
 | Link down | 1 s without a receipt saying the peer hears us | Cell 5 |
 | Queues | video 128, control 32 | Cell 4 |
@@ -367,20 +380,20 @@ The first design's cells 1–3 have passed on the 8733BU, 8812BU and 8812EU
 
 1. Done (first design): radio glue, the pure core, `now_bench`,
    `now_link` over sockets, and the statement.
-2. **Next:** vendor the snokvist devourer fork (`feature/ac-queue-fast-retry`)
-   into `third_party/devourer`, and configure BE, lifetime and fast retry in
-   `src/radio.cpp`. Upstream comes later, as one complete change.
-3. **Remove** the rate loop and trial copies (`include/now/rate.h`), the
-   pacer (`include/now/pacer.h`; keep `airtime_us` for bench arithmetic),
-   and the in-flight bound, write-off and tail arithmetic in
-   `include/now/sender.h`. Keep link up/down and the statistics.
-4. **Deadlines:** video 20 ms in `include/now/queue.h`; the retry limit and
-   lifetime in `src/radio.cpp`.
-5. **Run** checks 2–4 on this bench, then the 8812CU, the attenuator, and the
-   SSC338Q.
+2. Done (2026-11-20): the snokvist devourer fork vendored, BE, lifetime
+   and fast retry configured in `src/radio.cpp` with the endpoint guard.
+   Upstream comes later, as one complete change.
+3. Done: the rate loop, trial copies, pacer, in-flight bound, write-off and
+   tail arithmetic removed; link up/down and the statistics kept.
+4. Done: video deadline 20 ms in `include/now/queue.h`; retry limit 16 and
+   lifetime 20 ms in `include/now/radio.h`.
+5. Checks 2–4 run (8812CU ↔ 8812BU). **Next, before flight:** the dead-peer
+   and RF-blank runs through `now_link` at the shipped settings with each
+   chip sending, the 8812BU on a USB 2 port, the attenuator (check 6), and
+   the SSC338Q (check 7).
 
-`now_bench` keeps its `--no-ack`, `--no-inflight` and `--no-pacer` switches
-until checks 2–4 are recorded.
+`now_bench` keeps `--no-ack`, and gains `--retry N` and `--lifetime-us N`
+(0 = the stock chip) for the D21 sweep and stock comparisons.
 
 ## 13. Prior art
 
