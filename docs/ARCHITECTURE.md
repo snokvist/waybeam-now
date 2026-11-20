@@ -42,7 +42,7 @@ fragmentation, USB batching.
 | D9 | Its own repository, `snokvist/waybeam-now` (2026-11-19; first ruled: inside waybeam-p2p). |
 | D10 | Target adapters: RTL8733BU, RTL8812BU, RTL8812CU, RTL8812EU. The protocol works on their lowest common denominator. |
 | D11 | Not a range link: low to medium range with robustness, low latency and versatility (sender-application agnostic). |
-| D12 | The local interface is Unix datagram sockets. No shared memory in the link. |
+| D12 | The local interface is Unix datagram sockets. No shared memory in the link. (2026-11-20, for now: an output may also be UDP, `udp://A.B.C.D:PORT`, so a reader that takes only UDP, such as waybeam-hub's RTP input, is fed with no relay. Inputs stay Unix.) |
 | D13 | Two streams, video and one control stream, strict priority, control first. |
 | D14 | Throughput is capped at 8 Mbit/s, as an architecture limit. (First 12 to 20, then 10.) |
 | D15 | Keep optionality to a minimum. Rates that cannot carry the cap are cut; the rate then selects only overhead and latency, not throughput. MCS2 stays in the list as the floor. |
@@ -318,7 +318,7 @@ has to.
 | Socket | Direction | Carries |
 |---|---|---|
 | video in, control in | application to link | one opaque datagram per frame |
-| video out, control out | link to a configured name | one received datagram each |
+| video out, control out | link to a configured name, or `udp://A.B.C.D:PORT` | one received datagram each |
 | statement out | link to configured names | the capacity statement |
 
 - One socket per stream, so a datagram needs no waybeam-now header and an

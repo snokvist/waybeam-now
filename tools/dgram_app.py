@@ -22,11 +22,17 @@ ap.add_argument("--len", type=int, default=1400)
 ap.add_argument("--duration", type=float, default=10)
 a = ap.parse_args()
 # "@name": a Linux abstract name, as now_link and waybeam_venc's unix:// use.
-addr = "\0" + a.path[1:] if a.path.startswith("@") else a.path
+# "udp://A.B.C.D:PORT": recv only, as now_link --video-out udp:// sends.
+udp = a.path.startswith("udp://")
+if udp:
+    host, port = a.path[6:].rsplit(":", 1)
+    addr = (host, int(port))
+else:
+    addr = "\0" + a.path[1:] if a.path.startswith("@") else a.path
 
 
 def unlink(path):
-    if not path.startswith("@"):
+    if not path.startswith("@") and not udp:
         os.unlink(path)
 
 
@@ -73,7 +79,7 @@ else:
         unlink(a.path)
     except FileNotFoundError:
         pass
-    s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    s = socket.socket(socket.AF_INET if udp else socket.AF_UNIX, socket.SOCK_DGRAM)
     s.bind(addr)
     s.settimeout(0.2)
     seen, lat, n, ooo, last = set(), [], 0, 0, -1

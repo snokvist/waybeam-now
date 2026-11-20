@@ -70,7 +70,8 @@ void usage() {
                "  --control-in PATH    bind: datagrams to send on the control stream\n"
                "  --video-out PATH     send received video datagrams to this socket\n"
                "  --control-out PATH   send received control datagrams to this socket\n"
-               "  (a PATH may be @name: an abstract socket; waybeam_venc unix://name sends to @name)\n"
+               "  (a PATH may be @name: an abstract socket; waybeam_venc unix://name sends to @name;\n"
+               "   an output is an absolute path, @name, or udp://A.B.C.D:PORT, e.g. waybeam-hub's RTP input)\n"
                "  --statement-out PATH send the capacity statement here every 100 ms (repeatable)\n"
                "  -v                   devourer log at info\n");
 }
@@ -151,6 +152,16 @@ int main(int argc, char** argv) {
   DgramOut out[2] = {DgramOut(o.control_out), DgramOut(o.video_out)};
   std::vector<std::unique_ptr<DgramOut>> stmt_out;
   for (const auto& p : o.statement_out) stmt_out.push_back(std::make_unique<DgramOut>(p));
+  bool bad = false;
+  auto check = [&bad](const DgramOut& d, const std::string& name) {
+    if (d.ok()) return;
+    std::fprintf(stderr, "bad output %s\n", name.c_str());
+    bad = true;
+  };
+  check(out[0], o.control_out);
+  check(out[1], o.video_out);
+  for (size_t i = 0; i < stmt_out.size(); i++) check(*stmt_out[i], o.statement_out[i]);
+  if (bad) return 64;
 
   RadioCfg cfg;
   cfg.channel = o.channel;

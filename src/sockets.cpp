@@ -5,6 +5,8 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
+#include <arpa/inet.h>
+#include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -37,6 +39,23 @@ bool socket_is_live(const sockaddr_un& a, socklen_t len) {
   const bool live = connect(fd, reinterpret_cast<const sockaddr*>(&a), len) == 0 || errno != ECONNREFUSED;
   close(fd);
   return live;
+}
+
+// "A.B.C.D:PORT", numeric IPv4, port 1..65535 without leading zeros.
+bool parse_udp(const std::string& s, sockaddr_in* a) {
+  const size_t colon = s.rfind(':');
+  if (colon == std::string::npos || colon + 1 >= s.size() || colon + 6 < s.size() || s[colon + 1] == '0')
+    return false;
+  unsigned port = 0;
+  for (size_t i = colon + 1; i < s.size(); i++) {
+    if (s[i] < '0' || s[i] > '9') return false;
+    port = port * 10 + unsigned(s[i] - '0');
+  }
+  if (port == 0 || port > 65535) return false;
+  std::memset(a, 0, sizeof *a);
+  a->sin_family = AF_INET;
+  a->sin_port = htons(uint16_t(port));
+  return inet_pton(AF_INET, s.substr(0, colon).c_str(), &a->sin_addr) == 1;
 }
 
 }  // namespace
@@ -94,7 +113,18 @@ long DgramIn::recv(uint8_t* buf, size_t cap) {
 }
 
 DgramOut::DgramOut(std::string path) : path_(std::move(path)) {
-  if (!path_.empty()) fd_ = socket(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+  if (path_.empty()) return;
+  int family = AF_UNIX;
+  if (path_.compare(0, 6, "udp://") == 0) {
+    auto* in = reinterpret_cast<sockaddr_in*>(&addr_);
+    if (!parse_udp(path_.substr(6), in)) return;
+    alen_ = sizeof *in;
+    family = AF_INET;
+  } else if ((path_[0] != '/' && path_[0] != '@') ||  // so a misspelt udp:// is not a file name
+             !fill_addr(path_, reinterpret_cast<sockaddr_un*>(&addr_), &alen_)) {
+    return;
+  }
+  fd_ = socket(family, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
 }
 
 DgramOut::~DgramOut() {
@@ -103,13 +133,11 @@ DgramOut::~DgramOut() {
 
 DgramOut::Result DgramOut::send(const uint8_t* data, size_t len) {
   if (path_.empty()) return Result::Sent;
-  sockaddr_un a;
-  socklen_t alen;
-  if (fd_ < 0 || !fill_addr(path_, &a, &alen)) {
+  if (fd_ < 0) {
     errors++;
     return Result::Error;
   }
-  if (sendto(fd_, data, len, MSG_DONTWAIT | MSG_NOSIGNAL, reinterpret_cast<sockaddr*>(&a), alen) >= 0) {
+  if (sendto(fd_, data, len, MSG_DONTWAIT | MSG_NOSIGNAL, reinterpret_cast<sockaddr*>(&addr_), alen_) >= 0) {
     sent++;
     return Result::Sent;
   }
