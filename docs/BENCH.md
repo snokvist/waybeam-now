@@ -516,3 +516,25 @@ with a new epoch.
 - the 8812CU/EU are not run;
 - cell 5 (dead, deaf and intermittent peer with control the other way) is
   only partly covered by the outage run.
+
+**After the review and the hold change** (`1813cb9`, same rig, 8812BU →
+8733BU):
+
+| Run | Offered video | Result |
+|---|---|---|
+| k3 | 500/s | 5000 / 5000 video, 100 / 100 control; app latency 1.53 / 3.68 / 4.8 ms |
+| o3 | 500/s, receiver outage | 4291 delivered of 6500; 2181 expired; never held; back at MCS4 within a second; worst latency 4.7 ms |
+| k4 | 3000/s (over what the air carries) | see below |
+
+**k4, overload: the hold works, and it shows its cost.**
+- The app's blocking sends were held to 21 285 in 10 s against the 30 000
+  it asked for.
+- The link sent 1270 video datagrams a second at MCS4. All 12 717 were
+  delivered, with 0 lost.
+- The video queue sat at its 60 ms deadline, with 8568 expired and 9019
+  holds.
+- Control was unharmed: 100 / 100, p50 4.2 ms.
+- **Counterpart:** delivered video was 89 ms old at p50 (p99 107 ms),
+  against a `queue_ms` of 60. The rest waited in the kernel socket queue
+  (this host's `max_dgram_qlen` is 512) and in the chip. As ARCHITECTURE §7
+  now says, that wait is not counted in the deadline or in `queue_ms`.
