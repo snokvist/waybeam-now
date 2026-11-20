@@ -1,0 +1,111 @@
+--- third_party/devourer/src/rtl8733b/TxDescriptor8733b.h	2026-10-31 12:22:49.000000000 +0100
++++ third_party/devourer/src/rtl8733b/TxDescriptor8733b.h	2026-11-20 06:41:38.830691904 +0100
+@@ -6,6 +6,7 @@
+ #include <cstdint>
+ 
+ #include "TxMode.h"
++#include <cstdlib>
+ 
+ namespace rtl8733b {
+ 
+@@ -168,7 +169,10 @@
+   txdesc_set_bits(desc + 0x00, 16, 8, kTxDescSize);
+   txdesc_set_bits(desc + 0x00, 24, 1, cfg.bmc ? 1 : 0);
+   txdesc_set_bits(desc + 0x04, 0, 7, kTxMacidManagement);
+-  txdesc_set_bits(desc + 0x04, 8, 5, kTxQselManagement);
++  {  // EXPERIMENT (waybeam-now scratch): NOW_EXP_QSEL overrides the queue.
++    static const int q = [] { const char *e = getenv("NOW_EXP_QSEL"); return (e && *e) ? (int)strtol(e, nullptr, 0) : -1; }();
++    txdesc_set_bits(desc + 0x04, 8, 5, q >= 0 ? uint32_t(q) : kTxQselManagement);
++  }
+   txdesc_set_bits(desc + 0x04, 16, 5, cfg.rate_id);
+   txdesc_set_bits(desc + 0x04, 24, 5, cfg.packet_offset);
+   txdesc_set_bits(desc + 0x0c, 8, 1, 1);  // USE_RATE
+--- third_party/devourer/src/rtl8733b/Rtl8733bDevice.cpp	2026-10-31 12:22:49.000000000 +0100
++++ third_party/devourer/src/rtl8733b/Rtl8733bDevice.cpp	2026-11-20 06:42:49.826302437 +0100
+@@ -605,7 +605,32 @@
+    * profile, hence bulk-out ID 0 / the first enumerated endpoint (0x05 on the
+    * tested f72b). Use synchronous TX so every submission has an
+    * immediate, bounded result and no buffer outlives this call. */
+-  const uint8_t endpoint = _device.first_bulk_out_ep();
++  // EXPERIMENT: NOW_EXP_EP picks the bulk-OUT endpoint index; NOW_EXP_LIFETIME_US
++  // enables AC packet lifetime (0x0426 bits 0-3, 0x04C0 in 256 us units).
++  static const int exp_ep = [] { const char *e = getenv("NOW_EXP_EP"); return e ? atoi(e) : 0; }();
++  static const int exp_lt = [] { const char *e = getenv("NOW_EXP_LIFETIME_US"); return e ? atoi(e) : 0; }();
++  static bool exp_lt_done = false;
++  static uint64_t exp_n = 0;
++  static bool exp_edca_done = false;
++  if (!exp_edca_done) {
++    exp_edca_done = true;
++    _logger->warn("EXP EDCA VO={:#010x} VI={:#010x} BE={:#010x} BK={:#010x}", _device.rtw_read32(0x0500), _device.rtw_read32(0x0504), _device.rtw_read32(0x0508), _device.rtw_read32(0x050C));
++    const char *e = getenv("NOW_EXP_EDCA_BE");
++    if (e && *e) {
++      _device.rtw_write32(0x0508, uint32_t(strtoul(e, nullptr, 0)));
++      _logger->warn("EXP EDCA BE set {:#010x}", _device.rtw_read32(0x0508));
++    }
++  }
++  if (exp_lt > 0 && !exp_lt_done) {
++    exp_lt_done = true;
++    const uint32_t lt = uint32_t(exp_lt) >> 8;
++    _device.rtw_write8(0x0426, uint8_t((_device.rtw_read8(0x0426) & 0xF0) | 0x0F));
++    _device.rtw_write32(0x04C0, (lt << 16) | lt);
++    _logger->warn("EXP lifetime {} us: 0x0426={:#04x} 0x04C0={:#010x}", exp_lt, _device.rtw_read8(0x0426), _device.rtw_read32(0x04C0));
++  }
++  if (exp_lt > 0 && (++exp_n % 2000) == 0)
++    _logger->warn("EXP sends {} LIFE_DROP_NUM {}", exp_n, _device.rtw_read32(0x04EC) >> 16);
++  const uint8_t endpoint = _device.nth_bulk_out_ep(size_t(exp_ep));
+   const uint8_t rate_hw = usb_frame[0x10] & 0x7f;
+   const uint8_t rate_id = usb_frame[0x06] & 0x1f;
+   const uint8_t bandwidth = (usb_frame[0x14] >> 5) & 0x3;
+--- third_party/devourer/src/jaguar2/RtlJaguar2Device.cpp	2026-10-31 13:06:47.711809026 +0100
++++ third_party/devourer/src/jaguar2/RtlJaguar2Device.cpp	2026-11-20 07:32:54.982931544 +0100
+@@ -366,8 +366,11 @@
+   unsigned addr, width;
+   unsigned long long val;
+   size_t n = 0;
++  _logger->warn("EXP J2 before replay: 0x0426={:#x} 0x04C0={:#x} 0x0508={:#x}", _device.rtw_read8(0x0426), _device.rtw_read32(0x04C0), _device.rtw_read32(0x0508));
+   while (fscanf(fp, "%x %u %llx", &addr, &width, &val) == 3) {
+-    if (width == 1)
++    if (width == 5)  // EXPERIMENT: OR into an 8-bit register
++      _device.rtw_write8(static_cast<uint16_t>(addr), static_cast<uint8_t>(_device.rtw_read8(static_cast<uint16_t>(addr)) | val));
++    else if (width == 1)
+       _device.rtw_write8(static_cast<uint16_t>(addr),
+                          static_cast<uint8_t>(val));
+     else if (width == 2)
+@@ -380,6 +383,7 @@
+       _logger->info("replay_wseq: {} writes applied", n);
+   }
+   fclose(fp);
++  _logger->warn("EXP J2 after replay: 0x0426={:#x} 0x04C0={:#x} 0x0508={:#x}", _device.rtw_read8(0x0426), _device.rtw_read32(0x04C0), _device.rtw_read32(0x0508));
+   _logger->info("replay_wseq: DONE — {} writes from {}", n,
+                 _cfg.debug.replay_wseq);
+ }
+--- src/radio.cpp	2026-11-20 07:27:33.216540573 +0100
++++ src/radio.cpp	2026-11-20 07:31:38.438852191 +0100
+@@ -255,6 +255,8 @@
+   dc.rx.enable_with_tx = true;
+   dc.rx.keep_corrupted = false;
+   dc.rx.pool_exhaust = devourer::PoolExhaust::Backpressure;
++  if (const char* e = getenv("NOW_EXP_J2_QSEL"); e && *e) dc.debug.tx_qsel = uint8_t(strtol(e, nullptr, 0));  // EXPERIMENT
++  if (const char* e = getenv("NOW_EXP_WSEQ"); e && *e) dc.debug.replay_wseq = e;                               // EXPERIMENT
+ 
+   WiFiDriver driver(logger);
+   auto dev = driver.CreateRadio(handle, ctx, lock, dc);
+--- src/now_bench.cpp	2026-11-20 07:27:33.216813166 +0100
++++ src/now_bench.cpp	2026-11-20 07:28:49.498456043 +0100
+@@ -362,8 +362,15 @@
+         }
+       }
+       if (v.peer_restarted) st.tx.on_peer_restart();
+-      if (v.kind == Verdict::Kind::Deliver || v.drop == Drop::Duplicate)
++      if (v.kind == Verdict::Kind::Deliver || v.drop == Drop::Duplicate) {
+         (v.retry_bit ? st.sec.rx_rate_retry : st.sec.rx_rate)[fr.rate]++;
++        static const bool dump = (getenv("NOW_EXP_DUMP") && *getenv("NOW_EXP_DUMP"));  // EXPERIMENT
++        if (dump && fr.mpdu.size() >= 36) {
++          uint32_t ctr;
++          std::memcpy(&ctr, fr.mpdu.data() + 32, 4);
++          std::fprintf(stderr, "D %u %d %" PRIu64 "\n", ctr, v.retry_bit ? 1 : 0, fr.t_us);
++        }
++      }
+       if (v.kind == Verdict::Kind::Deliver) {
+         st.sec.rx_delivered++;
+         st.tot_rx_delivered++;

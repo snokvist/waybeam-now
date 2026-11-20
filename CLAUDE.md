@@ -2,7 +2,7 @@
 
 waybeam-now: a strictly 1:1, ESP-NOW-style 802.11 link layer on the devourer
 userspace driver. Hardware-ACK delivery, MCS2–5 at 20 MHz, an 8 Mbit/s cap,
-a 10 Hz receipt as its only sensor, and a capacity statement for whoever
+a 40 Hz receipt as its only sensor, and a capacity statement for whoever
 adapts the sender. Low-to-medium range, low latency, application-agnostic.
 It sits beside the range-first links (waybeam-p2p, waybeam-link) and does not
 replace them.

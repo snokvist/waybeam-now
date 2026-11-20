@@ -10,7 +10,8 @@ stdout are skipped. Numbers are recounted from the
 raw per-second lines, not trusted from the summary line, except the
 percentiles, which only the summary holds over the whole run.
 
-Steady state is the seconds with the link up and >= 9 peer receipts. The
+Steady state is the seconds with the link up and at least 90 % of the
+run's median per-second count of peer receipts (10/s before 2026-11-20, 40/s after). The
 summary-line percentiles (send_us, lat_us) cover the WHOLE run, edges
 included: a peer that leaves first shows up there as full retry chains.
 """
@@ -48,8 +49,11 @@ def summarize(path):
         return f"{path}: no 'up' line (bring-up failed?)"
     # Steady state only: the two ends start and stop seconds apart, so use the
     # seconds in which the link was up and the peer's receipts arrived for the
-    # whole second (>= 9 of 10). The first second is always dropped.
-    core = [s for s in secs[1:] if s["tx"]["link_up"] and s["rx"]["receipts"] >= 9]
+    # whole second (>= 90 % of the median second: the receipt rate changed from
+    # 10/s to 40/s on 2026-11-20). The first second is always dropped.
+    rc = sorted(s["rx"]["receipts"] for s in secs)
+    full = 0.9 * rc[len(rc) // 2] if rc else 0
+    core = [s for s in secs[1:] if s["tx"]["link_up"] and s["rx"]["receipts"] >= full]
     tx = [s["tx"] for s in core]
     rx = [s["rx"] for s in core]
     txr = [s["txr"] for s in core]

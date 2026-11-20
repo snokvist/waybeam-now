@@ -6,6 +6,12 @@ end keeps to produce and read it. All multi-byte fields are little-endian.
 Codec and receiver/sender rules: `include/now/`, tested against section 10.
 On the radio: see `docs/BENCH.md`.
 
+Amended 2026-11-20 by operator ruling, before any deployment, for outage
+handling: the receipt interval is 25 ms (was 100), the in-flight bound is
+checked before every handover, the write-off follows the receipts instead of
+a 500 ms timer, tail loss waits four receipts (100 ms, as before), and trial
+batches open at most every 100 ms. No byte changed.
+
 ## 1. Addresses
 
 Both ends are configured with the same 16-bit `link_id` and with different
@@ -135,8 +141,8 @@ For each received frame, in order:
 7. RECEIPT: drop unless its sequence number is above the last one accepted;
    otherwise record that sequence and hand the receipt to the sender side.
 
-Every 100 ms the receiver sends one RECEIPT with its current values,
-whether or not anything arrived.
+Every 25 ms (the receipt interval) the receiver sends one RECEIPT with its
+current values, whether or not anything arrived.
 
 ## 8. Sender arithmetic
 
@@ -146,7 +152,7 @@ arrived); and the open trial batch, if any.
 
 From every accepted receipt, whatever its `peer_epoch`:
 
-- **The peer hears this end** if `heard_ago` is 10 or less.
+- **The peer hears this end** if `heard_ago` is 40 or less (1 s).
 
 The four counters are read only when `peer_epoch` is this end's own epoch.
 
@@ -158,19 +164,25 @@ The four counters are read only when `peer_epoch` is this end's own epoch.
   `highest` minus the rise in `unique`, counted from max(previous
   `highest`, `W`); retry share = the rise in `retried` over delivered.
 - **Tail loss:** frames with a counter above `highest` that were handed
-  over before the previous receipt arrived count as lost. Each frame is
+  over before the receipt four back arrived (about 100 ms) count as lost.
+  A younger frame may only be queued behind a long retry chain. Each frame is
   counted lost once: when `highest` later passes it, it is not counted
   again.
-- **In flight** = this end's counter - max(`highest`, `W`), computed once,
-  when a receipt is accepted, with the counter at that moment. Above 32,
-  DATA handover stops. Between receipts the pacer alone governs. Receipts
-  are always sent.
+- **In flight** = this end's counter - max(`highest` of the last accepted
+  receipt, `W`), checked before every DATA handover. A frame is handed over
+  only while fewer than 32 are in flight. With no receipts arriving (a
+  fade), handover stops after 32 frames, so the chip never holds more than
+  that, whatever its own FIFO depth. Receipts are always sent.
 - **The write-off mark** `W` is set to the current counter at link-up, when
-  the peer restarts, and when DATA handover has been stopped for 500 ms.
-  Handover then resumes.
-- **Trials,** one batch at a time. A batch opens when a receipt is accepted
-  and none is open: each of the next 8 video frames handed over gets a
-  copy. It closes at the first receipt whose `highest` is above the counter
+  the peer restarts, and when an accepted receipt finds DATA handover
+  stopped, says `heard_ago` 0, and shows the same `highest` as the receipt
+  before it: the peer hears this end and nothing more arrived, so the
+  frames above `highest` spent their retry chains in a fade. Handover then
+  resumes. While `highest` still rises (a long chain, a deaf ACK) nothing
+  is written off.
+- **Trials,** one batch at a time. A batch opens when a receipt is accepted,
+  none is open, and none opened in the last 100 ms: each of the next 8
+  video frames handed over gets a copy. It closes at the first receipt whose `highest` is above the counter
   of its last copy; arrived = `trials` then, minus `trials` at the opening
   receipt. A rate change or a trouble event discards the open batch and the
   history.
@@ -180,8 +192,8 @@ the floor rate.
 
 ## 9. The capacity statement
 
-Not on the air: a 16-byte datagram on the local statement socket, once per
-receipt interval.
+Not on the air: a 16-byte datagram on the local statement socket, every
+100 ms (every fourth receipt interval).
 
 | Offset | Size | Field | Meaning |
 |---|---|---|---|
