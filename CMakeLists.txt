@@ -27,12 +27,12 @@ find_package(Threads REQUIRED)
 
 add_compile_options(-Wall -Wextra -Wno-unused-parameter)
 
-# Pure core: header-only, no devourer, no I/O (include/now/{wire,receiver,sender,pacer}.h).
+# Pure core: header-only, no devourer, no I/O (include/now/{wire,receiver,sender,pacer,rate,queue}.h).
 add_library(now_core INTERFACE)
 target_include_directories(now_core INTERFACE include)
 
 # Device-facing layer: the devourer glue.
-add_library(now_io STATIC src/radio.cpp)
+add_library(now_io STATIC src/radio.cpp src/sockets.cpp)
 target_include_directories(now_io PUBLIC include PRIVATE ${NOW_DEVOURER_DIR}/examples/common)
 target_link_libraries(now_io PUBLIC now_core devourer PkgConfig::libusb Threads::Threads)
 
@@ -40,11 +40,20 @@ target_link_libraries(now_io PUBLIC now_core devourer PkgConfig::libusb Threads:
 add_executable(now_bench src/now_bench.cpp)
 target_link_libraries(now_bench PRIVATE now_io)
 
+# The link (ARCHITECTURE §4-§7).
+add_executable(now_link src/now_link.cpp)
+target_link_libraries(now_link PRIVATE now_io)
+
 enable_testing()
-foreach(t wire receiver sender pacer rate)
+foreach(t wire receiver sender pacer rate queue)
   add_executable(${t}_test tests/${t}_test.cpp)
   target_link_libraries(${t}_test PRIVATE now_core)
   add_test(NAME ${t} COMMAND ${t}_test)
   set_tests_properties(${t} PROPERTIES LABELS now)
 endforeach()
+# The socket glue: headless, Unix sockets in a temporary directory.
+add_executable(sockets_test tests/sockets_test.cpp)
+target_link_libraries(sockets_test PRIVATE now_io)
+add_test(NAME sockets COMMAND sockets_test)
+set_tests_properties(sockets PROPERTIES LABELS now)
 # `ctest -L now`: devourer's own selftests are registered but never built here.

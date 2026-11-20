@@ -20,7 +20,6 @@
 #include <cstring>
 #include <map>
 #include <mutex>
-#include <random>
 #include <string>
 #include <thread>
 #include <vector>
@@ -113,21 +112,6 @@ bool parse(int argc, char** argv, Opts* o) {
   if (o->len < kMinBenchPayload || o->len > kMaxPayload) return false;
   if (o->channel < 36) return false;           // 5 GHz only (ARCHITECTURE §3)
   return true;
-}
-
-devourer::TxMode ht(uint8_t mcs) {
-  devourer::TxMode m;
-  m.mode = devourer::TxMode::Mode::HT;
-  m.ht_mcs = mcs;
-  m.bw_mhz = 20;
-  return m;  // BCC, long GI, no STBC: the defaults
-}
-
-uint32_t draw_epoch() {
-  std::random_device rd;
-  uint32_t r = 0;
-  while (r == 0) r = uint32_t(rd());
-  return r;
 }
 
 struct Pct {

@@ -18,6 +18,7 @@
 #include <deque>
 #include <exception>
 #include <mutex>
+#include <random>
 #include <thread>
 
 #include "AdapterCaps.h"
@@ -32,6 +33,21 @@
 #include "WiFiDriver.h"
 
 namespace now {
+
+devourer::TxMode ht(uint8_t mcs) {
+  devourer::TxMode m;
+  m.mode = devourer::TxMode::Mode::HT;
+  m.ht_mcs = mcs;
+  m.bw_mhz = 20;
+  return m;  // BCC, long GI, no STBC: the defaults
+}
+
+uint32_t draw_epoch() {
+  std::random_device rd;
+  uint32_t r = 0;
+  while (r == 0) r = uint32_t(rd());
+  return r;
+}
 
 uint64_t now_us() {
   return uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(

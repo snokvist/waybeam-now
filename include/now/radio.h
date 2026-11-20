@@ -110,6 +110,12 @@ class Adapter {
 
 uint64_t now_us();  // CLOCK_MONOTONIC, shared by every timestamp here
 
+// HT, one stream, 20 MHz, BCC, long GI at `mcs` (ARCHITECTURE §3, WIRE §6).
+devourer::TxMode ht(uint8_t mcs);
+
+// A random epoch, never 0, drawn once at process start (WIRE §3).
+uint32_t draw_epoch();
+
 // Shutdown backstop: a send into a wedged chip can block without bound
 // (no_cancel_multipkt). If the shutdown sequence is not done within `ms`,
 // log and _exit(code); the kernel releases the USB claim.
