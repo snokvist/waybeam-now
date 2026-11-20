@@ -714,6 +714,32 @@ Logs: `bench/logs/2026-11-20-devourer-fork-trial/e1`–`e4`.
   32 limits frames, not age: 32 frames × tens of ms, behind a chip queue.
 - **With the knobs, the chip's lifetime cuts every dead chain at 30 ms**, as
   on the 8733BU and the 8812BU. A healthy link costs nothing measurable.
+- **The send call no longer blocks on a dead peer.** The sender's `send_us`,
+  peer not ACKing: stock 53.4 ms p50 and 101 ms max; with the knobs 63 µs
+  p50 and 236 µs max. Healthy with the knobs: 54 µs p50.
 - Every Retry copy is at MCS4 (rate code 16).
 - Counterpart: one unit, near field, single 10 s runs. The 8812CU is still
   not run.
+
+### 2026-11-20 receipt loss and the in-flight bound at the cap (RTL8812EU ↔ RTL8812BU)
+
+`now_link` with the receipt counters (`feature/receipt-stats`, `4518a90`):
+700 × 1412 B/s for 25 s, `@venc-video` in, `udp://127.0.0.1:5600` out,
+rate loop on, ch36. Logs: `bench/logs/2026-11-20-eu-receipts/`.
+
+| Video sender | Receipts it missed from the peer | Peer missed of its receipts | Bound stalls | App p99 / max |
+|---|---|---|---|---|
+| 8812EU | 100 of 1263 (7.9 %), all 50 ms gaps | 14 (1.2 %) | 47 | 6.0 / 17 ms |
+| 8812BU | 41 (3.5 %) | 82 (6.5 %) | 37 | 4.9 / 12 ms |
+
+- **Receipts are sent on time:** own send gaps peak at 25.0–27.9 ms; no
+  receipt send failed.
+- **They are lost on the air:** group-addressed, one airing, no ACK. The
+  8812EU misses 6.5–8 % of the 8812BU's receipts whichever end sends video.
+  The 8812BU misses 1.2–3.5 % of the 8812EU's. Cause unknown.
+- **Every lost receipt at the cap trips the in-flight bound of 32** (steady
+  15–21). Handover stops until the next receipt, while every video frame had
+  been delivered: 17 500 / 17 500 both runs, 0 expired.
+- With the entry above, this is the case against the bound: it stalls a
+  healthy link on a lost receipt and does not bound age on a dead one
+  (279 ms 8812BU, 3.7 s 8812EU).
