@@ -43,7 +43,7 @@ int main() {
     // Frames the chip expired never arrive; a later one moves `highest` past
     // them, so they show as lost.
     send(s, 10);
-    j = s.on_receipt(rcpt(30, 27), 500);
+    j = s.on_receipt(rcpt(30, 27, 2), 500);
     CHECK(j.judged && j.delivered == 7 && j.lost == 3);
   }
 
@@ -65,6 +65,7 @@ int main() {
     s.on_receipt(rcpt(0, 0), 0);
     s.on_receipt(rcpt(0, 0), 100);
     CHECK(s.link_up(1100) && !s.link_up(1101));
+    send(s, 5);
     auto j = s.on_receipt(rcpt(5, 5), 1200);  // back up: baseline, not judged
     CHECK(s.link_up(1200) && !j.judged);
     s.on_receipt(rcpt(5, 5, 0, 40), 1300);  // 40 intervals (1 s): still heard
@@ -130,6 +131,60 @@ int main() {
     send(s, 10);
     auto j = s.on_receipt(rcpt(160, 9), 2050);
     CHECK(j.judged && j.delivered == 9 && j.lost == 1);
+  }
+
+  // A receipt whose counters cannot be true is rejected whole and the next
+  // good one is judged from the last good one (bench 2026-11-20: one such
+  // receipt wrapped delivered, lost and retried by 2^32).
+  {
+    Sender s(kEpoch);
+    s.on_receipt(rcpt(0, 0), 0);
+    send(s, 20);
+    s.on_receipt(rcpt(20, 18, 4), 25);
+    send(s, 10);
+    auto j = s.on_receipt(rcpt(30, 28, 3), 50);  // retried went down
+    CHECK(j.rejected && !j.judged);
+    j = s.on_receipt(rcpt(30, 2, 0), 75);  // like a fresh receiver, same epoch
+    CHECK(j.rejected && !j.judged);
+    j = s.on_receipt(rcpt(19, 18, 4), 100);  // highest went down
+    CHECK(j.rejected && !j.judged);
+    j = s.on_receipt(rcpt(30, 28, 5), 125);
+    CHECK(j.judged && !j.rejected && j.delivered == 10 && j.lost == 0 && j.retried == 1);
+  }
+  // Impossible on its own, baseline or not: a frame not yet sent, more
+  // unique than highest, more retried than unique.
+  {
+    Sender s(kEpoch);
+    send(s, 10);
+    CHECK(s.on_receipt(rcpt(11, 5), 0).rejected);
+    CHECK(s.on_receipt(rcpt(5, 6), 0).rejected);
+    CHECK(s.on_receipt(rcpt(5, 5, 6), 0).rejected);
+    CHECK(!s.on_receipt(rcpt(10, 10, 10), 0).rejected);
+  }
+  // A rejected receipt is not news: it neither raises the link nor keeps it up.
+  {
+    Sender s(kEpoch);
+    CHECK(s.on_receipt(rcpt(1, 1), 0).rejected && !s.link_up(0));
+    s.on_receipt(rcpt(0, 0), 100);
+    CHECK(s.link_up(100));
+    s.on_receipt(rcpt(1, 1), 1000);
+    CHECK(!s.link_up(1101));
+  }
+  // Lower counters after a peer restart are the new receiver's, not rejected.
+  {
+    Sender s(kEpoch);
+    s.on_receipt(rcpt(0, 0), 0);
+    send(s, 50);
+    s.on_receipt(rcpt(50, 50, 5), 25);
+    s.on_peer_restart();
+    send(s, 5);
+    auto j = s.on_receipt(rcpt(55, 5), 50);
+    CHECK(!j.rejected && !j.judged);
+  }
+  // A receipt about another epoch is never checked or judged.
+  {
+    Sender s(kEpoch);
+    CHECK(!s.on_receipt(rcpt(999, 999, 0, 0, 0x1234), 0).rejected);
   }
 
   // Not about our epoch (the peer has not heard us yet): never judged.

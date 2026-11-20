@@ -116,7 +116,7 @@ struct State {
   // Receipts, the beacon (§5.3): own sends that failed; the peer's lost
   // (sequence gaps) and late (over 1.5 intervals after the one before).
   // Peaks are per second, reset at each print.
-  uint64_t rcpt_send_fail = 0, rcpt_heard = 0, rcpt_lost = 0, rcpt_late = 0;
+  uint64_t rcpt_send_fail = 0, rcpt_heard = 0, rcpt_lost = 0, rcpt_late = 0, rcpt_rejected = 0;
   uint32_t last_rcpt_seq = 0;
   uint64_t last_rcpt_us = 0;
   uint64_t sec_rcpt_gap_max_us = 0, sec_rcpt_tx_gap_max_us = 0;
@@ -312,6 +312,7 @@ int main(int argc, char** argv) {
           st.rcpt_heard++;
           st.last_rcpt_seq = v.receipt_seq;
           st.last_rcpt_us = fr.t_us;
+          st.rcpt_rejected += j.rejected;
           if (j.judged) {
             st.judged_delivered += j.delivered;
             st.judged_lost += j.lost;
@@ -367,7 +368,7 @@ int main(int argc, char** argv) {
         "\"rx\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"dup\":%" PRIu64 ",\"heard\":%" PRIu64
         ",\"rssi\":%.1f},"
         "\"rcpt\":{\"send_fail\":%" PRIu64 ",\"heard\":%" PRIu64 ",\"lost\":%" PRIu64 ",\"late\":%" PRIu64
-        ",\"gap_max_ms\":%.1f,\"tx_gap_max_ms\":%.1f},"
+        ",\"rejected\":%" PRIu64 ",\"gap_max_ms\":%.1f,\"tx_gap_max_ms\":%.1f},"
         "\"out\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"absent\":%" PRIu64 ",\"full\":%" PRIu64
         ",\"errors\":%" PRIu64 ",\"statements\":%" PRIu64 ",\"statements_missed\":%" PRIu64 "}}\n",
         sec_n, s.link_up ? "true" : "false", l.video_mcs(), s.queue_ms, s.capacity_kbps,
@@ -375,7 +376,7 @@ int main(int argc, char** argv) {
         st.sent[1], st.sent[0], st.send_fail, st.judged_delivered, st.judged_lost, st.judged_retried,
         st.rx_delivered[1], st.rx_delivered[0], st.rx_dup, st.heard,
         st.rssi_n ? double(st.rssi_sum) / double(st.rssi_n) : 0.0, st.rcpt_send_fail, st.rcpt_heard, st.rcpt_lost,
-        st.rcpt_late, double(st.sec_rcpt_gap_max_us) / 1000.0, double(st.sec_rcpt_tx_gap_max_us) / 1000.0,
+        st.rcpt_late, st.rcpt_rejected, double(st.sec_rcpt_gap_max_us) / 1000.0, double(st.sec_rcpt_tx_gap_max_us) / 1000.0,
         out[1].sent, out[0].sent,
         out[0].absent + out[1].absent, out[0].full + out[1].full, out[0].errors + out[1].errors, stmt_sent,
         stmt_missed);
