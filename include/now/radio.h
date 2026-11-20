@@ -85,6 +85,9 @@ class Adapter {
   void set_tx_report_sink(std::function<void(const devourer::TxReport&)> sink);
 
   const char* chip_name() const;
+  // How long the send in progress has been running; 0 when none is. A send
+  // stuck past 2 s ends the process (ARCHITECTURE §5.5): the caller checks.
+  uint64_t send_stuck_us() const;
   devourer::TxStats tx_stats();
 
   struct Counters {
@@ -109,6 +112,12 @@ class Adapter {
 };
 
 uint64_t now_us();  // CLOCK_MONOTONIC, shared by every timestamp here
+
+// HT, one stream, 20 MHz, BCC, long GI at `mcs` (ARCHITECTURE §3, WIRE §6).
+devourer::TxMode ht(uint8_t mcs);
+
+// A random epoch, never 0, drawn once at process start (WIRE §3).
+uint32_t draw_epoch();
 
 // Shutdown backstop: a send into a wedged chip can block without bound
 // (no_cancel_multipkt). If the shutdown sequence is not done within `ms`,

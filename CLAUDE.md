@@ -25,17 +25,22 @@ Design history before this repo: waybeam-p2p PR #23.
   - `receiver.h`: WIRE §7
   - `sender.h`: WIRE §8 + link up/down
   - `pacer.h`: airtime model + pacer
+  - `rate.h`: ARCHITECTURE §5.3 rate loop + WIRE §8 trial batches
+  - `queue.h`: the two stream queues (bounds, deadlines, priority)
+  - `link.h`: one end of the link without the radio (all of the above wired
+    together; `now_link` and `now_bench` drive it)
 - `include/now/radio.h` and `src/radio.cpp` are the devourer glue, forked from
-  waybeam-p2p.
-- `src/now_bench.cpp` is the cell 1/2 bench tool.
+  waybeam-p2p. `include/now/sockets.h` and `src/sockets.cpp` are the Unix
+  datagram socket glue (§7).
+- `src/now_link.cpp` is the link itself: sockets in and out, both streams.
+- `src/now_bench.cpp` is the bench tool (cells 1/2; `--loop` runs the rate loop).
 - `tests/` holds the headless unit tests, labelled `now`.
-- `tools/summarize.py` reduces bench NDJSON.
+- `tools/summarize.py` reduces bench NDJSON; `tools/dgram_app.py` is a
+  stand-in application for `now_link`'s sockets.
 - `third_party/devourer` is vendored. **Never edit it.** Provenance is in
   `third_party/README.md`.
 
-Not built yet, by design (ARCHITECTURE §12): the rate loop and trials, the
-Unix-socket interface, the capacity statement output, the control stream.
-They come after cells 1–2 report.
+Not built yet (ARCHITECTURE §12): the capacity statement output.
 
 ## Build and test
 

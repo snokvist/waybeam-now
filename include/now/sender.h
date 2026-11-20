@@ -3,8 +3,8 @@
 // docs/ARCHITECTURE.md §5.5, as a pure state machine. Fed the frame counter
 // as DATA is handed to the radio and every RECEIPT the Receiver accepts.
 //
-// Not built here (ARCHITECTURE §12: after cells 1–2 report): the rate loop and
-// its trial batches. on_rate_change() is the one hook the loop will need.
+// The rate loop and its trial batches are in now/rate.h; on_rate_change() is
+// the hook it needs.
 //
 // Not thread-safe: the caller serialises every call.
 #pragma once

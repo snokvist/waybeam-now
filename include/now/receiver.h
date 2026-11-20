@@ -31,8 +31,9 @@ struct Verdict {
   bool video = false;
   const uint8_t* payload = nullptr;
   size_t payload_len = 0;
-  // Receipt: the decoded receipt, for the sender side.
+  // Receipt: the decoded receipt and its sequence number, for the sender side.
   Receipt receipt;
+  uint32_t receipt_seq = 0;
 };
 
 class Receiver {
@@ -105,6 +106,7 @@ class Receiver {
     last_receipt_seq_ = h.counter;
     v.kind = Verdict::Kind::Receipt;
     v.receipt = *decode_receipt(f->payload, f->payload_len);
+    v.receipt_seq = h.counter;
     return v;
   }
 
