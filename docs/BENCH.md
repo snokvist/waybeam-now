@@ -921,3 +921,29 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
 - **Not run:** an RF blank and the attenuator (no attenuator here); the
   8812BU on a USB 2 port (it needs moving); the 8812EU as sender
   (unplugged). The 8812CU was unplugged for the 8733BU runs.
+
+### 2026-11-20 cell 4, first run: now_link on the SSC338Q beside real waybeam_venc
+
+- **Camera:** .232, SSC338Q, RTL8812EU `0bda:a81a` at default power.
+- **Software:**
+  - `now_link` cross-built from `main` (`26a1119`) with waybeam-p2p's `cmake/toolchain-ssc338q.cmake` (OpenIPC g++ 13.3) and waybeam-link's armv7 libusb; no code change;
+  - venc `outgoing.server` set to `unix://now-video` (hub stopped; the config is backed up as `/etc/waybeam.json.pre-now-cell4-20261120`).
+- **Ground:** this host, the RTL8733BU `0bda:f72b@1-1.2`, `--video-out udp://127.0.0.1:5600`.
+- **Run:** 68 s, ch36, MCS4. Logs: `bench/logs/2026-11-20-cell4-ssc338q/`.
+
+- **The cost on the SSC338Q is small: PASS.**
+  - `now_link` used 6.6 % CPU, the same as venc, with the board 80 % idle.
+  - That was at 1709 datagrams/s, 2.4 times the design rate.
+  - (The board's load average of 14 is blocked kernel threads, present before the run.)
+- **venc on .232 is set to 19 092 kbit/s CBR** (720p100, 6 slices), not the 8 Mbit/s cap: 1687–1726 datagrams/s.
+- **The link held up as designed when overloaded:**
+  - up all 68 s; `queue_ms` at most 3 ms;
+  - 153 host overflows (all at the start), 0 deadline expiries;
+  - 103 552 of 116 245 delivered (89.1 %);
+  - **13 384 (11.5 %) expired in the chip**, the lifetime at work;
+  - 176 receipts lost of about 2730.
+- **RSSI −17 to −23 dBm** at default power: hot near field.
+- **Counterpart: this is not the design point.**
+  - At 19 Mbit/s the air is nearly saturated, so the 11.5 % says what happens over the cap, not at it.
+  - Latency could not be measured: the two hosts' clocks are not synchronised, and venc's RTP carries no send stamp the tools read.
+  - Still to run: venc at or under 8000 kbit/s.
