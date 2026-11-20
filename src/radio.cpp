@@ -397,7 +397,7 @@ int Adapter::rx_fd() const { return impl_->evfd; }
 bool Adapter::send(const devourer::TxMode& mode, const uint8_t* mpdu, size_t len) {
   Impl& im = *impl_;
   if (len < kDot11Len) return false;
-  // Stamped before the lock: a send waiting on another that is wedged is stuck too.
+  // Stamped before the lock, so the time includes waiting for it (one sender).
   struct Stamp {
     std::atomic<uint64_t>& s;
     explicit Stamp(std::atomic<uint64_t>& a) : s(a) { s = now_us(); }
@@ -438,6 +438,18 @@ Adapter::Counters Adapter::counters() const {
   c.rx_foreign = im.c_foreign.load(std::memory_order_relaxed);
   c.rx_dropped_q = im.c_dropped.load(std::memory_order_relaxed);
   return c;
+}
+
+bool Adapter::watchdog() const {
+  if (const uint64_t stuck = send_stuck_us(); stuck > kSendStuckUs) {
+    impl_->logger->error("send stuck for {} ms; exiting (ARCHITECTURE §5.5)", stuck / 1000);
+    std::fflush(nullptr);
+    _exit(4);
+  }
+  std::string why;
+  if (!rx_failed(&why)) return false;
+  impl_->logger->error("RX worker failed: {}", why);
+  return true;
 }
 
 bool Adapter::rx_failed(std::string* why) const {

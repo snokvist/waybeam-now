@@ -6,7 +6,7 @@
 // memory are a whole link with no radio (tests/link_test.cpp).
 //
 // The caller owns time, the radio and the threads: it calls receipt_frame()
-// every 25 ms, next() whenever it may send, on_frame() for every received
+// every kReceiptIntervalMs, next() whenever it may send, on_frame() for every received
 // MPDU, and push() for every datagram from an application.
 //
 // Not thread-safe: the caller serialises every call.
@@ -41,7 +41,8 @@ struct LinkConfig {
 
 class Link {
  public:
-  static constexpr uint32_t kCapKbps = 8000;  // D14
+  static constexpr uint32_t kCapKbps = 8000;      // D14
+  static constexpr uint64_t kReceiptIntervalMs = 25;  // WIRE §7: receipt_frame() this often
   enum class Next : uint8_t { None, Frame, Wrap };
 
   explicit Link(const LinkConfig& c)
@@ -84,13 +85,13 @@ class Link {
     bool trial = false;
     if (d->stream == Stream::Video) {
       flags = kFlagVideo;
-      out->mcs = c_.rate_loop ? loop_.rate() : c_.home;
+      out->mcs = video_mcs();
       trial = c_.rate_loop && loop_.on_video(c, now_ms);
     }
-    out->mpdu = build_mpdu(peer_, own_, link_, header(kTypeData, flags, c), d->data.data(), d->data.size());
+    build_mpdu(peer_, own_, link_, header(kTypeData, flags, c), d->data.data(), d->data.size(), &out->mpdu);
     if (trial)  // WIRE §4: the same counter, group-addressed, aired once
-      out->trial_mpdu =
-          build_mpdu(group_, own_, link_, header(kTypeData, flags | kFlagTrial, c), d->data.data(), d->data.size());
+      build_mpdu(group_, own_, link_, header(kTypeData, flags | kFlagTrial, c), d->data.data(), d->data.size(),
+                 &out->trial_mpdu);
     return Next::Frame;
   }
 
@@ -114,15 +115,15 @@ class Link {
     return r;
   }
 
-  // The capacity statement (ARCHITECTURE §6, WIRE §9), every 100 ms.
-  // The capacity is the cap while the link is up and 0 while it is down;
-  // it never follows the radio (operator, 2026-11-20: no "short" state).
+  // The capacity statement (ARCHITECTURE §6, WIRE §9), every 100 ms: the
+  // cap while the link is up, 0 while it is down; it never follows the
+  // radio (D7). `queue_ms` and `expired` are the video stream's.
   Statement statement(uint64_t now_ms) {
     Statement s;
     s.link_up = tx_.link_up(now_ms);
     s.capacity_kbps = s.link_up ? kCapKbps : 0;
     s.queue_ms = q_.video_age_ms(now_ms);
-    s.expired = uint32_t(q_.stats().expired[1]);  // video only, like queue_ms (operator, 2026-11-20)
+    s.expired = uint32_t(q_.stats().expired[1]);
     return s;
   }
 
@@ -131,7 +132,6 @@ class Link {
   Sender& sender() { return tx_; }
   const RateLoop& loop() const { return loop_; }
   TxQueues& queues() { return q_; }
-  const Receiver& receiver() const { return rx_; }
 
  private:
   LinkHeader header(uint8_t type, uint8_t flags, uint32_t counter) const {

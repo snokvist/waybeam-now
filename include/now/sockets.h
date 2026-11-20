@@ -13,8 +13,8 @@
 // - An output is an absolute path, "@name", or "udp://A.B.C.D:PORT" (IPv4,
 //   numeric, no leading zeros in the port); anything else is refused, so a
 //   misspelt scheme is not taken for a file name. UDP serves a reader that
-//   only takes UDP, such as waybeam-hub's RTP input (D12, as ruled
-//   2026-11-20). UDP cannot tell an absent reader: those count as sent.
+//   only takes UDP, such as waybeam-hub's RTP input (D12). UDP cannot
+//   tell an absent reader: those count as sent.
 #pragma once
 #include <cstddef>
 #include <cstdint>

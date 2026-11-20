@@ -85,12 +85,18 @@ inline void encode_headers(const Mac& addr1, const Mac& addr2, const Mac& addr3,
   put_le32(l + 8, h.counter);
 }
 
-// One whole MPDU (no FCS): headers + payload.
+// One whole MPDU (no FCS): headers + payload, into `f` (its capacity is
+// reused, so a sender building one frame after another does not allocate).
+inline void build_mpdu(const Mac& addr1, const Mac& addr2, const Mac& addr3, const LinkHeader& h,
+                       const uint8_t* payload, size_t len, std::vector<uint8_t>* f) {
+  f->resize(kHdrsLen + len);
+  encode_headers(addr1, addr2, addr3, h, f->data());
+  if (len) std::memcpy(f->data() + kHdrsLen, payload, len);
+}
 inline std::vector<uint8_t> build_mpdu(const Mac& addr1, const Mac& addr2, const Mac& addr3, const LinkHeader& h,
                                        const uint8_t* payload, size_t len) {
-  std::vector<uint8_t> f(kHdrsLen + len);
-  encode_headers(addr1, addr2, addr3, h, f.data());
-  if (len) std::memcpy(f.data() + kHdrsLen, payload, len);
+  std::vector<uint8_t> f;
+  build_mpdu(addr1, addr2, addr3, h, payload, len, &f);
   return f;
 }
 

@@ -32,9 +32,7 @@ using namespace now;
 
 namespace {
 
-constexpr uint64_t kReceiptIntervalUs = 25000;  // WIRE §7
-constexpr uint64_t kSendStuckUs = 2000000;       // ARCHITECTURE §5.5
-constexpr uint8_t kFloorMcs = 2;                 // D16
+constexpr uint64_t kReceiptIntervalUs = Link::kReceiptIntervalMs * 1000;
 constexpr size_t kMinBenchPayload = 12;          // t_us (8) + counter (4)
 constexpr size_t kMaxSamples = 4000000;
 
@@ -105,7 +103,7 @@ bool parse(int argc, char** argv, Opts* o) {
     else return false;
   }
   if (o->adapter.empty() || o->role > 1) return false;
-  if (o->mcs < 2 || o->mcs > 5) return false;  // D15: the rate list
+  if (o->mcs < RateLoop::kFloor || o->mcs > RateLoop::kTop) return false;  // D15: the rate list
   if (o->len < kMinBenchPayload || o->len > kMaxPayload) return false;
   if (o->channel < 36) return false;           // 5 GHz only (ARCHITECTURE §3)
   return true;
@@ -259,7 +257,7 @@ int main(int argc, char** argv) {
           f = st.link.receipt_frame();
         }
         uint64_t dur;
-        timed_send(kFloorMcs, f, &dur);
+        timed_send(RateLoop::kFloor, f, &dur);  // D16
         next_rcpt += kReceiptIntervalUs;
         if (next_rcpt < now) next_rcpt = now + kReceiptIntervalUs;
         std::lock_guard<std::mutex> lk(st.mu);
@@ -329,7 +327,7 @@ int main(int argc, char** argv) {
       std::lock_guard<std::mutex> lk(st.mu);
       const Link::Rx r = st.link.on_frame(fr.mpdu.data(), fr.mpdu.size(), fr.t_us / 1000);
       const Verdict& v = r.v;
-      if (v.drop != Drop::Foreign && v.drop != Drop::BadMagic && v.drop != Drop::Malformed) {
+      if (v.heard()) {
         st.sec.heard++;
         st.sec.rssi_sum += fr.rssi_dbm;
         st.sec.rssi_n++;
@@ -378,14 +376,7 @@ int main(int argc, char** argv) {
     }
     // Watchdogs: a send stuck past 2 s, or the RX worker gone (device lost).
     const uint64_t now = now_us();
-    if (const uint64_t stuck = ad->send_stuck_us(); stuck > kSendStuckUs) {
-      logger->error("send stuck for {} ms; exiting (ARCHITECTURE §5.5)", stuck / 1000);
-      std::fflush(nullptr);
-      _exit(4);
-    }
-    std::string why;
-    if (ad->rx_failed(&why)) {
-      logger->error("RX worker failed: {}", why);
+    if (ad->watchdog()) {
       exit_code = 2;
       g_stop = true;
     }

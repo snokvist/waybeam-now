@@ -80,7 +80,7 @@ struct Air {
     t++;
     if (video_every && t % uint64_t(video_every) == 0) a->push(Stream::Video, dg(t, ++seq), t);
     if (control_every && t % uint64_t(control_every) == 0) a->push(Stream::Control, dg(t, 0, 50), t);
-    if (t % 25 == 0) {
+    if (t % Link::kReceiptIntervalMs == 0) {
       const auto ra = a->receipt_frame(), rb = b->receipt_frame();
       to_b(ra, false);
       if (b_to_a) {
@@ -208,7 +208,7 @@ int main() {
   // The floor cannot carry what is offered (the air takes one frame every
   // 2 ms and loses one in ten, so the loop stays at the floor; 1000/s with
   // control is offered): video backs up and expires, but the statement still
-  // says the cap. Capacity never follows the radio (operator, 2026-11-20).
+  // says the cap. Capacity never follows the radio (D7).
   {
     Air air;
     air.handover_every = 2;
@@ -226,7 +226,7 @@ int main() {
     air.run(2000);
     CHECK(air.video - v0 > 900 && air.a->sender().link_up(air.t) && air.a->loop().rate() == 4);
   }
-  // The statement's `expired` is video only (operator, 2026-11-20).
+  // The statement's `expired` is video only, like `queue_ms`.
   {
     Link l(cfg(0, 0xA1));
     l.push(Stream::Control, dg(0, 0, 50), 0);

@@ -38,12 +38,11 @@ class RateLoop {
   explicit RateLoop(uint8_t home) : home_(home < kFloor ? kFloor : home > kTop ? kTop : home) {}
 
   uint8_t rate() const { return rate_; }          // the video rate now
-  uint8_t trial_rate() const { return uint8_t(rate_ + 1); }  // WIRE §6
   uint64_t troubles() const { return troubles_; }
   uint64_t steps_up() const { return steps_up_; }
 
   // A video DATA frame with this counter is about to be handed over. True:
-  // hand a trial copy of it over directly after it, at trial_rate(),
+  // hand a trial copy of it over directly after it, at rate() + 1,
   // group-addressed, with the trial flag set (WIRE §4).
   bool on_video(uint32_t counter, uint64_t now_ms) {
     last_video_ms_ = now_ms;
