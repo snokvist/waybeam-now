@@ -234,3 +234,72 @@ Not runnable yet: needs the rate loop and an attenuator.
     between them. The bound-on/off pair is suggestive, not controlled.
   - No outage was made on air; outage behaviour is simulated.
   - Duplex at twice the cap is outside the design's operating point.
+
+### 2026-11-20 RTL8733BU: data on the management queue vs the BE queue, and chip TX lifetime
+
+- **Question.** The operator recalls that data goes on the management queue
+  (QSEL 0x12) on the 8733BU as the workaround that made injection work.
+  Chip TX lifetime only applies to the four AC queues, so the question
+  matters for bounding stale frames in the chip.
+- **Code and history.** devourer has sent every 8733B frame with QSEL 0x12
+  on the first bulk-OUT endpoint since first light (`25cc15c`, 2026-08-10).
+  The only stated reason is "QSEL_MGNT maps to HALMAC's HIGH DMA mapping"
+  (`src/rtl8733b/Rtl8733bDevice.cpp` around line 604). No document, commit
+  or test in the vendored copy or upstream (`~/dev/devourer` at `45f4022`)
+  records an injection failure on another queue. **The recollection is
+  neither confirmed nor refuted by the record.** The chip's queue map
+  (`0x010c` = `0xf5a0`) sends BE to the LOW DMA, which is the third bulk-OUT
+  endpoint.
+- **Method.**
+  - A throwaway patched devourer: `bench/patches/2026-11-20-8733b-qsel-lifetime-edca.diff`.
+    It adds the env knobs `NOW_EXP_QSEL`, `NOW_EXP_EP`, `NOW_EXP_LIFETIME_US`
+    (0x0426 bits 0–3, 0x04C0 in 256 µs units) and `NOW_EXP_EDCA_BE` (0x0508).
+    The repo's `third_party/` is untouched.
+  - The 8733BU `0bda:f72b@1-1.2` sends 500 frames/s at MCS4, 1400 B, with
+    the in-flight bound on, for 10 s.
+  - The RTL8812BU `0bda:b812@6-1` sends receipts only, as the stock build;
+    `--no-ack` means it never ACKs.
+  - Channel 36, `--txpwr-qdb -40`. Logs and `run.sh` are in
+    `bench/logs/2026-11-20-8733bu-qsel/`.
+  - Runs 1 and 6 were invalid: an empty env var parsed as QSEL 0. They are
+    kept in `invalid/` and excluded here.
+
+| Run | Queue / endpoint | Peer ACKs | Lifetime | Handed over | Delivered (receiver) | Airings heard/s | Handover→delivery p50 / p99 |
+|---|---|---|---|---|---|---|---|
+| 9 | MGQ / EP0 (stock) | yes | — | 4000 | 4999 incl. receipts, 0 lost | — | 0.78 ms / 4 ms |
+| 2 | BE / EP2 | yes | — | 4000 | 4998, 0 lost | — | 0.93 ms / 4 ms |
+| 3 | BE / EP0 | yes | — | 4000 | 4998, 0 lost | — | 0.94 ms / 4 ms |
+| 7 | MGQ / EP0 | no | — | 861 | 1081 | ~1 870 | 147 ms / 157 ms |
+| 8 | MGQ / EP0 | no | 30 ms | 862 | 1081 | ~1 875 | 147 ms / 153 ms |
+| 4 | BE / EP2 | no | — | 116 (34 sends hit the 100 ms timeout) | 104 | ~180 | 1.46 s / 1.70 s |
+| 11 | BE / EP2, CWmax pinned to 15 | no | — | 173 | 215 | ~385 | 0.69 s / 0.84 s |
+| 5 | BE / EP2 | no | 30 ms | 3932 | 2757 | ~415 | 30.2 ms / 33 ms |
+
+- **Findings.**
+  1. **Injection on the BE queue works on a healthy link.** It delivered
+     4000 of 4000 with ACKs, on its own endpoint or on EP0, with latency
+     0.15 ms above MGQ. No failure to inject was reproduced.
+  2. **Lifetime works on BE and not on MGQ.** On BE a 30 ms lifetime
+     bounded p99 to 33 ms, against 1.70 s without it. On MGQ the same
+     setting changed nothing (run 8 against run 7). This confirms that
+     lifetime needs an AC queue.
+  3. **The cost is retry speed.** With a peer that never ACKs, BE airs about
+     180 retries/s, against about 1 870/s on MGQ, so one failing frame holds
+     the queue about 10× longer.
+     - The default BE EDCA is `0x005EA42B` (AIFS 0x2B, CW 15 to 1023).
+       Pinning CWmax to 15 only doubled the rate.
+     - About 2.8 ms per airing fits a 1400-byte frame at 6 Mbit/s. **Retries
+       on BE may be falling back in rate despite DISDATAFB.** Unverified:
+       nothing here logs per-frame rate.
+     - If true, this breaks ARCHITECTURE §5.2's "17 airings, about 10 ms"
+       for any frame on an AC queue.
+  4. **The chip's lifetime-drop counter (`0x04EC` [31:16]) read 0
+     throughout**, even while frames expired. It cannot be used as a signal.
+- **Counterpart.**
+  - One unit, near field, 10 s runs, sequential on a shared channel.
+  - The BE rate-fallback cause is inferred, not shown.
+  - Only the 8733BU was tested. The 8812BU (QSEL via `DEVOURER_TX_QSEL`)
+    and the 8812CU/EU (BE already, with ≥ 3 endpoints) are untested.
+- **Not changed.** ARCHITECTURE §5.2 still says lifetime is not used. Using
+  it means moving data to an AC queue on the 8733B and 8822B, and finding 3
+  must be explained or fixed first.

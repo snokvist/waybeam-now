@@ -172,7 +172,10 @@ Both ends run the same program. Nothing flows from an adaptor to the link.
   - The chips can also expire queued frames by age (register 0x0426 enable,
     0x04C0 lifetime, 256 µs units), but only on the four AC queues. devourer
     puts data on the management queue on the 8733B and 8822B, so using it
-    needs a devourer change upstream first. Not used.
+    needs a devourer change upstream first. Not used. On the 8733BU, the BE
+    queue with a 30 ms lifetime held handover→delivery under 33 ms with a
+    deaf peer, but its retries aired about 10× slower than the management
+    queue's (`docs/BENCH.md`, 2026-11-20).
 - Expiry and priority apply to the link's own queue, ahead of the pacer. A
   video datagram older than 60 ms, or a control datagram older than 200 ms,
   is dropped and counted. Order: receipts, control, video.

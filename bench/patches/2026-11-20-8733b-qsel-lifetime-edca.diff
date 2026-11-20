@@ -1,0 +1,58 @@
+--- third_party/devourer/src/rtl8733b/TxDescriptor8733b.h	2026-10-31 12:22:49.000000000 +0100
++++ third_party/devourer/src/rtl8733b/TxDescriptor8733b.h	2026-11-20 06:41:38.830691904 +0100
+@@ -6,6 +6,7 @@
+ #include <cstdint>
+ 
+ #include "TxMode.h"
++#include <cstdlib>
+ 
+ namespace rtl8733b {
+ 
+@@ -168,7 +169,10 @@
+   txdesc_set_bits(desc + 0x00, 16, 8, kTxDescSize);
+   txdesc_set_bits(desc + 0x00, 24, 1, cfg.bmc ? 1 : 0);
+   txdesc_set_bits(desc + 0x04, 0, 7, kTxMacidManagement);
+-  txdesc_set_bits(desc + 0x04, 8, 5, kTxQselManagement);
++  {  // EXPERIMENT (waybeam-now scratch): NOW_EXP_QSEL overrides the queue.
++    static const int q = [] { const char *e = getenv("NOW_EXP_QSEL"); return (e && *e) ? (int)strtol(e, nullptr, 0) : -1; }();
++    txdesc_set_bits(desc + 0x04, 8, 5, q >= 0 ? uint32_t(q) : kTxQselManagement);
++  }
+   txdesc_set_bits(desc + 0x04, 16, 5, cfg.rate_id);
+   txdesc_set_bits(desc + 0x04, 24, 5, cfg.packet_offset);
+   txdesc_set_bits(desc + 0x0c, 8, 1, 1);  // USE_RATE
+--- third_party/devourer/src/rtl8733b/Rtl8733bDevice.cpp	2026-10-31 12:22:49.000000000 +0100
++++ third_party/devourer/src/rtl8733b/Rtl8733bDevice.cpp	2026-11-20 06:42:49.826302437 +0100
+@@ -605,7 +605,32 @@
+    * profile, hence bulk-out ID 0 / the first enumerated endpoint (0x05 on the
+    * tested f72b). Use synchronous TX so every submission has an
+    * immediate, bounded result and no buffer outlives this call. */
+-  const uint8_t endpoint = _device.first_bulk_out_ep();
++  // EXPERIMENT: NOW_EXP_EP picks the bulk-OUT endpoint index; NOW_EXP_LIFETIME_US
++  // enables AC packet lifetime (0x0426 bits 0-3, 0x04C0 in 256 us units).
++  static const int exp_ep = [] { const char *e = getenv("NOW_EXP_EP"); return e ? atoi(e) : 0; }();
++  static const int exp_lt = [] { const char *e = getenv("NOW_EXP_LIFETIME_US"); return e ? atoi(e) : 0; }();
++  static bool exp_lt_done = false;
++  static uint64_t exp_n = 0;
++  static bool exp_edca_done = false;
++  if (!exp_edca_done) {
++    exp_edca_done = true;
++    _logger->warn("EXP EDCA VO={:#010x} VI={:#010x} BE={:#010x} BK={:#010x}", _device.rtw_read32(0x0500), _device.rtw_read32(0x0504), _device.rtw_read32(0x0508), _device.rtw_read32(0x050C));
++    const char *e = getenv("NOW_EXP_EDCA_BE");
++    if (e && *e) {
++      _device.rtw_write32(0x0508, uint32_t(strtoul(e, nullptr, 0)));
++      _logger->warn("EXP EDCA BE set {:#010x}", _device.rtw_read32(0x0508));
++    }
++  }
++  if (exp_lt > 0 && !exp_lt_done) {
++    exp_lt_done = true;
++    const uint32_t lt = uint32_t(exp_lt) >> 8;
++    _device.rtw_write8(0x0426, uint8_t((_device.rtw_read8(0x0426) & 0xF0) | 0x0F));
++    _device.rtw_write32(0x04C0, (lt << 16) | lt);
++    _logger->warn("EXP lifetime {} us: 0x0426={:#04x} 0x04C0={:#010x}", exp_lt, _device.rtw_read8(0x0426), _device.rtw_read32(0x04C0));
++  }
++  if (exp_lt > 0 && (++exp_n % 2000) == 0)
++    _logger->warn("EXP sends {} LIFE_DROP_NUM {}", exp_n, _device.rtw_read32(0x04EC) >> 16);
++  const uint8_t endpoint = _device.nth_bulk_out_ep(size_t(exp_ep));
+   const uint8_t rate_hw = usb_frame[0x10] & 0x7f;
+   const uint8_t rate_id = usb_frame[0x06] & 0x1f;
+   const uint8_t bandwidth = (usb_frame[0x14] >> 5) & 0x3;
