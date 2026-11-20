@@ -611,3 +611,184 @@ sending 1412-byte datagrams at 500/s for 10 s and receiving on UDP 5600.
 - Counterpart: a stand-in reader, not waybeam-hub. UDP cannot tell an
   absent reader, so `out.absent` stays 0 on a UDP output whether or not
   anything listens. One run.
+
+### 2026-11-20 cells 1 and 2 and `now_link`: RTL8812EU ↔ RTL8812BU (both directions)
+
+RTL8812EU `0bda:a81a@1-1` (devourer: RTL8822E) and RTL8812BU
+`0bda:b812@6-1`, ch36, this host. The 8812EU is the adapter the SSC338Q
+camera board will carry. Power: the 8812BU at −40 qdB; the 8812EU at −40,
+then at −48 (its floor) from the cell 1 control onward. Even at −48 the
+8812BU hears it at −17 to −19 dBm, which is near-field compression
+territory. The 8812EU hears the 8812BU at about −42 dBm. Logs:
+`bench/logs/2026-11-20-cell1-8812eu-8812bu/`,
+`bench/logs/2026-11-20-cell2-8812eu-8812bu/`,
+`bench/logs/2026-11-20-eu-now-link/`. Each cell was run once, 15 s per run.
+
+- **Bring-up:** the 8812EU is up 4.75 s after opening (`j3init.total`), with
+  the responder armed at the derived address.
+- **Cell 1 (Retry bit): PASS, both ways.**
+  - 8812EU → 8812BU, responder off: Retry set on 2514 of 2705 heard.
+    Control (responder on): 200/s, 1800 delivered, 0 lost; send p50 70 µs,
+    max 363 µs.
+  - 8812BU → 8812EU, responder off: Retry set on 17388 of 18873. Control:
+    2200 delivered, 0 lost.
+  - With no ACK, the 8812EU's send call takes **30.6 ms p50 and 85 ms max**,
+    against 9 ms on the 8733BU and 28 µs on the 8812BU, and it handed over
+    14 frames/s against 105–110. That is retry exhaustion only: with ACKs
+    the same send takes 70 µs.
+- **Cell 2 (saturated 1400 B, pacer and in-flight bound off): PASS.** The
+  8812EU sends with `--tx-report`. Every frame left at the rate it was set
+  to (final rate codes 14–17 = MCS2–5) with no retry drops:
+
+  | MCS | 8812EU sent | 8812BU received | airings/frame | send p50 / max |
+  |---|---|---|---|---|
+  | 2 | 13 919 kbit/s | 13 880 | 1.039 | 710 µs / 6.9 ms (steady) |
+  | 3 | 17 392 | 17 413 | 1.042 | 562 µs / 9.8 ms |
+  | 4 | 23 383 | 23 409 | 1.053 | 413 µs / 8.0 ms |
+  | 5 | 28 351 | 28 352 | 1.049 | 342 µs / 7.8 ms |
+
+  The other way, with the 8812EU receiving: 13 060 kbit/s at MCS2 and
+  25 681 at MCS5, both equal to what the 8812BU sent, 0 receive-queue drops.
+
+  Counterparts:
+  - MCS2 computed 349 ‰ "lost". As on the first pair (the 8812BU's 187 ‰),
+    that is about 155 frames queued in the chip with the bound off; the
+    receiver's goodput equals the sender's.
+  - The MCS2 run's last 2 s are excluded. The 8812BU, quicker to start,
+    finished first, and the 8812EU then sent to nobody: 14 USB timeouts
+    (`bulk_send EP 8 FAIL rc=-7`) and an 80 ms send. With the receiver
+    kept 5 s longer (MCS3–5) there were none.
+  - A failed receipt send is not counted anywhere (`now_bench` and
+    `now_link` ignore its result).
+- **`now_link`, venc-style at the cap:** `@venc-video` in,
+  `udp://127.0.0.1:5600` out, 1412 B at 700/s (7.9 Mbit/s) for 15 s, rate
+  loop on (home 4). Every run climbed to MCS4, lost 0, and its statement
+  stayed at 8000.
+
+  | Sender | delivered | p50 | p99 | max | in-flight per-second samples | expired |
+  |---|---|---|---|---|---|---|
+  | 8812EU (run 1) | 10482 / 10500 | 1.15 ms | 30.8 ms | 64.9 ms | steady 16; **32** in seconds 12–13 | 18 |
+  | 8812EU (run 2) | 10500 / 10500 | 1.04 ms | 21.5 ms | 35.9 ms | steady 15; **32** in second 11 | 0 |
+  | 8812BU | 10500 / 10500 | 1.52 ms | 5.24 ms | 11.2 ms | steady 16; 29 once | 0 |
+
+  **Finding: at the cap, the in-flight bound of 32 trips on one late
+  receipt.**
+  - At 700 frames/s and a receipt every 25 ms, about 17 frames are always
+    awaiting a receipt. One receipt late or lost makes about 35, so
+    handover stops until the next one arrives.
+  - The queue then backs up (17 ms in run 2, 16 ms and 18 expired in
+    run 1), and the stall is the latency tail.
+  - This meets the ARCHITECTURE §9 kill line for "In-flight bound" ("Cell 3:
+    handover stopping below the cap with a live peer"), and contradicts §5.3
+    "one lost receipt costs nothing" at the cap.
+  - It tripped in both 8812EU-sending runs. The 8812BU-sending run came
+    within 3 frames.
+  - Not yet known: whether the 8812EU misses or delays the 8812BU's
+    receipts more often (while it sends, it receives on the same USB link).
+    `now_link` logs only per-second samples of in-flight, not its maximum or
+    the gap between receipts.
+  - The §9 row and WIRE §8 are left as they are pending the operator's
+    ruling.
+  - Counterpart: 500/s on the 8733BU ↔ 8812BU pair never came near the
+    bound (about 13 frames per interval).
+
+### 2026-11-20 devourer fork trial on the RTL8812EU (Jaguar3)
+
+The fork's three knobs (`data_on_be`, `be_fast_retry`, `ac_lifetime_us` =
+30 ms; snokvist/devourer `feature/ac-queue-fast-retry` at `4e3b65b`) on the
+RTL8812EU `0bda:a81a@1-1` as sender at −48 qdB, 500/s, MCS4, 1400 B, 10 s.
+The RTL8812BU `0bda:b812@6-1` receives and logs every copy. Method and
+summary: `trial-eu.sh`, the 8812EU variant of the entry above's `trial.sh`.
+Logs: `bench/logs/2026-11-20-devourer-fork-trial/e1`–`e4`.
+
+| 8812EU sender | Peer ACKs | Chain p50 | Handover→delivery p50 / p99 max |
+|---|---|---|---|
+| stock | no | 64.8 ms | **3748 / 7078 ms** |
+| all three, 30 ms | no | 9.2 ms | **29.4 / 30.9 ms** |
+| all three, 30 ms | yes | — | 0.97 / 4.8 ms |
+| stock | yes | — | 0.96 / 4.3 ms |
+
+- **The stock 8812EU has the slow BE retry chains** that the 8733BU and
+  8812BU entry predicted for Jaguar3 (64.8 ms). With a peer that hears but
+  never ACKs, it delivers video **3.7 s old at p50**. The in-flight bound of
+  32 limits frames, not age: 32 frames × tens of ms, behind a chip queue.
+- **With the knobs, the chip's lifetime cuts every dead chain at 30 ms**, as
+  on the 8733BU and the 8812BU. A healthy link costs nothing measurable.
+- **The send call no longer blocks on a dead peer.** The sender's `send_us`,
+  peer not ACKing: stock 53.4 ms p50 and 101 ms max; with the knobs 63 µs
+  p50 and 236 µs max. Healthy with the knobs: 54 µs p50.
+- Every Retry copy is at MCS4 (rate code 16).
+- Counterpart: one unit, near field, single 10 s runs. The 8812CU is still
+  not run.
+
+### 2026-11-20 receipt loss and the in-flight bound at the cap (RTL8812EU ↔ RTL8812BU)
+
+`now_link` with the receipt counters (`feature/receipt-stats`, `4518a90`):
+700 × 1412 B/s for 25 s, `@venc-video` in, `udp://127.0.0.1:5600` out,
+rate loop on, ch36. Logs: `bench/logs/2026-11-20-eu-receipts/`.
+
+| Video sender | Receipts it missed from the peer | Peer missed of its receipts | Bound stalls | App p99 / max |
+|---|---|---|---|---|
+| 8812EU | 100 of 1263 (7.9 %), all 50 ms gaps | 14 (1.2 %) | 47 | 6.0 / 17 ms |
+| 8812BU | 41 (3.5 %) | 82 (6.5 %) | 37 | 4.9 / 12 ms |
+
+- **Receipts are sent on time:** own send gaps peak at 25.0–27.9 ms; no
+  receipt send failed.
+- **They are lost on the air:** group-addressed, one airing, no ACK. The
+  8812EU misses 6.5–8 % of the 8812BU's receipts whichever end sends video.
+  The 8812BU misses 1.2–3.5 % of the 8812EU's. Cause unknown.
+- **Every lost receipt at the cap trips the in-flight bound of 32** (steady
+  15–21). Handover stops until the next receipt, while every video frame had
+  been delivered: 17 500 / 17 500 both runs, 0 expired.
+- With the entry above, this is the case against the bound: it stalls a
+  healthy link on a lost receipt and does not bound age on a dead one
+  (279 ms 8812BU, 3.7 s 8812EU).
+
+### 2026-11-20 cells 1 and 2 and the devourer fork trial: RTL8812CU ↔ RTL8812BU
+
+RTL8812CU `0bda:c812@1-1` (devourer: RTL8822C, up 5.2 s after open) and
+RTL8812BU `0bda:b812@6-1`. Both at −40 qdB: nothing below −40 moves the
+8812CU. ch36, single 15 s runs, near field; RSSI −44 to −50 dBm both ways.
+Logs: `bench/logs/2026-11-20-cell1-8812cu-8812bu/`,
+`bench/logs/2026-11-20-cell2-8812cu-8812bu/`, and
+`bench/logs/2026-11-20-devourer-fork-trial/c1`–`c4` (`trial-cu.sh`).
+
+- **Cell 1 (Retry bit): PASS, both ways.**
+  - 8812CU → 8812BU, responder off: Retry set on 3084 of 3314. Control:
+    2800 delivered, 0 lost, send p50 64 µs.
+  - 8812BU → 8812CU, responder off: 18397 of 20015. Control: 2600
+    delivered, 0 lost, though 330 of 3069 frames needed a retry (the
+    8812CU's responder, as devourer records: 69 % single shot).
+  - With no ACK the stock 8812CU blocks like the 8812EU: send p50 31 ms,
+    max 110 ms. 190 USB timeouts on its own receipts (`EP 8`, 108 bytes).
+- **Cell 2 (saturated 1400 B, the 8812CU sending with `--tx-report`): PASS.**
+  Every frame left at its set rate, with no retry drops:
+
+  | MCS | sent | received | airings/frame | send p50 / max |
+  |---|---|---|---|---|
+  | 2 | 12 974 kbit/s | 12 874 | 1.050 | 710 µs / 8.8 ms |
+  | 3 | 16 576 | 16 516 | 1.034 | 562 µs / 14.3 ms |
+  | 4 | 23 737 | 23 085 | 1.039 | 413 µs / 16.2 ms |
+  | 5 | 26 123 | 26 250 | 1.155 | 342 µs / 34.4 ms |
+
+  MCS2 and MCS3 are about 0.9 Mbit/s below the other three chips (13.9,
+  17.4), still above the 11.5 kill line. The 8812CU as a saturated receiver
+  was not run.
+- **Fork trial** (`data_on_be`, `be_fast_retry`, `ac_lifetime_us` = 30 ms,
+  fork `4e3b65b`; 500/s, MCS4, 10 s):
+
+  | 8812CU sender | Peer ACKs | Chain p50 | Delivered age p50 / p99 max | Send p50 / max |
+  |---|---|---|---|---|
+  | stock | no | 72.9 ms | **3313 / 6635 ms** | 62.7 / 99.9 ms (90 USB timeouts) |
+  | all three | no | 10.4 ms | **29.4 / 30.9 ms** | 57 / 394 µs |
+  | all three | yes | — | 0.96 / 4.5 ms | 63 / 196 µs |
+  | stock | yes | — | 0.96 / 4.2 ms | 57 / 1072 µs |
+
+- **With this, the knobs are measured on all four chips**:
+  - delivered age with a dead peer is held at the lifetime;
+  - the send call no longer blocks;
+  - a healthy link is unchanged.
+
+  This is ARCHITECTURE check 1 (redesign) done.
+- **Counterpart:** one unit, near field, single runs. Every Retry copy is at
+  MCS4.
