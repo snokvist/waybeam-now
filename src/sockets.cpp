@@ -21,41 +21,65 @@ bool fill_addr(const std::string& path, sockaddr_un* a) {
   return true;
 }
 
+// Is something bound at `path`? A connect() reaches a live socket;
+// ECONNREFUSED means a file left by a process that is gone.
+bool socket_is_live(const sockaddr_un& a) {
+  const int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+  if (fd < 0) return false;
+  const bool live = connect(fd, reinterpret_cast<const sockaddr*>(&a), sizeof a) == 0 || errno != ECONNREFUSED;
+  close(fd);
+  return live;
+}
+
 }  // namespace
 
-int bind_dgram_in(const std::string& path, std::string* err) {
+bool DgramIn::bind(const std::string& path, std::string* err) {
   sockaddr_un a;
-  if (!fill_addr(path, &a)) {
+  if (fd_ >= 0 || !fill_addr(path, &a)) {
     *err = "socket path empty or too long: " + path;
-    return -1;
+    return false;
   }
   struct stat sb;
   if (lstat(path.c_str(), &sb) == 0) {
     if (!S_ISSOCK(sb.st_mode)) {
       *err = path + " exists and is not a socket";
-      return -1;
+      return false;
     }
-    unlink(path.c_str());  // a stale socket from an earlier run
+    if (socket_is_live(a)) {
+      *err = path + " is in use (another now_link?)";
+      return false;
+    }
+    unlink(path.c_str());  // stale, from an earlier run
   }
-  const int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-  if (fd < 0) {
+  fd_ = socket(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+  if (fd_ < 0) {
     *err = std::string("socket: ") + std::strerror(errno);
-    return -1;
+    return false;
   }
-  if (bind(fd, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) {
+  if (::bind(fd_, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0 || lstat(path.c_str(), &sb) != 0) {
     *err = "bind " + path + ": " + std::strerror(errno);
-    close(fd);
-    return -1;
+    close(fd_);
+    fd_ = -1;
+    return false;
   }
-  return fd;
+  path_ = path;
+  ino_ = sb.st_ino;
+  return true;
 }
 
-long recv_dgram(int fd, uint8_t* buf, size_t cap) {
+DgramIn::~DgramIn() {
+  if (fd_ < 0) return;
+  close(fd_);
+  struct stat sb;
+  if (lstat(path_.c_str(), &sb) == 0 && sb.st_ino == ino_) unlink(path_.c_str());
+}
+
+long DgramIn::recv(uint8_t* buf, size_t cap) {
   // MSG_TRUNC: the return is the datagram's real length, so an oversize one
   // is seen and dropped by the caller rather than sent cut short.
-  const ssize_t n = recv(fd, buf, cap, MSG_DONTWAIT | MSG_TRUNC);
+  const ssize_t n = ::recv(fd_, buf, cap, MSG_DONTWAIT | MSG_TRUNC);
   if (n >= 0) return long(n);
-  return (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) ? 0 : -1;
+  return (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) ? kNone : kError;
 }
 
 DgramOut::DgramOut(std::string path) : path_(std::move(path)) {

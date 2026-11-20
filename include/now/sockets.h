@@ -2,8 +2,9 @@
 // The local interface (docs/ARCHITECTURE.md §7, D12): Unix datagram sockets,
 // one per stream and direction, so a datagram carries no waybeam-now header.
 //
-// - An input socket is bound by the link at a configured path (an existing
-//   socket file there is replaced). Applications send one datagram per frame.
+// - An input socket is bound by the link at a configured path. A stale socket
+//   file there (nobody bound to it) is replaced; a live one, or anything that
+//   is not a socket, is refused. Applications send one datagram per frame.
 // - An output is a configured path the link sends to, never waiting (§5.6):
 //   a reader that is absent or full loses that datagram, counted here.
 #pragma once
@@ -13,13 +14,30 @@
 
 namespace now {
 
-// Binds a non-blocking SOCK_DGRAM socket at `path`. -1 and *err on failure.
-// Refuses to replace a path that exists and is not a socket.
-int bind_dgram_in(const std::string& path, std::string* err);
+class DgramIn {
+ public:
+  static constexpr long kNone = -1, kError = -2;
 
-// Receives one datagram into buf. Returns its true length (it may exceed
-// `cap`: the excess was truncated), 0 if none is waiting, -1 on error.
-long recv_dgram(int fd, uint8_t* buf, size_t cap);
+  DgramIn() = default;
+  // Closes, and unlinks the path only if it is still the socket this bound
+  // (a successor may have replaced it).
+  ~DgramIn();
+  DgramIn(const DgramIn&) = delete;
+  DgramIn& operator=(const DgramIn&) = delete;
+
+  // Binds a non-blocking SOCK_DGRAM socket at `path`. False and *err on failure.
+  bool bind(const std::string& path, std::string* err);
+  int fd() const { return fd_; }
+
+  // One datagram into buf: its true length (it may exceed `cap`: the excess
+  // was truncated; 0 is an empty datagram), kNone if none is waiting, kError.
+  long recv(uint8_t* buf, size_t cap);
+
+ private:
+  std::string path_;
+  int fd_ = -1;
+  unsigned long ino_ = 0;
+};
 
 class DgramOut {
  public:

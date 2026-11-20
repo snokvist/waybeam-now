@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// ARCHITECTURE §7 local interface, headless: binding, round trip, oversize
-// detection, and the never-waiting output (absent and full readers).
+// ARCHITECTURE §7 local interface, headless: binding (stale replaced, live
+// and non-socket refused, cleanup that spares a successor), round trip,
+// oversize and empty datagrams, and the never-waiting output.
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <unistd.h>
 
-#include <cstdlib>
+#include <cstring>
 #include <fstream>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -15,6 +18,21 @@
 
 using namespace now;
 
+// A plain bound socket, as another process would hold.
+static int raw_bound(const std::string& p) {
+  const int fd = socket(AF_UNIX, SOCK_DGRAM, 0);
+  sockaddr_un a{};
+  a.sun_family = AF_UNIX;
+  std::memcpy(a.sun_path, p.data(), p.size());
+  bind(fd, reinterpret_cast<sockaddr*>(&a), sizeof a);
+  return fd;
+}
+
+static bool exists(const std::string& p) {
+  struct stat sb;
+  return lstat(p.c_str(), &sb) == 0;
+}
+
 int main() {
   char tmpl[] = "/tmp/now_sockets_test.XXXXXX";
   const char* dir = mkdtemp(tmpl);
@@ -22,55 +40,82 @@ int main() {
   if (!dir) return check_done("sockets");
   const std::string in = std::string(dir) + "/in", out = std::string(dir) + "/out";
   std::string err;
+  std::vector<uint8_t> buf(1421), d(1400, 7), big(2000, 9);
 
-  // Bind, and a second bind over the stale socket file works.
-  int fd = bind_dgram_in(in, &err);
-  CHECK(fd >= 0);
-  close(fd);
-  fd = bind_dgram_in(in, &err);
-  CHECK(fd >= 0);
-  // A path that is a regular file is refused, not replaced.
+  // A live socket is refused; a stale file (its owner gone, as after
+  // _exit) is replaced; cleanup spares a successor's file at the same path.
+  {
+    DgramIn first;
+    CHECK(first.bind(in, &err));
+    DgramIn second;
+    CHECK(!second.bind(in, &err) && err.find("in use") != std::string::npos);
+  }
+  CHECK(!exists(in));  // first cleaned up its own file
+  {
+    const int raw = raw_bound(in);  // a process that died: file left behind
+    close(raw);
+    CHECK(exists(in));
+    DgramIn after;
+    CHECK(after.bind(in, &err));
+  }
+  {
+    auto old = std::make_unique<DgramIn>();
+    CHECK(old->bind(in, &err));
+    unlink(in.c_str());              // a successor replaced the path...
+    const int succ = raw_bound(in);  // ...with its own socket
+    old.reset();
+    CHECK(exists(in));  // the successor's file survives old's cleanup
+    close(succ);
+    unlink(in.c_str());
+  }
+  // Not a socket: refused, untouched. Too long: refused.
   const std::string file = std::string(dir) + "/file";
   std::ofstream(file) << "x";
-  CHECK(bind_dgram_in(file, &err) < 0 && !err.empty());
-  struct stat sb;
-  CHECK(stat(file.c_str(), &sb) == 0 && S_ISREG(sb.st_mode));
-  CHECK(bind_dgram_in(std::string(200, 'a'), &err) < 0);  // longer than sun_path
-
-  // Nothing waiting: 0, without blocking.
-  std::vector<uint8_t> buf(1421);
-  CHECK(recv_dgram(fd, buf.data(), buf.size()) == 0);
-
-  // Round trip, and an oversize datagram reports its real length.
-  DgramOut to_in(in);
-  std::vector<uint8_t> d(1400, 7), big(2000, 9);
-  CHECK(to_in.send(d.data(), d.size()) == DgramOut::Result::Sent);
-  CHECK(to_in.send(big.data(), big.size()) == DgramOut::Result::Sent);
-  CHECK(recv_dgram(fd, buf.data(), buf.size()) == 1400 && buf[0] == 7);
-  CHECK(recv_dgram(fd, buf.data(), buf.size()) == 2000);
-  CHECK(recv_dgram(fd, buf.data(), buf.size()) == 0);
-
-  // Absent reader: counted, never waits.
-  DgramOut to_out(out);
-  CHECK(to_out.send(d.data(), d.size()) == DgramOut::Result::Absent && to_out.absent == 1);
-  // A reader that never reads: the queue fills, then Full, never waits.
-  const int rfd = bind_dgram_in(out, &err);
-  CHECK(rfd >= 0);
-  int sent = 0, full = 0;
-  for (int i = 0; i < 2000 && !full; i++) {
-    const auto r = to_out.send(d.data(), d.size());
-    sent += r == DgramOut::Result::Sent;
-    full += r == DgramOut::Result::Full;
+  {
+    DgramIn f;
+    CHECK(!f.bind(file, &err) && !err.empty());
+    struct stat sb;
+    CHECK(stat(file.c_str(), &sb) == 0 && S_ISREG(sb.st_mode));
+    DgramIn l;
+    CHECK(!l.bind(std::string(200, 'a'), &err));
   }
-  CHECK(sent > 0 && full == 1 && to_out.full == 1);
-  // An unconfigured output is a no-op.
-  DgramOut none("");
-  CHECK(none.send(d.data(), d.size()) == DgramOut::Result::Sent && none.sent == 0);
 
-  close(fd);
-  close(rfd);
-  unlink(in.c_str());
-  unlink(out.c_str());
+  {
+    DgramIn rx;
+    CHECK(rx.bind(in, &err));
+    CHECK(rx.recv(buf.data(), buf.size()) == DgramIn::kNone);  // without blocking
+    // Round trip; an oversize datagram reports its real length; an empty one
+    // is a datagram of length 0, not "none".
+    DgramOut to_in(in);
+    CHECK(to_in.send(d.data(), d.size()) == DgramOut::Result::Sent);
+    CHECK(to_in.send(big.data(), big.size()) == DgramOut::Result::Sent);
+    CHECK(to_in.send(d.data(), 0) == DgramOut::Result::Sent);
+    CHECK(rx.recv(buf.data(), buf.size()) == 1400 && buf[0] == 7);
+    CHECK(rx.recv(buf.data(), buf.size()) == 2000);
+    CHECK(rx.recv(buf.data(), buf.size()) == 0);
+    CHECK(rx.recv(buf.data(), buf.size()) == DgramIn::kNone);
+  }
+
+  // Outputs: absent (no file), absent (a dead reader's file), full, none.
+  {
+    DgramOut to_out(out);
+    CHECK(to_out.send(d.data(), d.size()) == DgramOut::Result::Absent && to_out.absent == 1);
+    close(raw_bound(out));  // the reader died; its file stays (ECONNREFUSED)
+    CHECK(to_out.send(d.data(), d.size()) == DgramOut::Result::Absent && to_out.absent == 2);
+    unlink(out.c_str());
+    DgramIn reader;
+    CHECK(reader.bind(out, &err));
+    int sent = 0, full = 0;
+    for (int i = 0; i < 2000 && !full; i++) {
+      const auto r = to_out.send(d.data(), d.size());
+      sent += r == DgramOut::Result::Sent;
+      full += r == DgramOut::Result::Full;
+    }
+    CHECK(sent > 0 && full == 1 && to_out.full == 1);
+    DgramOut none("");
+    CHECK(none.send(d.data(), d.size()) == DgramOut::Result::Sent && none.sent == 0);
+  }
+
   unlink(file.c_str());
   rmdir(dir);
   return check_done("sockets");

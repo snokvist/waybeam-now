@@ -35,7 +35,7 @@ fragmentation, USB batching.
 | D2 | Main goal: low-latency video, with link rate and sender throughput adapting automatically. |
 | D3 | A pure link layer that only states its capacity. No encoder knowledge, no calls into applications. |
 | D4 | Sender applications are steered by pluggable adaptors, one per application, outside the link. |
-| D5 | Backpressure is not the feedback lever: it causes delay and frame decimation. |
+| D5 | Backpressure is not the feedback lever: it causes delay and frame decimation. (Clarified 2026-11-20: backpressure inside the link is allowed; it must not be the way the encoder learns to slow down. That is the capacity statement.) |
 | D6 | Rate goal: the fastest rate that works, plus one robustness lever. |
 | D7 | Publish one capacity figure. (First ruled as an instantaneous and a sustained figure; the sustained one was dropped once every rate carried the cap.) |
 | D8 | Adaptors are separate processes; the boundary must be lean (low-power embedded). |
@@ -269,11 +269,13 @@ rested on a knob whose step varies about fourfold across the four chips.
 ### 5.6 Process model
 
 - A reader thread drains the input sockets into bounded queues (video 128
-  datagrams, control 32), independent of the sender thread. The send call
+  datagrams, control 32), independent of the sender thread. A full queue
+  holds its stream: the reader stops reading that socket until there is
+  room, so the application's send waits; the other stream is not held. The send call
   runs with `no_cancel_multipkt`, as p2plink does to avoid a TX wedge seen
   on an 8822EU. With it a send on the 88x2 parts has no timeout, and on the
-  8733BU it is bounded at 100 ms. A shared thread would back the input up
-  and break D5.
+  8733BU it is bounded at 100 ms. A shared thread would hold the input for
+  every send, however much room the queues had.
 - Received datagrams and the capacity statement are written without
   blocking, with a drop counter, and never from inside the radio's receive
   callback. A slow receiving application would otherwise stall the chip's
@@ -324,8 +326,9 @@ about half a second of broken video. That is the cost of D5.
 - A Unix datagram sender waits when the receiver's queue is full, which UDP
   does not. The queue is `net.unix.max_dgram_qlen`, 10 by default, read when
   the receiving socket is created. The link warns when it is below 256,
-  waybeam_venc's own figure. This is D12 working against D5; the reader
-  thread reconciles them.
+  waybeam_venc's own figure. Time a datagram waits there is not counted in
+  its deadline or in `queue_ms`; the queue depth bounds it, and the link
+  counts each time it holds a stream (`held_video`, `held_control`).
 - An adaptor is a small program for one application: it reads the statement
   and applies that application's rules. waybeam-p2p's `include/p2p/encoder_policy.h` is the
   nearest existing rule set.

@@ -499,14 +499,15 @@ with a new epoch.
 - Within a second of the cut, handover stops at 32 frames in flight and the
   loop is at the floor (300 ms without a receipt). The link goes down a
   second later.
-- While down, the arriving video is counted `expired` (2191), none
-  `overflow`. On restart the link comes up and is back at MCS4 within a
-  second.
+- While down, the arriving video is counted `expired` (2191). On restart
+  the link comes up and is back at MCS4 within a second.
 - The app received 4288 of 6500. Its worst latency over the run is 5.1 ms,
   so not one stale datagram was delivered after the outage.
 - **Fixed in this change (run o1):** the first outage run counted 244
-  `overflow`. While handover is stopped nothing pops the queue, so expired
-  entries piled up to the 128 bound. Expiry now also runs on push.
+  `overflow` (the queue then dropped its oldest when full). While handover
+  is stopped nothing popped, so expired entries piled up to the 128 bound.
+  Expiry now also runs before every push. Since then a full queue no longer
+  drops at all: it holds its stream (operator, 2026-11-20, D5 clarified).
 
 **Counterpart:**
 - one run each, one unit of each chip, both ends on one host;
