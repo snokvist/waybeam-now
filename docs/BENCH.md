@@ -887,6 +887,7 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
   |---|---|---|---|---|
   | 8812CU | 10505 | 10086 | 20.0 / 20.8 / 21.1 ms | 55 / 86 / 1505 µs |
   | 8812BU | 9696 | 9308 | 20.4 / 21.4 / 21.9 ms | 28 / 55 / 1033 µs |
+  | 8733BU (`0bda:f72b@1-1.2`, to the 8812BU) | 10501 | 10066 | 20.0 / 20.9 / 21.7 ms | 61 / 388 / 2183 µs |
 
   - With a 30 ms lifetime and stock settings, the same chips gave 3.3 s
     (8812CU) and 279 ms (8812BU).
@@ -900,6 +901,7 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
   |---|---|---|---|---|
   | 8812CU | 12622 / 14000 | 1.01 / 4.04 / 7.6 ms | 687 | 0 (was 3476 before the fix) |
   | 8812BU | 9764 / 14000 | 1.71 / 4.45 / 8.2 ms | 3553 | 0 |
+  | 8733BU (to the 8812BU) | 12616 / 14000 | 1.02 / 3.94 / 6.2 ms | 688 | 0 |
 
   - The statistics fix holds on air.
   - **The 8812BU-sending run was down for 5 s after the restart, not 1 s.**
@@ -913,6 +915,9 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
     sender books them as nothing: a restarted peer's counters begin after
     them. This is review finding 4 (statistics only); the receiving
     application's count is the truth.
+- **Check 2 with the 8733BU sending** (`now_link`, 700 × 1412 B/s, 25 s,
+  to the 8812BU): **17500 / 17500 delivered, p50 1.02, p99 3.89, max 9.5
+  ms**; 61 receipts lost, `queue_ms` 0 throughout, nothing expired.
 - **Not run:** an RF blank and the attenuator (no attenuator here); the
-  8812BU on a USB 2 port (it needs moving); the 8733BU and 8812EU as
-  senders (unplugged).
+  8812BU on a USB 2 port (it needs moving); the 8812EU as sender
+  (unplugged). The 8812CU was unplugged for the 8733BU runs.
