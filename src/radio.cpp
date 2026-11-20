@@ -194,6 +194,7 @@ struct Adapter::Impl {
   bool up = false;
   bool ack_armed = false;
   std::atomic<bool> stopped{false};
+  std::atomic<uint64_t> send_started_us{0};  // 0: no send in progress
 
   void on_packet(const Packet& p);
   void push(RxFrame&& f);
@@ -396,6 +397,12 @@ int Adapter::rx_fd() const { return impl_->evfd; }
 bool Adapter::send(const devourer::TxMode& mode, const uint8_t* mpdu, size_t len) {
   Impl& im = *impl_;
   if (len < kDot11Len) return false;
+  // Stamped before the lock: a send waiting on another that is wedged is stuck too.
+  struct Stamp {
+    std::atomic<uint64_t>& s;
+    explicit Stamp(std::atomic<uint64_t>& a) : s(a) { s = now_us(); }
+    ~Stamp() { s = 0; }
+  } stamp(im.send_started_us);
   Mac a1;
   std::memcpy(a1.data(), mpdu + 4, 6);
   // Realtek derives "no ACK" from a group addr1 (RadiotapBuilder.h); the flag
@@ -414,6 +421,12 @@ void Adapter::set_tx_report_sink(std::function<void(const devourer::TxReport&)> 
 }
 
 const char* Adapter::chip_name() const { return impl_->chip.c_str(); }
+
+uint64_t Adapter::send_stuck_us() const {
+  const uint64_t s = impl_->send_started_us.load();  // before `now`: s <= now
+  const uint64_t now = now_us();
+  return s && now > s ? now - s : 0;
+}
 
 devourer::TxStats Adapter::tx_stats() { return impl_->dev ? impl_->dev->GetTxStats() : devourer::TxStats{}; }
 

@@ -85,6 +85,9 @@ class Adapter {
   void set_tx_report_sink(std::function<void(const devourer::TxReport&)> sink);
 
   const char* chip_name() const;
+  // How long the send in progress has been running; 0 when none is. A send
+  // stuck past 2 s ends the process (ARCHITECTURE §5.5): the caller checks.
+  uint64_t send_stuck_us() const;
   devourer::TxStats tx_stats();
 
   struct Counters {

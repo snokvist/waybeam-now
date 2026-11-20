@@ -31,14 +31,10 @@
 #include <thread>
 #include <vector>
 
+#include "now/link.h"
 #include "now/pacer.h"
-#include "now/queue.h"
 #include "now/radio.h"
-#include "now/rate.h"
-#include "now/receiver.h"
-#include "now/sender.h"
 #include "now/sockets.h"
-#include "now/wire.h"
 
 using namespace now;
 
@@ -100,24 +96,17 @@ bool parse(int argc, char** argv, Opts* o) {
 // Everything the three threads share, under one mutex.
 struct State {
   std::mutex mu;
-  std::condition_variable cv;  // the reader wakes the sender
-  Receiver rx;
-  Sender tx;
-  RateLoop loop;
-  TxQueues q;
+  std::condition_variable cv;  // the reader and a receipt wake the sender
+  Link link;
   // Cumulative counters, printed as they stand once a second.
-  uint64_t sent[2] = {}, trials = 0, send_fail = 0, rate_changes = 0;
+  uint64_t sent[2] = {}, trials = 0, send_fail = 0;
   uint64_t judged_delivered = 0, judged_lost = 0, judged_retried = 0;
   uint64_t rx_delivered[2] = {}, rx_dup = 0, heard = 0;
   uint64_t in_bad = 0;         // empty or oversize datagrams (WIRE §4), not sent
   uint64_t in_held[2] = {};    // times a stream's queue filled and its socket was held
   int64_t rssi_sum = 0;
   uint64_t rssi_n = 0;
-  State(uint16_t id, uint8_t role, uint32_t epoch, uint8_t home) : rx(id, role), tx(epoch), loop(home) {}
-  void rate_changed() {  // caller holds mu
-    tx.on_rate_change();
-    rate_changes++;
-  }
+  explicit State(const LinkConfig& c) : link(c) {}
 };
 
 std::atomic<bool> g_stop{false};
@@ -154,12 +143,10 @@ int main(int argc, char** argv) {
                  qlen, kQlenWant);
   DgramOut out[2] = {DgramOut(o.control_out), DgramOut(o.video_out)};
 
-  const Mac own = node_addr(o.link_id, o.role), peer = node_addr(o.link_id, o.role ? 0 : 1);
-  const Mac group = group_addr(o.link_id), link = link_addr(o.link_id);
   RadioCfg cfg;
   cfg.channel = o.channel;
   cfg.link_id = o.link_id;
-  cfg.ack_addr = own;
+  cfg.ack_addr = node_addr(o.link_id, o.role);
   cfg.txpwr_offset_qdb = o.txpwr_qdb;
   cfg.log_level = o.verbose ? Logger::Level::Info : Logger::Level::Warn;
   std::string err;
@@ -181,8 +168,12 @@ int main(int argc, char** argv) {
 
   signal(SIGINT, on_signal);
   signal(SIGTERM, on_signal);
-  State st(o.link_id, o.role, epoch, o.home);
-  std::atomic<uint64_t> send_started_us{0};
+  LinkConfig lc;
+  lc.link_id = o.link_id;
+  lc.role = o.role;
+  lc.epoch = epoch;
+  lc.home = o.home;
+  State st(lc);
   std::atomic<int> exit_code{0};
 
   // Reader: input sockets -> stream queues. A full stream is held: its
@@ -203,7 +194,7 @@ int main(int argc, char** argv) {
         const uint64_t ms = now_us() / 1000;
         for (int i = 0; i < 2; i++) {
           if (in[i].fd() < 0) continue;
-          const bool h = st.q.full(Stream(i), ms);
+          const bool h = st.link.full(Stream(i), ms);
           if (h && !was_held[i]) st.in_held[i]++;
           was_held[i] = h;
           held |= h;
@@ -230,91 +221,62 @@ int main(int argc, char** argv) {
             continue;
           }
           const uint64_t ms = now_us() / 1000;
-          st.q.push(s, std::vector<uint8_t>(buf.begin(), buf.begin() + len), ms);  // not full: checked
+          st.link.push(s, std::vector<uint8_t>(buf.begin(), buf.begin() + len), ms);  // not full: checked
           st.cv.notify_one();
-          if (st.q.full(s, ms)) break;  // hold: leave the rest in the socket
+          if (st.link.full(s, ms)) break;  // hold: leave the rest in the socket
         }
       }
     }
   });
 
-  // Sender: receipts on their timer, then control, then video.
+  // Sender: receipts on their timer, then whatever Link::next() hands over.
   std::thread sender([&] {
     Pacer pacer;
-    uint32_t rcpt_seq = 0;
     uint64_t next_rcpt = now_us();
     auto send = [&](uint8_t mcs, const std::vector<uint8_t>& f) {
-      send_started_us = now_us();
       const bool ok = ad->send(ht(mcs), f.data(), f.size());
-      send_started_us = 0;
       pacer.sent(now_us(), airtime_us(f.size() + kFcsLen, mcs));
       return ok;
     };
+    Handover h;
     while (!g_stop) {
       const uint64_t now = now_us();
       if (now >= next_rcpt) {
-        Receipt r;
+        std::vector<uint8_t> f;
         {
           std::lock_guard<std::mutex> lk(st.mu);
-          r = st.rx.make_receipt();
+          f = st.link.receipt_frame();
         }
-        LinkHeader h;
-        h.type = kTypeReceipt;
-        h.epoch = epoch;
-        h.counter = ++rcpt_seq;
-        uint8_t b[kReceiptLen];
-        encode_receipt(r, b);
-        send(RateLoop::kFloor, build_mpdu(group, own, link, h, b, sizeof b));  // D16
+        send(RateLoop::kFloor, f);  // D16
         next_rcpt += kReceiptIntervalUs;
         if (next_rcpt < now) next_rcpt = now + kReceiptIntervalUs;
         continue;
       }
-      std::optional<Datagram> d;
-      uint32_t c = 0;
-      uint8_t mcs = RateLoop::kFloor;
-      bool trial = false;
+      Link::Next n;
       {
         std::unique_lock<std::mutex> lk(st.mu);
-        const uint64_t ms = now / 1000;
-        const bool up = st.tx.link_up(ms);
-        if (!up) st.q.flush_video();  // §5.5: back up with fresh video
-        if (st.loop.tick(up, ms)) st.rate_changed();
-        if (pacer.ready(now) && st.tx.data_allowed(ms)) d = st.q.pop(ms);
-        if (d) {
-          c = st.tx.take_counter();
-          if (d->stream == Stream::Video && c) {
-            mcs = st.loop.rate();
-            trial = st.loop.on_video(c, ms);
-          }
-        } else {
-          // Sleep to the next receipt, the pacer, or a push; at most 1 ms
-          // so the gates and timers are re-checked.
+        n = st.link.next(now / 1000, pacer.ready(now), &h);
+        if (n == Link::Next::None) {
+          // Sleep to the next receipt, the pacer, or a wake; at most 1 ms so
+          // the gates and timers are re-checked.
           uint64_t until = std::min(next_rcpt, now + 1000);
-          if (!st.q.empty() && !pacer.ready(now)) until = std::min(until, std::max(pacer.next_us(), now + 50));
+          if (!st.link.queues().empty() && !pacer.ready(now))
+            until = std::min(until, std::max(pacer.next_us(), now + 50));
           st.cv.wait_for(lk, std::chrono::microseconds(until > now ? until - now : 50));
           continue;
         }
       }
-      if (!c) {
+      if (n == Link::Next::Wrap) {
         logger->error("frame counter would wrap; exiting for a restart (WIRE §3)");
         exit_code = 5;
         g_stop = true;
         break;
       }
-      LinkHeader h;
-      h.type = kTypeData;
-      h.flags = d->stream == Stream::Video ? kFlagVideo : 0;
-      h.epoch = epoch;
-      h.counter = c;
-      const bool ok = send(mcs, build_mpdu(peer, own, link, h, d->data.data(), d->data.size()));
-      bool trial_ok = true;
-      if (trial) {  // WIRE §4: right after the frame it copies, group-addressed, aired once
-        h.flags |= kFlagTrial;
-        trial_ok = send(uint8_t(mcs + 1), build_mpdu(group, own, link, h, d->data.data(), d->data.size()));
-      }
+      const bool ok = send(h.mcs, h.mpdu);
+      const bool trial_ok = h.trial_mpdu.empty() || send(uint8_t(h.mcs + 1), h.trial_mpdu);
       std::lock_guard<std::mutex> lk(st.mu);
-      st.sent[size_t(d->stream)]++;
-      if (trial) st.trials++;
+      st.sent[size_t(h.stream)]++;
+      st.trials += !h.trial_mpdu.empty();
       st.send_fail += !ok + !trial_ok;
     }
   });
@@ -328,20 +290,15 @@ int main(int argc, char** argv) {
       Verdict v;
       {
         std::lock_guard<std::mutex> lk(st.mu);
-        v = st.rx.on_frame(fr.mpdu.data(), fr.mpdu.size());
+        const Link::Rx r = st.link.on_frame(fr.mpdu.data(), fr.mpdu.size(), fr.t_us / 1000);
+        v = r.v;
+        const Judgement& j = r.j;
         if (v.drop != Drop::Foreign && v.drop != Drop::BadMagic && v.drop != Drop::Malformed) {
           st.heard++;
           st.rssi_sum += fr.rssi_dbm;
           st.rssi_n++;
         }
-        if (v.peer_restarted) {
-          st.tx.on_peer_restart();
-          st.loop.on_peer_restart();
-        }
         if (v.kind == Verdict::Kind::Receipt) {
-          const uint64_t ms = fr.t_us / 1000;
-          const Judgement j = st.tx.on_receipt(v.receipt, ms);
-          if (st.loop.on_receipt(v.receipt, v.receipt_seq, j, epoch, ms)) st.rate_changed();
           st.cv.notify_one();  // it may have cleared the in-flight gate
           if (j.judged) {
             st.judged_delivered += j.delivered;
@@ -357,10 +314,9 @@ int main(int argc, char** argv) {
       // Outside the lock, never blocking (§5.6); the payload lives in `fr`.
       if (v.kind == Verdict::Kind::Deliver) out[v.video ? 1 : 0].send(v.payload, v.payload_len);
     }
-    const uint64_t ss = send_started_us.load();
     const uint64_t now = now_us();
-    if (ss && now > ss && now - ss > kSendStuckUs) {
-      logger->error("send stuck for {} ms; exiting (ARCHITECTURE §5.5)", (now - ss) / 1000);
+    if (const uint64_t stuck = ad->send_stuck_us(); stuck > kSendStuckUs) {
+      logger->error("send stuck for {} ms; exiting (ARCHITECTURE §5.5)", stuck / 1000);
       std::fflush(nullptr);
       _exit(4);
     }
@@ -378,9 +334,10 @@ int main(int argc, char** argv) {
     char line[2048];
     {
     std::lock_guard<std::mutex> lk(st.mu);
-    const QueueStats& qs = st.q.stats();
-    const uint32_t queue_ms = st.q.video_age_ms(now / 1000);
-    const bool up = st.tx.link_up(now / 1000);
+    Link& l = st.link;
+    const QueueStats& qs = l.queues().stats();
+    const uint32_t queue_ms = l.queues().video_age_ms(now / 1000);
+    const bool up = l.sender().link_up(now / 1000);
     std::snprintf(line, sizeof line,
         "{\"ev\":\"sec\",\"t\":%u,\"link_up\":%s,\"mcs\":%u,\"in_flight\":%u,\"queue_ms\":%u,"
         "\"in\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"bad\":%" PRIu64 ",\"expired_video\":%" PRIu64
@@ -392,10 +349,10 @@ int main(int argc, char** argv) {
         ",\"rssi\":%.1f},"
         "\"out\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"absent\":%" PRIu64 ",\"full\":%" PRIu64
         ",\"errors\":%" PRIu64 "}}\n",
-        sec_n, up ? "true" : "false", st.loop.rate(), st.tx.in_flight(), queue_ms, qs.queued[1], qs.queued[0],
+        sec_n, up ? "true" : "false", l.video_mcs(), l.sender().in_flight(), queue_ms, qs.queued[1], qs.queued[0],
         st.in_bad, qs.expired[1], qs.expired[0], st.in_held[1], st.in_held[0], st.sent[1], st.sent[0], st.trials,
-        st.send_fail, st.judged_delivered, st.judged_lost, st.judged_retried, st.rate_changes, st.loop.troubles(),
-        st.tx.write_offs(), st.rx_delivered[1], st.rx_delivered[0], st.rx_dup, st.heard,
+        st.send_fail, st.judged_delivered, st.judged_lost, st.judged_retried, l.rate_changes(), l.loop().troubles(),
+        l.sender().write_offs(), st.rx_delivered[1], st.rx_delivered[0], st.rx_dup, st.heard,
         st.rssi_n ? double(st.rssi_sum) / double(st.rssi_n) : 0.0, out[1].sent, out[0].sent,
         out[0].absent + out[1].absent, out[0].full + out[1].full, out[0].errors + out[1].errors);
     }
