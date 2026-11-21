@@ -192,6 +192,7 @@ struct Adapter::Impl {
   Logger_t logger;
   devourer::DeviceSession session;  // device, lock, handle, context — dies in that order
   IRadio* dev = nullptr;
+  bool stbc = false;  // D26: set on every frame sent
   RadioCfg cfg;
   AdapterSpec spec;
   Mac link{};
@@ -201,7 +202,7 @@ struct Adapter::Impl {
   std::condition_variable q_cv;
   std::deque<RxFrame> q;
   int evfd = -1;
-  std::atomic<uint64_t> c_frames{0}, c_crc{0}, c_foreign{0}, c_dropped{0}, c_fcs_host{0}, c_unverified{0};
+  std::atomic<uint64_t> c_frames{0}, c_crc{0}, c_foreign{0}, c_dropped{0}, c_fcs_host{0}, c_unverified{0}, c_stbc{0};
   std::atomic<uint64_t> c_txr_n{0}, c_txr_airings{0}, c_txr_retry_drops{0}, c_txr_expired{0};
   std::function<void(const devourer::TxReport&)> txr_sink;  // set before bring_up
 
@@ -325,7 +326,8 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   im.session.adopt_device(std::move(dev));
   const devourer::AdapterCaps caps = im.dev->GetAdapterCaps();
   im.chip = (caps.chip_name && caps.chip_name[0]) ? caps.chip_name : "unknown";
-  logger->info("now: {} ({}) opened", im.chip, format_adapter_spec(spec));
+  im.stbc = cfg.stbc && caps.tx.stbc_ok;
+  logger->info("now: {} ({}) opened, STBC {}", im.chip, format_adapter_spec(spec), im.stbc ? "on" : "off");
   return a;
 }
 
@@ -366,6 +368,7 @@ void Adapter::Impl::on_packet(const Packet& p) {
   f.t_us = now_us();
   f.rssi_dbm = int8_t(std::max(-127, std::min(127, int(at.rssi[0]) - kRssiBiasDb)));
   f.rate = at.data_rate;
+  if (at.stbc) c_stbc.fetch_add(1, std::memory_order_relaxed);
   // §7.1: the chip's CRC bit covers the air, not the USB path after it, so
   // where the chip passes the FCS up it is checked again, on the copy kept:
   // the source buffer can read differently twice (bench 2026-11-20).
@@ -475,7 +478,9 @@ bool Adapter::send(const devourer::TxMode& mode, const uint8_t* mpdu, size_t len
   std::memcpy(a1.data(), mpdu + 4, 6);
   // Realtek derives "no ACK" from a group addr1 (RadiotapBuilder.h); the flag
   // keeps the radiotap honest for a backend that reads it.
-  std::vector<uint8_t> frame = devourer::build_stream_radiotap(mode, /*no_ack=*/is_group(a1));
+  devourer::TxMode m = mode;
+  m.stbc = m.stbc || im.stbc;
+  std::vector<uint8_t> frame = devourer::build_stream_radiotap(m, /*no_ack=*/is_group(a1));
   const size_t rt = frame.size();
   frame.resize(rt + len);
   std::memcpy(frame.data() + rt, mpdu, len);
@@ -489,6 +494,7 @@ void Adapter::set_tx_report_sink(std::function<void(const devourer::TxReport&)> 
 }
 
 const char* Adapter::chip_name() const { return impl_->chip.c_str(); }
+bool Adapter::stbc() const { return impl_->stbc; }
 
 uint64_t Adapter::send_stuck_us() const {
   const uint64_t s = impl_->send_started_us.load();  // before `now`: s <= now
@@ -505,6 +511,7 @@ Adapter::Counters Adapter::counters() const {
   c.rx_crc = im.c_crc.load(std::memory_order_relaxed);
   c.rx_fcs_host = im.c_fcs_host.load(std::memory_order_relaxed);
   c.rx_unverified = im.c_unverified.load(std::memory_order_relaxed);
+  c.rx_stbc = im.c_stbc.load(std::memory_order_relaxed);
   c.rx_foreign = im.c_foreign.load(std::memory_order_relaxed);
   c.rx_dropped_q = im.c_dropped.load(std::memory_order_relaxed);
   c.txr_n = im.c_txr_n.load(std::memory_order_relaxed);

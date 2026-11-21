@@ -53,6 +53,7 @@ struct RadioCfg {
   // bench run without it hears and counts foreign frames too.
   std::optional<Mac> ack_addr;
   std::optional<int> txpwr_offset_qdb;  // SetTxPowerOffsetQdb after InitWrite (D19)
+  bool stbc = true;                // STBC on every frame when the chip has two TX chains (D26)
   unsigned tx_report = 0;          // DeviceConfig tx.report: 0 off, N = a CCX report on every Nth frame
   uint8_t retry_limit = 16;        // D21
   // D22: how long the MAC waits for an ACK before it retries (64..255 µs).
@@ -100,6 +101,7 @@ class Adapter {
   void set_tx_report_sink(std::function<void(const devourer::TxReport&)> sink);
 
   const char* chip_name() const;
+  bool stbc() const;  // RadioCfg::stbc and the chip can (TxCaps::stbc_ok)
   // How long the send in progress has been running; 0 when none is. One
   // sending thread is assumed (both binaries have one).
   uint64_t send_stuck_us() const;
@@ -115,6 +117,7 @@ class Adapter {
     uint64_t rx_crc = 0;        // crc/icv errors dropped
     uint64_t rx_fcs_host = 0;   // chip said clean, FCS wrong: corrupted on the host side, dropped
     uint64_t rx_unverified = 0; // this link's frames passed up without an FCS to check
+    uint64_t rx_stbc = 0;       // this link's frames the chip received STBC-coded (D26)
     uint64_t rx_foreign = 0;    // not this link's addr3, or too short
     uint64_t rx_dropped_q = 0;  // queue full
     // TX reports (RadioCfg::tx_report), valid and unicast only (a blind

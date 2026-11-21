@@ -96,7 +96,7 @@ struct Air {
       const auto v = view_mpdu(h.mpdu.data(), h.mpdu.size());
       blind_wrong += h.blind == a->sender().link_up(t) || !v ||
                      v->addr1 != (h.blind ? group_addr(0x5742) : node_addr(0x5742, 1));
-      if (h.stream == Stream::Video) video_not_home += h.mcs != home_;
+      if (h.stream == Stream::Video) video_not_home += h.mcs != (h.blind ? kFloorMcs : home_);  // D23: blind at MCS2
       else control_not_floor += h.mcs != kFloorMcs;
       to_b(h.mpdu, true);
       if (handover_every > 1) break;  // one frame per slot on a limited air
