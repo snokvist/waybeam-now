@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // now_bench: the tool for bench cells 1 and 2 (docs/BENCH.md). Both ends run
-// the same binary with opposite roles. Each end sends unicast DATA to WIRE v1
+// the same binary with opposite roles. Each end sends unicast DATA to WIRE v2
 // (counter + epoch, hardware ACK, retry 16 pinned at the rate) and a RECEIPT
 // every 25 ms at MCS2, runs the receiver rules (WIRE §7) and the sender
 // arithmetic (WIRE §8), and prints one NDJSON line a second on stdout plus a

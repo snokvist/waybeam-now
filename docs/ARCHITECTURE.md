@@ -8,7 +8,7 @@ RTL8812EU" on). The first design is archived in `docs/archive/ARCHITECTURE-v1.md
 BENCH entries before this date cite its section numbers. Rows marked D are
 the operator's rulings. Every other number is a best guess with the
 measurement that would overturn it (section 9). The wire format is in
-`docs/WIRE.md` (version 1, unchanged on the air).
+`docs/WIRE.md` (version 2 since 2026-11-21: datagrams up to 3800 bytes, D27).
 
 ## 1. What it is
 
@@ -59,6 +59,7 @@ batching.
 | D24 | 2026-11-21 (operator): the chip RX filters are on. Control frames are dropped at the MAC (devourer `rx.drop_ctrl`; the MAC still acts on the ACKs for its own frames), and unicast to other addresses too (`rx.own_addr_only`) whenever the ACK responder is armed, since that sets the address the filter matches. Measured on the camera: CPU 155 → 113 ms/s on a busy channel, 135 → 110 on a quiet one; retry share, receipts and loss unchanged (`docs/BENCH.md`, 2026-11-21). |
 | D25 | 2026-11-21 (operator): a link health report. Each second `now_link` judges good, degraded or down from the peer's receipts, its own receiver counters and the chip's TX reports (one frame in 8; `--tx-report N`, 0 = off, the airings and chip-drop reasons then never fire), with the reasons, and serves it as JSON (`GET /health`), a 250 ms live snapshot (`GET /live`) and one phone-sized page with graphs (`GET /`) on TCP 8093 (`--http-port`, 0 = off). It only reports: nothing in the link acts on it (D2). Rules and thresholds: `include/now/health.h`. |
 | D26 | 2026-11-21 (operator): STBC on every frame from a sender with two TX chains (RTL8812BU, CU, EU), in both link states. The RTL8733BU has one and sends without, but receives STBC: STBC needs two antennas only at the sender. All four chips verified (BENCH 2026-11-21). `RadioCfg::stbc`; `now_bench --no-stbc` for an A/B. |
+| D27 | 2026-11-21 (operator): WIRE v2. A datagram may be up to 3800 bytes (was 1420). 3800 is the ceiling: devourer's MT7612U RX MAC silently drops an MPDU over 3836 bytes. The producer chooses the size; venc's default stays 1400. Near field, 60 fps, FEC off: 3700-byte datagrams cut datagrams per frame from 15.8 to 6.0 and broken frames from 5.2 % to 2.0 %, with loss per datagram not higher (BENCH 2026-11-21). |
 
 ## 3. Radio mode and rates
 
@@ -120,8 +121,9 @@ link except datagrams.
 - **Header:** 12 bytes: version, type, stream bit, trial flag (reserved
   since the redesign), epoch, and a per-direction frame counter stamped when
   the frame is handed to the radio. Field by field in `docs/WIRE.md`.
-- **One datagram is one frame.** At most 1420 bytes; larger is rejected and
-  counted. waybeam_venc's packets are at most 1412.
+- **One datagram is one frame.** At most 3800 bytes (D27); larger is
+  rejected and counted. waybeam_venc sends at most 1412 by default
+  (`outgoing.maxPayloadSize` 1400); larger is allowed up to the ceiling.
 - **The epoch** is random, drawn at process start. A changed epoch resets
   the receiver's state for that peer.
 - **The receiver delivers a frame only if its counter is above the highest
@@ -136,6 +138,10 @@ link except datagrams.
   (`RetryFallback::Off`). Retry limit 16 (D21): a full chain of 17 airings
   is about 9.3 ms at MCS4 with fast retry (about 15 ms at MCS2), inside the
   lifetime. It is also the longest one frame holds up the frames behind it.
+  Those times are for 1460-byte frames. At the v2 maximum of 3840 (D27) a
+  full chain is about 17 ms at MCS4 and 30 ms at MCS2: still inside the
+  chip's 68 ms lifetime, but past the host queue's 20 ms, which may be why
+  the camera expired datagrams at 2800 and 3700 bytes (BENCH 2026-11-21 D27).
   A limit of 7 was tried and dropped frames at near field, where some need
   9 retries, with no latency gain (`docs/BENCH.md`, the redesign on air).
 - **Stale video is bounded inside the chip** (D20). Video goes on the BE

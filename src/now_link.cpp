@@ -252,7 +252,7 @@ int main(int argc, char** argv) {
         long len;
         while ((len = in[size_t(s)].recv(buf.data(), buf.size())) >= 0) {
           std::lock_guard<std::mutex> lk(st.mu);
-          if (len == 0 || size_t(len) > kMaxPayload) {  // WIRE §4: 1..1420 bytes
+          if (len == 0 || size_t(len) > kMaxPayload) {  // WIRE §4: 1..3800 bytes
             st.in_bad++;
             continue;
           }

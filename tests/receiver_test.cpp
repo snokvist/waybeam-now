@@ -114,13 +114,13 @@ int main() {
     bad[24] = 0x4F;
     CHECK(feed(rx, bad).drop == Drop::BadMagic);
     bad = f;
-    bad[25] = 0x20;  // version 2
+    bad[25] = 0x10;  // version 1: a v1 sender is dropped
     CHECK(feed(rx, bad).drop == Drop::BadMagic);
     CHECK(feed(rx, data(0, 1)).drop == Drop::Malformed);                         // epoch 0
     CHECK(rx.on_frame(f.data(), kHdrsLen).drop == Drop::Malformed);              // empty DATA
     CHECK(feed(rx, data(0xAAAA, 1, true, false, kMaxPayload + 1)).drop == Drop::Malformed);
     bad = f;
-    bad[25] = 0x12;  // type 2
+    bad[25] = 0x22;  // type 2
     CHECK(feed(rx, bad).drop == Drop::Malformed);
     auto rc = receipt(0xAAAA, 1, Receipt{});
     rc.push_back(0);
