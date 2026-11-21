@@ -7,7 +7,7 @@ below in the same commit.
 
 | Tree | Upstream | Vendored commit | Local delta |
 |---|---|---|---|
-| `devourer/` | https://github.com/snokvist/devourer, branch `vendor/waybeam-now-c15672a` (a fork of https://github.com/OpenIPC/devourer) | `551df91` (2026-11-21) = upstream `c15672a` + 2 commits | The fork's AC-queue knobs, re-applied unchanged (`23cf1c5` → `1987c10`, `4e3b65b` → `551df91`): the opt-in `DeviceConfig::Tx` knobs `data_on_be`, `be_fast_retry` and `ac_lifetime_us` for RTL8733B, Jaguar2 and Jaguar3. `git archive`, `reference/` and `.gitmodules` excluded. |
+| `devourer/` | https://github.com/snokvist/devourer, branch `feature/j1-ac-queue-rx-filter` (snokvist/devourer#6, onto `vendor/waybeam-now-c15672a`; a fork of https://github.com/OpenIPC/devourer) | `661170f` (2026-11-21) = upstream `c15672a` + 4 commits | The fork's AC-queue knobs (`1987c10`, `551df91`), plus Jaguar1 (`fd844b9`, `661170f`): `data_on_be` and `ac_lifetime_us` on the RTL8812AU (no `be_fast_retry` there), descriptor BMC from addr1, and the `drop_ctrl` / `own_addr_only` RX filters (RCR_ACF/ADF cleared). Copied without `reference/` and `.gitmodules`. |
 
 **Why the fork (operator, 2026-11-20).** The redesign (`docs/ARCHITECTURE.md`
 D20) bounds stale video in the chip with those three knobs, measured on all
@@ -18,6 +18,7 @@ says so; it then goes as one complete change, and this row returns to plain
 upstream.
 
 **History.**
+- **Bumped on 2026-11-21 to `661170f`** (the operator: the RTL8812AU as a camera, its RX filters and TX reports). Only Jaguar1 and the shared `RtlAdapter::send_packet_ep` changed; the other backends are byte-identical. Bench: `docs/BENCH.md`, "RTL8812AU as the camera".
 - **First pin: `182e344`** (2026-10-31, #510), the commit every design-doc
   citation was checked against and the one waybeam-p2p's bench proved.
 - **Bumped on 2026-11-20 to `3855c89`,** upstream master at the time, 62
