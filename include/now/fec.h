@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// The ground's venc FEC filter (protocols/venc-fec.md, ARCHITECTURE D3): sits
+// between the receiver and --video-out and forwards source RTP only.
+//
+// - A datagram that is not RTP, or not the stream its parity names (by SSRC),
+//   passes at once and untouched; so does every packet of a frame that follows
+//   a frame without parity ("unarmed"), gap or not. A stream without parity is
+//   therefore forwarded byte-identically.
+// - Armed (the previous frame carried parity): in-order packets pass at once
+//   and a copy is kept for the frame's blocks; after a gap, later packets wait.
+//   A block holding k of its k + r symbols is rebuilt and released in order.
+// - Give up by order: the link never reorders, so parity of a later block, or
+//   a datagram of a later frame, means an earlier gap is final. Release what
+//   arrived, in order, with the gap. Backstops: kFecStallUs with nothing new,
+//   and kFecHoldBytes held.
+// - Parity is never forwarded. A new parity SSRC (a venc restart) flushes and
+//   starts over.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <vector>
+
+namespace now {
+
+inline constexpr uint8_t kFecPt = 100;
+inline constexpr uint32_t kFecSsrcXor = 0x52534643;   // parity SSRC = media SSRC ^ this
+inline constexpr uint64_t kFecStallUs = 50000;
+inline constexpr size_t kFecHoldBytes = 256 * 1420;   // waiting datagrams, at least 256 (the frame's copies kept
+                                                      // for decoding are bounded by the frame itself)
+
+class FecFilter {
+ public:
+  using Emit = std::function<void(const uint8_t*, size_t)>;
+  explicit FecFilter(Emit emit) : emit_(std::move(emit)) {}
+
+  void push(const uint8_t* d, size_t n, uint64_t now_us);
+  void tick(uint64_t now_us);             // the stall backstop
+  uint64_t due_us(uint64_t now_us) const;  // until tick() is needed; UINT64_MAX when nothing waits
+
+  uint64_t recovered = 0;      // source packets rebuilt from parity
+  uint64_t failed_blocks = 0;  // releases that skipped a lost packet
+
+ private:
+  void parity(const uint8_t* d, size_t n, uint64_t now_us);
+  void new_frame(uint32_t ts);
+  void end_frame();
+  void reset();
+  void try_decode();
+  void drain(uint64_t now_us);
+  void give_up(uint32_t end);
+  uint32_t ext(uint16_t seq) const;
+  void release(const std::vector<uint8_t>& p);
+  uint32_t end_all() const;
+
+  Emit emit_;
+  bool have_ssrc_ = false, armed_ = false, frame_parity_ = false;
+  uint32_t ssrc_ = 0, ts_ = 0, next_ = 0;  // next_: the next source to forward (extended seq)
+  uint8_t pt_ = 96;
+  std::map<uint32_t, std::vector<uint8_t>> pkts_;  // the current frame's sources, by extended seq
+  size_t held_bytes_ = 0;                          // of pkts_ at or after next_
+  uint64_t hold_since_ = 0;
+  struct Block {
+    bool done = false, end = false;
+    uint32_t base = 0;
+    unsigned k = 0;
+    std::vector<std::vector<uint8_t>> parity;  // bytes 15.. of each parity: idx, base, symbol
+  } blk_;  // the latest block with parity (k = 0: none); earlier ones are final
+};
+
+}  // namespace now

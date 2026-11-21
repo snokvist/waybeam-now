@@ -41,8 +41,12 @@ add_executable(now_bench src/now_bench.cpp)
 target_link_libraries(now_bench PRIVATE now_io)
 
 # The link (ARCHITECTURE §4-§7).
+# The ground's venc FEC filter (protocols/venc-fec.md): pure, outside now_core.
+add_library(now_fec STATIC src/fec.cpp src/rlc.cpp)
+target_include_directories(now_fec PUBLIC include)
+
 add_executable(now_link src/now_link.cpp src/health_http.cpp)
-target_link_libraries(now_link PRIVATE now_io)
+target_link_libraries(now_link PRIVATE now_io now_fec)
 
 enable_testing()
 foreach(t wire receiver sender queue link health)
@@ -56,4 +60,8 @@ add_executable(sockets_test tests/sockets_test.cpp)
 target_link_libraries(sockets_test PRIVATE now_io)
 add_test(NAME sockets COMMAND sockets_test)
 set_tests_properties(sockets PROPERTIES LABELS now)
+add_executable(fec_test tests/fec_test.cpp)
+target_link_libraries(fec_test PRIVATE now_fec)
+add_test(NAME fec COMMAND fec_test)
+set_tests_properties(fec PROPERTIES LABELS now)
 # `ctest -L now`: devourer's own selftests are registered but never built here.

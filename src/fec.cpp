@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// The ground's venc FEC filter: contract in include/now/fec.h, wire in
+// protocols/venc-fec.md (coordination repo).
+#include "now/fec.h"
+
+#include <algorithm>
+#include <cstring>
+
+#include "now/rlc.h"
+
+namespace now {
+namespace {
+
+uint16_t be16(const uint8_t* p) { return uint16_t(p[0] << 8 | p[1]); }
+uint32_t be32(const uint8_t* p) { return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3]; }
+
+// venc-fec.md "Detection": PT 100, a type-63 NAL header, version 0, k >= 1, k + idx <= 255.
+bool is_parity(const uint8_t* d, size_t n) {
+  return n >= 20 && (d[1] & 0x7F) == kFecPt && d[12] == 0x7E && (d[13] & 0xC7) == 0x01 && d[14] >= 1 &&
+         d[14] + d[15] <= 255;
+}
+
+}  // namespace
+
+uint32_t FecFilter::ext(uint16_t seq) const { return next_ + uint32_t(int16_t(uint16_t(seq - uint16_t(next_)))); }
+
+void FecFilter::push(const uint8_t* d, size_t n, uint64_t now_us) {
+  if (n < 12 || (d[0] & 0xC0) != 0x80) return emit_(d, n);
+  const uint32_t ssrc = be32(d + 8);
+  if (is_parity(d, n)) {
+    if (!have_ssrc_ || (ssrc ^ kFecSsrcXor) != ssrc_) {
+      reset();
+      have_ssrc_ = true;
+      ssrc_ = ssrc ^ kFecSsrcXor;
+      next_ = 1u << 20 | be16(d + 16);  // extended seqs start at this block
+    }
+    return parity(d, n, now_us);
+  }
+  if (!have_ssrc_ || ssrc != ssrc_) return emit_(d, n);
+  pt_ = d[1] & 0x7F;
+  new_frame(be32(d + 4));
+  const uint32_t e = ext(be16(d + 2));
+  if (!armed_ || e < next_) {
+    next_ = std::max(next_, e + 1);
+    return emit_(d, n);
+  }
+  pkts_[e].assign(d, d + n);
+  held_bytes_ += n;
+  drain(now_us);
+}
+
+void FecFilter::new_frame(uint32_t ts) {
+  if (ts == ts_) return;
+  end_frame();
+  ts_ = ts;
+}
+
+void FecFilter::parity(const uint8_t* d, size_t n, uint64_t now_us) {
+  new_frame(be32(d + 4));
+  frame_parity_ = true;
+  const uint32_t base = ext(be16(d + 16));
+  if (!armed_) {  // passed through; the next frame starts right after this block
+    next_ = std::max(next_, base + d[14]);
+    return;
+  }
+  if (!blk_.k || blk_.base != base) {
+    give_up(base);  // parity comes in block order: every earlier block is final
+    blk_ = Block{false, (d[13] & 0x20) != 0, base, d[14], {}};
+  }
+  if (blk_.done) return;
+  blk_.parity.emplace_back(d + 15, d + n);  // idx, base (2 B), then the symbol
+  try_decode();
+  drain(now_us);
+}
+
+void FecFilter::try_decode() {
+  const size_t s = blk_.parity.back().size() - 3;  // the symbol: 2 B length + maxlen
+  std::vector<unsigned> missing;
+  for (unsigned i = 0; i < blk_.k; i++)
+    if (!pkts_.count(blk_.base + i)) missing.push_back(i);
+  if (missing.empty()) blk_.done = true;
+  if (blk_.done || blk_.parity.size() < missing.size()) return;
+  blk_.done = true;
+  RlcDecoder dec(blk_.k, s);
+  std::vector<uint8_t> sym(s);
+  for (unsigned i = 0; i < blk_.k; i++) {
+    const auto it = pkts_.find(blk_.base + i);
+    if (it == pkts_.end()) continue;
+    const size_t len = it->second.size() - 12;
+    if (len + 2 > s) return;  // not this block's source
+    std::fill(sym.begin(), sym.end(), 0);
+    sym[0] = uint8_t(len >> 8);
+    sym[1] = uint8_t(len);
+    std::memcpy(&sym[2], it->second.data() + 12, len);
+    dec.add_source(i, sym.data());
+  }
+  for (const auto& p : blk_.parity) {
+    if (p.size() - 3 != s) return;
+    dec.add_repair(p[0], p.data() + 3);
+  }
+  std::vector<uint8_t> out(blk_.k * s);
+  if (!dec.decode(out.data())) return;
+  for (unsigned i : missing) {
+    const uint8_t* src = &out[i * s];
+    const size_t len = be16(src);
+    const uint32_t e = blk_.base + i;
+    if (len + 2 > s || e < next_) continue;
+    const uint16_t seq = uint16_t(e);
+    const uint8_t h[12] = {0x80, uint8_t(pt_ | (blk_.end && i == blk_.k - 1 ? 0x80 : 0)), uint8_t(seq >> 8),
+                           uint8_t(seq), uint8_t(ts_ >> 24), uint8_t(ts_ >> 16), uint8_t(ts_ >> 8), uint8_t(ts_),
+                           uint8_t(ssrc_ >> 24), uint8_t(ssrc_ >> 16), uint8_t(ssrc_ >> 8), uint8_t(ssrc_)};
+    std::vector<uint8_t>& p = pkts_[e];
+    p.assign(h, h + 12);
+    p.insert(p.end(), src + 2, src + 2 + len);
+    held_bytes_ += p.size();
+    recovered++;
+  }
+}
+
+void FecFilter::drain(uint64_t now_us) {
+  for (auto it = pkts_.find(next_); it != pkts_.end() && it->first == next_; ++it, ++next_) release(it->second);
+  if (held_bytes_ > kFecHoldBytes) give_up(end_all());
+  hold_since_ = held_bytes_ ? (hold_since_ ? hold_since_ : now_us) : 0;
+}
+
+void FecFilter::release(const std::vector<uint8_t>& p) {
+  held_bytes_ -= p.size();
+  emit_(p.data(), p.size());
+}
+
+// Forward everything held before `end`, in order, past the gaps.
+void FecFilter::give_up(uint32_t end) {
+  bool gap = false;
+  for (auto it = pkts_.lower_bound(next_); it != pkts_.end() && it->first < end; ++it) {
+    gap |= it->first != next_;
+    release(it->second);
+    next_ = it->first + 1;
+  }
+  if (next_ < end) gap = true, next_ = end;
+  failed_blocks += gap;
+  if (!held_bytes_) hold_since_ = 0;
+}
+
+uint32_t FecFilter::end_all() const {
+  uint32_t end = next_;
+  if (!pkts_.empty()) end = std::max(end, pkts_.rbegin()->first + 1);
+  return std::max(end, blk_.base + blk_.k);
+}
+
+void FecFilter::end_frame() {
+  give_up(end_all());
+  armed_ = frame_parity_;
+  frame_parity_ = false;
+  pkts_.clear();
+  blk_ = Block{};
+}
+
+void FecFilter::reset() {
+  end_frame();
+  have_ssrc_ = armed_ = false;
+}
+
+void FecFilter::tick(uint64_t now_us) {
+  if (hold_since_ && now_us - hold_since_ >= kFecStallUs) give_up(end_all());
+}
+
+uint64_t FecFilter::due_us(uint64_t now_us) const {
+  if (!hold_since_) return UINT64_MAX;
+  const uint64_t at = hold_since_ + kFecStallUs;
+  return at > now_us ? at - now_us : 0;
+}
+
+}  // namespace now

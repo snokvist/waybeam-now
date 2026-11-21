@@ -35,7 +35,7 @@ batching.
 |---|---|
 | D1 | Strictly 1:1. |
 | D2 | Main goal: low-latency video. (2026-11-20 redesign: nothing adapts automatically; first ruled with link rate and sender throughput adapting. 2026-11-21: one exception, D23.) |
-| D3 | A pure link layer that only states whether it is up. No encoder knowledge, no calls into applications. |
+| D3 | A pure link layer that only states whether it is up. No encoder knowledge, no calls into applications. Amended 2026-11-21 (operator): the link carries opaque datagrams. On the ground end only, it recovers venc RS parity (coordination `protocols/venc-fec.md`) before `--video-out` and forwards good video only. |
 | D4 | Sender applications are steered by pluggable adaptors, one per application, outside the link. waybeam_venc needs none (2026-11-20). |
 | D5 | Backpressure is not the feedback lever: it causes delay and frame decimation. (Clarified 2026-11-20: backpressure inside the link is allowed; it must not be the way the encoder learns to slow down. 2026-11-20 redesign: a full input queue drops its oldest datagram; the link never holds an application's socket.) |
 | D6 | 2026-11-20 redesign: one fixed video rate, the home rate, set by the operator. No rate loop and no trial copies. (First ruled: the fastest rate that works, plus one robustness lever.) |
@@ -283,7 +283,7 @@ status record: nothing acts on it today (no adaptor for waybeam_venc).
 | Socket | Direction | Carries |
 |---|---|---|
 | video in, control in | application to link | one opaque datagram per frame |
-| video out, control out | link to a configured name, or `udp://A.B.C.D:PORT` | one received datagram each |
+| video out, control out | link to a configured name, or `udp://A.B.C.D:PORT` | one received datagram each; video passes the FEC filter first (D3) |
 | statement out | link to configured names | the capacity statement |
 
 - **No waybeam-now header on the socket.** There is one socket per stream,
@@ -294,6 +294,17 @@ status record: nothing acts on it today (no adaptor for waybeam_venc).
   1412-byte datagram.
 - **The ground side** feeds waybeam-hub's RTP input with
   `--video-out udp://127.0.0.1:5600`.
+- **The FEC filter** (D3, `include/now/fec.h`) sits before video out and is
+  always on. It acts only on a stream whose previous frame carried venc
+  parity (PT 100):
+  - In-order packets pass at once.
+  - After a gap, later packets wait until the block is rebuilt, or until the
+    order shows it cannot be (a later block's parity, or a later frame).
+  - Backstops: 50 ms without progress, or 256 datagrams held.
+  - Parity is never forwarded.
+  - Anything else passes untouched: a stream without parity, and other SSRCs.
+  - Counters: `fec.recovered` and `fec.failed_blocks` on the per-second line
+    and `/health`, `fr`/`ff` on `/live`.
 - **`net.unix.max_dgram_qlen`** bounds a Unix sender's wait. The link warns
   when it is below 256.
 - **Configuration is command-line flags only:**
@@ -352,6 +363,7 @@ vendored commit (`third_party/README.md`).
 | Link down | 1 s without a receipt saying the peer hears us | Cell 5 |
 | Queues | video 128, control 32 | Cell 4 |
 | Full input queue | drop the oldest (operator, 2026-11-20) | — |
+| FEC filter backstops | 50 ms stall, 256 datagrams held | A device run where a hold ends on a backstop rather than on order, or a keyframe block larger than the bound |
 | TX power | devourer's default for the chip | A receiver overloaded at the working distance, or RSSI short of the target at the longest |
 
 **Not shown by any of this:**
