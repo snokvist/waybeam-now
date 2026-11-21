@@ -303,8 +303,9 @@ status record: nothing acts on it today (no adaptor for waybeam_venc).
   - Backstops: 50 ms without progress, or 256 datagrams held.
   - Parity is never forwarded.
   - Anything else passes untouched: a stream without parity, and other SSRCs.
-  - Counters: `fec.recovered` and `fec.failed_blocks` on the per-second line
-    and `/health`, `fr`/`ff` on `/live`.
+  - Counters: `fec.recovered`, `fec.failed_blocks` and `fec.parity` on the
+    per-second line and `/health`, `fr`/`ff`/`fp` on `/live`. The health page
+    draws them as an FEC chart, an FEC on/off tag and the parity share.
 - **`net.unix.max_dgram_qlen`** bounds a Unix sender's wait. The link warns
   when it is below 256.
 - **Configuration is command-line flags only:**

@@ -28,6 +28,7 @@ void FecFilter::push(const uint8_t* d, size_t n, uint64_t now_us) {
   if (n < 12 || (d[0] & 0xC0) != 0x80) return emit_(d, n);
   const uint32_t ssrc = be32(d + 8);
   if (is_parity(d, n)) {
+    parity_pkts++;
     if (!have_ssrc_ || (ssrc ^ kFecSsrcXor) != ssrc_) {
       reset();
       have_ssrc_ = true;

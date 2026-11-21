@@ -172,6 +172,7 @@ int main() {
     for (const auto& p : fr.par) r.push(p);
     CHECK(r.out.size() == from + fr.src.size() && sources_out(r, from, fr));
     CHECK(r.f.recovered == 0 && r.f.failed_blocks == 0);
+    CHECK(r.f.parity_pkts == 2 + 3);  // every parity datagram counted, none forwarded
   }
 
   // 1..r losses at the head, middle and tail: rebuilt byte-exact, in order.
