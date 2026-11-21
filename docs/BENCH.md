@@ -1082,3 +1082,65 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
   - the earlier review's guess that firmware reports dominate was wrong: they run at about 1/s.
 - **Not built:** the filter options in devourer (`DeviceConfig::Rx::filter`, `SetRxFilter`). Plan and open questions: `~/.claude/plans/devourer-rx-filters.md` on the dev host.
 
+### 2026-11-21 chip RX filters on a busy channel, and the two devourer switches (RTL8812EU on .232 → RTL8733BU)
+- **Question:** which chip RX filters are worth keeping once a neighbour's link shares the channel?
+- **The neighbour:** the 8812BU on the dev host (`0bda:b812@6-1`, link id 7777, no peer). It sends 350 frames/s of 1400 B at MCS4 with one retry, so 700 foreign unicast frames/s go on air. Bench-only `NOW_FLOOD=1` lets `now_bench` send with no peer.
+- **Setup:**
+  - venc on the camera (8812EU, −48 qdb) to the 8733BU ground (−96 qdb), ch36, MCS4, 68 ms lifetime.
+  - Filters on both ends, from branch `bench/rx-hist` (never merged): first as register pokes, then as the devourer switches below.
+  - 75 s arms (60 s window) without TX reports for CPU; 300 s arms (280 s window) with TX reports to classify loss.
+  - Raw logs: `bench/logs/2026-11-21-rxfilter-busy/`, `bench/logs/2026-11-21-rxfilter-x86/`.
+- **What the camera hears unfiltered:** 1,600–1,900 reports/s. Of these, 700–1,000 are foreign unicast (the neighbour's data, plus other networks' RTS and BlockAck), 750 are the ACKs for our own video, and about 115 are group frames.
+
+  | Arm, busy channel (pokes) | Camera reports/s | Camera CPU, ms/s | Retry share | Lost |
+  |---|---|---|---|---|
+  | b0, control | 1,877 | 155.0 | 2.70 % | 0 |
+  | bA, address filter (RCR AAP off) | 866 | 138.5 | 3.20 % | 0 |
+  | bM, maps 0000,0000,0001 | 743 | 140.8 | 3.57 % | 6 |
+  | bMA, maps + address | 76 | 107.3 | 2.64 % | 45 |
+  | bCA, control map 0 + address | 116 | 111.8 | 2.35 % | 0 |
+  | b1, b2, b3, controls | 1,602–1,781 | 153.0–156.3 | 2.24–2.66 % | 0 |
+  | bMA2, bMA3, maps + address | 76–77 | 109.3–111.2 | 2.20–2.36 % | 0 |
+
+  - The address filter and the control map are the only two that pay. The management map, the data-subtype map and a BSSID check would remove fewer than 75 frames/s together, so they were dropped.
+- **The loss bursts are the channel.** Every loss came in one or two seconds as chip lifetime drops (TX report state 2), with receipts also gapped. Over the 300 s runs:
+
+  | Run (300 s, in order) | Filters | Lost | Seconds with a chip wait > 20 ms |
+  |---|---|---|---|
+  | L0 | none | 1 | 1 |
+  | L1 | control map 0 + address | 64 | 5 |
+  | A1 | address | 0 | 1 |
+  | CA2 | control map 0 + address | 0 | 0 |
+  | A2 | address | 123 | 13 |
+  | CA3 | control map 0 + address | 160 | 36 |
+  | L0b | none | 29 | 9 |
+
+  The channel got busier through the afternoon whatever the filters were; the unfiltered L0b lost frames the same way.
+- **The devourer switches** (`DeviceConfig::Rx::drop_ctrl` = RXFLTMAP1 0, `own_addr_only` = RCR AAP off with APM|AM|AB on; OpenIPC/devourer#595, `09a0ba6` on master `636c2f3`). The readbacks on both ends matched (8812EU RCR `f410400e`, 8733BU `9000000e`, map1 `0000`).
+
+  | Arm (75 s) | Channel | Camera reports/s | Camera CPU, ms/s | Retry share | Lost | Receipts/s |
+  |---|---|---|---|---|---|---|
+  | K0, control | busy | 1,602 | 155.0 | 2.21 % | 0 | 34.0 |
+  | K1, switches | busy | 113 | 112.8 | 2.37 % | 0 | 32.5 |
+  | K0b, control | busy | 1,586 | 153.2 | 2.24 % | 0 | 33.9 |
+  | K1b, switches | busy | 116 | 113.5 | 2.30 % | 1 | 34.5 |
+  | Q0, control | quiet | 882 | 135.0 | 0.20 % | 0 | 39.2 |
+  | Q1, switches | quiet | 88 | 110.5 | 0.18 % | 0 | 39.4 |
+
+  - **The ACKs for our own frames still work with control frames dropped**, on all three families. On the dev host, quiet channel, 60 s:
+
+    | Sender → receiver | Switches | Retry share | Lost | Sender reports/s |
+    |---|---|---|---|---|
+    | 8812BU → 8733BU | off | 0.49 % | 0 | 108 |
+    | 8812BU → 8733BU | on | 0.38 % | 0 | 85 |
+    | 8733BU → 8812BU | off | 0.26 % | 0 | 761 |
+    | 8733BU → 8812BU | on | 0.14 % | 0 | 80 |
+
+    The 8812BU's map 1 is already `0fff` by default (ACK and CTS dropped), so it gains less.
+- **Counterpart:**
+  - the saving is 27 % of `now_link`'s camera CPU on the busy channel and 18 % on the quiet one, about 4 % and 2.5 % of one core. The ground (x86) moved about 2 ms/s;
+  - `drop_ctrl` starves anything on the host that reads control frames (a beamformee needs NDPA);
+  - the 8812BU passed about 2 foreign unicast frames/s with the address filter on; what they are was not traced;
+  - not measured: the 8812CU, a USB3 sender, a long soak with the switches shipped on in `now_link`.
+- **Decision pending:** the devourer switches are upstream as OpenIPC/devourer#595 (operator: upstream only what the trials show adds value). Whether `now_link` turns them on by default is the operator's call.
+
