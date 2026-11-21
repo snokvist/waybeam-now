@@ -41,11 +41,11 @@ add_executable(now_bench src/now_bench.cpp)
 target_link_libraries(now_bench PRIVATE now_io)
 
 # The link (ARCHITECTURE §4-§7).
-add_executable(now_link src/now_link.cpp)
+add_executable(now_link src/now_link.cpp src/health_http.cpp)
 target_link_libraries(now_link PRIVATE now_io)
 
 enable_testing()
-foreach(t wire receiver sender queue link)
+foreach(t wire receiver sender queue link health)
   add_executable(${t}_test tests/${t}_test.cpp)
   target_link_libraries(${t}_test PRIVATE now_core)
   add_test(NAME ${t} COMMAND ${t}_test)

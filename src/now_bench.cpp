@@ -150,9 +150,10 @@ struct State {
   explicit State(const LinkConfig& c) : link(c) {}
 };
 
-// TX reports arrive on the backend's C2H thread: atomics only.
+// What now_bench adds to Adapter::Counters' TX-report counts: the final-rate
+// histogram and the longest chain. On the backend's C2H thread: atomics only.
 struct TxrStats {
-  std::atomic<uint64_t> n{0}, airings{0}, retry_drops{0}, retries_max{0};
+  std::atomic<uint64_t> retries_max{0};
   std::atomic<uint64_t> rate[128] = {};
 };
 
@@ -180,7 +181,7 @@ int main(int argc, char** argv) {
   cfg.link_id = o.link_id;
   if (o.ack) cfg.ack_addr = own;
   cfg.txpwr_offset_qdb = o.txpwr_qdb;
-  cfg.tx_report = o.tx_report;
+  cfg.tx_report = o.tx_report;  // 1: every frame
   cfg.retry_limit = o.retry;
   cfg.lifetime_us = o.lifetime_us;
   cfg.ack_timeout_us = o.ack_timeout_us;
@@ -196,9 +197,6 @@ int main(int argc, char** argv) {
   if (o.tx_report) {
     ad->set_tx_report_sink([&txr](const devourer::TxReport& r) {
       if (!r.valid || r.bmc) return;
-      txr.n++;
-      txr.airings += uint64_t(r.data_retries) + 1;
-      if (r.state == 1) txr.retry_drops++;
       uint64_t m = txr.retries_max.load();
       while (r.data_retries > m && !txr.retries_max.compare_exchange_weak(m, r.data_retries)) {
       }
@@ -315,7 +313,6 @@ int main(int argc, char** argv) {
   uint64_t next_sec = t_start + 1000000;
   uint32_t sec_n = 0;
   devourer::TxStats ts_prev = ad->tx_stats();
-  uint64_t txr_n_prev = 0, txr_air_prev = 0, txr_drop_prev = 0;
   uint64_t rate_prev[128] = {};
   auto c_prev = ad->counters();
   RxFrame fr;
@@ -395,7 +392,6 @@ int main(int argc, char** argv) {
     const Pct sp = pct(s.send_us), lp = pct(s.lat_us);
     const devourer::TxStats ts = ad->tx_stats();
     const auto c = ad->counters();
-    const uint64_t tn = txr.n.load(), ta = txr.airings.load(), td = txr.retry_drops.load();
     auto hist = [](const std::map<uint16_t, uint64_t>& m) {
       std::string out;
       for (const auto& [r, n] : m) out += (out.empty() ? "" : ",") + std::string("\"") + std::to_string(r) + "\":" + std::to_string(n);
@@ -433,14 +429,12 @@ int main(int argc, char** argv) {
         c.rx_dropped_q - c_prev.rx_dropped_q, c.rx_crc - c_prev.rx_crc,
         c.rx_fcs_host - c_prev.rx_fcs_host, c.rx_unverified - c_prev.rx_unverified, c.rx_foreign - c_prev.rx_foreign,
         rxr.c_str(), rxrr.c_str(),
-        tn - txr_n_prev, tn > txr_n_prev ? double(ta - txr_air_prev) / double(tn - txr_n_prev) : 0.0,
-        td - txr_drop_prev, rates.c_str());
+        c.txr_n - c_prev.txr_n,
+        c.txr_n > c_prev.txr_n ? double(c.txr_airings - c_prev.txr_airings) / double(c.txr_n - c_prev.txr_n) : 0.0,
+        c.txr_retry_drops - c_prev.txr_retry_drops, rates.c_str());
     std::fflush(stdout);
     ts_prev = ts;
     c_prev = c;
-    txr_n_prev = tn;
-    txr_air_prev = ta;
-    txr_drop_prev = td;
   }
 
   {
@@ -450,6 +444,7 @@ int main(int argc, char** argv) {
   }
   std::lock_guard<std::mutex> lk(st.mu);
   const Pct sp = pct(st.all_send_us), lp = pct(st.all_lat_us);
+  const Adapter::Counters tc = ad->counters();
   std::printf("{\"ev\":\"summary\",\"role\":%u,\"secs\":%u,\"data\":%" PRIu64 ",\"delivered\":%" PRIu64
               ",\"lost\":%" PRIu64 ",\"retried\":%" PRIu64 ",\"rx_delivered\":%" PRIu64 ",\"retry_any\":%" PRIu64
               ",\"retry_first\":%" PRIu64 ",\"send_us_p50\":%" PRIu64 ",\"send_us_p99\":%" PRIu64
@@ -457,8 +452,7 @@ int main(int argc, char** argv) {
               ",\"lat_us_max\":%" PRIu64 ",\"txr_n\":%" PRIu64 ",\"txr_airings_mean\":%.3f,\"txr_retries_max\":%" PRIu64
               ",\"txr_retry_drops\":%" PRIu64 "}\n",
               o.role, sec_n, st.tot_data, st.tot_delivered, st.tot_lost, st.tot_retried, st.tot_rx_delivered,
-              st.tot_retry_any, st.tot_retry_first, sp.p50, sp.p99, sp.max, lp.p50, lp.p99, lp.max, txr.n.load(),
-              txr.n ? double(txr.airings.load()) / double(txr.n.load()) : 0.0, txr.retries_max.load(),
-              txr.retry_drops.load());
+              st.tot_retry_any, st.tot_retry_first, sp.p50, sp.p99, sp.max, lp.p50, lp.p99, lp.max, tc.txr_n,
+              tc.txr_n ? double(tc.txr_airings) / double(tc.txr_n) : 0.0, txr.retries_max.load(), tc.txr_retry_drops);
   return exit_code;
 }

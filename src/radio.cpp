@@ -202,6 +202,8 @@ struct Adapter::Impl {
   std::deque<RxFrame> q;
   int evfd = -1;
   std::atomic<uint64_t> c_frames{0}, c_crc{0}, c_foreign{0}, c_dropped{0}, c_fcs_host{0}, c_unverified{0};
+  std::atomic<uint64_t> c_txr_n{0}, c_txr_airings{0}, c_txr_retry_drops{0}, c_txr_expired{0};
+  std::function<void(const devourer::TxReport&)> txr_sink;  // set before bring_up
 
   std::thread rx_thread;
   mutable std::mutex rx_mu;
@@ -300,7 +302,7 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   dc.tx.ac_lifetime_us = cfg.lifetime_us;
   dc.tx.retry_fallback = devourer::RetryFallback::Off;        // §5.2 retries at the frame's rate
   dc.tx.ack_timeout_us = int(cfg.ack_timeout_us);
-  dc.tx.report = cfg.tx_report ? 1 : 0;
+  dc.tx.report = int(cfg.tx_report);
   dc.tx.no_cancel_multipkt = true;                            // §5.6
   dc.tx.usb_agg_max = 0;                                      // §8: no USB batching
   dc.rx.enable_with_tx = true;
@@ -404,6 +406,16 @@ void Adapter::Impl::rx_entry() {
 bool Adapter::bring_up(std::string* err) {
   Impl& im = *impl_;
   if (im.up) return true;
+  if (im.cfg.tx_report) {
+    im.dev->SetTxReportSink([&im](const devourer::TxReport& r) {
+      if (im.txr_sink) im.txr_sink(r);
+      if (!r.valid || r.bmc) return;  // a blind (group) frame expects no ACK
+      im.c_txr_n.fetch_add(1, std::memory_order_relaxed);
+      im.c_txr_airings.fetch_add(uint64_t(r.data_retries) + 1, std::memory_order_relaxed);
+      if (r.state == 1) im.c_txr_retry_drops.fetch_add(1, std::memory_order_relaxed);
+      if (r.state >= 2) im.c_txr_expired.fetch_add(1, std::memory_order_relaxed);
+    });
+  }
   try {
     std::lock_guard<std::mutex> lk(im.tx_mu);
     im.dev->InitWrite(make_channel_20(im.cfg.channel));
@@ -473,7 +485,7 @@ bool Adapter::send(const devourer::TxMode& mode, const uint8_t* mpdu, size_t len
 }
 
 void Adapter::set_tx_report_sink(std::function<void(const devourer::TxReport&)> sink) {
-  impl_->dev->SetTxReportSink(std::move(sink));
+  impl_->txr_sink = std::move(sink);
 }
 
 const char* Adapter::chip_name() const { return impl_->chip.c_str(); }
@@ -495,6 +507,10 @@ Adapter::Counters Adapter::counters() const {
   c.rx_unverified = im.c_unverified.load(std::memory_order_relaxed);
   c.rx_foreign = im.c_foreign.load(std::memory_order_relaxed);
   c.rx_dropped_q = im.c_dropped.load(std::memory_order_relaxed);
+  c.txr_n = im.c_txr_n.load(std::memory_order_relaxed);
+  c.txr_airings = im.c_txr_airings.load(std::memory_order_relaxed);
+  c.txr_retry_drops = im.c_txr_retry_drops.load(std::memory_order_relaxed);
+  c.txr_expired = im.c_txr_expired.load(std::memory_order_relaxed);
   return c;
 }
 

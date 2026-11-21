@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// The link health report (operator, 2026-11-21): one verdict per second, from
+// counters this end already keeps plus the chip's TX reports (Adapter::Counters
+// txr_*). Pure: no clock, no I/O. It only reports. Nothing in the link acts on
+// it (D2; D23 acts on link-down alone).
+//
+// A sample holds cumulative counters at one instant; assess() judges the
+// interval between two samples. A counter that went down (a peer restart
+// resets the receiver's) counts as no change for that interval.
+#pragma once
+#include <cstdint>
+#include <string>
+
+namespace now {
+
+struct HealthSample {
+  bool link_up = false;
+  // What this end sends (judged from the peer's receipts, WIRE §8):
+  uint64_t delivered = 0, lost = 0;
+  // The chip's TX reports, unicast only:
+  uint64_t txr_n = 0, txr_airings = 0, txr_retry_drops = 0, txr_expired = 0;
+  // Host-side drops of video before it reached the radio (§5.2):
+  uint64_t expired_video = 0, overflow_video = 0;
+  // What this end receives: the receiver's own counters (WIRE §7) and the
+  // largest gap between the peer's receipts in the interval.
+  uint64_t rx_highest = 0, rx_unique = 0;
+  uint64_t rx_video = 0;  // video datagrams delivered to the application
+  int64_t rssi_sum = 0;   // over the frames heard from the peer
+  uint64_t rssi_n = 0;
+  uint32_t rcpt_gap_max_ms = 0;
+};
+
+enum HealthReason : uint32_t {
+  kHealthDown = 1u << 0,        // the peer does not hear this end (§5.5)
+  kHealthTxLost = 1u << 1,      // the peer's receipts count lost frames
+  kHealthRetries = 1u << 2,     // more than kHealthAiringsMax attempts per frame
+  kHealthChipDrops = 1u << 3,   // frames dropped in the chip: retry limit or lifetime
+  kHealthHostDrops = 1u << 4,   // video dropped before the radio: deadline or full queue
+  kHealthRxLost = 1u << 5,      // this end saw gaps in the peer's frame counter
+  kHealthReceiptGap = 1u << 6,  // a receipt gap longer than kHealthReceiptGapMs
+};
+
+inline constexpr double kHealthAiringsMax = 1.5;        // healthy links measure 1.00–1.06
+inline constexpr uint32_t kHealthReceiptGapMs = 100;    // four receipts (WIRE §8 tail loss)
+
+struct Health {
+  enum class Verdict : uint8_t { Good, Degraded, Down };
+  Verdict verdict = Verdict::Down;
+  uint32_t reasons = 0;
+  // Per interval:
+  uint64_t tx_delivered = 0, tx_lost = 0, rx_video = 0, rx_lost = 0, chip_drops = 0, host_drops = 0;
+  double airings_per_frame = 0;  // 0: no TX reports in the interval
+  double rssi_dbm = 0;           // 0: nothing heard from the peer
+};
+
+inline Health assess(const HealthSample& a, const HealthSample& b) {
+  auto d = [](uint64_t x0, uint64_t x1) { return x1 > x0 ? x1 - x0 : 0; };
+  Health h;
+  h.tx_delivered = d(a.delivered, b.delivered);
+  h.tx_lost = d(a.lost, b.lost);
+  h.rx_video = d(a.rx_video, b.rx_video);
+  if (b.rssi_n > a.rssi_n) h.rssi_dbm = double(b.rssi_sum - a.rssi_sum) / double(b.rssi_n - a.rssi_n);
+  h.chip_drops = d(a.txr_retry_drops, b.txr_retry_drops) + d(a.txr_expired, b.txr_expired);
+  h.host_drops = d(a.expired_video, b.expired_video) + d(a.overflow_video, b.overflow_video);
+  // The first frame a fresh receiver hears sets `highest` (WIRE §8), and a
+  // peer restart resets both: count only between two samples of one run.
+  // The health page's graph (src/health_http.cpp, point()) repeats this rule.
+  if (a.rx_highest != 0 && b.rx_highest >= a.rx_highest && b.rx_unique >= a.rx_unique)
+    h.rx_lost = d(b.rx_unique - a.rx_unique, b.rx_highest - a.rx_highest);
+  const uint64_t n = d(a.txr_n, b.txr_n);
+  if (n) h.airings_per_frame = double(d(a.txr_airings, b.txr_airings)) / double(n);
+
+  if (!b.link_up) h.reasons |= kHealthDown;
+  if (h.tx_lost) h.reasons |= kHealthTxLost;
+  if (h.airings_per_frame > kHealthAiringsMax) h.reasons |= kHealthRetries;
+  if (h.chip_drops) h.reasons |= kHealthChipDrops;
+  if (h.host_drops) h.reasons |= kHealthHostDrops;
+  if (h.rx_lost) h.reasons |= kHealthRxLost;
+  if (b.rcpt_gap_max_ms > kHealthReceiptGapMs) h.reasons |= kHealthReceiptGap;
+  h.verdict = !b.link_up ? Health::Verdict::Down : h.reasons ? Health::Verdict::Degraded : Health::Verdict::Good;
+  return h;
+}
+
+inline const char* verdict_name(Health::Verdict v) {
+  return v == Health::Verdict::Good ? "good" : v == Health::Verdict::Degraded ? "degraded" : "down";
+}
+
+// The reasons as a JSON array of names, e.g. ["tx_lost","retries"].
+inline std::string reasons_json(uint32_t r) {
+  static const char* const kNames[] = {"down", "tx_lost", "retries", "chip_drops",
+                                       "host_drops", "rx_lost", "receipt_gap"};
+  std::string s = "[";
+  for (unsigned i = 0; i < sizeof kNames / sizeof kNames[0]; i++)
+    if (r & (1u << i)) s += std::string(s.size() > 1 ? "," : "") + "\"" + kNames[i] + "\"";
+  return s + "]";
+}
+
+}  // namespace now

@@ -111,6 +111,7 @@ class Link {
 
   uint8_t video_mcs() const { return c_.home; }
   Sender& sender() { return tx_; }
+  const Receiver& receiver() const { return rx_; }
   TxQueues& queues() { return q_; }
 
  private:

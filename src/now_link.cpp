@@ -35,6 +35,8 @@
 #include <thread>
 #include <vector>
 
+#include "health_http.h"
+#include "now/health.h"
 #include "now/link.h"
 #include "now/radio.h"
 #include "now/sockets.h"
@@ -56,6 +58,7 @@ struct Opts {
   std::optional<int> txpwr_qdb;
   std::string video_in, control_in, video_out, control_out;
   std::vector<std::string> statement_out;
+  uint16_t http_port = kHealthHttpPort;  // 0: no health page
   bool verbose = false;
 };
 
@@ -73,6 +76,7 @@ void usage() {
                "  (a PATH may be @name: an abstract socket; waybeam_venc unix://name sends to @name;\n"
                "   an output is an absolute path, @name, or udp://A.B.C.D:PORT, e.g. waybeam-hub's RTP input)\n"
                "  --statement-out PATH send the capacity statement here every 100 ms (repeatable)\n"
+               "  --http-port N        the link health page and /health JSON (default 8093; 0 = off)\n"
                "  -v                   devourer log at info\n");
 }
 
@@ -92,6 +96,7 @@ bool parse(int argc, char** argv, Opts* o) {
     else if (a == "--video-out" && (v = val())) o->video_out = v;
     else if (a == "--control-out" && (v = val())) o->control_out = v;
     else if (a == "--statement-out" && (v = val())) o->statement_out.push_back(v);
+    else if (a == "--http-port" && (v = val())) o->http_port = uint16_t(std::atoi(v));
     else if (a == "-v") o->verbose = true;
     else return false;
   }
@@ -100,6 +105,16 @@ bool parse(int argc, char** argv, Opts* o) {
   if (o->channel < 36) return false;  // 5 GHz only (§3)
   return true;
 }
+
+constexpr unsigned kTxReportEvery = 8;
+// The health page's /live, every 250 ms. Keys: t ms since start, up, v and r
+// (the last per-second verdict and reasons), q queue_ms; running totals d
+// delivered, l lost, b blind, tn/ta TX reports and their airings, cd chip
+// drops, hd host drops, rv video received, rh/ru the receiver's highest and
+// unique, rs/rn RSSI sum and count; ra ms since the last receipt; am/gm the
+// verdict's airings and receipt-gap limits (include/now/health.h), so the
+// page draws them where the verdict applies them.
+constexpr uint64_t kLiveIntervalUs = 250000;
 
 // Everything the three threads share, under one mutex.
 struct State {
@@ -174,6 +189,8 @@ int main(int argc, char** argv) {
   cfg.link_id = o.link_id;
   cfg.ack_addr = node_addr(o.link_id, o.role);
   cfg.txpwr_offset_qdb = o.txpwr_qdb;
+  // The health report's chip sensor, one frame in 8 (ARCHITECTURE §8, D25).
+  cfg.tx_report = kTxReportEvery;
   cfg.log_level = o.verbose ? Logger::Level::Info : Logger::Level::Warn;
   std::string err;
   auto ad = Adapter::open(spec, cfg, logger, &err);
@@ -185,6 +202,9 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "bring_up: %s\n", err.c_str());
     return 2;
   }
+  HealthHttp http;
+  if (o.http_port && !http.start(o.http_port, &err))
+    logger->warn("health page off: {}", err);  // the link runs without it
   const uint32_t epoch = draw_epoch();
   std::printf("{\"ev\":\"up\",\"chip\":\"%s\",\"adapter\":\"%s\",\"role\":%u,\"link_id\":\"%04x\",\"channel\":%u,"
               "\"home\":%u,\"txpwr_qdb\":%d,\"qlen\":%d}\n",
@@ -288,6 +308,32 @@ int main(int argc, char** argv) {
   uint64_t next_sec = now_us() + 1000000, next_stmt = now_us() + kStatementIntervalUs;
   Statement stmt;
   uint32_t sec_n = 0;
+  HealthSample hs_prev;
+  // The health sample as the counters stand now; call with st.mu held.
+  auto sample = [&](bool link_up, const Adapter::Counters& rc) {
+    const Link& l = st.link;
+    const QueueStats& qs = st.link.queues().stats();
+    HealthSample hs;
+    hs.link_up = link_up;
+    hs.delivered = st.judged_delivered;
+    hs.lost = st.judged_lost;
+    hs.txr_n = rc.txr_n;
+    hs.txr_airings = rc.txr_airings;
+    hs.txr_retry_drops = rc.txr_retry_drops;
+    hs.txr_expired = rc.txr_expired;
+    hs.expired_video = qs.expired[1];
+    hs.overflow_video = qs.overflow[1];
+    hs.rx_highest = l.receiver().highest();
+    hs.rx_unique = l.receiver().unique();
+    hs.rx_video = st.rx_delivered[1];
+    hs.rssi_sum = st.rssi_sum;
+    hs.rssi_n = st.rssi_n;
+    hs.rcpt_gap_max_ms = uint32_t(st.sec_rcpt_gap_max_us / 1000);
+    return hs;
+  };
+  const uint64_t t0 = now_us();
+  uint64_t next_live = t0 + kLiveIntervalUs;
+  std::string verdict = "\"v\":\"down\",\"r\":[]";
   RxFrame fr;
   while (!g_stop) {
     if (ad->pop_rx(&fr, 20)) {
@@ -344,12 +390,39 @@ int main(int argc, char** argv) {
       encode_statement(stmt, b);
       for (auto& so : stmt_out) so.send(b, sizeof b);  // absent or full: that one is missed
     }
+    if (now >= next_live) {
+      next_live += kLiveIntervalUs;
+      if (next_live < now) next_live = now + kLiveIntervalUs;
+      // Copied under the lock, formatted after it.
+      const Adapter::Counters rc = ad->counters();
+      Statement s;
+      HealthSample hs;
+      uint64_t blind, rcpt_age_ms;
+      {
+        std::lock_guard<std::mutex> lk(st.mu);
+        s = st.link.statement(now / 1000);
+        hs = sample(s.link_up, rc);
+        blind = st.blind;
+        rcpt_age_ms = st.last_rcpt_us && now > st.last_rcpt_us ? (now - st.last_rcpt_us) / 1000 : 0;
+      }
+      char live[512];
+      std::snprintf(live, sizeof live,
+          "{\"t\":%" PRIu64 ",\"up\":%s,%s,\"q\":%u,\"d\":%" PRIu64 ",\"l\":%" PRIu64 ",\"b\":%" PRIu64
+          ",\"tn\":%" PRIu64 ",\"ta\":%" PRIu64 ",\"cd\":%" PRIu64 ",\"hd\":%" PRIu64 ",\"rv\":%" PRIu64
+          ",\"rh\":%" PRIu64 ",\"ru\":%" PRIu64 ",\"rs\":%" PRId64 ",\"rn\":%" PRIu64 ",\"ra\":%" PRIu64
+          ",\"am\":%.2f,\"gm\":%u}",
+          (now - t0) / 1000, s.link_up ? "true" : "false", verdict.c_str(), s.queue_ms, hs.delivered, hs.lost, blind,
+          hs.txr_n, hs.txr_airings, hs.txr_retry_drops + hs.txr_expired, hs.expired_video + hs.overflow_video,
+          hs.rx_video, hs.rx_highest, hs.rx_unique, hs.rssi_sum, hs.rssi_n, rcpt_age_ms, kHealthAiringsMax,
+          kHealthReceiptGapMs);
+      http.publish_live(live);
+    }
     if (now < next_sec) continue;
     next_sec += 1000000;
     sec_n++;
     // Formatted under the lock, written after it: a stalled stdout must not
     // stall the reader and sender with it.
-    char line[2048];
+    char line[3072];
     uint64_t stmt_sent = 0, stmt_missed = 0;
     for (const auto& so : stmt_out) {
       stmt_sent += so.sent;
@@ -372,7 +445,7 @@ int main(int argc, char** argv) {
         "\"rcpt\":{\"send_fail\":%" PRIu64 ",\"heard\":%" PRIu64 ",\"lost\":%" PRIu64 ",\"late\":%" PRIu64
         ",\"rejected\":%" PRIu64 ",\"gap_max_ms\":%.1f,\"tx_gap_max_ms\":%.1f},"
         "\"out\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"absent\":%" PRIu64 ",\"full\":%" PRIu64
-        ",\"errors\":%" PRIu64 ",\"statements\":%" PRIu64 ",\"statements_missed\":%" PRIu64 "}}\n",
+        ",\"errors\":%" PRIu64 ",\"statements\":%" PRIu64 ",\"statements_missed\":%" PRIu64 "},",
         sec_n, s.link_up ? "true" : "false", l.video_mcs(), s.queue_ms, s.capacity_kbps,
         qs.queued[1], qs.queued[0], st.in_bad, qs.expired[1], qs.expired[0], qs.overflow[1], qs.overflow[0],
         st.sent[1], st.sent[0], st.blind, st.send_fail, st.judged_delivered, st.judged_lost, st.judged_retried,
@@ -383,9 +456,25 @@ int main(int argc, char** argv) {
         out[1].sent, out[0].sent,
         out[0].absent + out[1].absent, out[0].full + out[1].full, out[0].errors + out[1].errors, stmt_sent,
         stmt_missed);
+    const HealthSample hs = sample(s.link_up, rc);
     st.sec_rcpt_gap_max_us = st.sec_rcpt_tx_gap_max_us = 0;
+    const Health h = assess(hs_prev, hs);
+    hs_prev = hs;
+    const std::string reasons = reasons_json(h.reasons);
+    verdict = std::string("\"v\":\"") + verdict_name(h.verdict) + "\",\"r\":" + reasons;
+    const size_t used = std::strlen(line);
+    std::snprintf(line + used, sizeof line - used,
+        "\"txr\":{\"n\":%" PRIu64 ",\"airings\":%" PRIu64 ",\"retry_drops\":%" PRIu64 ",\"expired\":%" PRIu64 "},"
+        "\"health\":{\"verdict\":\"%s\",\"reasons\":%s,\"tx_delivered\":%" PRIu64 ",\"tx_lost\":%" PRIu64
+        ",\"airings_per_frame\":%.3f,\"chip_drops\":%" PRIu64 ",\"host_drops\":%" PRIu64 ",\"rx_video\":%" PRIu64
+        ",\"rx_lost\":%" PRIu64 ",\"rssi_dbm\":%.1f}}",
+        rc.txr_n, rc.txr_airings, rc.txr_retry_drops, rc.txr_expired, verdict_name(h.verdict),
+        reasons.c_str(), h.tx_delivered, h.tx_lost, h.airings_per_frame, h.chip_drops, h.host_drops,
+        h.rx_video, h.rx_lost, h.rssi_dbm);
     }
+    http.publish(line);
     std::fputs(line, stdout);
+    std::fputc('\n', stdout);
     std::fflush(stdout);
   }
 
