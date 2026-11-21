@@ -140,8 +140,10 @@ link except datagrams.
   lifetime. It is also the longest one frame holds up the frames behind it.
   Those times are for 1460-byte frames. At the v2 maximum of 3840 (D27) a
   full chain is about 17 ms at MCS4 and 30 ms at MCS2: still inside the
-  chip's 68 ms lifetime, but past the host queue's 20 ms, which may be why
-  the camera expired datagrams at 2800 and 3700 bytes (BENCH 2026-11-21 D27).
+  chip's 68 ms lifetime. On the bench it costs nothing in steady state:
+  video waited at most 7 ms in the host queue at up to 3780-byte datagrams,
+  and every expiry seen fell in the first second, the startup backlog
+  (BENCH 2026-11-21, venc's automatic payload size).
   A limit of 7 was tried and dropped frames at near field, where some need
   9 retries, with no latency gain (`docs/BENCH.md`, the redesign on air).
 - **Stale video is bounded inside the chip** (D20). Video goes on the BE

@@ -78,9 +78,10 @@ class TxQueues {
 
   const QueueStats& stats() const { return st_; }
 
+  static uint64_t age(uint64_t now, uint64_t then) { return now > then ? now - then : 0; }
+
  private:
   static size_t idx(Stream s) { return size_t(s); }
-  static uint64_t age(uint64_t now, uint64_t then) { return now > then ? now - then : 0; }
 
   void expire(uint64_t now_ms) {
     for (size_t i = 0; i < 2; i++) {

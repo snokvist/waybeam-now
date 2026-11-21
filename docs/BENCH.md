@@ -1317,4 +1317,32 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
 - **Counterpart:**
   - Near field: here loss comes as events (bursts, collisions), not bit errors. At range, a 2.6× longer frame is more likely to take a bit error. Repeat at range before choosing a size.
   - With FEC on, RS gets coarser at the same 25 %. The venc session's replay at 60 fps: about 2.3 parity per frame at 1400 against 1.2 at 3780, and unrecovered frames 0.002 % against 0.04 % at 0.4 % independent loss.
-  - Open: the camera's host queue expired datagrams at 2800 and 3700 (4 and 26 in 80 s; 0 at 1400). Counted in, J3700's loss is 0.40 %, still below 1400's. Not yet explained.
+  - The camera's host queue expired datagrams at 2800 and 3700 (4 and 26 in 80 s; 0 at 1400). All of them fell in the first second, the startup backlog, where larger datagrams drain more slowly; none in steady state (rechecked per second in the next entry).
+
+### 2026-11-21 D27 in use: venc's automatic payload size with FEC on (RTL8812EU on .232 → RTL8812BU)
+
+- **Setup:**
+  - Camera .232: venc 0.87.2 `autopay` (venc #141 on #138/#139: per-slice NALs, equal fragments, FEC on; with FEC on the payload is 3/2 × the smoothed mean slice size, floor 1400, ceiling `maxPayloadSize`), started at 100 fps, `video0.bitrate` 8000. `/usr/bin/now_link` is WIRE v2 (`main` 6b43adb). The arms ran a v2 build with `tx.wait_max_ms` / `tx.send_max_us` (`feature/tx-timing`) on both ends.
+  - Ground: 8812BU `0bda:b812@6-1` at −40 qdb, near field, `--video-out udp://127.0.0.1:5600`; blind arms with `--mute`.
+  - The operator moved the scene throughout. Each arm ran 80 s; counts are whole-run.
+- **Raw logs:** `bench/logs/2026-11-21-autopay/*` (pcap of lo:5600, both ends' NDJSON, venc status with `rtpPayload`).
+
+  | Arm | fps | Payload (`rtpPayload`) | Datagrams per frame incl. parity | Lost | Recovered / failed blocks | Queue wait max | Send call max |
+  |---|---|---|---|---|---|---|---|
+  | A100p1400 | 100 | 1400 | 9.9 | 229 | 168 / 16 | 4 ms | 7.8 ms |
+  | A100auto | 100 | ~1980 | 7.5 | 139 | 105 / 7 | 5 ms | 3.2 ms |
+  | A60p1400 | 60 | 1400 | 13.6 | 178 | 137 / 4 | 5 ms | 3.0 ms |
+  | A60auto | 60 | ~3250 | 7.4 | 108 | 91 / 3 | 5 ms | 3.1 ms |
+  | A30p1400 | 30 | 1400 | 25.5 | 176 | 161 / 5 | 7 ms | 2.6 ms |
+  | A30auto | 30 | 3780 | 13.1 | 125 | 106 / 3 | 6 ms | 2.0 ms |
+  | K60auto (ACK) | 60 | ~3330 | 7.4 | 0 | — | 7 ms | 2.6 ms |
+
+- **Findings:**
+  - The automatic size cuts datagrams per frame by 25 % at 100 fps and by half at 60 and 30, as venc's replay predicted (10.2 → 7.35, 13.6 → 7.3, 26 → 13).
+  - Failed blocks did not rise; they fell with the datagram count (16 → 7, 4 → 3, 5 → 3).
+  - Video waited at most 7 ms in the host queue, against the 20 ms deadline. Every expiry (13, 12 and 5 in the auto arms) fell in the first second, the startup backlog. A send call took at most 3.2 ms at the large sizes.
+  - ACK at ~3330: 89 retries for 34,889 delivered (0.26 %), the same share as 1400 (0.27 %, per-slice K60on).
+  - Broken frames after the filter (venc session's decode, from 1 s after the stream starts): 100 fps 11/7557 → 6/7557, 60 fps 3/4526 → 3/4530, 30 fps 1/2266 → 1/2351, K60auto 0. The automatic size is never worse.
+- **Counterpart:**
+  - Near field only. Loss is event-like here; at range it grows with frame length, and RS at the same 25 % is coarser with larger symbols (venc's replay). Repeat at range before making the automatic size the default.
+  - One 80 s arm per cell; the broken-frame counts come from the venc session's decode of these pcaps.
