@@ -1121,6 +1121,7 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
 - **Setup:** ch36, MCS4, 1400 B, 500 frames/s, 20 s per arm. `now_bench --mute` on the receiver: it sends nothing (no ACKs, no receipts), so the sender's link never comes up. That is the case D23 is for, where the return path fails first. The live arm is the same pair with a normal receiver. Counted over the receiver's whole seconds, without its first and last partial ones. Raw logs: `bench/logs/2026-11-21-blind/`.
   - 8812BU `0bda:b812@6-1` (USB3) at −40 qdb and 8812CU `0bda:c812@1-1` (USB2) at −40 qdb send to each other on the dev host.
   - 8812EU `0bda:a81a` on .232 (`now_bench` built for the SSC338Q) at −48 qdb sends to the 8812BU.
+  - 8733BU `0bda:f72b@1-1.2` (USB2) at −96 qdb (its floor), and once at −64, sends to the 8812BU.
 
   | Sender (arm) | Receiver | Delivered/s of 500 | Worst second | Sent blind | Airings per frame (CCX) |
   |---|---|---|---|---|---|
@@ -1130,9 +1131,12 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
   | 8812CU (`L_CU`) | 8812BU | 500.0 | 500 | 0.4 % | 1.19 |
   | 8812EU (`M_EU`) | 8812BU, muted | 498.8 (99.8 %) | 496 | 100 % | — |
   | 8812EU (`L_EU`) | 8812BU | 500.0 | 496 | 0.2 % | 1.03 |
+  | 8733BU at −96 qdb (`M_3B`) | 8812BU, muted | 484.1 (96.8 %) | 429 | 100 % | — |
+  | 8733BU at −96 qdb (`L_3B`) | 8812BU | 500.0 | 500 | 0.1 % | 1.06 |
+  | 8733BU at −64 qdb (`M_3B64`) | 8812BU, muted | 499.2 (99.8 %) | 497 | 100 % | — |
 
 - **The switch back, on hardware** (`F_BU`): the 8812BU sent for 45 s. The 8812CU listened muted for 12 s, then ran as a normal peer. The sender was blind for 32 s (the muted receiver got 492–498/s), and in the first second the receipts arrived it sent 16 frames blind (about 32 ms), then unicast at 1.01 airings, 0 lost.
-- **The 8733BU** sent group-addressed video with a scratch switch earlier the same day (`bench/logs/2026-11-21-noack/` `G1a`: 494 of 500/s delivered against a peer that never ACKs, against 187/s in ACK mode). It is not yet run on this build.
+- **The 8733BU's** higher blind loss at −96 qdb is its floor power, not the chip: at −64 it is 99.8 %. With ACKs the same −96 run delivered 100 % at 1.06 airings, so retries were hiding a lossier air. A blind frame has no such cover.
 - **Counterpart:**
   - near field: blind sending lost 0.2–1 % here, where ACKs lost 0. Every frame lost in the air stays lost;
   - the range gain is not measured: there is no attenuator, so nothing here shows where the return path fails first;
