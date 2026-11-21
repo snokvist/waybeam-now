@@ -1113,4 +1113,5 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
   - near field only. At 64 µs devourer's own sizing (about 6.7 µs per km of round trip plus about 50 µs) covers about 2 km of round trip, about 1 km one way. 500 m is not measured;
   - on a healthy link (retry share 0.2–2.4 %) the saving is negligible airtime. It counts during a fade: about 12 % more attempts fit in the 68 ms lifetime, and a full 17-airing chain is about 1 ms shorter;
   - the 8812EU (Jaguar3) and the 8812CU are not measured; devourer programs the same register on them. Jaguar1 (8812AU) is not built here.
+- **Decision:** the operator set 64 µs as the default and the floor (D22). The 8 µs control above ran before the floor existed.
 - **Also measured:** the 8733BU does give one CCX report per frame (300/s at 300 frames/s, airings and final rate filled in). devourer reloads its firmware at every bring-up for that. `ARCHITECTURE.md` §8 said it had none.

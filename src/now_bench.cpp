@@ -48,7 +48,7 @@ struct Opts {
   uint32_t duration_s = 10;
   uint8_t retry = 16;            // D21, for the attenuator sweep
   unsigned lifetime_us = 68000;  // D21; 0: stock queue and EDCA, for comparison
-  unsigned ack_timeout_us = 128;
+  unsigned ack_timeout_us = 64;   // D22
   bool ack = true;      // arm the ACK responder on our node address
   bool tx_report = false;
   bool probe = false;
@@ -67,7 +67,7 @@ void usage() {
                "  --duration S       seconds (default 10)\n"
                "  --retry N          retry limit (default 16, D21)\n"
                "  --lifetime-us N    chip AC lifetime (default 68000, D21); 0 = stock queue and EDCA\n"
-               "  --ack-timeout-us N ACK wait before a retry, 1..255 (default 128)\n"
+               "  --ack-timeout-us N ACK wait before a retry, 64..255 (default 64, D22)\n"
                "  --no-ack           do not arm the ACK responder (forces the peer's retries)\n"
                "  --tx-report        per-frame CCX reports\n"
                "  --probe            bring the adapter up, print what it is, exit\n"
@@ -103,7 +103,7 @@ bool parse(int argc, char** argv, Opts* o) {
   if (o->adapter.empty() || o->role > 1) return false;
   if (o->mcs < kFloorMcs || o->mcs > kTopMcs) return false;  // D15: the rate list
   if (o->retry < 1 || o->retry > 63) return false;
-  if (o->ack_timeout_us < 1 || o->ack_timeout_us > 255) return false;
+  if (o->ack_timeout_us < 64 || o->ack_timeout_us > 255) return false;  // D22 floor
   if (o->len < kMinBenchPayload || o->len > kMaxPayload) return false;
   if (o->channel < 36) return false;           // 5 GHz only (ARCHITECTURE §3)
   return true;
