@@ -144,12 +144,19 @@ Erase 0x800000 explicitly as above, or `fw_setenv rootsize 0x800000` first.
 3. **Socket queue.** `echo 256 > /proc/sys/net/unix/max_dgram_qlen` before
    venc and now_link start (venc warns that the default 10 is too shallow;
    the kernel copies the value into each socket at creation).
-4. **venc**: `/usr/bin/waybeam` (on .232 for now: `/tmp/waybeam`, which a
-   reboot clears).
-5. **now_link** on the camera:
+4. **venc**: `/usr/bin/waybeam`, started at boot by venc's own
+   `init.d/S95waybeam` (it also raises the socket queue of step 3).
+5. **now_link** on the camera: `/usr/bin/now_link`, started at boot by
+   `packaging/S96waybeam-now` from `/etc/waybeam-now/now_link.conf`
+   (`packaging/now_link.conf`, with `ADAPTER` filled in). By hand:
    ```
    now_link --adapter 0bda:a81a --role 0 --txpwr-qdb -48 --video-in @now-video
    ```
+   The init script refuses while the config names no adapter or
+   `waybeam_hub` runs, restarts `now_link` 2 s after it exits, logs only
+   warnings (`/tmp/now_link.log`, capped) and leaves the per-second report
+   to the health page. Stop it (`/etc/init.d/S96waybeam-now stop`) before a
+   bench run by hand.
    and on the ground (8733BU on the dev host):
    ```
    sudo timeout -k 2 <s> now_link --adapter 0bda:f72b@1-1.2 --role 1 --txpwr-qdb -96 --video-out udp://127.0.0.1:5600

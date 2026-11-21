@@ -1,0 +1,64 @@
+#!/bin/sh
+# waybeam-now's now_link at boot (docs/DISTRIBUTION.md §4-5). After
+# S95waybeam, which raises net.unix.max_dgram_qlen before any socket exists.
+#
+# - Refuses while /etc/waybeam-now/now_link.conf names no adapter, and while
+#   another radio owner runs (waybeam_hub with its in-process link).
+# - Restarts now_link 2 s after it exits (an adapter that drops off USB ends
+#   it, D-rule: device loss exits).
+# - The per-second report is not logged: it is ~1.5 KB/s and /tmp is RAM.
+#   Read it from the health page, http://<camera>:8093/. Warnings go to
+#   /tmp/now_link.log, cut back when it passes 64 KB.
+
+CONF=/etc/waybeam-now/now_link.conf
+DAEMON=/usr/bin/now_link
+LOG=/tmp/now_link.log
+STOPFLAG=/tmp/now_link.stop
+LOOPPID=/tmp/now_link.loop.pid
+
+start() {
+	[ -f "$CONF" ] || { echo "now_link: no $CONF"; return 1; }
+	. "$CONF"
+	[ -n "$ADAPTER" ] || { echo "now_link: ADAPTER unset in $CONF, not starting"; return 1; }
+	if pidof waybeam_hub >/dev/null 2>&1; then
+		echo "now_link: waybeam_hub owns the radio, not starting"
+		return 1
+	fi
+	if [ -f "$LOOPPID" ] && kill -0 "$(cat "$LOOPPID")" 2>/dev/null; then
+		echo "now_link already running"
+		return 0
+	fi
+	echo -n "Starting now_link: "
+	rm -f "$STOPFLAG"
+	(
+		while [ ! -f "$STOPFLAG" ]; do
+			[ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 65536 ] && tail -c 16384 "$LOG" > "$LOG.1" && mv "$LOG.1" "$LOG"
+			# shellcheck disable=SC2086 # ARGS is a list of options
+			"$DAEMON" --adapter "$ADAPTER" --role "$ROLE" --txpwr-qdb "$TXPWR_QDB" $ARGS > /dev/null 2>> "$LOG"
+			echo "$(date) now_link exited $?" >> "$LOG"
+			[ -f "$STOPFLAG" ] || sleep 2
+		done
+	) &
+	echo $! > "$LOOPPID"
+	echo "OK"
+}
+
+stop() {
+	echo -n "Stopping now_link: "
+	touch "$STOPFLAG"
+	killall now_link 2>/dev/null  # SIGTERM: now_link stops the radio cleanly
+	i=0
+	while pidof now_link >/dev/null 2>&1 && [ $i -lt 20 ]; do
+		sleep 0.5
+		i=$((i + 1))
+	done
+	rm -f "$LOOPPID"
+	echo "OK"
+}
+
+case "$1" in
+	start) start ;;
+	stop) stop ;;
+	restart) stop; start ;;
+	*) echo "Usage: $0 {start|stop|restart}"; exit 1 ;;
+esac
