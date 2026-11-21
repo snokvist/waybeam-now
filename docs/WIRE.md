@@ -104,11 +104,11 @@ header. On the air it is 64 bytes with the FCS.
 ## 6. Rates and power
 
 All frames: HT, one stream, 20 MHz, BCC, long GI, at the one power level
-set at bring-up. Power is not carried in any frame.
+set at bring-up; STBC when the sender has two TX chains (ARCHITECTURE D26). Power is not carried in any frame.
 
 | Frame | Rate |
 |---|---|
-| DATA, video stream | the home rate, set by the operator: MCS2, 3, 4 or 5 |
+| DATA, video stream | the home rate, set by the operator: MCS2, 3, 4 or 5; MCS2 while the link is down (blind, ARCHITECTURE D23) |
 | DATA, control stream | MCS2 |
 | RECEIPT | MCS2 |
 

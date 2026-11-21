@@ -209,9 +209,9 @@ int main(int argc, char** argv) {
     logger->warn("health page off: {}", err);  // the link runs without it
   const uint32_t epoch = draw_epoch();
   std::printf("{\"ev\":\"up\",\"chip\":\"%s\",\"adapter\":\"%s\",\"role\":%u,\"link_id\":\"%04x\",\"channel\":%u,"
-              "\"home\":%u,\"txpwr_qdb\":%d,\"qlen\":%d}\n",
+              "\"home\":%u,\"stbc\":%s,\"txpwr_qdb\":%d,\"qlen\":%d}\n",
               ad->chip_name(), format_adapter_spec(spec).c_str(), o.role, o.link_id, o.channel, o.home,
-              o.txpwr_qdb.value_or(0), qlen);
+              ad->stbc() ? "true" : "false", o.txpwr_qdb.value_or(0), qlen);
   std::fflush(stdout);
 
   signal(SIGINT, on_signal);
@@ -443,7 +443,7 @@ int main(int argc, char** argv) {
         "\"tx\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"blind\":%" PRIu64 ",\"send_fail\":%" PRIu64
         ",\"delivered\":%" PRIu64 ",\"lost\":%" PRIu64 ",\"retried\":%" PRIu64 "},"
         "\"rx\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"dup\":%" PRIu64 ",\"heard\":%" PRIu64
-        ",\"rssi\":%.1f,\"fcs_host\":%" PRIu64 ",\"unverified\":%" PRIu64 "},"
+        ",\"rssi\":%.1f,\"fcs_host\":%" PRIu64 ",\"unverified\":%" PRIu64 ",\"stbc\":%" PRIu64 "},"
         "\"rcpt\":{\"send_fail\":%" PRIu64 ",\"heard\":%" PRIu64 ",\"lost\":%" PRIu64 ",\"late\":%" PRIu64
         ",\"rejected\":%" PRIu64 ",\"gap_max_ms\":%.1f,\"tx_gap_max_ms\":%.1f},"
         "\"out\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"absent\":%" PRIu64 ",\"full\":%" PRIu64
@@ -452,7 +452,7 @@ int main(int argc, char** argv) {
         qs.queued[1], qs.queued[0], st.in_bad, qs.expired[1], qs.expired[0], qs.overflow[1], qs.overflow[0],
         st.sent[1], st.sent[0], st.blind, st.send_fail, st.judged_delivered, st.judged_lost, st.judged_retried,
         st.rx_delivered[1], st.rx_delivered[0], st.rx_dup, st.heard,
-        st.rssi_n ? double(st.rssi_sum) / double(st.rssi_n) : 0.0, rc.rx_fcs_host, rc.rx_unverified, st.rcpt_send_fail,
+        st.rssi_n ? double(st.rssi_sum) / double(st.rssi_n) : 0.0, rc.rx_fcs_host, rc.rx_unverified, rc.rx_stbc, st.rcpt_send_fail,
         st.rcpt_heard, st.rcpt_lost, st.rcpt_late, st.rcpt_rejected, double(st.sec_rcpt_gap_max_us) / 1000.0,
         double(st.sec_rcpt_tx_gap_max_us) / 1000.0,
         out[1].sent, out[0].sent,

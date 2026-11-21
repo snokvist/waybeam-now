@@ -76,7 +76,7 @@ class Link {
     const bool video = d->stream == Stream::Video;
     out->stream = d->stream;
     out->counter = c;
-    out->mcs = video ? c_.home : kFloorMcs;
+    out->mcs = video && up ? c_.home : kFloorMcs;  // blind video at the floor rate (D23)
     out->blind = !up;
     build_mpdu(up ? peer_ : group_, own_, link_, header(kTypeData, video ? kFlagVideo : 0, c), d->data.data(), d->data.size(),
                &out->mpdu);

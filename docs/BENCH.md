@@ -1249,3 +1249,19 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
 - Both ends' `/health` said `good` with no reasons. Camera: 774–784 delivered/s, 1.00 airings per frame, 0 dropped in the chip, RSSI −35 dBm. Ground: 770 video frames/s received, 0 lost, RSSI −28 dBm. The page loaded from both (`GET /` 200).
 - **Decision:** one report in 8 (`now_link --tx-report`, default 8, 0 = off). The per-second airings mean needs only a sample; loss is counted in full from the receipts.
 - **Counterpart:** single 30 s windows, not interleaved; no fade, so `degraded` and its reasons were exercised only by the unit test (`tests/health_test.cpp`).
+
+### 2026-11-21 D23 amended and D26: blind video at MCS2, STBC from the two-chain senders
+- **Why:** a blind frame gets no retry, so it should go at the floor rate. STBC adds transmit diversity on the senders with two TX chains (8812BU, CU, EU). The 8733BU has one and cannot send STBC, so the question is whether every receiver, the 8733BU included, decodes it.
+- **Setup:** ch36, home MCS4, 1400 B, 500 frames/s, about 20 s per arm, `now_bench`. A `--mute` receiver sends nothing, so the sender's link stays down and every frame goes blind (as in the D23 entry). The receiver counts this link's frames that its chip flagged STBC (`rx.stbc`, new). Power: 8812BU −40, 8812EU −48, 8733BU −96 qdb. Rate code 14 is MCS2 and 16 is MCS4. Raw logs: `bench/logs/2026-11-21-stbc/`.
+
+  | Arm | Sender (STBC) | Receiver | Delivered/s of 500 | Rate | Flagged STBC |
+  |---|---|---|---|---|---|
+  | A | 8812BU (on) | 8733BU, muted | 493–500 | MCS2 | all |
+  | B | 8812BU (on) | 8733BU, live peer | 500, 0 lost | MCS4 | all |
+  | C (control) | 8812BU (`--no-stbc`) | 8733BU, muted | 483–499 | MCS2 | none |
+  | D | 8812EU (on) | 8812BU, muted | 495–501 | MCS2 | all |
+  | E | 8812BU (on) | 8812EU, muted | 497–502 | MCS2 | all |
+
+- **Live video:** camera 8812EU (STBC on) → 8733BU ground, `now_link`, 267 s. 200,152 video datagrams delivered; all 210,852 frames heard from the camera flagged STBC; verdict `good` every second. The 8733BU's frames went without STBC (camera `rx.stbc` 0).
+- **Findings:** blind video goes at MCS2 (D23), and every receiver tried decodes STBC, the one-antenna 8733BU included: STBC needs two antennas only at the sender. The control arm shows the flag is real; it reads 0 when the sender sends without STBC.
+- **Counterpart:** near field only, so no margin gain is measured here: the arms with and without STBC deliver the same within noise. The gain of MCS2 and STBC needs the range test. The 8812CU was not plugged in and is untested as a sender or receiver of STBC.

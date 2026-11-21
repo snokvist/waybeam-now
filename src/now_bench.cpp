@@ -52,6 +52,7 @@ struct Opts {
   bool ack = true;      // arm the ACK responder on our node address
   bool mute = false;    // no ACKs and no receipts: the peer's return path fails (D23)
   bool tx_report = false;
+  bool stbc = true;  // D26; --no-stbc for an A/B
   bool probe = false;
   bool verbose = false;
 };
@@ -72,6 +73,7 @@ void usage() {
                "  --no-ack           do not arm the ACK responder (forces the peer's retries)\n"
                "  --mute             no ACKs and no receipts: the peer's return path fails (D23)\n"
                "  --tx-report        per-frame CCX reports\n"
+               "  --no-stbc          no STBC on a two-chain sender (D26 A/B)\n"
                "  --probe            bring the adapter up, print what it is, exit\n"
                "  -v                 info logging on stderr\n",
                kMinBenchPayload, kMaxPayload);
@@ -99,6 +101,7 @@ bool parse(int argc, char** argv, Opts* o) {
     else if (a == "--no-ack") o->ack = false;
     else if (a == "--mute") o->mute = true, o->ack = false;
     else if (a == "--tx-report") o->tx_report = true;
+    else if (a == "--no-stbc") o->stbc = false;
     else if (a == "--probe") o->probe = true;
     else if (a == "-v") o->verbose = true;
     else return false;
@@ -182,6 +185,7 @@ int main(int argc, char** argv) {
   if (o.ack) cfg.ack_addr = own;
   cfg.txpwr_offset_qdb = o.txpwr_qdb;
   cfg.tx_report = o.tx_report;  // 1: every frame
+  cfg.stbc = o.stbc;
   cfg.retry_limit = o.retry;
   cfg.lifetime_us = o.lifetime_us;
   cfg.ack_timeout_us = o.ack_timeout_us;
@@ -209,11 +213,11 @@ int main(int argc, char** argv) {
   }
   std::printf("{\"ev\":\"up\",\"chip\":\"%s\",\"adapter\":\"%s\",\"role\":%u,\"link_id\":\"%04x\",\"channel\":%u,"
               "\"mcs\":%u,\"node\":\"%02x:%02x:%02x:%02x:%02x:%02x\",\"ack\":%s,\"txpwr_qdb\":%d,\"pps\":%s,"
-              "\"len\":%zu,\"retry\":%u,\"lifetime_us\":%u,\"ack_timeout_us\":%u,\"tx_report\":%s}\n",
+              "\"len\":%zu,\"retry\":%u,\"lifetime_us\":%u,\"ack_timeout_us\":%u,\"tx_report\":%s,\"stbc\":%s}\n",
               ad->chip_name(), format_adapter_spec(spec).c_str(), o.role, o.link_id, o.channel, o.mcs, own[0], own[1],
               own[2], own[3], own[4], own[5], o.ack ? "true" : "false", o.txpwr_qdb.value_or(0),
               o.sat ? "\"sat\"" : std::to_string(o.pps).c_str(), o.len, o.retry, o.lifetime_us,
-              o.ack_timeout_us, o.tx_report ? "true" : "false");
+              o.ack_timeout_us, o.tx_report ? "true" : "false", ad->stbc() ? "true" : "false");
   std::fflush(stdout);
   if (o.probe) {
     ad->stop();
@@ -418,7 +422,7 @@ int main(int argc, char** argv) {
         ",\"retry_any\":%" PRIu64 ",\"retry_first\":%" PRIu64 ",\"receipts\":%" PRIu64
         ",\"rssi\":%.1f,\"lat_us_p50\":%" PRIu64 ",\"lat_us_p99\":%" PRIu64 ",\"lat_us_max\":%" PRIu64
         ",\"q_drop\":%" PRIu64 ",\"crc\":%" PRIu64 ",\"fcs_host\":%" PRIu64 ",\"unverified\":%" PRIu64
-        ",\"foreign\":%" PRIu64
+        ",\"foreign\":%" PRIu64 ",\"stbc\":%" PRIu64
         ",\"rates\":{%s},\"rates_retry\":{%s}},"
         "\"txr\":{\"n\":%" PRIu64 ",\"airings_mean\":%.3f,\"retry_drops\":%" PRIu64 ",\"rates\":{%s}}}\n",
         sec_n, o.role, s.data, s.blind, s.send_fail, s.receipts_sent, s.rcpt_fail, sp.p50, sp.p99, sp.max,
@@ -428,7 +432,7 @@ int main(int argc, char** argv) {
         s.retry_first, s.receipts, s.rssi_n ? double(s.rssi_sum) / double(s.rssi_n) : 0.0, lp.p50, lp.p99, lp.max,
         c.rx_dropped_q - c_prev.rx_dropped_q, c.rx_crc - c_prev.rx_crc,
         c.rx_fcs_host - c_prev.rx_fcs_host, c.rx_unverified - c_prev.rx_unverified, c.rx_foreign - c_prev.rx_foreign,
-        rxr.c_str(), rxrr.c_str(),
+        c.rx_stbc - c_prev.rx_stbc, rxr.c_str(), rxrr.c_str(),
         c.txr_n - c_prev.txr_n,
         c.txr_n > c_prev.txr_n ? double(c.txr_airings - c_prev.txr_airings) / double(c.txr_n - c_prev.txr_n) : 0.0,
         c.txr_retry_drops - c_prev.txr_retry_drops, rates.c_str());

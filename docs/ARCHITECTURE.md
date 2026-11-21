@@ -55,20 +55,22 @@ batching.
 | D20 | 2026-11-20 redesign: stale video is bounded inside the chip (AC-queue lifetime and fast retry, §5.2), not by host flow control. The in-flight bound, write-off, tail-loss arithmetic and pacer are removed. The receipt is a liveness and statistics beacon and never holds DATA back while the link is up. |
 | D21 | 2026-11-20 redesign: the video age budget is 20 ms in the host queue plus 68 ms in the chip (first: 60 ms in the host; the chip first 20 ms, raised to 68 ms by the operator on 2026-11-21 after bench: a 20 ms lifetime dropped the tail of every IDR-sized frame, 10.6 % of frames against 0.3 % at 68 ms). Retry limit 16 (operator, 2026-11-20, after bench: 7 dropped frames at near field and bought no latency, since the chip lifetime is now the age bound); the attenuator sweep confirms it. |
 | D22 | 2026-11-21: the ACK timeout is 64 µs, and 64 is also its floor (operator, after bench: 128 → 64 saved 57–72 µs per failed attempt with no loss on a live peer; below 64 nothing more is saved). The link is for short to medium range, up to 500 m; devourer's sizing puts 64 µs at about 1 km one way. |
-| D23 | 2026-11-21: while the link is down, DATA keeps going, addressed to the link's group address: the chip sends each frame once and waits for no ACK, and the peer delivers whatever it hears. Back to the peer address as soon as the link is up. The statement still says 0 while down (D7). It lets video through when the return path (ACKs, receipts) fails first, at the cost of breakup. (First ruled, 2026-11-20: link down stops DATA and flushes the video queue; the operator replaced that.) |
+| D23 | 2026-11-21: while the link is down, DATA keeps going, addressed to the link's group address: the chip sends each frame once and waits for no ACK, and the peer delivers whatever it hears. Back to the peer address as soon as the link is up. The statement still says 0 while down (D7). It lets video through when the return path (ACKs, receipts) fails first, at the cost of breakup. Blind video goes at the floor rate, MCS2 (operator, 2026-11-21): no retry covers a blind frame, MCS2 has about 6–7 dB more margin than the default MCS4, and it still carries the cap. (First ruled, 2026-11-20: link down stops DATA and flushes the video queue; the operator replaced that.) |
 | D24 | 2026-11-21 (operator): the chip RX filters are on. Control frames are dropped at the MAC (devourer `rx.drop_ctrl`; the MAC still acts on the ACKs for its own frames), and unicast to other addresses too (`rx.own_addr_only`) whenever the ACK responder is armed, since that sets the address the filter matches. Measured on the camera: CPU 155 → 113 ms/s on a busy channel, 135 → 110 on a quiet one; retry share, receipts and loss unchanged (`docs/BENCH.md`, 2026-11-21). |
 | D25 | 2026-11-21 (operator): a link health report. Each second `now_link` judges good, degraded or down from the peer's receipts, its own receiver counters and the chip's TX reports (one frame in 8; `--tx-report N`, 0 = off, the airings and chip-drop reasons then never fire), with the reasons, and serves it as JSON (`GET /health`), a 250 ms live snapshot (`GET /live`) and one phone-sized page with graphs (`GET /`) on TCP 8093 (`--http-port`, 0 = off). It only reports: nothing in the link acts on it (D2). Rules and thresholds: `include/now/health.h`. |
+| D26 | 2026-11-21 (operator): STBC on every frame from a sender with two TX chains (RTL8812BU, CU, EU), in both link states. The RTL8733BU has one and sends without, but receives STBC: STBC needs two antennas only at the sender (BENCH 2026-11-21). `RadioCfg::stbc`; `now_bench --no-stbc` for an A/B. |
 
 ## 3. Radio mode and rates
 
-**One stream, HT rates, 20 MHz, BCC, long GI, on 5 GHz.** Nothing is
+**One stream, HT rates, 20 MHz, BCC, long GI, on 5 GHz; STBC from a sender
+with two TX chains (D26).** Nothing is
 negotiated. That is the lowest common denominator of the four chips: the
 8733BU has one stream, no LDPC and no short GI, and no 40 MHz, VHT, LDPC,
 SGI or A-MPDU works on all four (§8). 5 GHz only: the one RTL8812EU board
 characterised could not be decoded when transmitting on 2.4 GHz.
 
 **Video goes at the home rate, one of MCS2 to MCS5, default MCS4** (D6,
-D15). Receipts and control go at MCS2 (D16). Every rate in the list carries
+D15), while the link is up; blind video, while it is down, at MCS2 (D23). Receipts and control go at MCS2 (D16). Every rate in the list carries
 the cap with room to spare. Measured saturated, 1400-byte unicast, near
 field (`docs/BENCH.md`):
 
@@ -232,8 +234,8 @@ quarter-dB units relative to devourer's default for the chip.
   down, it must say `heard_ago` 1 or less, so a receipt that sat in the
   peer's chip through a fade cannot raise the link.
 - **Down:** otherwise. The statement says 0 and receipts keep going. DATA
-  keeps going too, to the group address (D23): sent once, no ACK, counted
-  as `blind`. The peer's receiver rules already accept it (WIRE §7, step 1).
+  keeps going too, to the group address (D23): sent once at MCS2, no ACK,
+  counted as `blind`. The peer's receiver rules already accept it (WIRE §7, step 1).
   A unicast frame flagged NOACK in the radiotap would not do: devourer's
   descriptors take the retry count from the config, not from that flag.
 - **A false down** needs 40 receipts lost in a row, so receipt loss of
