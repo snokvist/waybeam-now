@@ -299,7 +299,7 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   dc.tx.be_fast_retry = cfg.lifetime_us != 0;
   dc.tx.ac_lifetime_us = cfg.lifetime_us;
   dc.tx.retry_fallback = devourer::RetryFallback::Off;        // §5.2 retries at the frame's rate
-  dc.tx.ack_timeout_us = 128;
+  dc.tx.ack_timeout_us = int(cfg.ack_timeout_us);
   dc.tx.report = cfg.tx_report ? 1 : 0;
   dc.tx.no_cancel_multipkt = true;                            // §5.6
   dc.tx.usb_agg_max = 0;                                      // §8: no USB batching

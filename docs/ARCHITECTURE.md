@@ -299,7 +299,7 @@ vendored commit (`third_party/README.md`).
 
 | Adapter | devourer chip | TX path, stock | Notes |
 |---|---|---|---|
-| 8733BU | 8733B | data on the management queue; send blocks ~9 ms | no `tx.report` |
+| 8733BU | 8733B | data on the management queue; send blocks ~9 ms | `tx.report` (one per frame, measured 2026-11-21) |
 | 8812BU | 8822B | admits a frame in ~28 µs; queues 120+ in the chip | `tx.report` |
 | 8812CU | 8822C | not yet run in this repo | |
 | 8812EU | 8822E | data on BE; 64.8 ms retry chains; send blocks 30–85 ms on a dead peer | `tx.report`; up 4.75 s after open |

@@ -47,7 +47,8 @@ struct Opts {
   std::optional<int> txpwr_qdb;
   uint32_t duration_s = 10;
   uint8_t retry = 16;            // D21, for the attenuator sweep
-  unsigned lifetime_us = 20000;  // D20/D21; 0: stock queue and EDCA, for comparison
+  unsigned lifetime_us = 68000;  // D21; 0: stock queue and EDCA, for comparison
+  unsigned ack_timeout_us = 128;
   bool ack = true;      // arm the ACK responder on our node address
   bool tx_report = false;
   bool probe = false;
@@ -65,9 +66,10 @@ void usage() {
                "  --txpwr-qdb N      TX power offset, quarter dB, relative to the chip default\n"
                "  --duration S       seconds (default 10)\n"
                "  --retry N          retry limit (default 16, D21)\n"
-               "  --lifetime-us N    chip AC lifetime (default 20000, D21); 0 = stock queue and EDCA\n"
+               "  --lifetime-us N    chip AC lifetime (default 68000, D21); 0 = stock queue and EDCA\n"
+               "  --ack-timeout-us N ACK wait before a retry, 1..255 (default 128)\n"
                "  --no-ack           do not arm the ACK responder (forces the peer's retries)\n"
-               "  --tx-report        per-frame CCX reports (88x2 parts; the 8733BU has none)\n"
+               "  --tx-report        per-frame CCX reports\n"
                "  --probe            bring the adapter up, print what it is, exit\n"
                "  -v                 info logging on stderr\n",
                kMinBenchPayload, kMaxPayload);
@@ -91,6 +93,7 @@ bool parse(int argc, char** argv, Opts* o) {
     else if (a == "--duration" && (v = val())) o->duration_s = uint32_t(std::atoi(v));
     else if (a == "--retry" && (v = val())) o->retry = uint8_t(std::atoi(v));
     else if (a == "--lifetime-us" && (v = val())) o->lifetime_us = unsigned(std::strtoul(v, nullptr, 10));
+    else if (a == "--ack-timeout-us" && (v = val())) o->ack_timeout_us = unsigned(std::strtoul(v, nullptr, 10));
     else if (a == "--no-ack") o->ack = false;
     else if (a == "--tx-report") o->tx_report = true;
     else if (a == "--probe") o->probe = true;
@@ -100,6 +103,7 @@ bool parse(int argc, char** argv, Opts* o) {
   if (o->adapter.empty() || o->role > 1) return false;
   if (o->mcs < kFloorMcs || o->mcs > kTopMcs) return false;  // D15: the rate list
   if (o->retry < 1 || o->retry > 63) return false;
+  if (o->ack_timeout_us < 1 || o->ack_timeout_us > 255) return false;
   if (o->len < kMinBenchPayload || o->len > kMaxPayload) return false;
   if (o->channel < 36) return false;           // 5 GHz only (ARCHITECTURE §3)
   return true;
@@ -176,6 +180,7 @@ int main(int argc, char** argv) {
   cfg.tx_report = o.tx_report;
   cfg.retry_limit = o.retry;
   cfg.lifetime_us = o.lifetime_us;
+  cfg.ack_timeout_us = o.ack_timeout_us;
   cfg.log_level = o.verbose ? Logger::Level::Info : Logger::Level::Warn;
 
   std::string err;
@@ -203,11 +208,11 @@ int main(int argc, char** argv) {
   }
   std::printf("{\"ev\":\"up\",\"chip\":\"%s\",\"adapter\":\"%s\",\"role\":%u,\"link_id\":\"%04x\",\"channel\":%u,"
               "\"mcs\":%u,\"node\":\"%02x:%02x:%02x:%02x:%02x:%02x\",\"ack\":%s,\"txpwr_qdb\":%d,\"pps\":%s,"
-              "\"len\":%zu,\"retry\":%u,\"lifetime_us\":%u,\"tx_report\":%s}\n",
+              "\"len\":%zu,\"retry\":%u,\"lifetime_us\":%u,\"ack_timeout_us\":%u,\"tx_report\":%s}\n",
               ad->chip_name(), format_adapter_spec(spec).c_str(), o.role, o.link_id, o.channel, o.mcs, own[0], own[1],
               own[2], own[3], own[4], own[5], o.ack ? "true" : "false", o.txpwr_qdb.value_or(0),
               o.sat ? "\"sat\"" : std::to_string(o.pps).c_str(), o.len, o.retry, o.lifetime_us,
-              o.tx_report ? "true" : "false");
+              o.ack_timeout_us, o.tx_report ? "true" : "false");
   std::fflush(stdout);
   if (o.probe) {
     ad->stop();
