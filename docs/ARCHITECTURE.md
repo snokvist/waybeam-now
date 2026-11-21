@@ -53,7 +53,7 @@ batching.
 | D18 | Open questions are closed with best guesses so a build can start; the bench decides. |
 | D19 | Transmit power is fixed: one level, set by the operator. |
 | D20 | 2026-11-20 redesign: stale video is bounded inside the chip (AC-queue lifetime and fast retry, §5.2), not by host flow control. The in-flight bound, write-off, tail-loss arithmetic and pacer are removed. The receipt is a liveness and statistics beacon and never holds DATA back while the link is up. |
-| D21 | 2026-11-20 redesign: the video age budget is 20 ms in the host queue plus 20 ms in the chip (first: 60 ms in the host). Retry limit 16 (operator, 2026-11-20, after bench: 7 dropped frames at near field and bought no latency, since the chip lifetime is now the age bound); the attenuator sweep confirms it. |
+| D21 | 2026-11-20 redesign: the video age budget is 20 ms in the host queue plus 68 ms in the chip (first: 60 ms in the host; the chip first 20 ms, raised to 68 ms by the operator on 2026-11-21 after bench: a 20 ms lifetime dropped the tail of every IDR-sized frame, 10.6 % of frames against 0.3 % at 68 ms). Retry limit 16 (operator, 2026-11-20, after bench: 7 dropped frames at near field and bought no latency, since the chip lifetime is now the age bound); the attenuator sweep confirms it. |
 
 ## 3. Radio mode and rates
 
@@ -134,8 +134,12 @@ link except datagrams.
   9 retries, with no latency gain (`docs/BENCH.md`, the redesign on air).
 - **Stale video is bounded inside the chip** (D20). Video goes on the BE
   queue with:
-  - the **AC-queue lifetime** at 20 ms: the chip drops a frame that has
-    waited longer;
+  - the **AC-queue lifetime** at 68 ms: the chip drops a frame that has
+    waited longer. It must cover the airtime of the largest frame: a frame
+    goes to the chip as a burst, and its last datagram waits for all the
+    ones before it. At 20 ms the chip dropped the tail of every IDR-sized
+    frame (`docs/BENCH.md`, 2026-11-21); ordinary frames on .232 wait under
+    9 ms, so the longer lifetime costs nothing on them;
   - **fast retry**: BE EDCA with TXOP 0 and CWmax = CWmin = 15. Stock BE
     takes 64–96 ms per retry chain.
 
@@ -159,7 +163,7 @@ link except datagrams.
   keeps DATA on an endpoint the lifetime does not reach, silently, so
   `src/radio.cpp` refuses to open such an adapter. All four bench adapters
   have three.
-- **Not yet shown at the shipped 20 ms:** the dead-peer table through
+- **Not yet shown at the shipped 68 ms:** the dead-peer table through
   `now_link`, the 8733BU and 8812BU as senders, and an RF blank (checks 3
   and 5).
 - **The host does not throttle.** There is no pacer and no in-flight bound
@@ -169,7 +173,7 @@ link except datagrams.
 - **Host deadlines:** video 20 ms, control 200 ms. Older datagrams are
   dropped and counted (`expired`). Order: receipts, control, video.
 - **The age budget** for a video datagram is therefore about 20 ms in the
-  host, plus 20 ms in the chip, plus at most one retry chain.
+  host, plus 68 ms in the chip, plus at most one retry chain.
 - **The chip does not count its lifetime drops**, so loss is counted at the
   receiver (`highest − unique`, carried in every receipt) and logged by the
   sender. It is never used to decide anything.
@@ -329,7 +333,7 @@ vendored commit (`third_party/README.md`).
 |---|---|---|
 | Home rate default | MCS4 | Cell 6 |
 | Retry limit | 16 | Cell 6: a sweep of 3, 7 and 16 near the MCS4 edge, comparing receiver loss with latency p99 |
-| Chip lifetime (video) | 20 ms | Check 2: `expired` or receiver loss rising on a healthy link |
+| Chip lifetime (video) | 68 ms | A frame larger than 68 ms of airtime at the home rate (its tail is dropped), or latency p99 too high for the operator |
 | Host video deadline | 20 ms | Same, with real waybeam_venc on keyframes |
 | Control deadline | 200 ms | Cell 5 |
 | No pacer | — | Check 4: control p99 over 10 ms with video at the cap (passed at MCS4 only, p99 8.3 ms; a home rate of MCS2 or 3 lengthens a burst to about 9.5 ms and likely fails it) |
@@ -386,7 +390,7 @@ The first design's cells 1–3 have passed on the 8733BU, 8812BU and 8812EU
 3. Done: the rate loop, trial copies, pacer, in-flight bound, write-off and
    tail arithmetic removed; link up/down and the statistics kept.
 4. Done: video deadline 20 ms in `include/now/queue.h`; retry limit 16 and
-   lifetime 20 ms in `include/now/radio.h`.
+   lifetime in `include/now/radio.h` (20 ms, then 68 ms from 2026-11-21).
 5. Checks 2–4 run (8812CU ↔ 8812BU). **Next, before flight:** the dead-peer
    and RF-blank runs through `now_link` at the shipped settings with each
    chip sending, the 8812BU on a USB 2 port, the attenuator (check 6), and

@@ -6,7 +6,7 @@ low-to-medium range, robust, low-latency links, and does not care which
 application is sending.
 
 - **Delivery** is the chip's hardware ACK and retry, pinned at the frame's
-  own rate. **The chip expires stale frames** (a 20 ms AC-queue lifetime and
+  own rate. **The chip expires stale frames** (a 68 ms AC-queue lifetime and
   fast retry); the host never throttles on feedback.
 - **One fixed video rate**, MCS2–5 set by the operator (default MCS4); one
   stream, 20 MHz, 5 GHz. Every rate carries the 8 Mbit/s cap.

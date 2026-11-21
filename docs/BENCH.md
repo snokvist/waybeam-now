@@ -1026,3 +1026,21 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
   - `rx.fcs_host` counts only this link's frames;
   - near field;
   - waybeam-now ships with zero-copy off regardless: other cameras run unpatched kernels.
+
+### 2026-11-21 the chip lifetime against a keyframe-sized burst (RTL8812BU → RTL8733BU)
+- **Why:** venc hands a whole frame to waybeam-now at once, so its last datagram waits in the chip for all the ones before it. A frame bigger than the lifetime's worth of airtime loses its tail.
+- **Setup:** both adapters on the dev host, ch36, MCS4. Sender 8812BU `0bda:b812@6-1` (USB3) at −40 qdb, receiver 8733BU `0bda:f72b@1-1.2` at −96 qdb. A feeder imitates venc: 30 frames/s at 6.4 Mbit/s in 1400-byte datagrams, and every 30th frame six times the average (about 160 kB, an IDR). `now_link` from a bench-only branch (lifetime by env, per-frame CCX reports). 90 s per arm. Raw logs: `bench/logs/2026-11-21-x86-8812bu/` (`L20`, `L68`).
+
+  | Chip lifetime | Lost of about 60 200 | Dropped by the chip (CCX state 2) | Mean wait in chip | Longest wait |
+  |---|---|---|---|---|
+  | 20 ms | **6 406 (10.6 %)** | 2 952 reported | 7.2 ms | 25 ms |
+  | 68 ms | **187 (0.3 %)** | 167 | 11.5 ms | 69 ms |
+
+  - The wait is the CCX report's `queue_time_raw` read as 256 µs units. That unit is inferred: at 20 ms no delivered frame read over 102 raw (26 ms), which 1 ms units cannot give.
+  - The 8812BU's firmware drops some CCX reports by itself, so loss is counted by the receiver.
+- **Counterpart:**
+  - .232's real venc (8812EU, 8822E) at about 580 datagrams/s without such keyframes: the chip wait was 1.8 ms p50, 5.4 ms p99, 9 ms max at 20 ms (120 s, about 67 000 reports, `bench/logs/2026-11-21-rxfilter-A/t1`). A longer lifetime changes nothing for frames like these.
+  - one 2-second interference burst on .232 at 20 ms made the chip drop 32 frames (`t2`); with the lifetime off, a similar one cost 0 (`t3`). Both are single events, not rates.
+  - a 68 ms lifetime still drops the tail of a frame longer than 68 ms on air (0.3 % here), and every frame behind a large one now waits up to 68 ms instead of being dropped.
+- **Decision:** the operator set 68 ms (D21).
+
