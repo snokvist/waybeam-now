@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// waybeam-now wire format v1: docs/WIRE.md is the contract, this header is its
+// waybeam-now wire format v2: docs/WIRE.md is the contract, this header is its
 // codec. Pure: no devourer, no I/O. All multi-byte fields little-endian.
 //
 // An MPDU here is the 802.11 frame WITHOUT the FCS (the chip appends it on
@@ -19,13 +19,13 @@ using Mac = std::array<uint8_t, 6>;
 constexpr size_t kDot11Len = 24;     // WIRE §2
 constexpr size_t kLinkHdrLen = 12;   // WIRE §3
 constexpr size_t kHdrsLen = kDot11Len + kLinkHdrLen;
-constexpr size_t kMaxPayload = 1420; // WIRE §4
+constexpr size_t kMaxPayload = 3800; // WIRE §4 (v2; D27: the MT7612U RX MAC ceiling)
 constexpr size_t kReceiptLen = 24;   // WIRE §5
 constexpr size_t kStatementLen = 16; // WIRE §9
 constexpr size_t kFcsLen = 4;
 
 constexpr uint8_t kMagic = 0x4E;
-constexpr uint8_t kVersion = 1;
+constexpr uint8_t kVersion = 2;
 enum : uint8_t { kTypeData = 0, kTypeReceipt = 1 };
 enum : uint8_t { kFlagVideo = 0x01, kFlagTrial = 0x02 };  // DATA flags byte
 constexpr uint8_t kFcRetry = 0x08;  // frame control byte 1, bit 3

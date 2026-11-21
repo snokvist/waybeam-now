@@ -12,7 +12,7 @@ replace them.
 | Doc | What it is |
 |---|---|
 | `docs/ARCHITECTURE.md` | The design: the operator's rulings (D1–D19), every best-guess number with the cell that overturns it (§9), guardrails (§10), the kill cells (§11) |
-| `docs/WIRE.md` | Wire format v1, byte level, with the receiver rules (§7) and sender arithmetic (§8). **v1 is law** |
+| `docs/WIRE.md` | Wire format v2, byte level, with the receiver rules (§7) and sender arithmetic (§8). **v2 is law** |
 | `docs/BENCH.md` | The bench cells and `## Results`, the record |
 | `docs/DISTRIBUTION.md` | The lean camera image, installing venc and waybeam-now by hand, the planned releases, and upstream follow-ups |
 
@@ -63,7 +63,7 @@ Or use the `/build-test` skill.
 - The D rows in ARCHITECTURE §2 are the operator's rulings. Never add,
   change or drop one without the operator. Everything else is a best guess,
   and the bench may overturn it.
-- WIRE v1 does not change. A change is a new version number, never a flag.
+- WIRE v2 does not change. A change is a new version number, never a flag.
 - If a bench result contradicts a doc, change the doc in the same commit
   (the §9 row and the BENCH.md entry). Then stop and report before any
   design change.

@@ -1,4 +1,4 @@
-# waybeam-now wire format, version 1
+# waybeam-now wire format, version 2
 
 The byte-level companion to `docs/ARCHITECTURE.md`, which says why. This says
 what goes on the air and on the local statement socket, and the state each
@@ -14,6 +14,10 @@ at one fixed rate; there are no trial copies; the receipt is a liveness and
 statistics beacon; the in-flight bound, write-off and tail-loss rules are
 removed (section 8). No byte changed. The trial flag and the receipt's
 `trials` field are reserved: sent as 0, and ignored when read.
+
+Version 2, 2026-11-21 (ARCHITECTURE D27, operator): a DATA payload may be up
+to 3800 bytes (was 1420). That is the only change; the version nibble is 2,
+so a version 1 receiver drops every frame and both ends update together.
 
 ## 1. Addresses
 
@@ -54,7 +58,7 @@ solicits an ACK and a group addr1 never does (devourer
 | Offset | Size | Field | Meaning |
 |---|---|---|---|
 | 0 | 1 | magic | `4E` |
-| 1 | 1 | version and type | high nibble: version, 1. Low nibble: type, 0 = DATA, 1 = RECEIPT |
+| 1 | 1 | version and type | high nibble: version, 2. Low nibble: type, 0 = DATA, 1 = RECEIPT |
 | 2 | 1 | flags | bit 0: stream, 0 = control, 1 = video. Bit 1: trial copy (reserved since 2026-11-20: sent as 0). DATA only. Other bits are sent as 0 and ignored on receipt |
 | 3 | 1 | reserved | sent as 0, ignored on receipt |
 | 4 | 4 | epoch | the sender's epoch: random, never 0, drawn once at process start and never changed |
@@ -70,11 +74,14 @@ solicits an ACK and a group addr1 never does (devourer
 
 ## 4. DATA
 
-The payload is one datagram, opaque, 1 to 1420 bytes. Its length is the MPDU
+The payload is one datagram, opaque, 1 to 3800 bytes. Its length is the MPDU
 length minus the two headers; no length field is carried. An empty datagram
 is not sent.
 
-The largest MPDU is 24 + 12 + 1420 + 4 = 1460 bytes.
+The largest MPDU is 24 + 12 + 3800 + 4 = 3840 bytes. The 3800 is the
+operator's ceiling (D27): devourer's MT7612U RX MAC silently drops an MPDU
+over 3836 bytes without the FCS, and 24 + 12 + 3800 = 3836. The Realtek chips
+take about 3992.
 
 A trial copy is a DATA frame with the trial flag set and addr1 = the group
 address. It is handed to the radio directly after the frame it copies, so it
@@ -124,10 +131,10 @@ For each received frame, in order:
    FromDS clear; it is at least 36 bytes without the FCS; addr3 is the link
    address; addr2 is the peer's node address; and addr1 is this node's
    address or the group address.
-2. Drop unless the magic is `4E` and the version is 1. Count the drop.
+2. Drop unless the magic is `4E` and the version is 2. Count the drop.
 3. Drop if the epoch is 0; if the type is neither DATA nor RECEIPT; if a
    RECEIPT's payload is not exactly 24 bytes; or if a DATA payload is not 1
-   to 1420 bytes.
+   to 3800 bytes.
 4. If the epoch differs from the one held for the peer, or none is held:
    adopt it; set `highest`, `unique`, `retried`, `trials` and the last
    receipt sequence to 0; and tell the sender side the peer has restarted
@@ -199,7 +206,7 @@ payload:
 
 ```
 08 00 00 00  02 57 4E 12 34 01  02 57 4E 12 34 00  02 57 4E 12 34 FF  00 00
-4E 10 01 00  D4 C3 B2 A1  07 00 00 00
+4E 20 01 00  D4 C3 B2 A1  07 00 00 00
 ```
 
 The receipt role 1 sends back, with its own epoch 0x01020304 and receipt
@@ -208,7 +215,7 @@ copy, no trials, peer heard in the current interval:
 
 ```
 08 00 00 00  03 57 4E 12 34 FF  02 57 4E 12 34 01  02 57 4E 12 34 FF  00 00
-4E 11 00 00  04 03 02 01  03 00 00 00
+4E 21 00 00  04 03 02 01  03 00 00 00
 D4 C3 B2 A1  07 00 00 00  06 00 00 00  01 00 00 00  00 00 00 00  00 00 00 00
 ```
 
@@ -219,7 +226,7 @@ and 12 datagrams expired:
 57 4E 01 01  40 1F 00 00  03 00 00 00  0C 00 00 00
 ```
 
-## 11. Not in version 1
+## 11. Not in version 2
 
 No authentication tag, no encryption, no fragmentation, no capability
 exchange. Any of them is a new version number, not a flag: a receiver drops

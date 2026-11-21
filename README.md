@@ -83,7 +83,7 @@ sudo timeout -k 2 30 build/now_bench --adapter <B> --role 1 --pps sat --mcs 4 --
 ## Docs
 
 - `docs/ARCHITECTURE.md`: the design and the operator's rulings.
-- `docs/WIRE.md`: the wire format, version 1.
+- `docs/WIRE.md`: the wire format, version 2.
 - `docs/BENCH.md`: the bench cells and results.
 - `docs/DISTRIBUTION.md`: the lean camera image, installing the userspace,
   the planned releases, and upstream follow-ups.

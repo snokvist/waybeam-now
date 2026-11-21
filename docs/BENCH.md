@@ -1295,3 +1295,26 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
   - near field only, at 0.1–0.7 % air loss: the bursts of a fading link are not tested;
   - the ground was the 8812BU, the 8812EU of the earlier traces being off USB; off and on share it, so the comparison holds;
   - venc puts all six slices of a picture in one NAL, so a failed block breaks the whole picture. Per-slice packetization is the next step (operator, 2026-11-21).
+
+### 2026-11-21 D27: datagrams up to 3800 bytes (RTL8812EU on .232 → RTL8812BU)
+
+- **Setup:**
+  - Camera .232: venc 0.87.1 per-slice trial (`perslice2`, one RTP NAL per slice), started at 60 fps, `video0.bitrate` 8000, FEC off (venc's FEC rule still capped the payload at 1400), `outgoing.maxPayloadSize` written live per arm. `now_link` was the bench build `bench/jumbo-3800` (7478440: `kMaxPayload` 3800, still version 1), run by hand.
+  - Ground: 8812BU `0bda:b812@6-1` at −40 qdb, near field, the same bench build. Blind arms with `--mute`. Output to `udp://127.0.0.1:5600`.
+  - The operator moved the scene throughout. Each arm ran 80 s. Ground counts are whole-run; the broken-frame counts are for the steady window 3–63 s, from the pcaps (venc session's decode).
+- **Raw logs:** `bench/logs/2026-11-21-jumbo/{J1400,J2800,J3700,K3700}*` (pcap of lo:5600, both ends' NDJSON, venc status).
+
+  | Arm | Payload | Datagrams per frame | Ground rx / lost | Loss per datagram | Expired on the camera | Broken frames | Loss bursts (length: count) |
+  |---|---|---|---|---|---|---|---|
+  | J1400 | 1400 | 15.76 | 74,336 / 326 | 0.437 % | 0 | 5.20 % | {1:168, 2:15, 3:3, 4:7, 5:1} |
+  | J2800 | 2800 | 10.00 | 47,178 / 202 | 0.426 % | 4 | 3.28 % | {1:111, 2:9, 3:4} |
+  | J3700 | 3700 | 6.04 | 28,539 / 88 | 0.307 % | 26 | 1.97 % | {1:64, 2:5, 3:1} |
+  | K3700 | 3700, ACK | 6.06 | 28,648 / 0 | — | 13 | 0.03 % (1, before link-up) | — |
+
+- **Findings:**
+  - Loss per datagram did not rise with 2.6× the length, so 2.6× fewer datagrams per frame means 2.6× fewer broken frames with FEC off. Every arm decodes from a mid-stream start.
+  - ACK mode at 3700: 123 retries for 28,420 delivered (0.43 %), against 169 for 62,976 (0.27 %) at 1400 in the per-slice round's K60on. Fewer retries in all, slightly more per datagram.
+- **Counterpart:**
+  - Near field: here loss comes as events (bursts, collisions), not bit errors. At range, a 2.6× longer frame is more likely to take a bit error. Repeat at range before choosing a size.
+  - With FEC on, RS gets coarser at the same 25 %. The venc session's replay at 60 fps: about 2.3 parity per frame at 1400 against 1.2 at 3780, and unrecovered frames 0.002 % against 0.04 % at 0.4 % independent loss.
+  - Open: the camera's host queue expired datagrams at 2800 and 3700 (4 and 26 in 80 s; 0 at 1400). Counted in, J3700's loss is 0.40 %, still below 1400's. Not yet explained.

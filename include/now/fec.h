@@ -28,7 +28,7 @@ namespace now {
 inline constexpr uint8_t kFecPt = 100;
 inline constexpr uint32_t kFecSsrcXor = 0x52534643;   // parity SSRC = media SSRC ^ this
 inline constexpr uint64_t kFecStallUs = 50000;
-inline constexpr size_t kFecHoldBytes = 256 * 1420;   // waiting datagrams, at least 256 (the frame's copies kept
+inline constexpr size_t kFecHoldBytes = 256 * 3800;   // waiting datagrams, at least 256 (the frame's copies kept
                                                       // for decoding are bounded by the frame itself)
 
 class FecFilter {
