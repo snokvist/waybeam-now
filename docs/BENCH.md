@@ -1371,7 +1371,26 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
 - **Muted (D23, sent blind at MCS2):** video 5,298 / 5,400 (1.9 % lost, no retries), p99 8.3 ms.
 - **Reopened ~10 times** with SIGTERM between runs: no replug needed.
 - **Missing on this chip:** RX filters (D24), ACK timeout (D22), TX reports (D25), the host FCS check (every frame counts as `unverified`). Only the sender's chip lifetime bounds video (D20), so the camera must be a Realtek.
+- **Live venc video, 2026-11-21 evening:**
+  - **Camera:** CV610 `.181`, venc 0.85.6, 1280x720 at 100 fps, 8000 kbps, 1 slice, payload 1400, no FEC. It sent `unix://now-video` into `now_link` (musl build, run from `/tmp`) on an RTL8733BU `0bda:f72b`, at −40 qdB.
+  - **Ground:** `now_link --role 1`, `--video-out udp://127.0.0.1:5600` into the workstation viewer.
+  - **Arm A, MT7612U ground at −40 qdB, ch 36, 330 s:**
+    - video: 258,025 sent, 1 lost, 4.3 % retried, every packet forwarded;
+    - receipts: **35.7 % lost at the camera, in bursts**;
+    - link down 2 s (1,609 frames blind);
+    - the MT7612U arrived at the camera at **−29 dBm**.
+  - **Arm B (counterpart), RTL8812BU ground at −40 qdB, ch 36, first 240 s:**
+    - receipts 1.9 % lost; video 0.2 % retried;
+    - link down 0 s; −42 dBm at the camera.
+    - From about 22:09 another camera (.232) booted onto the same link and channel, so the last 90 s are discarded.
+  - **Arm C, MT7612U ground at −80 qdB, ch 100, link 4e55, 128 s:**
+    - receipts 1.1 % lost; video 1.4 % retried;
+    - link down 0 s; −44 dBm at the camera.
+  - **Reading:** at the same offset the MT7612U is about 13 dB louder than the RTL8812BU (its default power is higher), so at bench distance it overloaded the single-chain 8733BU. That cost receipts and ACKs. At a matched level it is in line with the RTL8812BU.
+  - **Counterpart:**
+    - near field only;
+    - arm C ran on another channel and only 128 s;
+    - the remaining retry gap (1.4 % vs 0.2 %) is not explained.
 - **Not yet run:**
-  - live venc video from a camera (the .232 SSC338Q was off the bench for a swap);
   - cell 5 (dead peer);
   - range.
