@@ -1089,8 +1089,8 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
   - venc on the camera (8812EU, −48 qdb) to the 8733BU ground (−96 qdb), ch36, MCS4, 68 ms lifetime.
   - Filters on both ends, from branch `bench/rx-hist` (never merged): first as register pokes, then as the devourer switches below.
   - 75 s arms (60 s window) without TX reports for CPU; 300 s arms (280 s window) with TX reports to classify loss.
-  - Raw logs: `bench/logs/2026-11-21-rxfilter-busy/`, `bench/logs/2026-11-21-rxfilter-x86/`.
-- **What the camera hears unfiltered:** 1,600–1,900 reports/s. Of these, 700–1,000 are foreign unicast (the neighbour's data, plus other networks' RTS and BlockAck), 750 are the ACKs for our own video, and about 115 are group frames.
+  - Raw logs: `bench/logs/2026-11-21-rxfilter-busy/`, `bench/logs/2026-11-21-rxfilter-x86/`; the camera's stderr (register readbacks) in `bench/logs/2026-11-21-camera-tmp/`.
+- **What the camera hears unfiltered:** 1,600–1,900 reports/s. Of these, 740–1,015 are foreign unicast (the neighbour's data, plus other networks' RTS and BlockAck), 750 are the ACKs for our own video, and about 115 are group frames.
 
   | Arm, busy channel (pokes) | Camera reports/s | Camera CPU, ms/s | Retry share | Lost |
   |---|---|---|---|---|
@@ -1103,7 +1103,7 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
   | bMA2, bMA3, maps + address | 76–77 | 109.3–111.2 | 2.20–2.36 % | 0 |
 
   - The address filter and the control map are the only two that pay. The management map, the data-subtype map and a BSSID check would remove fewer than 75 frames/s together, so they were dropped.
-- **The loss bursts are the channel.** Every loss came in one or two seconds as chip lifetime drops (TX report state 2), with receipts also gapped. Over the 300 s runs:
+- **The loss bursts are the channel.** The losses came in short bursts (one to six seconds in a run), almost all chip lifetime drops (TX report state 2: L0's single loss and 2 of A2's 123 were not), with receipts also gapped. Over the 300 s runs:
 
   | Run (300 s, in order) | Filters | Lost | Seconds with a chip wait > 20 ms |
   |---|---|---|---|
@@ -1127,18 +1127,18 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
   | Q0, control | quiet | 882 | 135.0 | 0.20 % | 0 | 39.2 |
   | Q1, switches | quiet | 88 | 110.5 | 0.18 % | 0 | 39.4 |
 
-  - **The ACKs for our own frames still work with control frames dropped**, on all three families. On the dev host, quiet channel, 60 s:
+  - **The ACKs for our own frames still work with control frames dropped**, on all three families. On the dev host, quiet channel, 60 s runs (window from 10 s to the end):
 
     | Sender → receiver | Switches | Retry share | Lost | Sender reports/s |
     |---|---|---|---|---|
-    | 8812BU → 8733BU | off | 0.49 % | 0 | 108 |
-    | 8812BU → 8733BU | on | 0.38 % | 0 | 85 |
-    | 8733BU → 8812BU | off | 0.26 % | 0 | 761 |
+    | 8812BU → 8733BU | off | 0.47 % | 0 | 109 |
+    | 8812BU → 8733BU | on | 0.37 % | 0 | 85 |
+    | 8733BU → 8812BU | off | 0.26 % | 0 | 740 |
     | 8733BU → 8812BU | on | 0.14 % | 0 | 80 |
 
     The 8812BU's map 1 is already `0fff` by default (ACK and CTS dropped), so it gains less.
 - **Counterpart:**
-  - the saving is 27 % of `now_link`'s camera CPU on the busy channel and 18 % on the quiet one, about 4 % and 2.5 % of one core. The ground (x86) moved about 2 ms/s;
+  - the saving is 27 % of `now_link`'s camera CPU on the busy channel and 18 % on the quiet one, about 4 % and 2.5 % of one core. The ground (x86) moved about 2 ms/s on the busy channel and 0.3 ms/s on the quiet one;
   - `drop_ctrl` starves anything on the host that reads control frames (a beamformee needs NDPA);
   - the 8812BU passed about 2 foreign unicast frames/s with the address filter on; what they are was not traced;
   - not measured: the 8812CU, a USB3 sender, a long soak with the switches shipped on in `now_link`.
@@ -1146,7 +1146,7 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
 
 ### 2026-11-21 the RTL8733BU and the bulk-multiple fault (8733BU → 8812BU, dev host)
 - **Question:** does the 8733B have the fault fixed on Jaguar2/3 by OpenIPC/devourer#592, and does its own pad hold?
-- **Setup:** the 8733BU (USB2, MPS 512, 40-byte descriptor) sends to the 8812BU, ch36, MCS4, 60 s. `NOW_FORCE_LEN=984` cuts every 50th frame to 984 B, so descriptor + MPDU = 1024. Raw logs: `bench/logs/2026-11-21-rxfilter-x86/` (`F984`, `N984`).
+- **Setup:** the 8733BU (USB2, MPS 512, 40-byte descriptor) sends to the 8812BU, ch36, MCS4, 60 s. `NOW_FORCE_LEN=984` cuts every 50th frame longer than 984 B to 984 B (658 of 34,091 frames: shorter frames are not counted), so descriptor + MPDU = 1024. Raw logs: `bench/logs/2026-11-21-rxfilter-x86/` (`F984`, `N984`).
 
   | Build | Frames cut to 984 B | Lost |
   |---|---|---|
