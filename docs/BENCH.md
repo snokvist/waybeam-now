@@ -975,3 +975,54 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
   - one 60 s run, near field;
   - latency not measured: the hosts' clocks are not synchronised;
   - venc output is real but the scene was static.
+
+### 2026-11-20 the cell 4 bad receipts: zero-copy USB RX on the SSC338Q
+- **Setup:**
+  - as the 8 Mbit/s cell 4 run above: camera .232 (RTL8812EU `0bda:a81a`) at −48 qdB, ground RTL8733BU `0bda:f72b@1-1.2` at −96 qdB, ch36;
+  - venc at 8000 kbit/s.
+- **Cause, found by the correctness review (its raw logs are in its scratch dir, recounted here):**
+  - devourer's default zero-copy RX (`usb.rx_zerocopy`, usbfs DMA memory) hands up stale 64-byte aligned blocks behind a current header and a clean CRC bit;
+  - a software FCS over every frame the chip called clean, A-B-A, same binary:
+
+    | Zero-copy | Length | Software FCS bad | `rx.parse_abort` |
+    |---|---|---|---|
+    | on | 132 s | 275 of 160 000 | 161 |
+    | off | 93 s | **0 of 140 000** | **0** |
+    | on | 58 s | 81 of 60 000 | 37 |
+
+  - the same buffer read twice in one callback differed in whole aligned 64-byte blocks;
+  - the x86 ground had 0 bad of 248 966 frames, 0 aborts.
+- **Why it mattered beyond the statistics:** both directions accept only a number above the last one seen until an epoch change (WIRE §7.6, §7.7). One corrupted frame carrying a high counter or receipt sequence would stop that direction until the far end restarts.
+- **Fix (`fix/rx-host-corruption`):** zero-copy off, and the radio layer checks the FCS itself on the copy it keeps (`rx.fcs_host`, `rx.unverified`).
+- **This branch on air** (logs `bench/logs/2026-11-20-rx-fcs-host/`, 120 s each, camera-side counts from the camera's NDJSON):
+
+  | Arm | Zero-copy | `rx.fcs_host` | `rx.parse_abort` | Video sent / lost (receipts) | Ground video | Link down |
+  |---|---|---|---|---|---|---|
+  | 1 | on (old default) | 1 | 204 | 94 630 / 73 | 94 958 | never |
+  | 2 | off (shipped) | 0 | 0 | 67 496 / 15 | 67 718 | never |
+
+  - The first version of the check read the USB buffer, then copied it, and counted 0 in the same setup with 164 aborts. Checking the copy fixed it.
+  - Arm 1's 1 catch is per frame addressed to this link (about 40 receipts/s); a corrupted address makes a frame foreign and it is dropped before the check.
+- **Counterpart:**
+  - arm 2 is the rerun after .232 rebooted (the first run's camera log was lost with `/tmp`). venc sent fewer datagrams after the reboot, 549/s against 769/s, so the loss counts are not like for like; the parse aborts and `rx.fcs_host` are the measure;
+  - near field only;
+  - waybeam-link on .232 uses the same devourer default and was not checked.
+
+### 2026-11-21 the kernel cause: usbfs maps coherent memory cached (SSC338Q, 4.9.84)
+- **Cause:** `usbdev_mmap()` in 4.9.84 maps `usb_alloc_coherent()` memory (uncached on the Cortex-A7) to userspace with `remap_pfn_range()` and cached attributes. Mainline fixed it in 2020 (2bef9aed6f0e, a0e710a7def4; final form d0b861653f8c). It never reached linux-4.9.y, and OpenIPC's `sigmastar-infinity6e` kernel still has it.
+- **Backport:** with the double-free on a submit error (c43f28dfdc46, in 4.9-stable after 4.9.84), as OpenIPC/linux#280.
+- **Runs:** two kernels from one tree, differing only in `devio.c`, flashed alternately on .232; zero-copy forced on (`now_link.zc`), confirmed by 8 `/dev/bus/usb` mappings in `/proc/<pid>/maps`; 8733BU ground. Logs: `bench/logs/2026-11-21-usbfs-backport/`.
+
+  | Run | Kernel | Length | venc datagrams/s | `rx.parse_abort` | `rx.fcs_host` |
+  |---|---|---|---|---|---|
+  | k0 | unpatched `#8` | 120 s | 584 | 8 | 0 |
+  | k0b | unpatched `#8` | 300 s | 582 | 19 | 1 |
+  | k1 | patched `#12` | 300 s | 583 | **0** | **0** |
+  | k0c | unpatched `#8` | 300 s | 759 | 491 | 1 |
+  | k1b | patched `#12` | 300 s | 585 | **0** | **0** |
+
+- **Counterpart:**
+  - the unpatched failure count varies widely between runs (19 to 491), for reasons this test cannot see;
+  - `rx.fcs_host` counts only this link's frames;
+  - near field;
+  - waybeam-now ships with zero-copy off regardless: other cameras run unpatched kernels.

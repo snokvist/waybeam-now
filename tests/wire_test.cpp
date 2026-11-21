@@ -94,5 +94,16 @@ int main() {
 
   // Largest MPDU on the air: 24 + 12 + 1420 + 4.
   CHECK(kHdrsLen + kMaxPayload + kFcsLen == 1460);
+  // The FCS: the CRC-32 check value, and an 802.11 frame's own FCS.
+  {
+    const uint8_t v[] = {'1', '2', '3', '4', '5', '6', '7', '8', '9'};
+    CHECK(fcs32(v, sizeof v) == 0xCBF43926u);
+    CHECK(fcs32(v, 0) == 0);
+    std::vector<uint8_t> f(60, 0x5A);
+    put_le32(f.data() + 56, fcs32(f.data(), 56));
+    CHECK(fcs32(f.data(), 60) == 0x2144DF1Cu);  // the CRC-32 residue
+    f[20] ^= 0x01;
+    CHECK(fcs32(f.data(), 56) != get_le32(f.data() + 56));
+  }
   return check_done("wire");
 }
