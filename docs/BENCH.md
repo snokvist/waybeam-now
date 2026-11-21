@@ -1342,6 +1342,7 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
   - Failed blocks did not rise; they fell with the datagram count (16 → 7, 4 → 3, 5 → 3).
   - Video waited at most 7 ms in the host queue, against the 20 ms deadline. Every expiry (13, 12 and 5 in the auto arms) fell in the first second, the startup backlog. A send call took at most 3.2 ms at the large sizes.
   - ACK at ~3330: 89 retries for 34,889 delivered (0.26 %), the same share as 1400 (0.27 %, per-slice K60on).
+  - Broken frames after the filter (venc session's decode, from 1 s after the stream starts): 100 fps 11/7557 → 6/7557, 60 fps 3/4526 → 3/4530, 30 fps 1/2266 → 1/2351, K60auto 0. The automatic size is never worse.
 - **Counterpart:**
   - Near field only. Loss is event-like here; at range it grows with frame length, and RS at the same 25 % is coarser with larger symbols (venc's replay). Repeat at range before making the automatic size the default.
   - One 80 s arm per cell; the broken-frame counts come from the venc session's decode of these pcaps.
