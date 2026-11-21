@@ -31,24 +31,37 @@ void FecFilter::push(const uint8_t* d, size_t n, uint64_t now_us) {
     parity_pkts++;
     if (!have_ssrc_ || (ssrc ^ kFecSsrcXor) != ssrc_) {
       end_frame();
-      armed_ = false;
+      since_parity_ = kFecArmFrames;
       have_ssrc_ = true;
       ssrc_ = ssrc ^ kFecSsrcXor;
       next_ = 1u << 20 | be16(d + 16);  // extended seqs start at this block
+      last_us_ = now_us;
     }
+    resync(be16(d + 16), now_us);
     return parity(d, n, now_us);
   }
   if (!have_ssrc_ || ssrc != ssrc_) return emit_(d, n);
+  resync(be16(d + 2), now_us);
   pt_ = d[1] & 0x7F;
   new_frame(be32(d + 4));
   const uint32_t e = ext(be16(d + 2));
-  if (!armed_ || e < next_) {
+  if (!armed() || e < next_) {
     next_ = std::max(next_, e + 1);
     return emit_(d, n);
   }
-  pkts_[e].assign(d, d + n);
+  if (!pkts_.try_emplace(e, d, d + n).second) return;  // a duplicate of one held
   held_bytes_ += n;
   drain(now_us);
+}
+
+// After a long silence the seq may have moved by any amount: start the
+// extended seqs again at this datagram.
+void FecFilter::resync(uint16_t seq, uint64_t now_us) {
+  if (now_us - last_us_ > kFecResyncUs) {
+    end_frame();
+    next_ = 1u << 20 | seq;
+  }
+  last_us_ = now_us;
 }
 
 void FecFilter::new_frame(uint32_t ts) {
@@ -61,7 +74,7 @@ void FecFilter::parity(const uint8_t* d, size_t n, uint64_t now_us) {
   new_frame(be32(d + 4));
   frame_parity_ = true;
   const uint32_t base = ext(be16(d + 16));
-  if (!armed_) {  // passed through; the next frame starts right after this block
+  if (!armed()) {  // passed through; the next frame starts right after this block
     next_ = std::max(next_, base + d[14]);
     return;
   }
@@ -151,7 +164,7 @@ uint32_t FecFilter::end_all() const {
 
 void FecFilter::end_frame() {
   give_up(end_all());
-  armed_ = frame_parity_;
+  since_parity_ = frame_parity_ ? 0 : std::min(since_parity_ + 1, kFecArmFrames);
   frame_parity_ = false;
   pkts_.clear();
   blk_ = Block{};

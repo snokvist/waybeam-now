@@ -303,8 +303,9 @@ status record: nothing acts on it today (no adaptor for waybeam_venc).
 - **The ground side** feeds waybeam-hub's RTP input with
   `--video-out udp://127.0.0.1:5600`.
 - **The FEC filter** (D3, `include/now/fec.h`) sits before video out and is
-  always on. It acts only on a stream whose previous frame carried venc
-  parity (PT 100):
+  always on. It acts only on a stream that carried venc parity (PT 100) in
+  one of its last 8 frames, so a small frame venc sends without parity
+  does not disarm the next:
   - In-order packets pass at once.
   - After a gap, later packets wait until the block is rebuilt, or until the
     order shows it cannot be (a later block's parity, or a later frame).
