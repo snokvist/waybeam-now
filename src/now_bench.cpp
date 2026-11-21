@@ -46,10 +46,11 @@ struct Opts {
   size_t len = 1400;
   std::optional<int> txpwr_qdb;
   uint32_t duration_s = 10;
-  uint8_t retry = 16;            // D21, for the attenuator sweep
-  unsigned lifetime_us = 68000;  // D21; 0: stock queue and EDCA, for comparison
-  unsigned ack_timeout_us = 64;   // D22
+  uint8_t retry = RadioCfg{}.retry_limit;               // D21, for the attenuator sweep
+  unsigned lifetime_us = RadioCfg{}.lifetime_us;        // D21; 0: stock queue and EDCA
+  unsigned ack_timeout_us = RadioCfg{}.ack_timeout_us;  // D22
   bool ack = true;      // arm the ACK responder on our node address
+  bool mute = false;    // no ACKs and no receipts: the peer's return path fails (D23)
   bool tx_report = false;
   bool probe = false;
   bool verbose = false;
@@ -69,6 +70,7 @@ void usage() {
                "  --lifetime-us N    chip AC lifetime (default 68000, D21); 0 = stock queue and EDCA\n"
                "  --ack-timeout-us N ACK wait before a retry, 64..255 (default 64, D22)\n"
                "  --no-ack           do not arm the ACK responder (forces the peer's retries)\n"
+               "  --mute             no ACKs and no receipts: the peer's return path fails (D23)\n"
                "  --tx-report        per-frame CCX reports\n"
                "  --probe            bring the adapter up, print what it is, exit\n"
                "  -v                 info logging on stderr\n",
@@ -95,6 +97,7 @@ bool parse(int argc, char** argv, Opts* o) {
     else if (a == "--lifetime-us" && (v = val())) o->lifetime_us = unsigned(std::strtoul(v, nullptr, 10));
     else if (a == "--ack-timeout-us" && (v = val())) o->ack_timeout_us = unsigned(std::strtoul(v, nullptr, 10));
     else if (a == "--no-ack") o->ack = false;
+    else if (a == "--mute") o->mute = true, o->ack = false;
     else if (a == "--tx-report") o->tx_report = true;
     else if (a == "--probe") o->probe = true;
     else if (a == "-v") o->verbose = true;
@@ -124,7 +127,7 @@ Pct pct(std::vector<uint32_t>& v) {
 
 // Per-second counters; everything under State::mu.
 struct Sec {
-  uint64_t data = 0, send_fail = 0, receipts_sent = 0, rcpt_fail = 0;
+  uint64_t data = 0, blind = 0, send_fail = 0, receipts_sent = 0, rcpt_fail = 0;
   std::vector<uint32_t> send_us;
   uint64_t judged = 0, rejected = 0, delivered = 0, lost = 0, retried = 0;
   uint64_t heard = 0, rx_delivered = 0, rx_bytes = 0, dup = 0, retry_any = 0, retry_first = 0, receipts = 0;
@@ -248,19 +251,21 @@ int main(int argc, char** argv) {
     while (!g_stop) {
       uint64_t now = now_us();
       if (now >= next_rcpt) {
-        std::vector<uint8_t> f;
-        {
-          std::lock_guard<std::mutex> lk(st.mu);
-          f = st.link.receipt_frame();
-        }
-        uint64_t dur;
-        const bool ok = timed_send(kFloorMcs, f, &dur);  // D16
         next_rcpt += kReceiptIntervalUs;
         if (next_rcpt < now) next_rcpt = now + kReceiptIntervalUs;
-        std::lock_guard<std::mutex> lk(st.mu);
-        st.sec.receipts_sent++;
-        st.sec.rcpt_fail += !ok;
-        continue;
+        if (!o.mute) {
+          std::vector<uint8_t> f;
+          {
+            std::lock_guard<std::mutex> lk(st.mu);
+            f = st.link.receipt_frame();
+          }
+          uint64_t dur;
+          const bool ok = timed_send(kFloorMcs, f, &dur);  // D16
+          std::lock_guard<std::mutex> lk(st.mu);
+          st.sec.receipts_sent++;
+          st.sec.rcpt_fail += !ok;
+          continue;
+        }
       }
       Link::Next n;
       {
@@ -290,6 +295,7 @@ int main(int argc, char** argv) {
         const bool ok = timed_send(h.mcs, h.mpdu, &dur);
         std::lock_guard<std::mutex> lk(st.mu);
         st.sec.data++;
+        st.sec.blind += h.blind;
         st.tot_data++;
         st.sec.send_fail += !ok;
         st.sec.send_us.push_back(uint32_t(std::min<uint64_t>(dur, UINT32_MAX)));
@@ -406,7 +412,7 @@ int main(int argc, char** argv) {
     }
     std::printf(
         "{\"ev\":\"sec\",\"t\":%u,\"role\":%u,"
-        "\"tx\":{\"data\":%" PRIu64 ",\"send_fail\":%" PRIu64 ",\"rcpt_sent\":%" PRIu64 ",\"rcpt_fail\":%" PRIu64 ",\"send_us_p50\":%" PRIu64
+        "\"tx\":{\"data\":%" PRIu64 ",\"blind\":%" PRIu64 ",\"send_fail\":%" PRIu64 ",\"rcpt_sent\":%" PRIu64 ",\"rcpt_fail\":%" PRIu64 ",\"send_us_p50\":%" PRIu64
         ",\"send_us_p99\":%" PRIu64 ",\"send_us_max\":%" PRIu64 ","
         "\"link_up\":%s,\"peer_hears\":%s,\"judged\":%" PRIu64 ",\"rejected\":%" PRIu64
         ",\"delivered\":%" PRIu64 ",\"lost\":%" PRIu64 ",\"retried\":%" PRIu64
@@ -419,7 +425,7 @@ int main(int argc, char** argv) {
         ",\"foreign\":%" PRIu64
         ",\"rates\":{%s},\"rates_retry\":{%s}},"
         "\"txr\":{\"n\":%" PRIu64 ",\"airings_mean\":%.3f,\"retry_drops\":%" PRIu64 ",\"rates\":{%s}}}\n",
-        sec_n, o.role, s.data, s.send_fail, s.receipts_sent, s.rcpt_fail, sp.p50, sp.p99, sp.max,
+        sec_n, o.role, s.data, s.blind, s.send_fail, s.receipts_sent, s.rcpt_fail, sp.p50, sp.p99, sp.max,
         up ? "true" : "false", hears ? "true" : "false", s.judged, s.rejected, s.delivered,
         s.lost, s.retried, s.delivered * o.len * 8 / 1000, ts.submitted - ts_prev.submitted,
         ts.failed - ts_prev.failed, ts.inflight, rate, s.heard, s.rx_delivered, s.rx_bytes * 8 / 1000, s.dup, s.retry_any,

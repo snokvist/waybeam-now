@@ -8,8 +8,9 @@
 // The caller owns time, the radio and the threads: it calls receipt_frame()
 // every kReceiptIntervalMs, next() whenever it may send, on_frame() for every
 // received MPDU, and push() for every datagram from an application. There is
-// no flow control here (D20): a frame is handed over as soon as it is next and
-// the link is up; the chip's lifetime expires what waits too long.
+// no flow control here (D20): a frame is handed over as soon as it is next;
+// the chip's lifetime expires what waits too long. While the link is down a
+// frame still goes, group-addressed: once, with no ACK (D23).
 //
 // Not thread-safe: the caller serialises every call.
 #pragma once
@@ -31,6 +32,7 @@ struct Handover {
   uint32_t counter = 0;
   uint8_t mcs = kFloorMcs;
   std::vector<uint8_t> mpdu;  // without FCS
+  bool blind = false;         // sent while down, to the group address (D23)
 };
 
 struct LinkConfig {
@@ -61,15 +63,12 @@ class Link {
 
   void push(Stream s, std::vector<uint8_t> data, uint64_t now_ms) { q_.push(s, std::move(data), now_ms); }
 
-  // What to hand over now, if anything. Link down flushes the queued video
-  // (§5.5) and hands nothing over. Control goes first, at the floor; video at
-  // the home rate. Wrap: the frame counter would wrap; the process must exit
-  // and be restarted (WIRE §3).
+  // What to hand over now, if anything. Control goes first, at the floor;
+  // video at the home rate. Up: to the peer; down: to the group address
+  // (D23). Wrap: the frame counter would wrap; the process must exit and be
+  // restarted (WIRE §3).
   Next next(uint64_t now_ms, Handover* out) {
-    if (!tx_.link_up(now_ms)) {
-      q_.flush_video();
-      return Next::None;
-    }
+    const bool up = tx_.link_up(now_ms);
     auto d = q_.pop(now_ms);
     if (!d) return Next::None;
     const uint32_t c = tx_.take_counter();
@@ -78,7 +77,8 @@ class Link {
     out->stream = d->stream;
     out->counter = c;
     out->mcs = video ? c_.home : kFloorMcs;
-    build_mpdu(peer_, own_, link_, header(kTypeData, video ? kFlagVideo : 0, c), d->data.data(), d->data.size(),
+    out->blind = !up;
+    build_mpdu(up ? peer_ : group_, own_, link_, header(kTypeData, video ? kFlagVideo : 0, c), d->data.data(), d->data.size(),
                &out->mpdu);
     return Next::Frame;
   }
