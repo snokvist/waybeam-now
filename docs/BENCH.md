@@ -1346,3 +1346,32 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
 - **Counterpart:**
   - Near field only. Loss is event-like here; at range it grows with frame length, and RS at the same 25 % is coarser with larger symbols (venc's replay). Repeat at range before making the automatic size the default.
   - One 80 s arm per cell; the broken-frame counts come from the venc session's decode of these pcaps.
+
+### 2026-11-21 MT7612U as the ground (probe; D10 ruling open)
+
+- **Adapters:** MT7612U `0e8d:7612@1-3` (USB 2, 6 bulk-OUT endpoints) as the ground, role 1. RTL8812BU `0bda:b812@6-1` as the sender, role 0. Both on this host, near field, −40 qdB each, channel 100, link 4e55 (kept apart from the camera's link).
+- **Build:** `feature/mt7612u-ground` (`DEVOURER_MT7612U` on). `radio.cpp` refuses an MT76 chip as the end that sends video (`RadioCfg::sends_video`), because it has no chip lifetime (D20).
+- **Logs:** `bench/logs/2026-11-21-mt7612u/`.
+- **Startup:** chip MT7612U, firmware from `/lib/firmware/mediatek`, STBC on, retry 16, responder on the derived address. devourer warns that ACK timeout 64 µs (D22) and RX-pool backpressure cannot be set. As camera (`now_link --role 0`) it exits 2: "ground only".
+- **Cell 1 (200 pps, MCS4), responder on / off:**
+  - the MT7612U heard 2,164 / 17,018 frames, of which 23 / 14,868 were retries;
+  - the sender saw 1,800 delivered, 0 lost;
+  - the MT7612U's receipts reached the sender: 356 / 348 heard.
+
+  PASS: its responder ACKs.
+- **Cell 2 (saturated 1400 B, responder on), MCS2/3/4/5:**
+  - delivered 13.2 / 16.1 / 20.9 / 24.0 Mbit/s;
+  - retry share ≤ 0.25 %;
+  - send call p99 1.6 / 1.4 / 1.1 / 1.0 ms.
+
+  PASS: MCS2 is above the 11.5 kill line, 0.7 below the RTL8812BU/8733BU pair's 13.9. The loss at saturation is the sender's chip lifetime, as on every pair.
+- **`now_link` both ends, 3800 B video** (3 datagrams per frame, 60 frames/s, 6.6 Mbit/s), plus ground control at 10/s, 30 s:
+  - video 5,400 / 5,400, in order, all STBC, latency p50/p99 2.5 / 6.0 ms;
+  - control 300 / 300 delivered, 0 retried, p50/p99 0.8 / 1.8 ms. The unicast slowdown waybeam-link saw toward a peer that never answers does not appear with a live ACKer.
+- **Muted (D23, sent blind at MCS2):** video 5,298 / 5,400 (1.9 % lost, no retries), p99 8.3 ms.
+- **Reopened ~10 times** with SIGTERM between runs: no replug needed.
+- **Missing on this chip:** RX filters (D24), ACK timeout (D22), TX reports (D25), the host FCS check (every frame counts as `unverified`). Only the sender's chip lifetime bounds video (D20), so the camera must be a Realtek.
+- **Not yet run:**
+  - live venc video from a camera (the .232 SSC338Q was off the bench for a swap);
+  - cell 5 (dead peer);
+  - range.

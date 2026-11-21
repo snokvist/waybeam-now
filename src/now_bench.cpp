@@ -188,6 +188,7 @@ int main(int argc, char** argv) {
   cfg.stbc = o.stbc;
   cfg.retry_limit = o.retry;
   cfg.lifetime_us = o.lifetime_us;
+  cfg.sends_video = o.sat || o.pps > 0;
   cfg.ack_timeout_us = o.ack_timeout_us;
   cfg.log_level = o.verbose ? Logger::Level::Info : Logger::Level::Warn;
 
