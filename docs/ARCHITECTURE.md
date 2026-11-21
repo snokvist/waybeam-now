@@ -34,7 +34,7 @@ batching.
 | # | Decision |
 |---|---|
 | D1 | Strictly 1:1. |
-| D2 | Main goal: low-latency video. (2026-11-20 redesign: nothing adapts automatically; first ruled with link rate and sender throughput adapting.) |
+| D2 | Main goal: low-latency video. (2026-11-20 redesign: nothing adapts automatically; first ruled with link rate and sender throughput adapting. 2026-11-21: one exception, D23.) |
 | D3 | A pure link layer that only states whether it is up. No encoder knowledge, no calls into applications. |
 | D4 | Sender applications are steered by pluggable adaptors, one per application, outside the link. waybeam_venc needs none (2026-11-20). |
 | D5 | Backpressure is not the feedback lever: it causes delay and frame decimation. (Clarified 2026-11-20: backpressure inside the link is allowed; it must not be the way the encoder learns to slow down. 2026-11-20 redesign: a full input queue drops its oldest datagram; the link never holds an application's socket.) |
@@ -55,6 +55,7 @@ batching.
 | D20 | 2026-11-20 redesign: stale video is bounded inside the chip (AC-queue lifetime and fast retry, §5.2), not by host flow control. The in-flight bound, write-off, tail-loss arithmetic and pacer are removed. The receipt is a liveness and statistics beacon and never holds DATA back while the link is up. |
 | D21 | 2026-11-20 redesign: the video age budget is 20 ms in the host queue plus 68 ms in the chip (first: 60 ms in the host; the chip first 20 ms, raised to 68 ms by the operator on 2026-11-21 after bench: a 20 ms lifetime dropped the tail of every IDR-sized frame, 10.6 % of frames against 0.3 % at 68 ms). Retry limit 16 (operator, 2026-11-20, after bench: 7 dropped frames at near field and bought no latency, since the chip lifetime is now the age bound); the attenuator sweep confirms it. |
 | D22 | 2026-11-21: the ACK timeout is 64 µs, and 64 is also its floor (operator, after bench: 128 → 64 saved 57–72 µs per failed attempt with no loss on a live peer; below 64 nothing more is saved). The link is for short to medium range, up to 500 m; devourer's sizing puts 64 µs at about 1 km one way. |
+| D23 | 2026-11-21: while the link is down, DATA keeps going, addressed to the link's group address: the chip sends each frame once and waits for no ACK, and the peer delivers whatever it hears. Back to the peer address as soon as the link is up. The statement still says 0 while down (D7). It lets video through when the return path (ACKs, receipts) fails first, at the cost of breakup. (First ruled, 2026-11-20: link down stops DATA and flushes the video queue; the operator replaced that.) |
 
 ## 3. Radio mode and rates
 
@@ -228,8 +229,11 @@ quarter-dB units relative to devourer's default for the chip.
   heard this end within the last second (`heard_ago` 40 or less). From
   down, it must say `heard_ago` 1 or less, so a receipt that sat in the
   peer's chip through a fade cannot raise the link.
-- **Down:** otherwise. DATA stops, the video queue is flushed (counted in
-  `expired`), the statement says 0, and receipts keep going.
+- **Down:** otherwise. The statement says 0 and receipts keep going. DATA
+  keeps going too, to the group address (D23): sent once, no ACK, counted
+  as `blind`. The peer's receiver rules already accept it (WIRE §7, step 1).
+  A unicast frame flagged NOACK in the radiotap would not do: devourer's
+  descriptors take the retry count from the config, not from that flag.
 - **A false down** needs 40 receipts lost in a row, so receipt loss of
   1–8 % is harmless. Declaring down slowly costs little now: with the knobs,
   frames sent into a dead peer expire in the chip, and the send call no
@@ -268,7 +272,7 @@ status record: nothing acts on it today (no adaptor for waybeam_venc).
 | link | up or down |
 | capacity_kbps | the cap while up, 0 while down (D7) |
 | queue_ms | age of the oldest datagram in the video queue |
-| expired | cumulative video datagrams dropped at the deadline or flushed at link-down |
+| expired | cumulative video datagrams dropped at the deadline |
 
 ## 7. Local interface and configuration (D12)
 

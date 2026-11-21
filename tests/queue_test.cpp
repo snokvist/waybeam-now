@@ -59,15 +59,6 @@ int main() {
     for (int i = 0; i < 1000; i++) q.push(Stream::Video, dg(1), uint64_t(i) * 2);  // 500/s for 2 s
     CHECK(q.stats().expired[1] > 980 && q.stats().overflow[1] == 0);
   }
-  // Link down: the video queue goes to `expired`; control stays.
-  {
-    TxQueues q;
-    for (int i = 0; i < 5; i++) q.push(Stream::Video, dg(1), 0);
-    q.push(Stream::Control, dg(2), 0);
-    q.flush_video();
-    CHECK(q.video_empty() && q.stats().expired[1] == 5 && !q.empty());
-    CHECK(q.video_age_ms(10) == 0);
-  }
   // A clock read before the push (another thread) is age 0, not a wrap.
   {
     TxQueues q;

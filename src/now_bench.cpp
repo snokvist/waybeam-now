@@ -124,7 +124,7 @@ Pct pct(std::vector<uint32_t>& v) {
 
 // Per-second counters; everything under State::mu.
 struct Sec {
-  uint64_t data = 0, send_fail = 0, receipts_sent = 0, rcpt_fail = 0;
+  uint64_t data = 0, blind = 0, send_fail = 0, receipts_sent = 0, rcpt_fail = 0;
   std::vector<uint32_t> send_us;
   uint64_t judged = 0, rejected = 0, delivered = 0, lost = 0, retried = 0;
   uint64_t heard = 0, rx_delivered = 0, rx_bytes = 0, dup = 0, retry_any = 0, retry_first = 0, receipts = 0;
@@ -290,6 +290,7 @@ int main(int argc, char** argv) {
         const bool ok = timed_send(h.mcs, h.mpdu, &dur);
         std::lock_guard<std::mutex> lk(st.mu);
         st.sec.data++;
+        st.sec.blind += h.blind;
         st.tot_data++;
         st.sec.send_fail += !ok;
         st.sec.send_us.push_back(uint32_t(std::min<uint64_t>(dur, UINT32_MAX)));
@@ -406,7 +407,7 @@ int main(int argc, char** argv) {
     }
     std::printf(
         "{\"ev\":\"sec\",\"t\":%u,\"role\":%u,"
-        "\"tx\":{\"data\":%" PRIu64 ",\"send_fail\":%" PRIu64 ",\"rcpt_sent\":%" PRIu64 ",\"rcpt_fail\":%" PRIu64 ",\"send_us_p50\":%" PRIu64
+        "\"tx\":{\"data\":%" PRIu64 ",\"blind\":%" PRIu64 ",\"send_fail\":%" PRIu64 ",\"rcpt_sent\":%" PRIu64 ",\"rcpt_fail\":%" PRIu64 ",\"send_us_p50\":%" PRIu64
         ",\"send_us_p99\":%" PRIu64 ",\"send_us_max\":%" PRIu64 ","
         "\"link_up\":%s,\"peer_hears\":%s,\"judged\":%" PRIu64 ",\"rejected\":%" PRIu64
         ",\"delivered\":%" PRIu64 ",\"lost\":%" PRIu64 ",\"retried\":%" PRIu64
@@ -419,7 +420,7 @@ int main(int argc, char** argv) {
         ",\"foreign\":%" PRIu64
         ",\"rates\":{%s},\"rates_retry\":{%s}},"
         "\"txr\":{\"n\":%" PRIu64 ",\"airings_mean\":%.3f,\"retry_drops\":%" PRIu64 ",\"rates\":{%s}}}\n",
-        sec_n, o.role, s.data, s.send_fail, s.receipts_sent, s.rcpt_fail, sp.p50, sp.p99, sp.max,
+        sec_n, o.role, s.data, s.blind, s.send_fail, s.receipts_sent, s.rcpt_fail, sp.p50, sp.p99, sp.max,
         up ? "true" : "false", hears ? "true" : "false", s.judged, s.rejected, s.delivered,
         s.lost, s.retried, s.delivered * o.len * 8 / 1000, ts.submitted - ts_prev.submitted,
         ts.failed - ts_prev.failed, ts.inflight, rate, s.heard, s.rx_delivered, s.rx_bytes * 8 / 1000, s.dup, s.retry_any,

@@ -2,7 +2,7 @@
 // A whole link with no radio: two Links passing MPDUs in memory, 1 ms steps,
 // receipts every 25 ms. Covers what the sender thread decides (ARCHITECTURE
 // §5.2–§5.5, WIRE §6–§8): priority and rates, link-up, no flow control on a
-// lost receipt (D20), an outage and its link-down flush, a slow air and the
+// lost receipt (D20), an outage and blind sending while down (D23), a slow air and the
 // host deadline, a peer restart, and the statement.
 #include <algorithm>
 #include <cstring>
@@ -51,6 +51,7 @@ struct Air {
   bool in_order = true;
   // At a:
   uint64_t handed[2] = {}, video_not_home = 0, control_not_floor = 0, max_queue_ms = 0;
+  uint64_t blind = 0, blind_wrong = 0;  // D23: blind exactly while down, and then group-addressed
 
   explicit Air(uint8_t home = 4)
       : a(std::make_unique<Link>(cfg(0, 0xA1, home))), b(std::make_unique<Link>(cfg(1, 0xB1))), home_(home) {}
@@ -91,6 +92,8 @@ struct Air {
     Handover h;
     while (air_free && a->next(t, &h) == Link::Next::Frame) {
       handed[size_t(h.stream)]++;
+      blind += h.blind;
+      blind_wrong += h.blind == a->sender().link_up(t) || h.blind != ((h.mpdu[4] & 1) != 0);
       if (h.stream == Stream::Video) video_not_home += h.mcs != home_;
       else control_not_floor += h.mcs != kFloorMcs;
       to_b(h.mpdu, true);
@@ -146,12 +149,14 @@ int main() {
     air.run(1000);
     CHECK(air.handed[1] - h0 == 500 && air.a->sender().link_up(air.t) && air.max_queue_ms == 0);
   }
-  // Before link-up, video is flushed, not queued for later (§5.5).
+  // Before link-up, video goes blind (D23): group-addressed, and b hears it;
+  // the statement still says 0.
   {
     Air air;
     air.b_to_a = false;
     air.run(500);
-    CHECK(air.video == 0 && air.handed[1] == 0 && air.a->queues().stats().expired[1] >= 240);
+    CHECK(air.handed[1] == 250 && air.blind == 250 && air.blind_wrong == 0 && air.video == 250);
+    CHECK(!air.stmt.link_up && air.stmt.capacity_kbps == 0 && air.up_not_cap == 0);
   }
   // Control first, at the floor, ahead of queued video, at the home rate.
   {
@@ -164,22 +169,42 @@ int main() {
     CHECK(air.a->next(air.t, &h) == Link::Next::Frame && h.stream == Stream::Video && h.mcs == 5);
     CHECK(air.a->next(air.t, &h) == Link::Next::None);
   }
-  // Outage both ways for 1.5 s: down within about a second, the queued video
-  // flushed, statement 0; then up again with fresh video.
+  // Outage both ways for 1.5 s: down within about a second, video keeps
+  // going blind, statement 0; then up again, back to the peer address.
   {
     Air air;
     air.run(1000);
+    const uint64_t b0 = air.blind;
     air.a_to_b = air.b_to_a = false;
     air.run(1500);
     CHECK(!air.a->sender().link_up(air.t) && air.a->queues().video_age_ms(air.t) == 0);
-    CHECK(!air.stmt.link_up && air.stmt.capacity_kbps == 0 && air.stmt.expired > 0);
+    CHECK(!air.stmt.link_up && air.stmt.capacity_kbps == 0 && air.blind - b0 > 200);
     air.a_to_b = air.b_to_a = true;
     air.max_age = 0;
     const uint64_t v0 = air.video;
-    air.run(2000);
-    CHECK(air.a->sender().link_up(air.t) && air.video - v0 > 900);
+    air.run(1000);
+    const uint64_t b1 = air.blind;
+    air.run(1000);
+    CHECK(air.a->sender().link_up(air.t) && air.video - v0 > 900 && air.blind == b1);
     CHECK(air.max_age <= 20 && air.in_order);  // nothing older than the host deadline
-    CHECK(air.stmt.link_up && air.stmt.capacity_kbps == 8000 && air.up_not_cap == 0);
+    CHECK(air.stmt.link_up && air.stmt.capacity_kbps == 8000 && air.up_not_cap == 0 && air.blind_wrong == 0);
+  }
+  // The uplink alone fails (D23's case): a hears no receipts and goes down,
+  // but b still hears every video frame, sent blind; the statement says 0.
+  // When receipts return, the link comes up and video goes to the peer again.
+  {
+    Air air;
+    air.run(1000);
+    air.b_to_a = false;
+    const uint64_t v0 = air.video;
+    air.run(3000);
+    CHECK(!air.a->sender().link_up(air.t) && !air.stmt.link_up && air.stmt.capacity_kbps == 0);
+    CHECK(air.video - v0 == 1500 && air.blind > 900 && air.in_order);
+    air.b_to_a = true;
+    air.run(500);
+    const uint64_t b1 = air.blind;
+    air.run(500);
+    CHECK(air.a->sender().link_up(air.t) && air.blind == b1 && air.blind_wrong == 0 && air.up_not_cap == 0);
   }
   // The air carries less than is offered (one frame per 2 ms, 1000/s
   // offered): video backs up and expires at the 20 ms host deadline; nothing

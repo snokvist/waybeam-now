@@ -38,7 +38,7 @@ A non-QoS Data frame, 24-byte header, as p2plink uses (waybeam-p2p `include/p2p/
 |---|---|---|---|
 | 0 | 2 | frame control | `08 00`: Data, subtype 0, ToDS and FromDS clear |
 | 2 | 2 | duration | 0 |
-| 4 | 6 | addr1 | DATA: the peer's node address. RECEIPT and trial copy: the group address |
+| 4 | 6 | addr1 | DATA: the peer's node address while the link is up, the group address while it is down (ARCHITECTURE D23). RECEIPT and trial copy: the group address |
 | 10 | 6 | addr2 | the sender's node address |
 | 16 | 6 | addr3 | the link address |
 | 22 | 2 | sequence control | sent as 0. A chip may overwrite it; receivers ignore it |
@@ -188,7 +188,7 @@ Not on the air: a 16-byte datagram on the local statement socket, every
 | 3 | 1 | link | 0 = down, 1 = up |
 | 4 | 4 | capacity_kbps | video capacity in kbit/s: 8000 (the cap) while the link is up, 0 while it is down |
 | 8 | 4 | queue_ms | age in ms of the oldest datagram in the video queue |
-| 12 | 4 | expired | video datagrams dropped at their deadline (or flushed at link-down) since start |
+| 12 | 4 | expired | video datagrams dropped at their deadline since start |
 
 ## 10. Examples
 

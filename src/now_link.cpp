@@ -107,7 +107,7 @@ struct State {
   std::condition_variable cv;  // the reader and a receipt wake the sender
   Link link;
   // Cumulative counters, printed as they stand once a second.
-  uint64_t sent[2] = {}, send_fail = 0;
+  uint64_t sent[2] = {}, send_fail = 0, blind = 0;
   uint64_t judged_delivered = 0, judged_lost = 0, judged_retried = 0;
   uint64_t rx_delivered[2] = {}, rx_dup = 0, heard = 0;
   uint64_t in_bad = 0;         // empty or oversize datagrams (WIRE §4), not sent
@@ -264,7 +264,7 @@ int main(int argc, char** argv) {
         std::unique_lock<std::mutex> lk(st.mu);
         n = st.link.next(now / 1000, &h);
         if (n == Link::Next::None) {
-          // Nothing to send, or the link is down: sleep to the next receipt,
+          // Nothing to send: sleep to the next receipt,
           // or until a push or a receipt wakes us.
           st.cv.wait_for(lk, std::chrono::microseconds(next_rcpt > now ? next_rcpt - now : 50));
           continue;
@@ -279,6 +279,7 @@ int main(int argc, char** argv) {
       const bool ok = send(h.mcs, h.mpdu);
       std::lock_guard<std::mutex> lk(st.mu);
       st.sent[size_t(h.stream)]++;
+      st.blind += h.blind;
       st.send_fail += !ok;
     }
   });
@@ -364,7 +365,7 @@ int main(int argc, char** argv) {
         "{\"ev\":\"sec\",\"t\":%u,\"link_up\":%s,\"mcs\":%u,\"queue_ms\":%u,\"capacity_kbps\":%u,"
         "\"in\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"bad\":%" PRIu64 ",\"expired_video\":%" PRIu64
         ",\"expired_control\":%" PRIu64 ",\"overflow_video\":%" PRIu64 ",\"overflow_control\":%" PRIu64 "},"
-        "\"tx\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"send_fail\":%" PRIu64
+        "\"tx\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"blind\":%" PRIu64 ",\"send_fail\":%" PRIu64
         ",\"delivered\":%" PRIu64 ",\"lost\":%" PRIu64 ",\"retried\":%" PRIu64 "},"
         "\"rx\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"dup\":%" PRIu64 ",\"heard\":%" PRIu64
         ",\"rssi\":%.1f,\"fcs_host\":%" PRIu64 ",\"unverified\":%" PRIu64 "},"
@@ -374,7 +375,7 @@ int main(int argc, char** argv) {
         ",\"errors\":%" PRIu64 ",\"statements\":%" PRIu64 ",\"statements_missed\":%" PRIu64 "}}\n",
         sec_n, s.link_up ? "true" : "false", l.video_mcs(), s.queue_ms, s.capacity_kbps,
         qs.queued[1], qs.queued[0], st.in_bad, qs.expired[1], qs.expired[0], qs.overflow[1], qs.overflow[0],
-        st.sent[1], st.sent[0], st.send_fail, st.judged_delivered, st.judged_lost, st.judged_retried,
+        st.sent[1], st.sent[0], st.blind, st.send_fail, st.judged_delivered, st.judged_lost, st.judged_retried,
         st.rx_delivered[1], st.rx_delivered[0], st.rx_dup, st.heard,
         st.rssi_n ? double(st.rssi_sum) / double(st.rssi_n) : 0.0, rc.rx_fcs_host, rc.rx_unverified, st.rcpt_send_fail,
         st.rcpt_heard, st.rcpt_lost, st.rcpt_late, st.rcpt_rejected, double(st.sec_rcpt_gap_max_us) / 1000.0,

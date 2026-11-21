@@ -6,13 +6,11 @@
 //
 // - Bounds: video 128 datagrams, control 32. A push to a full stream drops
 //   its oldest datagram (D5, operator 2026-11-20), counted in `overflow`
-//   (not `expired`, which WIRE §9 defines as deadline or flush), so the
+//   (not `expired`, which WIRE §9 defines as the deadline), so the
 //   reader never stops reading and no age hides in the kernel socket queue.
 // - Deadlines (D21): a video datagram older than 20 ms, a control one older
 //   than 200 ms, is dropped at the next push, pop or age read, counted in
 //   `expired`.
-// - Link down flushes the video queue into `expired` (§5.5), so the link comes
-//   back with fresh video.
 //
 // Not thread-safe: the caller serialises every call.
 #pragma once
@@ -33,7 +31,7 @@ struct Datagram {
 
 struct QueueStats {
   uint64_t queued[2] = {};    // by Stream
-  uint64_t expired[2] = {};   // dropped unsent: deadline or link-down flush
+  uint64_t expired[2] = {};   // dropped unsent at the deadline
   uint64_t overflow[2] = {};  // dropped unsent: the oldest, by a push to a full stream
 };
 
@@ -70,12 +68,6 @@ class TxQueues {
 
   bool empty() const { return q_[0].empty() && q_[1].empty(); }
   bool video_empty() const { return q_[1].empty(); }
-
-  // §5.5: link down. The video queue is flushed into `expired`.
-  void flush_video() {
-    st_.expired[1] += q_[1].size();
-    q_[1].clear();
-  }
 
   // §6 queue_ms: the age of the oldest video datagram, after expiry.
   uint32_t video_age_ms(uint64_t now_ms) {
