@@ -50,8 +50,11 @@ struct RadioCfg {
   uint16_t link_id = 0;            // addr3 filter in the RX callback (WIRE §1)
   std::optional<Mac> ack_addr;     // SetAckResponder(this) after bring-up; nullopt = do not answer
   std::optional<int> txpwr_offset_qdb;  // SetTxPowerOffsetQdb after InitWrite (D19)
-  bool tx_report = false;          // DeviceConfig tx.report: per-frame CCX reports (not on the 8733BU)
+  bool tx_report = false;          // DeviceConfig tx.report: per-frame CCX reports
   uint8_t retry_limit = 16;        // D21
+  // D22: how long the MAC waits for an ACK before it retries (64..255 µs).
+  // Every failed attempt waits all of it; below 64 the chip saves nothing.
+  unsigned ack_timeout_us = 64;
   // D20/D21: the chip drops a frame queued longer than this. 0: stock queue
   // and EDCA (data on MGMT where devourer puts it), for bench comparison only.
   unsigned lifetime_us = 68000;  // D21: covers an IDR-sized frame's airtime

@@ -10,7 +10,8 @@ design change.
 
 - Host: the x86 dev host (.242). Both ends run on it as separate processes,
   one adapter each, so `lat_us` (handover to delivery, one monotonic clock)
-  is meaningful. At most two adapters plugged at once.
+  is meaningful. Up to three adapters may be plugged; a run claims only the
+  ones it names (operator, 2026-11-21).
 - Near field, no attenuator. Every number here is near field.
 - Adapters are named `chip VID:PID@bus-port`. The four targets (D10):
 
@@ -1166,3 +1167,35 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
 
 - **The test could have failed:** usbmon on bus 8 during `J984u` saw 56 bulk-OUT transfers of exactly 1024 bytes in 5 s. All completed with status 0, and none was followed by a zero-length packet. So the 8812A chip takes an exact-multiple transfer without a ZLP; no pad is needed and no devourer change follows.
 - **Counterpart:** USB3 only. At USB2 (MPS 512) the same 1024-byte transfer is also an exact multiple, but it was not run.
+
+### 2026-11-21 the ACK timeout: how long a failed attempt waits (RTL8812BU ↔ RTL8733BU)
+- **Why:** every failed attempt waits the whole ACK window before it retries. waybeam-now had it fixed at devourer's 128 µs, which is sized for about 15 km of round trip. The link is meant for up to 500 m.
+- **Setup:** both adapters on the dev host, ch36, MCS4, 1400 B, retry 16, lifetime 68 ms, fast retry on. 8812BU `0bda:b812@6-1` at −40 qdb, 8733BU `0bda:f72b@1-1.2` at −96 qdb. `now_bench --ack-timeout-us N` on both ends (only the sender's matters). CCX reports on. 20 s per arm, window 4–18 s; repeats 40 s, window 4–38 s. Raw logs: `bench/logs/2026-11-21-ack-timeout/` (arm names below).
+- **Dead peer** (receiver `--no-ack`, sender saturating, so the chip airs back to back and copies/s = 1 / time per attempt):
+
+  | Sender → receiver | 128 µs | 64 µs | 33 µs |
+  |---|---|---|---|
+  | 8812BU → 8733BU, copies heard/s (`D128b`, `D64b`, `D33b`) | 1 580 (633 µs per attempt) | 1 781 (561 µs) | 1 774 (564 µs) |
+  | 8733BU → 8812BU, airings/s from CCX (`D128a`, `D64a`, `D33a`) | 1 826 (548 µs) | 2 035 (491 µs) | 2 060 (485 µs) |
+
+  - 128 → 64 saves 57–72 µs per failed attempt, about the 64 µs taken off.
+  - 64 → 33 saves 0–6 µs, not 31: below about 64 µs something else sets the wait. So 33 buys nothing and gives up range.
+  - The 8812BU's own CCX airing count is not used here: at saturation it counts frames that expired in the queue before airing as one airing each.
+- **Live peer** (receiver ACKs, 500 frames/s):
+
+  | Sender | ACK timeout | Airings per frame | Retry share (receiver) | Lost |
+  |---|---|---|---|---|
+  | 8812BU (`L128b`, `L64b`, `L33b`) | 128 / 64 / 33 µs | 1.01 / 1.01 / 1.00 | 0.40 / 0.48 / 0.25 % | 0 / 0 / 0 |
+  | 8733BU (`L128a`, `L64a`, `L33a`) | 128 / 64 / 33 µs | 1.00 / 1.01 / 1.02 | 0.28 / 0.84 / 1.35 % | 0 / 0 / 0 |
+  | 8733BU, 40 s repeats (`L128a2`, `L64a2`, `L33a2`) | 128 / 64 / 33 µs | 1.01 / 1.01 / 1.01 | 0.67 / 0.57 / 0.60 % | 0 / 0 / 0 |
+  | 8812BU, control (`L8b`) | **8 µs** | **4.28** | **71 %** | **120** |
+  | 8733BU, control (`L8a`) | **8 µs** | **8.76** | **86 %** | **179** |
+
+  - The 8 µs control is shorter than the ACK takes to arrive, so the setting reaches the chip on both.
+  - The first 8733BU arms looked like a trend; the interleaved 40 s repeats show none.
+- **Counterpart:**
+  - near field only. At 64 µs devourer's own sizing (about 6.7 µs per km of round trip plus about 50 µs) covers about 2 km of round trip, about 1 km one way. 500 m is not measured;
+  - on a healthy link (retry share 0.2–2.4 %) the saving is negligible airtime. It counts during a fade: about 12 % more attempts fit in the 68 ms lifetime, and a full 17-airing chain is about 1 ms shorter;
+  - the 8812EU (Jaguar3) and the 8812CU are not measured; devourer programs the same register on them. Jaguar1 (8812AU) is not built here.
+- **Decision:** the operator set 64 µs as the default and the floor (D22). The 8 µs control above ran before the floor existed.
+- **Also measured:** the 8733BU does give one CCX report per frame (300/s at 300 frames/s, airings and final rate filled in). devourer reloads its firmware at every bring-up for that. `ARCHITECTURE.md` §8 said it had none.
