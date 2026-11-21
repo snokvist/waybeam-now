@@ -45,8 +45,10 @@ text-transform:uppercase;letter-spacing:.03em;background:var(--stale)}
 .seg button.on{background:var(--fg);color:var(--bg)}
 .btn{border:1px solid var(--line);border-radius:8px}
 main{max-width:720px;margin:0 auto;padding:8px 12px 24px}
-.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:8px}
-@media (max-width:420px){.kpis{grid-template-columns:repeat(2,1fr)}}
+.kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-bottom:8px}
+@media (max-width:420px){.kpis{grid-template-columns:repeat(3,1fr)}}
+.tag{font-size:12px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--mute)}
+.tag.on{color:var(--good);border-color:var(--good)}
 .k{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
 .k b{display:block;font-size:19px;font-variant-numeric:tabular-nums;line-height:1.15}
 .k span{color:var(--mute);font-size:11px}
@@ -63,7 +65,7 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:8px;paddin
 font-size:11px;max-height:45vh;color:var(--fg)}
 </style></head><body>
 <header>
- <div class="row"><span id="pill" class="pill">waiting</span><span id="why" class="why"></span>
+ <div class="row"><span id="pill" class="pill">waiting</span><span id="fec" class="tag">FEC</span><span id="why" class="why"></span>
   <span id="meta" class="meta"></span></div>
  <div class="row" style="margin-top:6px">
   <div class="seg" id="win"><button data-s="30" class="on">30 s</button><button data-s="120">2 min</button><button data-s="300">5 min</button></div>
@@ -75,6 +77,7 @@ font-size:11px;max-height:45vh;color:var(--fg)}
  <div class="k"><b id="k1">&ndash;</b><span>received/s</span></div>
  <div class="k"><b id="k2">&ndash;</b><span>lost/s</span></div>
  <div class="k"><b id="k3">&ndash;</b><span>RSSI dBm</span></div>
+ <div class="k"><b id="k4">&ndash;</b><span>parity %</span></div>
 </div>
 <div class="sh"><span class="t">Health</span><span class="key"><i class="good"></i>good <i class="degraded"></i>degraded <i class="down"></i>down</span></div>
 <canvas id="strip"></canvas>
@@ -94,12 +97,16 @@ function point(i){
  const r=k=>Math.max(0,(b[k]-a[k])/dt);
  const rxl=(a.rh>0&&b.rh>=a.rh&&b.ru>=a.ru)?Math.max(0,(b.rh-a.rh)-(b.ru-a.ru))/dt:0;
  const tn=b.tn-a.tn, rn=b.rn-a.rn;
+ // Parity as a share of the source datagrams it protects (venc-fec.md: 25 % of bytes).
+ const fp=(b.fp||0)-(a.fp||0), src=(b.rv-a.rv)-fp;
  return {t:b.t,up:b.up,v:b.v,d:r("d"),rv:r("rv"),l:r("l"),rl:rxl,cd:r("cd"),hd:r("hd"),
-  air:tn>0?(b.ta-a.ta)/tn:null,rssi:rn>0?(b.rs-a.rs)/rn:null,ra:b.ra,b:r("b")};
+  air:tn>0?(b.ta-a.ta)/tn:null,rssi:rn>0?(b.rs-a.rs)/rn:null,ra:b.ra,b:r("b"),
+  fr:r("fr"),ff:r("ff"),fp:fp/dt,ps:fp>0&&src>0?100*fp/src:null};
 }
 const CH=[
  {t:"Video",u:"/s",s:[["d","s1","delivered"],["rv","s2","received"],["b","s4","blind"]],min:0},
  {t:"Loss",u:"/s",s:[["l","s3","sent lost"],["rl","s4","received lost"],["cd","s1","chip drops"],["hd","s2","host drops"]],min:0},
+ {t:"FEC",u:"/s",s:[["rl","s4","received lost"],["fr","s2","rebuilt"],["ff","s3","failed blocks"]],min:0},
  {t:"Airings per frame",u:"",s:[["air","s1","airings"]],min:1,thr:"am",f:2},
  {t:"Peer RSSI",u:" dBm",s:[["rssi","s2","rssi"]],f:1,span:6},
  {t:"Receipt age",u:" ms",s:[["ra","s4","age"]],min:0,thr:"gm"}];
@@ -153,7 +160,8 @@ function draw(){
 }
 function kpis(p){
  const set=(id,v)=>document.getElementById(id).textContent=v;
- set("k0",fmt(p.d));set("k1",fmt(p.rv));set("k2",fmt(p.l+p.rl));set("k3",fmt(p.rssi,1));
+ set("k0",fmt(p.d));set("k1",fmt(p.rv));set("k2",fmt(p.l+p.rl));set("k3",fmt(p.rssi,1));set("k4",fmt(p.ps,1));
+ const f=document.getElementById("fec");f.textContent=p.fp>0?"FEC on":"FEC off";f.className="tag"+(p.fp>0?" on":"");
 }
 function head(s){
  const pill=document.getElementById("pill");

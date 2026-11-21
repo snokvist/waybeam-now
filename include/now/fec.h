@@ -41,6 +41,7 @@ class FecFilter {
   uint64_t due_us(uint64_t now_us) const;  // until tick() is needed; UINT64_MAX when nothing waits
 
   uint64_t recovered = 0;      // source packets rebuilt from parity
+  uint64_t parity_pkts = 0;    // parity datagrams received
   uint64_t failed_blocks = 0;  // releases that skipped a lost packet
 
  private:
