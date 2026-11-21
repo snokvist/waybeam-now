@@ -329,8 +329,9 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   im.stbc = cfg.stbc && caps.tx.stbc_ok;
   logger->info("now: {} ({}) opened, STBC {}", im.chip, format_adapter_spec(spec), im.stbc ? "on" : "off");
   // D10/D20: only these backends program the AC lifetime that bounds stale
-  // video (devourer apply_ac_tx_queue). Any other chip is ground only.
-  static constexpr const char* kSendsVideo[] = {"RTL8733B", "RTL8822B", "RTL8822C", "RTL8822E"};
+  // video (devourer apply_ac_tx_queue; the 8812A from the fork's Jaguar1
+  // change). Any other chip is ground only.
+  static constexpr const char* kSendsVideo[] = {"RTL8733B", "RTL8812A", "RTL8822B", "RTL8822C", "RTL8822E"};
   if (std::none_of(std::begin(kSendsVideo), std::end(kSendsVideo), [&](const char* c) { return im.chip == c; })) {
     if (cfg.sends_video)
       return fail(im.chip + " has no chip lifetime, so stale video would not expire (D20): ground only (--role 1)");

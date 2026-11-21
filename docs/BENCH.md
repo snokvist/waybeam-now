@@ -1395,7 +1395,7 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
   - cell 5 (dead peer);
   - range.
 
-### 2026-11-21 RTL8812AU as the ground (D10: ground only)
+### 2026-11-21 RTL8812AU as the ground (D10: ground only at first; camera below)
 
 - **Adapters:**
   - RTL8812AU `0bda:8812@6-1` (USB 3, 3 bulk-OUT endpoints, firmware built into devourer) as the ground, role 1, at −40 qdB;
@@ -1414,3 +1414,37 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
   - TX reports: 0 reached the health report (D25). Likely `radio.cpp` drops reports flagged `bmc`, and Jaguar1 sets BMC on every frame; not checked.
 - **Counterpart:** the RTL8812BU and MT7612U grounds with the same camera (`2026-11-21-mt7612u`): receipts 1.9 % / 1.1 % lost, retries 0.2 % / 1.4 %. Near field only.
 - **Not yet run:** 3800 B, cell 5, range.
+
+### 2026-11-21 RTL8812AU as the camera (devourer fork `661170f`)
+
+- **Adapters:** RTL8812AU `0bda:8812@6-1` as the camera (role 0) at −40 qdB; MT7612U `0e8d:7612@1-3` as the ground (role 1) at −80 qdB. Channel 100, link 4e55, near field, `now_bench`.
+- **Logs:** `bench/logs/2026-11-21-8812au/`. Prefixes: `d20-` stock vs knobs, `k-`/`r1-`/`r2-` knob split (debug build), `v-` final build, `flt2-`/`oao3-` RX filters.
+- **Deaf peer** (ground `--no-ack`), MCS4, 500 pps:
+  - stock (MGMT, no lifetime): delivered age p50/p99/max **5.0 s / 9.5 s / 9.5 s**;
+  - final build: **67.6 / 68.9 / 69.2 ms**.
+- **BE fast retry costs the 8812A throughput.** Saturated MCS2, 7–10 s runs, interleaved:
+
+  | Knobs | Delivered, Mbit/s |
+  |---|---|
+  | all three | 3.5 · 6.9 · 10.1 |
+  | BE + lifetime | 11.3 · 12.2 · 13.6 |
+  | BE only | 6.4 · 13.0 · 13.8 |
+  | stock | 8.9 · 12.0 · 12.7 |
+
+  Clearing the 3 ms BE TXOP is the cost. Without fast retry the deaf peer's max age was still 68.9 ms (68.7 ms with it), so devourer's Jaguar1 skips it.
+- **Final build, healthy link:**
+  - cell 2 MCS2/3/4/5: **12.1** / 16.3 / 23.2 / 28.0 Mbit/s (MCS2 above the 11.5 kill line);
+  - cell 1: 12 retries of 2,165 with ACKs, 3,492 of 4,916 without;
+  - TX reports: 1,800 counted, 1.007 airings per frame. Unicast reports now carry bmc=0 (1,999), receipts bmc=1 (405).
+- **RX filters, off → on** (debug overrides):
+  - `drop_ctrl`: 200 → 0 control frames/s at the camera (the ground's ACKs), delivery unchanged;
+  - `own_addr_only`: 855 → 77 frames/s at an RTL8812AU listening on another address, while a CV610 8733BU camera sent unicast video to an MT7612U ground on the same link. The 77 are the two ends' group receipts.
+- **Smoke on the vendored tree** (`s-`, `s1-`, `s2-`):
+  - deaf peer: max age 70.7 ms;
+  - TX reports: 1,199 counted;
+  - no control frames at the host;
+  - saturated MCS2: 9.8, then 12.6 and 13.7 Mbit/s, interleaved with stock at 12.3 and 13.0.
+- **Counterpart:**
+  - near field, one unit each, short runs;
+  - saturated throughput varies run to run (stock 8.9–13.0; one 9.8 run on the knobs);
+  - live venc through an 8812AU camera is not run yet.

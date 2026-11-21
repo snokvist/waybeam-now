@@ -7,9 +7,9 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # devourer is the radio library: the vendored copy (third_party/README.md) or a
 # checkout via -DNOW_DEVOURER_DIR=<path>. Chip set = the target adapters
 # (D10): RTL8733BU (8733B), RTL8812BU (Jaguar2 8822B), RTL8812CU (Jaguar3
-# 8822C), RTL8812EU (Jaguar3 8822E); RTL8812AU (Jaguar1) and MT7612U as the
+# 8822C), RTL8812EU (Jaguar3 8822E), RTL8812AU (Jaguar1); MT7612U as the
 # ground only. Everything else off.
-set(DEVOURER_JAGUAR1        ON  CACHE BOOL "" FORCE)  # RTL8812AU: ground only (radio.cpp)
+set(DEVOURER_JAGUAR1        ON  CACHE BOOL "" FORCE)  # RTL8812AU
 set(DEVOURER_8814           OFF CACHE BOOL "" FORCE)
 set(DEVOURER_JAGUAR2_8822B  ON  CACHE BOOL "" FORCE)
 set(DEVOURER_JAGUAR2_8821C  OFF CACHE BOOL "" FORCE)
