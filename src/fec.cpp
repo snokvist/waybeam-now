@@ -31,7 +31,7 @@ void FecFilter::push(const uint8_t* d, size_t n, uint64_t now_us) {
     parity_pkts++;
     if (!have_ssrc_ || (ssrc ^ kFecSsrcXor) != ssrc_) {
       end_frame();
-      armed_ = false;
+      since_parity_ = kFecArmFrames;
       have_ssrc_ = true;
       ssrc_ = ssrc ^ kFecSsrcXor;
       next_ = 1u << 20 | be16(d + 16);  // extended seqs start at this block
@@ -42,7 +42,7 @@ void FecFilter::push(const uint8_t* d, size_t n, uint64_t now_us) {
   pt_ = d[1] & 0x7F;
   new_frame(be32(d + 4));
   const uint32_t e = ext(be16(d + 2));
-  if (!armed_ || e < next_) {
+  if (!armed() || e < next_) {
     next_ = std::max(next_, e + 1);
     return emit_(d, n);
   }
@@ -61,7 +61,7 @@ void FecFilter::parity(const uint8_t* d, size_t n, uint64_t now_us) {
   new_frame(be32(d + 4));
   frame_parity_ = true;
   const uint32_t base = ext(be16(d + 16));
-  if (!armed_) {  // passed through; the next frame starts right after this block
+  if (!armed()) {  // passed through; the next frame starts right after this block
     next_ = std::max(next_, base + d[14]);
     return;
   }
@@ -151,7 +151,7 @@ uint32_t FecFilter::end_all() const {
 
 void FecFilter::end_frame() {
   give_up(end_all());
-  armed_ = frame_parity_;
+  since_parity_ = frame_parity_ ? 0 : std::min(since_parity_ + 1, kFecArmFrames);
   frame_parity_ = false;
   pkts_.clear();
   blk_ = Block{};

@@ -3,10 +3,12 @@
 // between the receiver and --video-out and forwards source RTP only.
 //
 // - A datagram that is not RTP, or not the stream its parity names (by SSRC),
-//   passes at once and untouched; so does every packet of a frame that follows
-//   a frame without parity ("unarmed"), gap or not. A stream without parity is
-//   therefore forwarded byte-identically.
-// - Armed (the previous frame carried parity): in-order packets pass at once
+//   passes at once and untouched; so does every packet of a frame when none of
+//   the last kFecArmFrames frames carried parity ("unarmed"), gap or not. A
+//   stream without parity is therefore forwarded byte-identically. The window
+//   lets a producer skip parity on a small frame (r = 0) without disarming the
+//   next.
+// - Armed: in-order packets pass at once
 //   and a copy is kept for the frame's blocks; after a gap, later packets wait.
 //   A block holding k of its k + r symbols is rebuilt and released in order.
 // - Give up by order: the link never reorders, so parity of a later block, or
@@ -30,6 +32,7 @@ namespace now {
 inline constexpr uint8_t kFecPt = 100;
 inline constexpr uint32_t kFecSsrcXor = 0x52534643;   // parity SSRC = media SSRC ^ this
 inline constexpr uint64_t kFecStallUs = 50000;
+inline constexpr unsigned kFecArmFrames = 8;  // frames without parity before disarming
 inline constexpr size_t kFecHoldBytes = 256 * kMaxPayload;  // waiting datagrams, at least 256 (the frame's copies kept
                                                       // for decoding are bounded by the frame itself)
 
@@ -58,7 +61,10 @@ class FecFilter {
   uint32_t end_all() const;
 
   Emit emit_;
-  bool have_ssrc_ = false, armed_ = false, frame_parity_ = false;
+  bool armed() const { return since_parity_ < kFecArmFrames; }
+
+  bool have_ssrc_ = false, frame_parity_ = false;
+  unsigned since_parity_ = kFecArmFrames;  // frames ended without parity since the last with
   uint32_t ssrc_ = 0, ts_ = 0, next_ = 0;  // next_: the next source to forward (extended seq)
   uint8_t pt_ = 96;
   std::map<uint32_t, std::vector<uint8_t>> pkts_;  // the current frame's sources, by extended seq

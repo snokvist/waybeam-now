@@ -224,16 +224,52 @@ int main() {
     CHECK(r.out.size() == from + 37 && r.f.failed_blocks == 1);
   }
 
-  {  // A frame after one without parity (r = 0) is unarmed: a gap passes at once.
+  {  // A frame after one without parity (r = 0) stays armed: its loss is rebuilt.
     Stream s;
     Rig r;
     r.push(s.frame({{8, 2}}));
-    r.push(s.frame({{12, 3}}));
     r.push(s.frame({{12, 0}}));
     const size_t from = r.out.size();
     const Stream::Frame fr = s.frame({{12, 3}});
-    r.push(fr, {4}, false);
-    CHECK(r.out.size() == from + 11 && r.f.due_us(r.t) == UINT64_MAX);
+    r.push(fr, {4});
+    CHECK(r.out.size() == from + 12 && sources_out(r, from, fr));
+    CHECK(r.f.recovered == 1 && r.f.failed_blocks == 0);
+  }
+
+  {  // Parity on every other frame (r alternating 1/0): every parity frame's loss is rebuilt.
+    Stream s;
+    Rig r;
+    r.push(s.frame({{8, 2}}));
+    for (int i = 0; i < 6; i++) {
+      const size_t from = r.out.size();
+      const Stream::Frame fr = s.frame({{12, i % 2 ? 0u : 1u}});
+      r.push(fr, i % 2 ? std::vector<unsigned>{} : std::vector<unsigned>{7});
+      CHECK(r.out.size() == from + 12 && sources_out(r, from, fr));
+    }
+    CHECK(r.f.recovered == 3 && r.f.failed_blocks == 0);
+  }
+
+  {  // FEC off: armed through kFecArmFrames frames without parity, then
+     // unarmed, and the stream passes byte-identically, gaps and all.
+    Stream s;
+    Rig r;
+    r.push(s.frame({{8, 2}}));
+    for (unsigned i = 1; i < kFecArmFrames; i++) r.push(s.frame({{12, 0}}));
+    size_t from = r.out.size();
+    const Stream::Frame last = s.frame({{12, 0}});  // the last armed frame: a gap waits
+    r.push(last, {4});
+    CHECK(r.out.size() == from + 4 && r.f.due_us(r.t) == kFecStallUs);
+    std::vector<Bytes> want(last.src.begin(), last.src.end());
+    want.erase(want.begin() + 4);
+    for (int i = 0; i < 3; i++) {  // unarmed: each frame passes at once, as sent
+      const Stream::Frame fr = s.frame({{12, 0}});
+      r.push(fr, {4});
+      for (unsigned j = 0; j < 12; j++)
+        if (j != 4) want.push_back(fr.src[j]);
+      CHECK(r.f.due_us(r.t) == UINT64_MAX);
+    }
+    CHECK(std::vector<Bytes>(r.out.begin() + long(from), r.out.end()) == want);
+    CHECK(r.f.failed_blocks == 1 && r.f.recovered == 0);
   }
 
   {  // The stall backstop releases a hold that nothing else ends.
