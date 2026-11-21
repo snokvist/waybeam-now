@@ -56,6 +56,8 @@ main{max-width:720px;margin:0 auto;padding:8px 12px 24px}
 .ch .lg{color:var(--mute);font-variant-numeric:tabular-nums;text-align:right}
 .ch canvas{display:block;width:100%;height:92px;touch-action:pan-y}
 #strip{width:100%;height:10px;display:block;border-radius:4px;margin:2px 0 8px}
+.sh{display:flex;justify-content:space-between;font-size:12px}.sh .t{font-weight:600}
+.key{color:var(--mute)}.key i{display:inline-block;width:8px;height:8px;border-radius:2px;margin:0 3px 0 6px}
 details{margin-top:6px;color:var(--mute);font-size:12px}
 pre{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px;overflow:auto;
 font-size:11px;max-height:45vh;color:var(--fg)}
@@ -74,6 +76,7 @@ font-size:11px;max-height:45vh;color:var(--fg)}
  <div class="k"><b id="k2">&ndash;</b><span>lost/s</span></div>
  <div class="k"><b id="k3">&ndash;</b><span>RSSI dBm</span></div>
 </div>
+<div class="sh"><span class="t">Health</span><span class="key"><i class="good"></i>good <i class="degraded"></i>degraded <i class="down"></i>down</span></div>
 <canvas id="strip"></canvas>
 <div id="charts"></div>
 <details id="raw"><summary>Per-second report (/health)</summary><pre id="rawpre"></pre></details>
@@ -82,7 +85,7 @@ font-size:11px;max-height:45vh;color:var(--fg)}
 "use strict";
 const POLL=250, KEEP=300;           // ms between polls; seconds kept
 const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-let win=30, paused=false, hoverT=null, S=[], P=[], lastOk=0, busy=false;
+let win=30, paused=false, hoverT=null, S=[], P=[], lastOk=0, busy=false, axis={t0:0,sp:1};
 // Rates over a rolling ~1 s: the sample now against the one about 1 s before.
 function point(i){
  const b=S[i]; let j=i; while(j>0&&b.t-S[j-1].t<=1000)j--; const a=S[j];
@@ -97,7 +100,7 @@ const CH=[
  {t:"Video",u:"/s",s:[["d","s1","delivered"],["rv","s2","received"],["b","s4","blind"]],min:0},
  {t:"Loss",u:"/s",s:[["l","s3","sent lost"],["rl","s4","received lost"],["cd","s1","chip drops"],["hd","s2","host drops"]],min:0},
  {t:"Airings per frame",u:"",s:[["air","s1","airings"]],min:1,thr:1.5,f:2},
- {t:"Peer RSSI",u:" dBm",s:[["rssi","s2","rssi"]],f:1},
+ {t:"Peer RSSI",u:" dBm",s:[["rssi","s2","rssi"]],f:1,span:6},
  {t:"Receipt age",u:" ms",s:[["ra","s4","age"]],min:0,thr:100}];
 const box=document.getElementById("charts");
 CH.forEach((c,i)=>{const d=document.createElement("div");d.className="ch";
@@ -108,18 +111,25 @@ function view(){const now=P.length?P[P.length-1].t:0;return P.filter(p=>p.t>=now
 function draw(){
  const V=view(), dpr=window.devicePixelRatio||1;
  const at=hoverT!=null&&V.length?V.reduce((m,p)=>Math.abs(p.t-hoverT)<Math.abs(m.t-hoverT)?p:m,V[0]):null;
- const t1=V.length?V[V.length-1].t:0, t0=t1-win*1000;
+ // The time axis spans the window, or the history there is while it is
+ // shorter, so the graphs and the health bar always run edge to edge.
+ const t1=V.length?V[V.length-1].t:0, t0=Math.max(t1-win*1000,V.length?V[0].t:t1), sp=Math.max(1,t1-t0);
+ axis={t0,sp};
  CH.forEach((c,i)=>{
   const cv=document.getElementById("cv"+i), w=cv.clientWidth, h=cv.clientHeight;
   if(cv.width!==w*dpr){cv.width=w*dpr;cv.height=h*dpr;}
   const g=cv.getContext("2d"); g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,w,h);
   let lo=Infinity,hi=-Infinity;
   V.forEach(p=>c.s.forEach(s=>{const v=p[s[0]];if(v!=null){lo=Math.min(lo,v);hi=Math.max(hi,v);}}));
-  if(c.thr!=null){hi=Math.max(hi,c.thr);}
-  if(!isFinite(lo)){lo=c.min!=null?c.min:0;hi=c.thr!=null?c.thr:lo+1;}
-  if(c.min!=null)lo=Math.min(c.min,lo);
-  if(hi-lo<1e-9)hi=lo+1; const pad=(hi-lo)*.12; hi+=pad; if(c.min==null)lo-=pad;
-  const L=30,R=4,T=4,B=4, X=t=>L+(t-t0)/(win*1000)*(w-L-R), Y=v=>T+(1-(v-lo)/(hi-lo))*(h-T-B);
+  if(!isFinite(lo)){lo=hi=c.min!=null?c.min:0;}
+  if(c.thr!=null)hi=Math.max(hi,c.thr);
+  // A graph with a floor keeps it and grows upward; one without (RSSI) is
+  // centred on its data. Either way it spans at least c.span, so a nearly
+  // flat line sits mid-graph instead of on an edge.
+  const span=c.span||1;
+  if(c.min!=null){lo=Math.min(c.min,lo);hi=Math.max(hi,lo+span);hi+=(hi-lo)*.1;}
+  else{const m=(lo+hi)/2,half=Math.max(hi-lo,span)/2*1.15;lo=m-half;hi=m+half;}
+  const L=30,R=4,T=4,B=4, X=t=>L+(t-t0)/sp*(w-L-R), Y=v=>T+(1-(v-lo)/(hi-lo))*(h-T-B);
   g.font="10px system-ui";g.fillStyle=css("--mute");g.strokeStyle=css("--grid");g.lineWidth=1;
   [lo,(lo+hi)/2,hi].forEach(v=>{const y=Math.round(Y(v))+.5;g.beginPath();g.moveTo(L,y);g.lineTo(w-R,y);g.stroke();
    g.fillText(fmt(v,c.f),2,Math.min(h-2,Math.max(9,y+3)));});
@@ -135,7 +145,7 @@ function draw(){
  const st=document.getElementById("strip"), w=st.clientWidth;
  if(st.width!==w*dpr){st.width=w*dpr;st.height=10*dpr;}
  const g=st.getContext("2d");g.setTransform(dpr,0,0,dpr,0,0);g.fillStyle=css("--grid");g.fillRect(0,0,w,10);
- V.forEach((p,k)=>{if(!k)return;const a=(V[k-1].t-t0)/(win*1000)*w,b=(p.t-t0)/(win*1000)*w;
+ V.forEach((p,k)=>{if(!k)return;const a=(V[k-1].t-t0)/sp*w,b=(p.t-t0)/sp*w;
   g.fillStyle=css(p.v==="good"?"--good":p.v==="degraded"?"--warn":"--bad");g.fillRect(a,0,b-a+.5,10);});
  document.getElementById("cross").textContent=at?`at −${((t1-at.t)/1000).toFixed(1)} s (tap to release)`:"";
 }
@@ -170,9 +180,9 @@ async function poll(){
 document.getElementById("win").onclick=e=>{const b=e.target.closest("button");if(!b)return;
  win=+b.dataset.s;[...e.currentTarget.children].forEach(x=>x.classList.toggle("on",x===b));draw();};
 document.getElementById("pause").onclick=e=>{paused=!paused;e.target.textContent=paused?"Resume":"Pause";draw();};
-function pick(ev){const cv=ev.currentTarget, r=cv.getBoundingClientRect();const V=view();if(!V.length)return;
- const t1=V[V.length-1].t, x=(ev.touches?ev.touches[0].clientX:ev.clientX)-r.left;
- hoverT=t1-win*1000+Math.max(0,(x-30)/(r.width-34))*win*1000;draw();}
+function pick(ev){const cv=ev.currentTarget, r=cv.getBoundingClientRect();if(!P.length)return;
+ const x=(ev.touches?ev.touches[0].clientX:ev.clientX)-r.left;
+ hoverT=axis.t0+Math.min(1,Math.max(0,(x-30)/(r.width-34)))*axis.sp;draw();}
 CH.forEach((c,i)=>{const cv=document.getElementById("cv"+i);
  cv.addEventListener("mousemove",pick);cv.addEventListener("mouseleave",()=>{hoverT=null;draw();});
  cv.addEventListener("click",ev=>{if(hoverT!=null&&ev.pointerType!=="mouse"){hoverT=null;draw();}else pick(ev);});
