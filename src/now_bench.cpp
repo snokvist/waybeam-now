@@ -122,7 +122,7 @@ Pct pct(std::vector<uint32_t>& v) {
 struct Sec {
   uint64_t data = 0, send_fail = 0, receipts_sent = 0, rcpt_fail = 0;
   std::vector<uint32_t> send_us;
-  uint64_t judged = 0, delivered = 0, lost = 0, retried = 0;
+  uint64_t judged = 0, rejected = 0, delivered = 0, lost = 0, retried = 0;
   uint64_t heard = 0, rx_delivered = 0, rx_bytes = 0, dup = 0, retry_any = 0, retry_first = 0, receipts = 0;
   int64_t rssi_sum = 0;
   uint64_t rssi_n = 0;
@@ -344,6 +344,7 @@ int main(int argc, char** argv) {
       } else if (v.kind == Verdict::Kind::Receipt) {
         st.sec.receipts++;
         const Judgement& j = r.j;
+        st.sec.rejected += j.rejected;
         if (j.judged) {
           st.sec.judged++;
           st.sec.delivered += j.delivered;
@@ -402,7 +403,7 @@ int main(int argc, char** argv) {
         "{\"ev\":\"sec\",\"t\":%u,\"role\":%u,"
         "\"tx\":{\"data\":%" PRIu64 ",\"send_fail\":%" PRIu64 ",\"rcpt_sent\":%" PRIu64 ",\"rcpt_fail\":%" PRIu64 ",\"send_us_p50\":%" PRIu64
         ",\"send_us_p99\":%" PRIu64 ",\"send_us_max\":%" PRIu64 ","
-        "\"link_up\":%s,\"peer_hears\":%s,\"judged\":%" PRIu64
+        "\"link_up\":%s,\"peer_hears\":%s,\"judged\":%" PRIu64 ",\"rejected\":%" PRIu64
         ",\"delivered\":%" PRIu64 ",\"lost\":%" PRIu64 ",\"retried\":%" PRIu64
         ",\"goodput_kbps\":%" PRIu64 ",\"dev_submitted\":%" PRIu64 ",\"dev_failed\":%" PRIu64 ",\"dev_inflight\":%u,"
         "\"mcs\":%u},"
@@ -414,7 +415,7 @@ int main(int argc, char** argv) {
         ",\"rates\":{%s},\"rates_retry\":{%s}},"
         "\"txr\":{\"n\":%" PRIu64 ",\"airings_mean\":%.3f,\"retry_drops\":%" PRIu64 ",\"rates\":{%s}}}\n",
         sec_n, o.role, s.data, s.send_fail, s.receipts_sent, s.rcpt_fail, sp.p50, sp.p99, sp.max,
-        up ? "true" : "false", hears ? "true" : "false", s.judged, s.delivered,
+        up ? "true" : "false", hears ? "true" : "false", s.judged, s.rejected, s.delivered,
         s.lost, s.retried, s.delivered * o.len * 8 / 1000, ts.submitted - ts_prev.submitted,
         ts.failed - ts_prev.failed, ts.inflight, rate, s.heard, s.rx_delivered, s.rx_bytes * 8 / 1000, s.dup, s.retry_any,
         s.retry_first, s.receipts, s.rssi_n ? double(s.rssi_sum) / double(s.rssi_n) : 0.0, lp.p50, lp.p99, lp.max,
