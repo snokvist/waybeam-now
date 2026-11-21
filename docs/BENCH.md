@@ -1247,5 +1247,5 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
   | health, sampled | 1 in 8 (about 100/s) | 132 |
 
 - Both ends' `/health` said `good` with no reasons. Camera: 774–784 delivered/s, 1.00 airings per frame, 0 dropped in the chip, RSSI −35 dBm. Ground: 770 video frames/s received, 0 lost, RSSI −28 dBm. The page loaded from both (`GET /` 200).
-- **Decision:** one report in 8 (`now_link`, `kTxReportEvery`). The per-second airings mean needs only a sample; loss is counted in full from the receipts.
+- **Decision:** one report in 8 (`now_link --tx-report`, default 8, 0 = off). The per-second airings mean needs only a sample; loss is counted in full from the receipts.
 - **Counterpart:** single 30 s windows, not interleaved; no fade, so `degraded` and its reasons were exercised only by the unit test (`tests/health_test.cpp`).
