@@ -145,6 +145,7 @@ struct State {
   uint32_t last_rcpt_seq = 0;
   uint64_t last_rcpt_us = 0;
   uint64_t sec_rcpt_gap_max_us = 0, sec_rcpt_tx_gap_max_us = 0;
+  uint64_t sec_video_wait_max_ms = 0, sec_video_send_max_us = 0;  // queue wait and send() call, video only
   explicit State(const LinkConfig& c) : link(c) {}
 };
 
@@ -309,8 +310,14 @@ int main(int argc, char** argv) {
         g_stop = true;
         break;
       }
+      const uint64_t t_send = now_us();
       const bool ok = send(h.mcs, h.mpdu);
+      const uint64_t send_us = now_us() - t_send;
       std::lock_guard<std::mutex> lk(st.mu);
+      if (h.stream == Stream::Video) {
+        st.sec_video_wait_max_ms = std::max<uint64_t>(st.sec_video_wait_max_ms, h.age_ms);
+        st.sec_video_send_max_us = std::max(st.sec_video_send_max_us, send_us);
+      }
       st.sent[size_t(h.stream)]++;
       st.blind += h.blind;
       st.send_fail += !ok;
@@ -459,7 +466,7 @@ int main(int argc, char** argv) {
         "\"in\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"bad\":%" PRIu64 ",\"expired_video\":%" PRIu64
         ",\"expired_control\":%" PRIu64 ",\"overflow_video\":%" PRIu64 ",\"overflow_control\":%" PRIu64 "},"
         "\"tx\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"blind\":%" PRIu64 ",\"send_fail\":%" PRIu64
-        ",\"delivered\":%" PRIu64 ",\"lost\":%" PRIu64 ",\"retried\":%" PRIu64 "},"
+        ",\"delivered\":%" PRIu64 ",\"lost\":%" PRIu64 ",\"retried\":%" PRIu64 ",\"wait_max_ms\":%" PRIu64 ",\"send_max_us\":%" PRIu64 "},"
         "\"rx\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"dup\":%" PRIu64 ",\"heard\":%" PRIu64
         ",\"rssi\":%.1f,\"fcs_host\":%" PRIu64 ",\"unverified\":%" PRIu64 ",\"stbc\":%" PRIu64 "},"
         "\"rcpt\":{\"send_fail\":%" PRIu64 ",\"heard\":%" PRIu64 ",\"lost\":%" PRIu64 ",\"late\":%" PRIu64
@@ -469,7 +476,7 @@ int main(int argc, char** argv) {
         "\"fec\":{\"recovered\":%" PRIu64 ",\"failed_blocks\":%" PRIu64 ",\"parity\":%" PRIu64 "},",
         sec_n, s.link_up ? "true" : "false", l.video_mcs(), s.queue_ms, s.capacity_kbps,
         qs.queued[1], qs.queued[0], st.in_bad, qs.expired[1], qs.expired[0], qs.overflow[1], qs.overflow[0],
-        st.sent[1], st.sent[0], st.blind, st.send_fail, st.judged_delivered, st.judged_lost, st.judged_retried,
+        st.sent[1], st.sent[0], st.blind, st.send_fail, st.judged_delivered, st.judged_lost, st.judged_retried, st.sec_video_wait_max_ms, st.sec_video_send_max_us,
         st.rx_delivered[1], st.rx_delivered[0], st.rx_dup, st.heard,
         st.rssi_n ? double(st.rssi_sum) / double(st.rssi_n) : 0.0, rc.rx_fcs_host, rc.rx_unverified, rc.rx_stbc, st.rcpt_send_fail,
         st.rcpt_heard, st.rcpt_lost, st.rcpt_late, st.rcpt_rejected, double(st.sec_rcpt_gap_max_us) / 1000.0,
@@ -479,6 +486,7 @@ int main(int argc, char** argv) {
         stmt_missed, fec.recovered, fec.failed_blocks, fec.parity_pkts);
     const HealthSample hs = sample(s.link_up, rc);
     st.sec_rcpt_gap_max_us = st.sec_rcpt_tx_gap_max_us = 0;
+    st.sec_video_wait_max_ms = st.sec_video_send_max_us = 0;
     const Health h = assess(hs_prev, hs);
     hs_prev = hs;
     const std::string reasons = reasons_json(h.reasons);
