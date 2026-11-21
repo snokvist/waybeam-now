@@ -2,7 +2,10 @@
 // The link health page (operator, 2026-11-21): now_link serves its latest
 // per-second report over HTTP.
 //   GET /health  the last per-second line, as JSON
-//   GET /        one page that polls /health and shows it
+//   GET /live    a small snapshot every 250 ms: running totals and the last
+//                per-second verdict (keys in src/now_link.cpp); the page
+//                takes the differences
+//   GET /        one page that polls /live and graphs it
 // Read-only, no authentication. It runs on its own thread, one connection at
 // a time with short timeouts, and reads only the string publish() last set,
 // so a slow or stuck client cannot stall the radio threads.
@@ -26,7 +29,8 @@ class HealthHttp {
 
   // Listen on 0.0.0.0:port. false + err when the port cannot be bound.
   bool start(uint16_t port, std::string* err);
-  void publish(std::string json);
+  void publish(std::string json);       // /health
+  void publish_live(std::string json);  // /live
   void stop();
 
  private:
@@ -35,7 +39,7 @@ class HealthHttp {
   std::atomic<bool> stop_{false};
   std::thread th_;
   std::mutex mu_;
-  std::string json_ = "{}";
+  std::string json_ = "{}", live_ = "{}";
 };
 
 }  // namespace now

@@ -107,6 +107,12 @@ bool parse(int argc, char** argv, Opts* o) {
 }
 
 constexpr unsigned kTxReportEvery = 8;
+// The health page's /live, every 250 ms. Keys: t ms since start, up, v and r
+// (the last per-second verdict and reasons), q queue_ms; running totals d
+// delivered, l lost, b blind, tn/ta TX reports and their airings, cd chip
+// drops, hd host drops, rv video received, rh/ru the receiver's highest and
+// unique, rs/rn RSSI sum and count; ra ms since the last receipt.
+constexpr uint64_t kLiveIntervalUs = 250000;
 
 // Everything the three threads share, under one mutex.
 struct State {
@@ -302,6 +308,35 @@ int main(int argc, char** argv) {
   Statement stmt;
   uint32_t sec_n = 0;
   HealthSample hs_prev;
+  // The health sample as the counters stand now; call with st.mu held.
+  auto sample = [&](bool link_up) {
+    const Link& l = st.link;
+    const QueueStats& qs = st.link.queues().stats();
+    const Adapter::Counters rc = ad->counters();
+    HealthSample hs;
+    hs.link_up = link_up;
+    hs.delivered = st.judged_delivered;
+    hs.lost = st.judged_lost;
+    hs.blind = st.blind;
+    hs.txr_n = rc.txr_n;
+    hs.txr_airings = rc.txr_airings;
+    hs.txr_retry_drops = rc.txr_retry_drops;
+    hs.txr_expired = rc.txr_expired;
+    hs.expired_video = qs.expired[1];
+    hs.overflow_video = qs.overflow[1];
+    hs.rx_highest = l.receiver().highest();
+    hs.rx_unique = l.receiver().unique();
+    hs.rx_video = st.rx_delivered[1];
+    hs.rssi_sum = st.rssi_sum;
+    hs.rssi_n = st.rssi_n;
+    hs.rcpt_gap_max_ms = uint32_t(st.sec_rcpt_gap_max_us / 1000);
+    return hs;
+  };
+  // The page's live view (/live), every 250 ms: the running totals and the
+  // last per-second verdict; the page takes the differences.
+  const uint64_t t0 = now_us();
+  uint64_t next_live = t0 + kLiveIntervalUs;
+  std::string verdict = "\"v\":\"down\",\"r\":[]";
   RxFrame fr;
   while (!g_stop) {
     if (ad->pop_rx(&fr, 20)) {
@@ -358,6 +393,25 @@ int main(int argc, char** argv) {
       encode_statement(stmt, b);
       for (auto& so : stmt_out) so.send(b, sizeof b);  // absent or full: that one is missed
     }
+    if (now >= next_live) {
+      next_live += kLiveIntervalUs;
+      if (next_live < now) next_live = now + kLiveIntervalUs;
+      char live[512];
+      {
+        std::lock_guard<std::mutex> lk(st.mu);
+        const Statement s = st.link.statement(now / 1000);
+        const HealthSample hs = sample(s.link_up);
+        std::snprintf(live, sizeof live,
+            "{\"t\":%" PRIu64 ",\"up\":%s,%s,\"q\":%u,\"d\":%" PRIu64 ",\"l\":%" PRIu64 ",\"b\":%" PRIu64
+            ",\"tn\":%" PRIu64 ",\"ta\":%" PRIu64 ",\"cd\":%" PRIu64 ",\"hd\":%" PRIu64 ",\"rv\":%" PRIu64
+            ",\"rh\":%" PRIu64 ",\"ru\":%" PRIu64 ",\"rs\":%" PRId64 ",\"rn\":%" PRIu64 ",\"ra\":%" PRIu64 "}",
+            (now - t0) / 1000, s.link_up ? "true" : "false", verdict.c_str(), s.queue_ms, hs.delivered, hs.lost,
+            hs.blind, hs.txr_n, hs.txr_airings, hs.txr_retry_drops + hs.txr_expired,
+            hs.expired_video + hs.overflow_video, hs.rx_video, hs.rx_highest, hs.rx_unique, hs.rssi_sum, hs.rssi_n,
+            st.last_rcpt_us && now > st.last_rcpt_us ? (now - st.last_rcpt_us) / 1000 : 0);
+      }
+      http.publish_live(live);
+    }
     if (now < next_sec) continue;
     next_sec += 1000000;
     sec_n++;
@@ -397,26 +451,11 @@ int main(int argc, char** argv) {
         out[1].sent, out[0].sent,
         out[0].absent + out[1].absent, out[0].full + out[1].full, out[0].errors + out[1].errors, stmt_sent,
         stmt_missed);
-    HealthSample hs;
-    hs.link_up = s.link_up;
-    hs.delivered = st.judged_delivered;
-    hs.lost = st.judged_lost;
-    hs.blind = st.blind;
-    hs.txr_n = rc.txr_n;
-    hs.txr_airings = rc.txr_airings;
-    hs.txr_retry_drops = rc.txr_retry_drops;
-    hs.txr_expired = rc.txr_expired;
-    hs.expired_video = qs.expired[1];
-    hs.overflow_video = qs.overflow[1];
-    hs.rx_highest = l.receiver().highest();
-    hs.rx_unique = l.receiver().unique();
-    hs.rx_video = st.rx_delivered[1];
-    hs.rssi_sum = st.rssi_sum;
-    hs.rssi_n = st.rssi_n;
-    hs.rcpt_gap_max_ms = uint32_t(st.sec_rcpt_gap_max_us / 1000);
+    const HealthSample hs = sample(s.link_up);
     st.sec_rcpt_gap_max_us = st.sec_rcpt_tx_gap_max_us = 0;
     const Health h = assess(hs_prev, hs);
     hs_prev = hs;
+    verdict = std::string("\"v\":\"") + verdict_name(h.verdict) + "\",\"r\":" + reasons_json(h.reasons);
     const size_t used = std::strlen(line);
     std::snprintf(line + used, sizeof line - used,
         "\"txr\":{\"n\":%" PRIu64 ",\"airings\":%" PRIu64 ",\"retry_drops\":%" PRIu64 ",\"expired\":%" PRIu64 "},"
