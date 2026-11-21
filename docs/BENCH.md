@@ -1026,3 +1026,26 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
   - `rx.fcs_host` counts only this link's frames;
   - near field;
   - waybeam-now ships with zero-copy off regardless: other cameras run unpatched kernels.
+
+### 2026-11-21 chip RX filter maps on the camera, quiet channel (RTL8812EU on .232 → RTL8733BU)
+- **Question:** how much of the camera's receive work is frames nobody asked for, and does dropping them in the chip help?
+- **Step 0, what the camera hears** (120 s, filters open, 834 reports/s): ACK 594/s (71 %, the ACKs for our own video), CTS 52, RTS 51, BlockAck 47, our receipts 41.5, beacons 40, QoS data 4.3, firmware C2H about 1. The ground heard 800/s, 603/s of them our video.
+- **Setup:** a bench-only poke (branch `bench/rx-hist`, never merged) writes the RX filter maps after the arm: 0x06A0 management, 0x06A2 control, 0x06A4 data, each a bit per subtype, read back to check. Both ends the same maps. 60 s windows, ch36, MCS4. Raw logs: `bench/logs/2026-11-21-rxfilter-A/` (`c1`, `f1`, `all`, `c2`).
+
+  | Arm | Maps (mgmt, ctrl, data) | Camera reports/s | Camera CPU, ms/s | Retry share | Lost |
+  |---|---|---|---|---|---|
+  | c1, control | ffff, ffff, ffff | 778 | 115.8 | 0.10 % | 7 |
+  | f1 | ffff, 0000, ffff | 89 | 98.7 | 0.13 % | 10 |
+  | all | 0000, 0000, 0001 | 42 | 95.0 | 0.16 % | 10 |
+  | c2, control | ffff, ffff, ffff | 978 | 119.5 | 0.19 % | 14 |
+
+  - Receipts held at about 40/s both ways and the link never went down. The chip still handles its own ACKs with the control map closed.
+  - The retry share was highest in the last control, so its rise is the channel, not the filters.
+  - The ground (x86) went 774 → 675 → 629 reports/s at about 41 ms/s CPU either way.
+  - The lost frames were the bulk-multiple fault (entry above), not the filters.
+- **Counterpart:**
+  - the saving is about 2 % of one core on the camera, roughly a sixth of `now_link`'s CPU. Most of its CPU goes to sending video, which the filters do not touch;
+  - a quiet channel only. A busy one (another link's unicast on the channel) is where an address filter would matter, and that arm has not run;
+  - the earlier review's guess that firmware reports dominate was wrong: they run at about 1/s.
+- **Not built:** the filter options in devourer (`DeviceConfig::Rx::filter`, `SetRxFilter`). Plan and open questions: `~/.claude/plans/devourer-rx-filters.md` on the dev host.
+
