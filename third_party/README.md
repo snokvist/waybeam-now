@@ -7,7 +7,7 @@ below in the same commit.
 
 | Tree | Upstream | Vendored commit | Local delta |
 |---|---|---|---|
-| `devourer/` | https://github.com/snokvist/devourer, branch `feature/ac-queue-fast-retry` (a fork of https://github.com/OpenIPC/devourer) | `4e3b65b` (2026-11-20) = upstream `3855c89` + 2 commits | The fork's two commits: `23cf1c5` and `4e3b65b`, the opt-in `DeviceConfig::Tx` knobs `data_on_be`, `be_fast_retry` and `ac_lifetime_us` for RTL8733B, Jaguar2 and Jaguar3. `git archive`, `reference/` and `.gitmodules` excluded. |
+| `devourer/` | https://github.com/snokvist/devourer, branch `fix/tx-single-frame-bulk-multiple` (fork PR snokvist/devourer#5, onto `feature/ac-queue-fast-retry`; a fork of https://github.com/OpenIPC/devourer) | `2d54fec` (2026-11-21) = upstream `3855c89` + 3 commits | The fork's three commits: `23cf1c5` and `4e3b65b`, the opt-in `DeviceConfig::Tx` knobs `data_on_be`, `be_fast_retry` and `ac_lifetime_us` for RTL8733B, Jaguar2 and Jaguar3; `2d54fec`, the 8-byte `PKT_OFFSET` pad for a single frame on an exact bulk-size multiple (Jaguar2/3). `git archive`, `reference/` and `.gitmodules` excluded. |
 
 **Why the fork (operator, 2026-11-20).** The redesign (`docs/ARCHITECTURE.md`
 D20) bounds stale video in the chip with those three knobs, measured on all
@@ -39,6 +39,12 @@ upstream.
 - **devourer #582** (8822B RF18 width re-latch) is still open.
 - **2026-11-20: vendored from the snokvist fork at `4e3b65b`** (upstream
   `3855c89` plus the AC-queue knobs), for the redesign.
+- **2026-11-21: bumped to the fork's `2d54fec`** (operator), four files:
+  `src/TxAggPlan.h`, `src/jaguar2/RtlJaguar2Device.cpp`,
+  `src/jaguar3/RtlJaguar3Device.cpp`, `tests/txagg_selftest.cpp`. A frame
+  whose bulk-OUT transfer was an exact bulk-size multiple never aired
+  (`docs/BENCH.md`, 2026-11-21). The pin is on the fork PR's branch; move it
+  to `feature/ac-queue-fast-retry` once that PR merges.
 
 Build integration: `CMakeLists.txt` adds the tree with
 `add_subdirectory(... EXCLUDE_FROM_ALL)` and force-sets the chip groups.
