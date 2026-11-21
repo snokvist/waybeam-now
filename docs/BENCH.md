@@ -1144,3 +1144,14 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
   - not measured: the 8812CU, a USB3 sender, a long soak with the switches shipped on in `now_link`.
 - **Decision pending:** the devourer switches are upstream as OpenIPC/devourer#595 (operator: upstream only what the trials show adds value). Whether `now_link` turns them on by default is the operator's call.
 
+### 2026-11-21 the RTL8733BU and the bulk-multiple fault (8733BU → 8812BU, dev host)
+- **Question:** does the 8733B have the fault fixed on Jaguar2/3 by OpenIPC/devourer#592, and does its own pad hold?
+- **Setup:** the 8733BU (USB2, MPS 512, 40-byte descriptor) sends to the 8812BU, ch36, MCS4, 60 s. `NOW_FORCE_LEN=984` cuts every 50th frame to 984 B, so descriptor + MPDU = 1024. Raw logs: `bench/logs/2026-11-21-rxfilter-x86/` (`F984`, `N984`).
+
+  | Build | Frames cut to 984 B | Lost |
+  |---|---|---|
+  | the 8733B pad through the shared helpers (OpenIPC/devourer#596) | 658 | 0 |
+  | pad forced off (negative control) | 652 | 637 |
+
+- **Counterpart:** the fault is real on the 8733B, and the pad it already had on master prevents it. Not measured: USB3, and the 8812AU (Jaguar1).
+
