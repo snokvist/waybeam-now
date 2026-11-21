@@ -388,7 +388,7 @@ int main(int argc, char** argv) {
       }
       // Outside the lock, never blocking (§5.6); the payload lives in `fr`.
       if (v.kind == Verdict::Kind::Deliver) {
-        if (v.video) fec.push(v.payload, v.payload_len, now_us());
+        if (v.video) fec.push(v.payload, v.payload_len, fr.t_us);
         else out[0].send(v.payload, v.payload_len);
       }
     }

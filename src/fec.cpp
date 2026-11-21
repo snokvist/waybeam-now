@@ -30,7 +30,8 @@ void FecFilter::push(const uint8_t* d, size_t n, uint64_t now_us) {
   if (is_parity(d, n)) {
     parity_pkts++;
     if (!have_ssrc_ || (ssrc ^ kFecSsrcXor) != ssrc_) {
-      reset();
+      end_frame();
+      armed_ = false;
       have_ssrc_ = true;
       ssrc_ = ssrc ^ kFecSsrcXor;
       next_ = 1u << 20 | be16(d + 16);  // extended seqs start at this block
@@ -69,19 +70,19 @@ void FecFilter::parity(const uint8_t* d, size_t n, uint64_t now_us) {
     blk_ = Block{false, (d[13] & 0x20) != 0, base, d[14], {}};
   }
   if (blk_.done) return;
-  blk_.parity.emplace_back(d + 15, d + n);  // idx, base (2 B), then the symbol
+  blk_.parity.push_back({d[15], std::vector<uint8_t>(d + 18, d + n)});
   try_decode();
   drain(now_us);
 }
 
 void FecFilter::try_decode() {
-  const size_t s = blk_.parity.back().size() - 3;  // the symbol: 2 B length + maxlen
+  const size_t s = blk_.parity.back().sym.size();
   std::vector<unsigned> missing;
   for (unsigned i = 0; i < blk_.k; i++)
     if (!pkts_.count(blk_.base + i)) missing.push_back(i);
-  if (missing.empty()) blk_.done = true;
-  if (blk_.done || blk_.parity.size() < missing.size()) return;
-  blk_.done = true;
+  if (blk_.parity.size() < missing.size()) return;
+  blk_.done = true;  // complete, or decoded below: later parity of this block is ignored
+  if (missing.empty()) return;
   RlcDecoder dec(blk_.k, s);
   std::vector<uint8_t> sym(s);
   for (unsigned i = 0; i < blk_.k; i++) {
@@ -96,8 +97,8 @@ void FecFilter::try_decode() {
     dec.add_source(i, sym.data());
   }
   for (const auto& p : blk_.parity) {
-    if (p.size() - 3 != s) return;
-    dec.add_repair(p[0], p.data() + 3);
+    if (p.sym.size() != s) return;
+    dec.add_repair(p.idx, p.sym.data());
   }
   std::vector<uint8_t> out(blk_.k * s);
   if (!dec.decode(out.data())) return;
@@ -154,11 +155,6 @@ void FecFilter::end_frame() {
   frame_parity_ = false;
   pkts_.clear();
   blk_ = Block{};
-}
-
-void FecFilter::reset() {
-  end_frame();
-  have_ssrc_ = armed_ = false;
 }
 
 void FecFilter::tick(uint64_t now_us) {

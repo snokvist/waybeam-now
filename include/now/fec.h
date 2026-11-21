@@ -23,12 +23,14 @@
 #include <map>
 #include <vector>
 
+#include "now/wire.h"
+
 namespace now {
 
 inline constexpr uint8_t kFecPt = 100;
 inline constexpr uint32_t kFecSsrcXor = 0x52534643;   // parity SSRC = media SSRC ^ this
 inline constexpr uint64_t kFecStallUs = 50000;
-inline constexpr size_t kFecHoldBytes = 256 * 3800;   // waiting datagrams, at least 256 (the frame's copies kept
+inline constexpr size_t kFecHoldBytes = 256 * kMaxPayload;  // waiting datagrams, at least 256 (the frame's copies kept
                                                       // for decoding are bounded by the frame itself)
 
 class FecFilter {
@@ -48,7 +50,6 @@ class FecFilter {
   void parity(const uint8_t* d, size_t n, uint64_t now_us);
   void new_frame(uint32_t ts);
   void end_frame();
-  void reset();
   void try_decode();
   void drain(uint64_t now_us);
   void give_up(uint32_t end);
@@ -67,7 +68,11 @@ class FecFilter {
     bool done = false, end = false;
     uint32_t base = 0;
     unsigned k = 0;
-    std::vector<std::vector<uint8_t>> parity;  // bytes 15.. of each parity: idx, base, symbol
+    struct Parity {
+      uint8_t idx;
+      std::vector<uint8_t> sym;  // 2 B length + maxlen
+    };
+    std::vector<Parity> parity;
   } blk_;  // the latest block with parity (k = 0: none); earlier ones are final
 };
 
