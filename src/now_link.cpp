@@ -59,6 +59,7 @@ struct Opts {
   std::string video_in, control_in, video_out, control_out;
   std::vector<std::string> statement_out;
   uint16_t http_port = kHealthHttpPort;  // 0: no health page
+  unsigned tx_report = 8;  // a TX report on every Nth frame; 0: none (ARCHITECTURE §8, D25)
   bool verbose = false;
 };
 
@@ -77,6 +78,8 @@ void usage() {
                "   an output is an absolute path, @name, or udp://A.B.C.D:PORT, e.g. waybeam-hub's RTP input)\n"
                "  --statement-out PATH send the capacity statement here every 100 ms (repeatable)\n"
                "  --http-port N        the link health page and /health JSON (default 8093; 0 = off)\n"
+               "  --tx-report N        a chip TX report on every Nth frame, the health report's airings\n"
+               "                       and chip-drop sensor (default 8; 0 = off)\n"
                "  -v                   devourer log at info\n");
 }
 
@@ -97,6 +100,7 @@ bool parse(int argc, char** argv, Opts* o) {
     else if (a == "--control-out" && (v = val())) o->control_out = v;
     else if (a == "--statement-out" && (v = val())) o->statement_out.push_back(v);
     else if (a == "--http-port" && (v = val())) o->http_port = uint16_t(std::atoi(v));
+    else if (a == "--tx-report" && (v = val())) o->tx_report = unsigned(std::atoi(v));
     else if (a == "-v") o->verbose = true;
     else return false;
   }
@@ -106,7 +110,6 @@ bool parse(int argc, char** argv, Opts* o) {
   return true;
 }
 
-constexpr unsigned kTxReportEvery = 8;
 // The health page's /live, every 250 ms. Keys: t ms since start, up, v and r
 // (the last per-second verdict and reasons), q queue_ms; running totals d
 // delivered, l lost, b blind, tn/ta TX reports and their airings, cd chip
@@ -189,8 +192,7 @@ int main(int argc, char** argv) {
   cfg.link_id = o.link_id;
   cfg.ack_addr = node_addr(o.link_id, o.role);
   cfg.txpwr_offset_qdb = o.txpwr_qdb;
-  // The health report's chip sensor, one frame in 8 (ARCHITECTURE §8, D25).
-  cfg.tx_report = kTxReportEvery;
+  cfg.tx_report = o.tx_report;
   cfg.log_level = o.verbose ? Logger::Level::Info : Logger::Level::Warn;
   std::string err;
   auto ad = Adapter::open(spec, cfg, logger, &err);
