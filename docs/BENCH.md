@@ -1447,4 +1447,37 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
 - **Counterpart:**
   - near field, one unit each, short runs;
   - saturated throughput varies run to run (stock 8.9–13.0; one 9.8 run on the knobs);
-  - live venc through an 8812AU camera is not run yet.
+  - live venc through an 8812AU camera: run 2026-11-21, next entry.
+
+### 2026-11-21 RTL8812AU camera: live venc, and the knobs-off control
+
+- **Adapters:** as above (8812AU camera at −40 qdB, MT7612U ground at −80 qdB, channel 100, link 4e55, near field).
+- **Logs:** `bench/logs/2026-11-21-8812au/livecam/` (live), `bench/logs/2026-11-21-8812au/ctl/` (control).
+- **Live venc, 323 s, `now_link` built from main `8751ade`.**
+  - Path: CV610 venc 0.85.6 at 8000 kbit/s with 1400 B payloads sends `udp://` over Ethernet to this host. socat relays it to `@now-video`, because `--video-in` binds Unix sockets only. The 8812AU sends it as the camera.
+  - Camera:
+
+    | Video in | Sent | Delivered | Lost | Retried | Expired | Overflowed | Blind |
+    |---|---|---|---|---|---|---|---|
+    | 241,159 | 241,159 | 241,159 | 0 | 2,516 (1.04 %) | 0 | 0 | 0 |
+
+  - Camera timing: link up all 323 s; queue wait max 2 ms; send call max 2.0 ms; MCS4 throughout.
+  - Ground: 241,159 received and forwarded; 8,228 duplicates dropped; health `rx_lost` 0.
+  - TX reports: 30,163 unicast, all ok, 1.045 airings per frame.
+  - Decode: gstreamer decoded 1,000 frames of the ground's output with no errors.
+  - **Counterpart:** the CV610's 8733BU camera into an 8812AU ground earlier the same day: 0 lost, 0.33 % retried. This run's 1.04 % comes from the 8812AU sending, in the near field. The Ethernet relay adds host jitter that a camera board does not have.
+- **Knobs-off control.** `now_bench --lifetime-us 0` with the debug overrides `DBG_DC=0 DBG_OA=0`, so every devourer knob is off. Build A is devourer `551df91`, upstream's Jaguar1 code; build B is `661170f`. Runs interleaved A, B, A, B.
+
+  | Run | A (stock Jaguar1) | B (fork) |
+  |---|---|---|
+  | Saturated MCS2, kbit/s | 10,384 · 11,006 | 10,550 · 11,128 |
+  | Camera host RX frames (7 s) | 213 · 225 | 243 · 232 |
+  | Unicast TX reports | 0 · 0 | 7,193 · 7,822 |
+  | Deaf peer, delivered age max | 3.1 s | 3.0 s |
+
+  - With the knobs off, throughput, host RX and the unbounded deaf-peer age match stock.
+  - The one difference is the TX descriptor's BMC bit, which now follows addr1. Stock marks every frame broadcast, so a report reader sees no unicast reports.
+- **Lifetime unit.** Deaf peer, build B, knobs on: 20,000 µs gives a max of **21.0 ms**, and 68,000 µs gives **70.1 ms**. The unit is 256 µs; the vendor header's 128 µs would give about 10 and 34 ms.
+- **Fork review fixes** (snokvist/devourer#7: endpoint map, 32-bit env clamp, one knob helper), smoke on the bench:
+  - deaf peer max 69.5 ms;
+  - saturated MCS2 11,162 kbit/s, against 11,389 for B in the same session.
