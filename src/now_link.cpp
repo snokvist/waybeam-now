@@ -201,6 +201,7 @@ int main(int argc, char** argv) {
   if (!o.mute) cfg.ack_addr = node_addr(o.link_id, o.role);  // muted: no ACK responder, so no own_addr_only (D24)
   cfg.txpwr_offset_qdb = o.txpwr_qdb;
   cfg.tx_report = o.tx_report;
+  cfg.sends_video = o.role == 0;
   cfg.log_level = o.verbose ? Logger::Level::Info : Logger::Level::Warn;
   std::string err;
   auto ad = Adapter::open(spec, cfg, logger, &err);

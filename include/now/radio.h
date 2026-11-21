@@ -62,6 +62,9 @@ struct RadioCfg {
   // D20/D21: the chip drops a frame queued longer than this. 0: stock queue
   // and EDCA (data on MGMT where devourer puts it), for bench comparison only.
   unsigned lifetime_us = 68000;  // D21: covers an IDR-sized frame's airtime
+  // This end sends video (the camera). An adapter without a chip lifetime
+  // (MT7612U: D20 cannot hold) is refused here and runs as the ground only.
+  bool sends_video = true;
   Logger::Level log_level = Logger::Level::Warn;
 };
 

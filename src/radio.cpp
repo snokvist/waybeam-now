@@ -328,6 +328,12 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   im.chip = (caps.chip_name && caps.chip_name[0]) ? caps.chip_name : "unknown";
   im.stbc = cfg.stbc && caps.tx.stbc_ok;
   logger->info("now: {} ({}) opened, STBC {}", im.chip, format_adapter_spec(spec), im.stbc ? "on" : "off");
+  if (im.chip.rfind("MT76", 0) == 0) {
+    if (cfg.sends_video)
+      return fail(im.chip + " has no chip lifetime, so stale video would not expire (D20): ground only (--role 1)");
+    logger->warn("now: {} ground: no chip RX filters (D24), ACK timeout fixed by the chip (D22), no TX reports (D25)",
+                 im.chip);
+  }
   return a;
 }
 

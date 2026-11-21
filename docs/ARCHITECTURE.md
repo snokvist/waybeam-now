@@ -42,7 +42,7 @@ batching.
 | D7 | Publish one capacity figure: the cap while the link is up, 0 while it is down; it never follows the radio (2026-11-20, §6). |
 | D8 | Adaptors are separate processes; the boundary must be lean (low-power embedded). |
 | D9 | Its own repository, `snokvist/waybeam-now` (2026-11-19). |
-| D10 | Target adapters: RTL8733BU, RTL8812BU, RTL8812CU, RTL8812EU. The protocol works on their lowest common denominator. |
+| D10 | Target adapters: RTL8733BU, RTL8812BU, RTL8812CU, RTL8812EU. The protocol works on their lowest common denominator. 2026-11-21 (operator): plus the MT7612U, **ground only**. It has no chip lifetime, so it cannot bound stale video (D20), and `now_link` refuses it on the end that sends video. Its ACK timeout is fixed by the chip (D22), and it has no RX filters (D24) and no TX reports (D25). None of these touch the ground's role: video flows camera → ground, and receipts go to the group address and air once. Its MAC strips the FCS, so every frame counts as `unverified` (§7.1). |
 | D11 | Not a range link: low to medium range with robustness, low latency and versatility. |
 | D12 | The local interface is Unix datagram sockets. No shared memory in the link. (2026-11-20, for now: an output may also be UDP, `udp://A.B.C.D:PORT`. Inputs stay Unix.) |
 | D13 | Two streams, video and one control stream, strict priority, control first. |
@@ -322,7 +322,7 @@ status record: nothing acts on it today (no adaptor for waybeam_venc).
   - home rate, TX power;
   - socket names.
 
-## 8. The four adapters, as measured
+## 8. The adapters, as measured
 
 One unit each, near field. Sources: `docs/BENCH.md`; devourer at the
 vendored commit (`third_party/README.md`).
@@ -333,6 +333,7 @@ vendored commit (`third_party/README.md`).
 | 8812BU | 8822B | admits a frame in ~28 µs; queues 120+ in the chip | `tx.report` |
 | 8812CU | 8822C | not yet run in this repo | |
 | 8812EU | 8822E | data on BE; 64.8 ms retry chains; send blocks 30–85 ms on a dead peer | `tx.report`; up 4.75 s after open |
+| MT7612U | MT7612U | ground only (D10): no chip lifetime; control 300/300, 0 retried | no `tx.report`; FCS stripped; cell 2 MCS2 13.2 Mbit/s as receiver |
 
 - **The devourer knobs** (§5.2) make all three measured chips behave alike:
   a 9.2 ms chain on a dead peer, delivered age at the lifetime, and no cost
