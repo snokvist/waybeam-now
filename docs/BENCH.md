@@ -1347,7 +1347,7 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
   - Near field only. Loss is event-like here; at range it grows with frame length, and RS at the same 25 % is coarser with larger symbols (venc's replay). Repeat at range before making the automatic size the default.
   - One 80 s arm per cell; the broken-frame counts come from the venc session's decode of these pcaps.
 
-### 2026-11-21 MT7612U as the ground (probe; D10 ruling open)
+### 2026-11-21 MT7612U as the ground (probe; D10: ground only, ruled 2026-11-21)
 
 - **Adapters:** MT7612U `0e8d:7612@1-3` (USB 2, 6 bulk-OUT endpoints) as the ground, role 1. RTL8812BU `0bda:b812@6-1` as the sender, role 0. Both on this host, near field, −40 qdB each, channel 100, link 4e55 (kept apart from the camera's link).
 - **Build:** `feature/mt7612u-ground` (`DEVOURER_MT7612U` on). `radio.cpp` refuses an MT76 chip as the end that sends video (`RadioCfg::sends_video`), because it has no chip lifetime (D20).

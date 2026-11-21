@@ -18,7 +18,8 @@ low-latency, and it doesn't care which application is sending.
   zero-copy RX stays off. On ARM cameras, the chip's CRC bit alone was not
   enough (`docs/BENCH.md`, 2026-11-20 and 2026-11-21).
 
-Target adapters: RTL8733BU, RTL8812BU, RTL8812CU, RTL8812EU. The camera is
+Target adapters: RTL8733BU, RTL8812BU, RTL8812CU, RTL8812EU, and the MT7612U
+as the ground only. The camera is
 an SSC338Q.
 
 ## Status
