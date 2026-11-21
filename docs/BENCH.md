@@ -1267,3 +1267,31 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
 - **Live video:** camera 8812EU (STBC on) → 8733BU ground, `now_link`, 267 s. 200,152 video datagrams delivered; all 210,852 frames heard from the camera flagged STBC; verdict `good` every second. The 8733BU's frames went without STBC (camera `rx.stbc` 0).
 - **Findings:** blind video goes at MCS2 (D23); all three two-chain chips send STBC, and all four target chips decode it, the one-antenna 8733BU included: STBC needs two antennas only at the sender. The control arm shows the flag is real; it reads 0 when the sender sends without STBC.
 - **Counterpart:** near field only, so no margin gain is measured here: the arms with and without STBC deliver the same within noise. The gain of MCS2 and STBC needs the range test.
+
+### 2026-11-21 D3 amended: the ground's venc FEC filter on live video (RTL8812EU on .232 → RTL8812BU)
+
+- **Setup:**
+  - Camera .232: venc 0.87.0 with RS parity (coordination `protocols/venc-fec.md`; venc `feature/rs-fec`), 60 fps, `video0.bitrate` 8000 as the total, `unix://now-video`, payload 1400; `now_link` at this PR, 8812EU at −48 qdb, ch36, link 5742.
+  - Ground: 8812BU `0bda:b812@6-1` at −40 qdb, near field, `--video-out udp://127.0.0.1:5600`, `--mute` for the blind arms.
+  - The operator moved the scene throughout. Each arm ran 80 s; the counts below are the steady window 3–63 s after video started, from the pcaps and the ground NDJSON, filtered to the media SSRC. Analysis: the venc FEC session.
+- **Raw logs:** `bench/logs/2026-11-21-fec/{B60off,B60on,K60on,OLD60on,W60on}*` (pcap of lo:5600, both ends' NDJSON, venc transport status before and after).
+
+  | Arm | Ground | Air loss | Broken frames out | Recovered / failed blocks | Video kbit/s |
+  |---|---|---|---|---|---|
+  | B60off | filter, blind, FEC off (control) | 0.684 % (303) | 227 (6.31 %) | — | 7913 |
+  | B60on | filter, blind, FEC on | 0.358 % (157) | 6 (0.17 %) | 96 / 5 | 6345 |
+  | K60on | filter, ACK, FEC on | 0 | 0 | 0 / 0 | 6351 |
+  | OLD60on | no filter (#29 build), blind, FEC on | 0.196 % | 53 (1.47 %) | — | 6341 + 1584 parity |
+  | W60on | filter, blind, FEC on, bitrate 7000 written at 40 s | 0.117 % | 1 (the write's IDR) | 42 / 0 | 6350 → about 5530 |
+
+- **Findings:**
+  - Broken frames: 37× fewer than the control; about 20× after normalising to B60on's own air loss (the control breaks 0.75 frames per lost packet). The plan's criterion was 10×.
+  - The 5 steady-state failed blocks are bursts of 3–4 packets in frames of about 10, more than r. 6 more failed in the first 3 s, on the camera's startup input backlog.
+  - Rate: parity is 25.0 % of the wire; video + parity 7925 kbit/s against 7913 with FEC off.
+  - Latency: marker jitter p99/max 19.1/23.2 ms through the filter with loss, against 19.7/22.9 ms with no filter. The filter adds nothing measurable.
+  - Without the filter the stream still decodes: OLD60on.pcap, parity included, through `rtph265depay ! h265parse ! avdec_h265` decoded 4576 frames with no error or warning.
+  - A bitrate write keeps 60 fps; the camera CPU stayed mostly idle.
+- **Counterpart:**
+  - near field only, at 0.1–0.7 % air loss: the bursts of a fading link are not tested;
+  - the ground was the 8812BU, the 8812EU of the earlier traces being off USB; off and on share it, so the comparison holds;
+  - venc puts all six slices of a picture in one NAL, so a failed block breaks the whole picture. Per-slice packetization is the next step (operator, 2026-11-21).
