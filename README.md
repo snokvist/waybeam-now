@@ -1,37 +1,73 @@
 # waybeam-now
 
-A strictly 1:1, ESP-NOW-style 802.11 link layer on the
-[devourer](https://github.com/OpenIPC/devourer) userspace driver. It is for
-low-to-medium range, robust, low-latency links, and does not care which
-application is sending.
+A strictly 1:1 802.11 link layer on the
+[devourer](https://github.com/OpenIPC/devourer) userspace driver, modelled on
+ESP-NOW. It is built for low-to-medium-range links that are robust and
+low-latency, and it doesn't care which application is sending.
 
-- **Delivery** is the chip's hardware ACK and retry, pinned at the frame's
-  own rate. **The chip expires stale frames** (a 20 ms AC-queue lifetime and
-  fast retry); the host never throttles on feedback.
-- **One fixed video rate**, MCS2–5 set by the operator (default MCS4); one
+- **Delivery** is the chip's hardware ACK and retry (limit 16), pinned at the
+  frame's own rate. **The chip expires stale frames** (a 68 ms AC-queue
+  lifetime and fast retry). The host never throttles on feedback.
+- **One fixed video rate**, MCS2–5 set by the operator (default MCS4): one
   stream, 20 MHz, 5 GHz. Every rate carries the 8 Mbit/s cap.
-- **A receipt every 25 ms** is the peer's beacon: link up/down and
-  statistics, never a gate on data.
-- **A capacity statement** says the cap while up, 0 while down. The link
-  never calls into an application.
+- **A receipt every 25 ms** is the peer's beacon. It carries link up/down and
+  statistics, and never gates data.
+- **A capacity statement** gives the cap while the link is up and 0 while it
+  is down. The link never calls into an application.
+- **Received frames are checked on the host:** the FCS is recomputed, and USB
+  zero-copy RX stays off. On ARM cameras, the chip's CRC bit alone was not
+  enough (`docs/BENCH.md`, 2026-11-20 and 2026-11-21).
 
-Target adapters: RTL8733BU, RTL8812BU, RTL8812CU, RTL8812EU.
+Target adapters: RTL8733BU, RTL8812BU, RTL8812CU, RTL8812EU. The camera is
+an SSC338Q.
 
-**Status:** redesigned 2026-11-20 (`docs/ARCHITECTURE.md`). The wire codec,
-the receiver rules, link up/down and the stream queues are built and
-unit-tested. `now_link` is the link over Unix datagram sockets (and UDP
-out); `now_bench` is the bench tool. devourer is vendored from the snokvist
-fork for its AC-queue knobs (`third_party/README.md`).
+## Status
+
+- **The link:**
+  - `now_link` carries datagrams between Unix sockets (UDP is also an
+    output option) and runs on the SSC338Q next to waybeam_venc.
+  - `now_bench` is the bench tool.
+  - The design is `docs/ARCHITECTURE.md` (redesigned on 2026-11-20).
+- **Proven on the bench** (`docs/BENCH.md`):
+  - venc's real video carried from the camera to the ground (cell 4);
+  - the kernel fix for zero-copy RX on the SSC338Q;
+  - the devourer fix for frames that never left the chip;
+  - the 68 ms chip lifetime.
+- **devourer** is vendored from the snokvist fork, for its AC-queue knobs and
+  fixes (`third_party/README.md`).
+- **Not built yet:** releases. How the lean camera image, venc and waybeam-now
+  are built, flashed and installed is in `docs/DISTRIBUTION.md`.
 
 ## Build
 
-Requires CMake ≥ 3.20, a C++20 compiler, and libusb-1.0 (pkg-config).
+Requires CMake ≥ 3.20, a C++20 compiler, and libusb-1.0 (found with
+pkg-config).
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ctest --test-dir build -L now
 ```
+
+The cross build for the SSC338Q is in `docs/DISTRIBUTION.md` §2.
+
+## Run
+
+On the camera, venc sends to `unix://now-video`:
+
+```bash
+now_link --adapter 0bda:a81a --role 0 --video-in @now-video
+```
+
+On the ground, the link hands the video on as RTP on UDP:
+
+```bash
+sudo timeout -k 2 600 build/now_link --adapter 0bda:f72b --role 1 --video-out udp://127.0.0.1:5600
+```
+
+`now_link --help` lists the rest: `--channel`, `--home`, `--txpwr-qdb`,
+`--control-in`/`--control-out`, `--statement-out`. A viewer recipe is in
+`docs/DISTRIBUTION.md` §4.
 
 ## Bench
 
@@ -41,13 +77,17 @@ sudo timeout -k 2 30 build/now_bench --adapter <A> --role 0 --pps sat --mcs 4 --
 sudo timeout -k 2 30 build/now_bench --adapter <B> --role 1 --pps sat --mcs 4 --duration 20
 ```
 
-See `docs/BENCH.md`.
+`now_bench` also takes `--retry`, `--lifetime-us`, `--no-ack` and
+`--tx-report` for the sweeps in `docs/BENCH.md`.
 
 ## Docs
 
 - `docs/ARCHITECTURE.md`: the design and the operator's rulings.
 - `docs/WIRE.md`: the wire format, version 1.
 - `docs/BENCH.md`: the bench cells and results.
+- `docs/DISTRIBUTION.md`: the lean camera image, installing the userspace,
+  the planned releases, and upstream follow-ups.
+- `third_party/README.md`: where the vendored devourer comes from and why.
 - `CLAUDE.md`: agent and contributor rules.
 
 GPL-2.0-or-later, like the vendored devourer.

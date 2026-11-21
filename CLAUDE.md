@@ -14,6 +14,7 @@ replace them.
 | `docs/ARCHITECTURE.md` | The design: the operator's rulings (D1–D19), every best-guess number with the cell that overturns it (§9), guardrails (§10), the kill cells (§11) |
 | `docs/WIRE.md` | Wire format v1, byte level, with the receiver rules (§7) and sender arithmetic (§8). **v1 is law** |
 | `docs/BENCH.md` | The bench cells and `## Results`, the record |
+| `docs/DISTRIBUTION.md` | The lean camera image, installing venc and waybeam-now by hand, the planned releases, and upstream follow-ups |
 
 Design history before this repo: waybeam-p2p PR #23.
 
