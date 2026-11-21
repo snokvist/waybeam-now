@@ -54,7 +54,7 @@ struct RadioCfg {
   uint8_t retry_limit = 16;        // D21
   // D20/D21: the chip drops a frame queued longer than this. 0: stock queue
   // and EDCA (data on MGMT where devourer puts it), for bench comparison only.
-  unsigned lifetime_us = 20000;
+  unsigned lifetime_us = 68000;  // D21: covers an IDR-sized frame's airtime
   Logger::Level log_level = Logger::Level::Warn;
 };
 
