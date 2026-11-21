@@ -309,6 +309,11 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   // software FCS with it on, 0 of 140 000 with it off (bench 2026-11-20).
   dc.usb.rx_zerocopy = false;
   dc.rx.keep_corrupted = false;
+  // D24: the chip drops what this end never reads. Control frames always (the
+  // MAC still acts on its own ACKs); unicast to anyone else only when our
+  // ACK responder sets the address the filter matches (Jaguar2/3 program none).
+  dc.rx.drop_ctrl = true;
+  dc.rx.own_addr_only = cfg.ack_addr.has_value();
   dc.rx.pool_exhaust = devourer::PoolExhaust::Backpressure;
 
   WiFiDriver driver(logger);

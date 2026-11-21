@@ -53,10 +53,27 @@ Jaguar1 (shared `PhyTableLoader`).
   network).
 - **5/10 MHz narrowband on both variants**: a baseband ADC/DAC re-clock
   packed into BB `0x8ac`; the RF stays in 20 MHz mode; applied as an
-  end-of-bring-up retune. The 8822B RF synth only re-latches on an RF18
-  *value edge*, so the narrowband path writes RF18 twice — same-value
-  rewrites do nothing; see the `set_channel_bw` NB branch and
-  `docs/narrowband.md`.
+  end-of-bring-up retune. The 8822B RF synth only reliably re-latches on a
+  change of RF18's *channel byte*, so any write that keeps the byte
+  (narrowband, or a width change on the same centre channel such as
+  40@34 -> 20@36) writes RF18 twice — same-byte rewrites are not reliably
+  applied, even with new BW bits; see the RF18 edge in `set_channel_bw`,
+  `docs/narrowband.md` and `tests/width_relatch_rxcheck.cpp`.
+  `set_channel_bw` also clears RF18 bit 15 (the LCK trigger) from its read:
+  after `do_lck` the read can still show it, and writing it back kicks a
+  stray LC calibration; `fast_retune` clears it from its compose cache for
+  the same reason. `fast_set_bandwidth` edges RF18 in both directions, and
+  its cached RF18 / centre channel follow a software `fast_retune` hop (a
+  firmware hop invalidates them) — `tests/fast_bw_after_hop_rxcheck.cpp`.
+  The 8822B narrowband entry has **no BB reset** (the vendor routine has
+  none): one placed after the RF18 edge undoes the re-latch in most switches
+  (RX sees no in-band power, TX airs nothing decodable, every register reads
+  back right), and with none the SDR-measured TX lobe is unchanged — table
+  in `docs/narrowband.md`, check with `tests/nb_toggle_rxcheck.cpp`. The
+  8821C path still resets after its RF18 write; on the one configuration
+  measured (an RTL8821CE, 2.4 GHz, direct bring-up) reset last / first /
+  absent all decode every bring-up. A runtime switch, 5 GHz and the USB
+  8811CU/8821CU are untested.
 - 5 MHz at 5 GHz is CFO-limited: subcarrier spacing shrinks 4× and a
   far-offset TX/RX crystal pair syncs bimodally per bring-up — at 2.4 GHz
   the same pair is stable (`tests/narrowband_cross_rx.sh` header).

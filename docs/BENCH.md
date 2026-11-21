@@ -1225,3 +1225,14 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
   - near field: blind sending lost 0.2–1 % here, where ACKs lost 0. Every frame lost in the air stays lost;
   - the range gain is not measured: there is no attenuator, so nothing here shows where the return path fails first;
   - `--mute` cuts the whole return path. A return path that fails part of the time keeps the link up, with ACK retries, until 1 s passes without a receipt.
+
+### 2026-11-21 D24 on live video: the RX filters on, after the re-vendor (RTL8812EU on .232 → RTL8733BU)
+- **Setup:** venc on the camera, `now_link` at both ends, ch36, MCS4, 68 ms lifetime, 8812EU at −48 qdb, 8733BU at −96 qdb. The same session's channel, back to back: first the build before the re-vendor (filters off), then devourer `c15672a` + the AC knobs with D24 (filters on). The camera's `now_link` CPU is user+sys over 30 s, read from `/proc`. Logs: `bench/logs/2026-11-21-live/` (ground) and `/tmp` on the camera.
+
+  | Build | Camera CPU, ms/s | Link | Lost | Retry share |
+  |---|---|---|---|---|
+  | filters off (D23 build) | 143 | up | 0 | — |
+  | filters on (D24) | 113 | up | 0 | 0.26 % (85 of 33,328) |
+
+- Receipts (group-addressed) still pass with `own_addr_only` on, and so did the 143 frames sent blind before link-up (D23).
+- **Counterpart:** one 30 s window per build, not interleaved; the earlier interleaved A/B on this pair (155 → 113 busy, 135 → 110 quiet) is the stronger measure.

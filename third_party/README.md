@@ -7,7 +7,7 @@ below in the same commit.
 
 | Tree | Upstream | Vendored commit | Local delta |
 |---|---|---|---|
-| `devourer/` | https://github.com/snokvist/devourer, branch `fix/tx-single-frame-bulk-multiple` (fork PR snokvist/devourer#5, onto `feature/ac-queue-fast-retry`; a fork of https://github.com/OpenIPC/devourer) | `2d54fec` (2026-11-21) = upstream `3855c89` + 3 commits | The fork's three commits: `23cf1c5` and `4e3b65b`, the opt-in `DeviceConfig::Tx` knobs `data_on_be`, `be_fast_retry` and `ac_lifetime_us` for RTL8733B, Jaguar2 and Jaguar3; `2d54fec`, the 8-byte `PKT_OFFSET` pad for a single frame on an exact bulk-size multiple (Jaguar2/3). `git archive`, `reference/` and `.gitmodules` excluded. |
+| `devourer/` | https://github.com/snokvist/devourer, branch `vendor/waybeam-now-c15672a` (a fork of https://github.com/OpenIPC/devourer) | `551df91` (2026-11-21) = upstream `c15672a` + 2 commits | The fork's AC-queue knobs, re-applied unchanged (`23cf1c5` → `1987c10`, `4e3b65b` → `551df91`): the opt-in `DeviceConfig::Tx` knobs `data_on_be`, `be_fast_retry` and `ac_lifetime_us` for RTL8733B, Jaguar2 and Jaguar3. `git archive`, `reference/` and `.gitmodules` excluded. |
 
 **Why the fork (operator, 2026-11-20).** The redesign (`docs/ARCHITECTURE.md`
 D20) bounds stale video in the chip with those three knobs, measured on all
@@ -45,6 +45,14 @@ upstream.
   whose bulk-OUT transfer was an exact bulk-size multiple never aired
   (`docs/BENCH.md`, 2026-11-21). The pin is on the fork PR's branch; move it
   to `feature/ac-queue-fast-retry` once that PR merges.
+- **2026-11-21: re-vendored on upstream `c15672a`** with only the two
+  AC-queue commits on top. Upstream now carries the bulk-multiple pad
+  (#592), the boundary follow-ups (#594) and the RX filter switches (#595),
+  so the fork's own pad commit is gone. What reaches us: the RX filters
+  (on in `now_link`, ARCHITECTURE D24); Jaguar3 `send_built_block` re-pads
+  a block sent alone; Kestrel ZLPs (not built here); no API change in
+  `src/radio.cpp` beyond the two new `rx` fields. snokvist/devourer#5 is
+  closed.
 
 Build integration: `CMakeLists.txt` adds the tree with
 `add_subdirectory(... EXCLUDE_FROM_ALL)` and force-sets the chip groups.
