@@ -236,6 +236,51 @@ int main() {
     CHECK(r.f.recovered == 1 && r.f.failed_blocks == 0);
   }
 
+  {  // An r = 0 frame's lost last packet: the next frame waits for its own
+     // parity, which shows where it starts, then passes whole.
+    Stream s;
+    Rig r;
+    r.push(s.frame({{8, 2}}));
+    r.push(s.frame({{12, 0}}), {11});
+    const size_t from = r.out.size();
+    const Stream::Frame fr = s.frame({{12, 1}});
+    r.push(fr, {}, false);
+    CHECK(r.out.size() == from);
+    r.push(fr.par[0]);
+    CHECK(r.out.size() == from + 12 && sources_out(r, from, fr) && r.f.failed_blocks == 1);
+  }
+
+  {  // A duplicate of a held packet is neither counted twice nor forwarded twice.
+    Stream s;
+    Rig r;
+    r.push(s.frame({{8, 2}}));
+    const size_t from = r.out.size();
+    const Stream::Frame fr = s.frame({{12, 3}});
+    for (unsigned i = 0; i < 12; i++)
+      if (i != 4) {
+        r.push(fr.src[i]);
+        if (i == 6) r.push(fr.src[i]);
+      }
+    for (const auto& p : fr.par) r.push(p);
+    CHECK(r.out.size() == from + 12 && sources_out(r, from, fr) && r.f.recovered == 1);
+    CHECK(r.f.due_us(r.t) == UINT64_MAX);
+  }
+
+  {  // After a long silence the seq has moved by more than half its range:
+     // the filter starts over and still recovers.
+    Stream s;
+    Rig r;
+    r.push(s.frame({{8, 2}}));
+    s.seq = uint16_t(s.seq + 40000);
+    s.pseq = uint16_t(s.pseq + 9000);
+    r.t += kFecResyncUs + 1;
+    r.push(s.frame({{8, 2}}));
+    const size_t from = r.out.size();
+    const Stream::Frame fr = s.frame({{12, 3}});
+    r.push(fr, {4});
+    CHECK(r.out.size() == from + 12 && sources_out(r, from, fr) && r.f.recovered == 1);
+  }
+
   {  // Parity on every other frame (r alternating 1/0): every parity frame's loss is rebuilt.
     Stream s;
     Rig r;

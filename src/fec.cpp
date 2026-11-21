@@ -35,10 +35,13 @@ void FecFilter::push(const uint8_t* d, size_t n, uint64_t now_us) {
       have_ssrc_ = true;
       ssrc_ = ssrc ^ kFecSsrcXor;
       next_ = 1u << 20 | be16(d + 16);  // extended seqs start at this block
+      last_us_ = now_us;
     }
+    resync(be16(d + 16), now_us);
     return parity(d, n, now_us);
   }
   if (!have_ssrc_ || ssrc != ssrc_) return emit_(d, n);
+  resync(be16(d + 2), now_us);
   pt_ = d[1] & 0x7F;
   new_frame(be32(d + 4));
   const uint32_t e = ext(be16(d + 2));
@@ -46,9 +49,19 @@ void FecFilter::push(const uint8_t* d, size_t n, uint64_t now_us) {
     next_ = std::max(next_, e + 1);
     return emit_(d, n);
   }
-  pkts_[e].assign(d, d + n);
+  if (!pkts_.try_emplace(e, d, d + n).second) return;  // a duplicate of one held
   held_bytes_ += n;
   drain(now_us);
+}
+
+// After a long silence the seq may have moved by any amount: start the
+// extended seqs again at this datagram.
+void FecFilter::resync(uint16_t seq, uint64_t now_us) {
+  if (now_us - last_us_ > kFecResyncUs) {
+    end_frame();
+    next_ = 1u << 20 | seq;
+  }
+  last_us_ = now_us;
 }
 
 void FecFilter::new_frame(uint32_t ts) {

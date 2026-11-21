@@ -11,12 +11,16 @@
 // - Armed: in-order packets pass at once
 //   and a copy is kept for the frame's blocks; after a gap, later packets wait.
 //   A block holding k of its k + r symbols is rebuilt and released in order.
+//   A frame without parity cannot be told from one whose parity is still to
+//   come, so a gap in it, or a lost last packet, holds what follows until the
+//   next frame's parity or the frame after it: at most about one frame.
 // - Give up by order: the link never reorders, so parity of a later block, or
 //   a datagram of a later frame, means an earlier gap is final. Release what
 //   arrived, in order, with the gap. Backstops: kFecStallUs with nothing new,
 //   and kFecHoldBytes held.
 // - Parity is never forwarded. A new parity SSRC (a venc restart) flushes and
-//   starts over.
+//   starts over; so does kFecResyncUs of silence, after which the 16-bit seq
+//   can no longer be extended from the last one.
 #pragma once
 
 #include <cstddef>
@@ -32,6 +36,7 @@ namespace now {
 inline constexpr uint8_t kFecPt = 100;
 inline constexpr uint32_t kFecSsrcXor = 0x52534643;   // parity SSRC = media SSRC ^ this
 inline constexpr uint64_t kFecStallUs = 50000;
+inline constexpr uint64_t kFecResyncUs = 1000000;
 inline constexpr unsigned kFecArmFrames = 8;  // frames without parity before disarming
 inline constexpr size_t kFecHoldBytes = 256 * kMaxPayload;  // waiting datagrams, at least 256 (the frame's copies kept
                                                       // for decoding are bounded by the frame itself)
@@ -52,6 +57,7 @@ class FecFilter {
  private:
   void parity(const uint8_t* d, size_t n, uint64_t now_us);
   void new_frame(uint32_t ts);
+  void resync(uint16_t seq, uint64_t now_us);
   void end_frame();
   void try_decode();
   void drain(uint64_t now_us);
@@ -69,7 +75,7 @@ class FecFilter {
   uint8_t pt_ = 96;
   std::map<uint32_t, std::vector<uint8_t>> pkts_;  // the current frame's sources, by extended seq
   size_t held_bytes_ = 0;                          // of pkts_ at or after next_
-  uint64_t hold_since_ = 0;
+  uint64_t hold_since_ = 0, last_us_ = 0;  // last_us_: the stream's last datagram
   struct Block {
     bool done = false, end = false;
     uint32_t base = 0;
