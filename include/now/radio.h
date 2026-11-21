@@ -50,7 +50,7 @@ struct RadioCfg {
   uint16_t link_id = 0;            // addr3 filter in the RX callback (WIRE §1)
   std::optional<Mac> ack_addr;     // SetAckResponder(this) after bring-up; nullopt = do not answer
   std::optional<int> txpwr_offset_qdb;  // SetTxPowerOffsetQdb after InitWrite (D19)
-  bool tx_report = false;          // DeviceConfig tx.report: per-frame CCX reports
+  unsigned tx_report = 0;          // DeviceConfig tx.report: 0 off, N = a CCX report on every Nth frame
   uint8_t retry_limit = 16;        // D21
   // D22: how long the MAC waits for an ACK before it retries (64..255 µs).
   // Every failed attempt waits all of it; below 64 the chip saves nothing.
@@ -91,7 +91,9 @@ class Adapter {
   // mutex. Returns when the chip's FIFO admits the frame, not when it airs.
   bool send(const devourer::TxMode& mode, const uint8_t* mpdu, size_t len);
 
-  // Forwards to IRadio::SetTxReportSink; runs on the backend's C2H thread.
+  // With RadioCfg::tx_report, every report is counted (Counters::txr_*) and
+  // then passed to this sink, on the backend's C2H thread. Set it before
+  // bring_up().
   void set_tx_report_sink(std::function<void(const devourer::TxReport&)> sink);
 
   const char* chip_name() const;
@@ -112,6 +114,12 @@ class Adapter {
     uint64_t rx_unverified = 0; // this link's frames passed up without an FCS to check
     uint64_t rx_foreign = 0;    // not this link's addr3, or too short
     uint64_t rx_dropped_q = 0;  // queue full
+    // TX reports (RadioCfg::tx_report), valid and unicast only (a blind
+    // frame expects no ACK):
+    uint64_t txr_n = 0;            // reports
+    uint64_t txr_airings = 0;      // sum of attempts (retries + 1)
+    uint64_t txr_retry_drops = 0;  // retry limit reached without an ACK (state 1)
+    uint64_t txr_expired = 0;      // dropped in the chip, mostly the AC lifetime (state 2/3)
   };
   Counters counters() const;
 

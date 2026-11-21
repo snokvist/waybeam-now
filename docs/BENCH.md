@@ -1236,3 +1236,16 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
 
 - Receipts (group-addressed) still pass with `own_addr_only` on, and so did the 143 frames sent blind before link-up (D23).
 - **Counterpart:** one 30 s window per build, not interleaved; the earlier interleaved A/B on this pair (155 → 113 busy, 135 → 110 quiet) is the stronger measure.
+
+### 2026-11-21 D25: the health report and the TX-report sensor on the camera (RTL8812EU on .232 → RTL8733BU)
+- **Setup:** live venc video, both ends running `now_link` with the health report, ch36, MCS4, 8812EU at −48 qdb, 8733BU at −96 qdb. The camera's `now_link` CPU is user+sys over 30 s from `/proc`, one window per build, back to back. Logs: `bench/logs/2026-11-21-live/` (ground).
+
+  | Build | TX reports | Camera CPU, ms/s |
+  |---|---|---|
+  | D24 (no reports) | off | 113 |
+  | health, every frame | 1 in 1 (about 775/s) | 189 |
+  | health, sampled | 1 in 8 (about 100/s) | 132 |
+
+- Both ends' `/health` said `good` with no reasons. Camera: 774–784 delivered/s, 1.00 airings per frame, 0 dropped in the chip, RSSI −35 dBm. Ground: 770 video frames/s received, 0 lost, RSSI −28 dBm. The page loaded from both (`GET /` 200).
+- **Decision:** one report in 8 (`now_link`, `kTxReportEvery`). The per-second airings mean needs only a sample; loss is counted in full from the receipts.
+- **Counterpart:** single 30 s windows, not interleaved; no fade, so `degraded` and its reasons were exercised only by the unit test (`tests/health_test.cpp`).

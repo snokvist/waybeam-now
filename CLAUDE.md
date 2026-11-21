@@ -2,8 +2,8 @@
 
 waybeam-now: a strictly 1:1, ESP-NOW-style 802.11 link layer on the devourer
 userspace driver. Hardware-ACK delivery, MCS2–5 at 20 MHz, an 8 Mbit/s cap,
-a 40 Hz receipt as its only sensor, and a capacity statement for whoever
-adapts the sender. Low-to-medium range, low latency, application-agnostic.
+a 40 Hz receipt as its sensor (plus the chip's TX reports, for the health
+report only), and a capacity statement for whoever adapts the sender. Low-to-medium range, low latency, application-agnostic.
 It sits beside the range-first links (waybeam-p2p, waybeam-link) and does not
 replace them.
 
@@ -32,6 +32,8 @@ Design history before this repo: waybeam-p2p PR #23.
   waybeam-p2p. `include/now/sockets.h` and `src/sockets.cpp` are the Unix
   datagram socket glue (§7).
 - `src/now_link.cpp` is the link itself: sockets in and out, both streams.
+  `include/now/health.h` is its health verdict (D25); `src/health_http.cpp`
+  serves it and the page on :8093.
 - `src/now_bench.cpp` is the bench tool (cells 1/2; `--retry` and
   `--lifetime-us` for the D21 sweep, `--lifetime-us 0` for the stock chip).
 - `tests/` holds the headless unit tests, labelled `now`.

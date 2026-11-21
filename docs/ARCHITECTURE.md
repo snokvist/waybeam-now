@@ -57,6 +57,7 @@ batching.
 | D22 | 2026-11-21: the ACK timeout is 64 µs, and 64 is also its floor (operator, after bench: 128 → 64 saved 57–72 µs per failed attempt with no loss on a live peer; below 64 nothing more is saved). The link is for short to medium range, up to 500 m; devourer's sizing puts 64 µs at about 1 km one way. |
 | D23 | 2026-11-21: while the link is down, DATA keeps going, addressed to the link's group address: the chip sends each frame once and waits for no ACK, and the peer delivers whatever it hears. Back to the peer address as soon as the link is up. The statement still says 0 while down (D7). It lets video through when the return path (ACKs, receipts) fails first, at the cost of breakup. (First ruled, 2026-11-20: link down stops DATA and flushes the video queue; the operator replaced that.) |
 | D24 | 2026-11-21 (operator): the chip RX filters are on. Control frames are dropped at the MAC (devourer `rx.drop_ctrl`; the MAC still acts on the ACKs for its own frames), and unicast to other addresses too (`rx.own_addr_only`) whenever the ACK responder is armed, since that sets the address the filter matches. Measured on the camera: CPU 155 → 113 ms/s on a busy channel, 135 → 110 on a quiet one; retry share, receipts and loss unchanged (`docs/BENCH.md`, 2026-11-21). |
+| D25 | 2026-11-21 (operator): a link health report. Each second `now_link` judges good, degraded or down from the peer's receipts, its own receiver counters and the chip's TX reports (one frame in 8), with the reasons, and serves it as JSON (`GET /health`) and one page (`GET /`) on TCP 8093 (`--http-port`, 0 = off). It only reports: nothing in the link acts on it (D2). Rules and thresholds: `include/now/health.h`. |
 
 ## 3. Radio mode and rates
 
@@ -327,8 +328,10 @@ vendored commit (`third_party/README.md`).
   - 8812EU: 2.4–7 dB.
 
   Set power by RSSI (§5.4).
+- **TX reports are the chip sensor** (D25), sampled one frame in 8. Every
+  frame cost the camera 76 ms/s of CPU at 775 frames/s (113 → 189 ms/s); one
+  in 8 costs 19 (113 → 132). All four chips report.
 - **Considered and left out:**
-  - `tx.report` as a sensor (missing on the 8733BU);
   - A-MPDU, 40 MHz, USB batching and busy-airtime sensing;
   - carrier sense off (not possible on the 8733BU);
   - per-packet or automatic power.
