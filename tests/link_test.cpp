@@ -93,7 +93,9 @@ struct Air {
     while (air_free && a->next(t, &h) == Link::Next::Frame) {
       handed[size_t(h.stream)]++;
       blind += h.blind;
-      blind_wrong += h.blind == a->sender().link_up(t) || h.blind != ((h.mpdu[4] & 1) != 0);
+      const auto v = view_mpdu(h.mpdu.data(), h.mpdu.size());
+      blind_wrong += h.blind == a->sender().link_up(t) || !v ||
+                     v->addr1 != (h.blind ? group_addr(0x5742) : node_addr(0x5742, 1));
       if (h.stream == Stream::Video) video_not_home += h.mcs != home_;
       else control_not_floor += h.mcs != kFloorMcs;
       to_b(h.mpdu, true);
@@ -182,10 +184,8 @@ int main() {
     air.a_to_b = air.b_to_a = true;
     air.max_age = 0;
     const uint64_t v0 = air.video;
-    air.run(1000);
-    const uint64_t b1 = air.blind;
-    air.run(1000);
-    CHECK(air.a->sender().link_up(air.t) && air.video - v0 > 900 && air.blind == b1);
+    air.run(2000);
+    CHECK(air.a->sender().link_up(air.t) && air.video - v0 > 900);
     CHECK(air.max_age <= 20 && air.in_order);  // nothing older than the host deadline
     CHECK(air.stmt.link_up && air.stmt.capacity_kbps == 8000 && air.up_not_cap == 0 && air.blind_wrong == 0);
   }

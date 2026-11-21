@@ -7,8 +7,8 @@
 // Threads (§5.6):
 // - reader: drains the input sockets into the bounded stream queues; a full
 //   queue drops its oldest (D5), so it never stops reading;
-// - sender: receipts every 25 ms, then control, then video, while the link is
-//   up. No pacer, no in-flight bound, no rate loop (D20, D6): the send call
+// - sender: receipts every 25 ms, then control, then video (blind to the
+//   group address while the link is down, D23). No pacer, no in-flight bound, no rate loop (D20, D6): the send call
 //   is the only backpressure, and the chip expires what waits too long;
 // - main: the radio's receive queue, the receiver rules, delivery to the
 //   output sockets without blocking, the once-a-second NDJSON line on stdout.

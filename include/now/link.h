@@ -32,7 +32,7 @@ struct Handover {
   uint32_t counter = 0;
   uint8_t mcs = kFloorMcs;
   std::vector<uint8_t> mpdu;  // without FCS
-  bool blind = false;         // D23: sent while down, to the group address (once, no ACK)
+  bool blind = false;         // sent while down, to the group address (D23)
 };
 
 struct LinkConfig {
@@ -64,10 +64,9 @@ class Link {
   void push(Stream s, std::vector<uint8_t> data, uint64_t now_ms) { q_.push(s, std::move(data), now_ms); }
 
   // What to hand over now, if anything. Control goes first, at the floor;
-  // video at the home rate. Up: to the peer, which ACKs. Down (§5.5, D23): to
-  // the group address, so the chip sends it once and waits for no ACK; the
-  // peer may still hear it. Wrap: the frame counter would wrap; the process
-  // must exit and be restarted (WIRE §3).
+  // video at the home rate. Up: to the peer; down: to the group address
+  // (D23). Wrap: the frame counter would wrap; the process must exit and be
+  // restarted (WIRE §3).
   Next next(uint64_t now_ms, Handover* out) {
     const bool up = tx_.link_up(now_ms);
     auto d = q_.pop(now_ms);

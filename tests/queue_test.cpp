@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // ARCHITECTURE §5.2 / §5.5 / §5.6 stream queues: priority, deadlines (D21),
-// drop-oldest bounds (D5), the link-down flush.
+// drop-oldest bounds (D5).
 #include "check.h"
 #include "now/queue.h"
 

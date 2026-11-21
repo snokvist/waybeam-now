@@ -46,11 +46,11 @@ struct Opts {
   size_t len = 1400;
   std::optional<int> txpwr_qdb;
   uint32_t duration_s = 10;
-  uint8_t retry = 16;            // D21, for the attenuator sweep
-  unsigned lifetime_us = 68000;  // D21; 0: stock queue and EDCA, for comparison
-  unsigned ack_timeout_us = 64;   // D22
+  uint8_t retry = RadioCfg{}.retry_limit;               // D21, for the attenuator sweep
+  unsigned lifetime_us = RadioCfg{}.lifetime_us;        // D21; 0: stock queue and EDCA
+  unsigned ack_timeout_us = RadioCfg{}.ack_timeout_us;  // D22
   bool ack = true;      // arm the ACK responder on our node address
-  bool mute = false;    // send nothing: no ACKs, no receipts (the peer's return path fails)
+  bool mute = false;    // no ACKs and no receipts: the peer's return path fails (D23)
   bool tx_report = false;
   bool probe = false;
   bool verbose = false;
@@ -70,7 +70,7 @@ void usage() {
                "  --lifetime-us N    chip AC lifetime (default 68000, D21); 0 = stock queue and EDCA\n"
                "  --ack-timeout-us N ACK wait before a retry, 64..255 (default 64, D22)\n"
                "  --no-ack           do not arm the ACK responder (forces the peer's retries)\n"
-               "  --mute             send nothing, no ACKs and no receipts: the peer's return path fails (D23)\n"
+               "  --mute             no ACKs and no receipts: the peer's return path fails (D23)\n"
                "  --tx-report        per-frame CCX reports\n"
                "  --probe            bring the adapter up, print what it is, exit\n"
                "  -v                 info logging on stderr\n",
@@ -250,23 +250,22 @@ int main(int argc, char** argv) {
     Handover h;
     while (!g_stop) {
       uint64_t now = now_us();
-      if (now >= next_rcpt && o.mute) {
+      if (now >= next_rcpt) {
         next_rcpt += kReceiptIntervalUs;
         if (next_rcpt < now) next_rcpt = now + kReceiptIntervalUs;
-      } else if (now >= next_rcpt) {
-        std::vector<uint8_t> f;
-        {
+        if (!o.mute) {
+          std::vector<uint8_t> f;
+          {
+            std::lock_guard<std::mutex> lk(st.mu);
+            f = st.link.receipt_frame();
+          }
+          uint64_t dur;
+          const bool ok = timed_send(kFloorMcs, f, &dur);  // D16
           std::lock_guard<std::mutex> lk(st.mu);
-          f = st.link.receipt_frame();
+          st.sec.receipts_sent++;
+          st.sec.rcpt_fail += !ok;
+          continue;
         }
-        uint64_t dur;
-        const bool ok = timed_send(kFloorMcs, f, &dur);  // D16
-        next_rcpt += kReceiptIntervalUs;
-        if (next_rcpt < now) next_rcpt = now + kReceiptIntervalUs;
-        std::lock_guard<std::mutex> lk(st.mu);
-        st.sec.receipts_sent++;
-        st.sec.rcpt_fail += !ok;
-        continue;
       }
       Link::Next n;
       {
