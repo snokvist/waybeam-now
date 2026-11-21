@@ -72,6 +72,7 @@ targets and vendored under `sensors/star6e/`; .232 runs
 
 ### now_link
 ```
+PKG_CONFIG_LIBDIR=/home/snokvist/dev/waybeam-p2p/pc \
 cmake -S . -B build-ssc338q -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_TOOLCHAIN_FILE=/home/snokvist/dev/waybeam-p2p/cmake/toolchain-ssc338q.cmake \
   -DP2P_SSC338Q_TOOLCHAIN=/home/snokvist/dev/waybeam-coordination/waybeam_venc/toolchain/toolchain.sigmastar-infinity6e
@@ -79,7 +80,9 @@ cmake --build build-ssc338q --target now_link
 arm-openipc-linux-gnueabihf-strip -o now_link.stripped build-ssc338q/now_link
 ```
 - libusb is linked statically, from waybeam-link's armv7 build
-  (`waybeam-link/build/ssc338q/libusb/libusb-1.0.a`), found through pkg-config.
+  (`waybeam-link/build/ssc338q/libusb/libusb-1.0.a`), found through pkg-config
+  (`waybeam-p2p/pc/libusb-1.0.pc`). Without `PKG_CONFIG_LIBDIR` the host's
+  libusb headers are picked up and the cross compiler refuses them.
 - Do not point the toolchain at `builder/openipc/output/host`: `builder.sh`
   deletes it on its next run.
 - The stripped binary is about 2.5 MB.

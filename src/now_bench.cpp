@@ -50,6 +50,7 @@ struct Opts {
   unsigned lifetime_us = 68000;  // D21; 0: stock queue and EDCA, for comparison
   unsigned ack_timeout_us = 64;   // D22
   bool ack = true;      // arm the ACK responder on our node address
+  bool mute = false;    // send nothing: no ACKs, no receipts (the peer's return path fails)
   bool tx_report = false;
   bool probe = false;
   bool verbose = false;
@@ -69,6 +70,7 @@ void usage() {
                "  --lifetime-us N    chip AC lifetime (default 68000, D21); 0 = stock queue and EDCA\n"
                "  --ack-timeout-us N ACK wait before a retry, 64..255 (default 64, D22)\n"
                "  --no-ack           do not arm the ACK responder (forces the peer's retries)\n"
+               "  --mute             send nothing, no ACKs and no receipts: the peer's return path fails (D23)\n"
                "  --tx-report        per-frame CCX reports\n"
                "  --probe            bring the adapter up, print what it is, exit\n"
                "  -v                 info logging on stderr\n",
@@ -95,6 +97,7 @@ bool parse(int argc, char** argv, Opts* o) {
     else if (a == "--lifetime-us" && (v = val())) o->lifetime_us = unsigned(std::strtoul(v, nullptr, 10));
     else if (a == "--ack-timeout-us" && (v = val())) o->ack_timeout_us = unsigned(std::strtoul(v, nullptr, 10));
     else if (a == "--no-ack") o->ack = false;
+    else if (a == "--mute") o->mute = true, o->ack = false;
     else if (a == "--tx-report") o->tx_report = true;
     else if (a == "--probe") o->probe = true;
     else if (a == "-v") o->verbose = true;
@@ -247,7 +250,10 @@ int main(int argc, char** argv) {
     Handover h;
     while (!g_stop) {
       uint64_t now = now_us();
-      if (now >= next_rcpt) {
+      if (now >= next_rcpt && o.mute) {
+        next_rcpt += kReceiptIntervalUs;
+        if (next_rcpt < now) next_rcpt = now + kReceiptIntervalUs;
+      } else if (now >= next_rcpt) {
         std::vector<uint8_t> f;
         {
           std::lock_guard<std::mutex> lk(st.mu);
