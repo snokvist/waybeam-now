@@ -97,11 +97,12 @@ function point(i){
  const r=k=>Math.max(0,(b[k]-a[k])/dt);
  const rxl=(a.rh>0&&b.rh>=a.rh&&b.ru>=a.ru)?Math.max(0,(b.rh-a.rh)-(b.ru-a.ru))/dt:0;
  const tn=b.tn-a.tn, rn=b.rn-a.rn;
- // Parity as a share of the source datagrams it protects (venc-fec.md: 25 % of bytes).
- const fp=(b.fp||0)-(a.fp||0), src=(b.rv-a.rv)-fp;
+ // Parity datagrams per source datagram (rv counts both). venc's 25 % is of
+ // bytes, and parity is full-length, so this reads lower.
+ const fp=r("fp"), src=r("rv")-fp;
  return {t:b.t,up:b.up,v:b.v,d:r("d"),rv:r("rv"),l:r("l"),rl:rxl,cd:r("cd"),hd:r("hd"),
   air:tn>0?(b.ta-a.ta)/tn:null,rssi:rn>0?(b.rs-a.rs)/rn:null,ra:b.ra,b:r("b"),
-  fr:r("fr"),ff:r("ff"),fp:fp/dt,ps:fp>0&&src>0?100*fp/src:null};
+  fr:r("fr"),ff:r("ff"),fp:fp,ps:fp>0&&src>0?100*fp/src:null};
 }
 const CH=[
  {t:"Video",u:"/s",s:[["d","s1","delivered"],["rv","s2","received"],["b","s4","blind"]],min:0},
