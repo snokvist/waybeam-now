@@ -1394,3 +1394,23 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
 - **Not yet run:**
   - cell 5 (dead peer);
   - range.
+
+### 2026-11-21 RTL8812AU as the ground (D10: ground only)
+
+- **Adapters:**
+  - RTL8812AU `0bda:8812@6-1` (USB 3, 3 bulk-OUT endpoints, firmware built into devourer) as the ground, role 1, at −40 qdB;
+  - CV610 `.181` RTL8733BU `0bda:f72b` as the camera, at −40 qdB.
+  - Channel 100, link 4e55, near field.
+- **Build:** `feature/8812au-ground` (`DEVOURER_JAGUAR1` on). `radio.cpp` now allows only the RTL8733B, 8822B, 8822C and 8822E on the end that sends video, so any other chip is ground only. As camera the 8812AU exits 2.
+- **Logs:** `bench/logs/2026-11-21-8812au/`.
+- **Startup:** up in 0.85 s, STBC on, responder armed.
+- **Live CV610 venc** (1280x720 at 100 fps, 8000 kbps, 1 slice, payload 1400), 330 s:
+  - video: 258,835 sent, 0 lost, **0.33 % retried**; the ground forwarded every packet;
+  - receipts: 2.97 % lost at the camera; link down 0 s, 8 frames blind;
+  - the 8812AU arrived at the camera at −39 dBm;
+  - host FCS checked: 0 bad, 0 unverified.
+- **Gaps:**
+  - RX filters inert (D24);
+  - TX reports: 0 reached the health report (D25). Likely `radio.cpp` drops reports flagged `bmc`, and Jaguar1 sets BMC on every frame; not checked.
+- **Counterpart:** the RTL8812BU and MT7612U grounds with the same camera (`2026-11-21-mt7612u`): receipts 1.9 % / 1.1 % lost, retries 0.2 % / 1.4 %. Near field only.
+- **Not yet run:** 3800 B, cell 5, range.
