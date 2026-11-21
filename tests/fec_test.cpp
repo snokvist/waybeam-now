@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// The venc FEC filter (include/now/fec.h) against protocols/venc-fec.md: the
+// spec's byte vectors, then streams built to the spec with losses placed.
+#include <algorithm>
+#include <string>
+#include <vector>
+
+#include "check.h"
+#include "now/fec.h"
+#include "now/rlc.h"
+
+using namespace now;
+using Bytes = std::vector<uint8_t>;
+
+namespace {
+
+// protocols/venc-fec-vectors.txt (normative): source i byte j = (i*37 + j*11 + 5) & 0xFF.
+uint8_t pay(unsigned i, unsigned j) { return uint8_t((i * 37 + j * 11 + 5) & 0xFF); }
+struct Vec {
+  unsigned k;
+  std::vector<unsigned> len;
+  std::vector<std::string> parity;
+};
+const Vec kVecs[] = {
+    {1, {7}, {"000705101b26313c47"}},
+    {12, {20, 25, 30, 35, 23, 28, 33, 21, 26, 31, 36, 24},
+     {"00622b8b053ef7e545031c2dc9fe3f53b7253d9516064379df8f36d55a95d4c21597ce09d3df",
+      "00c282a3a77afea301c067a0ad3e525988151e47820eea70697a453d8236b92a894e43d389f6",
+      "00fd67396674d52dc0e483e8a5b6101cf5790ef0bc31b01fd43d4d98ba50a738c9c59cee8a3e"}},
+    {26, {1, 14, 27, 40, 13, 26, 39, 12, 25, 38, 11, 24, 37, 10, 23, 36, 9, 22, 35, 8, 21, 34, 7, 20, 33, 6},
+     {"0011c87579a17cd56ecd0a1fcd82a5536e69df6de591bb1eea3a145ff083ba9061234a8e050f6f045b1c",
+      "0053c5b7d5831e74b363893736bbbfaabe3a06a8408e97acbb77a6c72c4885c6d05f703f0f19d2698967",
+      "00e64d7b18274847408a8d1a8518a3ab4053595078f0f8c6a44a4ca7099ee52ea0dc07d2d91c44a9af03",
+      "0010e1db689e02caa691b52173d27903672ddbe327c285b2a30e0d00b1850b99b62cb5b5b7ba2c6dcade",
+      "0021bb48ca0d689783ba0551739e14494b39fb474ddfb3d5cdabf5e0059dd6adfea19a2c26a96134e42e",
+      "005cdbcf32a754ac509169fb723f2d13de60c34f52bfccc2a5d78b7ac4ceb0a6be8c64bcc467e1f19b19",
+      "003ee2ad8a2f1e2aa1e6455e86d2b094ba0c0f3715a8cf2af39c60c530635f4ad1031d92510caefb9da3"}},
+};
+
+std::string hex(const Bytes& b) {
+  std::string s;
+  for (uint8_t c : b) s += "0123456789abcdef"[c >> 4], s += "0123456789abcdef"[c & 15];
+  return s;
+}
+
+// Symbols of one block: 2 B length, payload, zero-padded to 2 + maxlen.
+std::vector<Bytes> symbols(const std::vector<Bytes>& payloads) {
+  size_t m = 0;
+  for (const auto& p : payloads) m = std::max(m, p.size());
+  std::vector<Bytes> s;
+  for (const auto& p : payloads) {
+    Bytes b(2 + m, 0);
+    b[0] = uint8_t(p.size() >> 8), b[1] = uint8_t(p.size());
+    std::copy(p.begin(), p.end(), b.begin() + 2);
+    s.push_back(b);
+  }
+  return s;
+}
+
+Bytes parity_symbol(const std::vector<Bytes>& sym, unsigned idx) {
+  std::vector<const uint8_t*> src;
+  for (const auto& s : sym) src.push_back(s.data());
+  Bytes out(sym[0].size());
+  rlc_encode_repair(unsigned(sym.size()), idx, src.data(), out.size(), out.data());
+  return out;
+}
+
+Bytes rtp(uint8_t pt, bool m, uint16_t seq, uint32_t ts, uint32_t ssrc, const Bytes& payload) {
+  Bytes b = {0x80, uint8_t(pt | (m ? 0x80 : 0)), uint8_t(seq >> 8), uint8_t(seq), uint8_t(ts >> 24), uint8_t(ts >> 16),
+             uint8_t(ts >> 8), uint8_t(ts), uint8_t(ssrc >> 24), uint8_t(ssrc >> 16), uint8_t(ssrc >> 8), uint8_t(ssrc)};
+  b.insert(b.end(), payload.begin(), payload.end());
+  return b;
+}
+
+// A venc stream to the spec: each frame's sources, then each block's parity.
+struct Stream {
+  uint32_t ssrc = 0x11223344, ts = 90000;
+  uint16_t seq = 65530, pseq = 7;  // the media seq wraps inside the run
+  struct Frame {
+    std::vector<Bytes> src, par;
+  };
+  // blocks: {k, r} each; payload sizes vary with i.
+  Frame frame(std::vector<std::pair<unsigned, unsigned>> blocks) {
+    Frame f;
+    unsigned total = 0;
+    for (auto [k, r] : blocks) total += k;
+    unsigned n = 0;
+    for (size_t b = 0; b < blocks.size(); b++) {
+      const auto [k, r] = blocks[b];
+      const uint16_t base = seq;
+      std::vector<Bytes> pl;
+      for (unsigned i = 0; i < k; i++, n++) {
+        Bytes p(100 + (n * 37) % 1300);
+        for (unsigned j = 0; j < p.size(); j++) p[j] = pay(n + ts, j);
+        pl.push_back(p);
+        f.src.push_back(rtp(96, n + 1 == total, seq++, ts, ssrc, p));
+      }
+      const std::vector<Bytes> sym = symbols(pl);
+      for (unsigned idx = 0; idx < r; idx++) {
+        Bytes h = {0x7E, uint8_t((b + 1 == blocks.size() ? 0x20 : 0) | 0x01), uint8_t(k), uint8_t(idx),
+                   uint8_t(base >> 8), uint8_t(base)};
+        const Bytes s = parity_symbol(sym, idx);
+        h.insert(h.end(), s.begin(), s.end());
+        f.par.push_back(rtp(kFecPt, false, pseq++, ts, ssrc ^ kFecSsrcXor, h));
+      }
+    }
+    if (!f.par.empty()) f.par.back()[1] |= 0x80;
+    ts += 1500;
+    return f;
+  }
+};
+
+struct Rig {
+  std::vector<Bytes> out;
+  FecFilter f{[this](const uint8_t* p, size_t n) { out.emplace_back(p, p + n); }};
+  uint64_t t = 1000000;
+  void push(const Bytes& b) { f.push(b.data(), b.size(), t); }
+  // Push a frame, skipping the source indices in `lose`.
+  void push(const Stream::Frame& fr, std::vector<unsigned> lose = {}, bool parity = true) {
+    for (unsigned i = 0; i < fr.src.size(); i++)
+      if (std::find(lose.begin(), lose.end(), i) == lose.end()) push(fr.src[i]);
+    if (parity)
+      for (const auto& p : fr.par) push(p);
+  }
+};
+
+bool sources_out(const Rig& r, size_t from, const Stream::Frame& fr) {
+  if (r.out.size() < from + fr.src.size()) return false;
+  for (size_t i = 0; i < fr.src.size(); i++)
+    if (r.out[from + i] != fr.src[i]) return false;
+  return true;
+}
+
+}  // namespace
+
+int main() {
+  // The spec's vectors, byte-exact from the copied code.
+  for (const Vec& v : kVecs) {
+    std::vector<Bytes> pl;
+    for (unsigned i = 0; i < v.k; i++) {
+      Bytes p(v.len[i]);
+      for (unsigned j = 0; j < p.size(); j++) p[j] = pay(i, j);
+      pl.push_back(p);
+    }
+    const std::vector<Bytes> sym = symbols(pl);
+    for (unsigned idx = 0; idx < v.parity.size(); idx++) CHECK(hex(parity_symbol(sym, idx)) == v.parity[idx]);
+  }
+
+  {  // Control: a stream without parity passes byte-identically, gaps and all.
+    Stream s;
+    Rig r;
+    std::vector<Bytes> sent;
+    for (int f = 0; f < 4; f++) {
+      Stream::Frame fr = s.frame({{12, 3}});
+      for (unsigned i = 0; i < fr.src.size(); i++)
+        if (i != 5) sent.push_back(fr.src[i]), r.push(fr.src[i]);
+    }
+    CHECK(r.out == sent);
+    CHECK(r.f.due_us(r.t) == UINT64_MAX);
+  }
+
+  {  // Armed, nothing lost: every source passes on arrival, parity never.
+    Stream s;
+    Rig r;
+    r.push(s.frame({{8, 2}}));  // arms the next frame
+    const Stream::Frame fr = s.frame({{12, 3}});
+    const size_t from = r.out.size();
+    for (unsigned i = 0; i < fr.src.size(); i++) {
+      r.push(fr.src[i]);
+      CHECK(r.out.size() == from + i + 1);
+    }
+    for (const auto& p : fr.par) r.push(p);
+    CHECK(r.out.size() == from + fr.src.size() && sources_out(r, from, fr));
+    CHECK(r.f.recovered == 0 && r.f.failed_blocks == 0);
+  }
+
+  // 1..r losses at the head, middle and tail: rebuilt byte-exact, in order.
+  for (std::vector<unsigned> lose : std::vector<std::vector<unsigned>>{
+           {0}, {5}, {25}, {24, 25}, {3, 9, 17}, {0, 1, 2, 3, 4, 5, 6}, {19, 20, 21, 22, 23, 24, 25}}) {
+    Stream s;
+    Rig r;
+    r.push(s.frame({{8, 2}}));
+    const size_t from = r.out.size();
+    const Stream::Frame fr = s.frame({{26, 7}});
+    r.push(fr, lose);
+    CHECK(r.out.size() == from + 26 && sources_out(r, from, fr));
+    CHECK(r.f.recovered == lose.size() && r.f.failed_blocks == 0);
+    CHECK(r.f.due_us(r.t) == UINT64_MAX);
+  }
+
+  {  // r + 1 lost: held until the next frame's first datagram, then released in order with the gap.
+    Stream s;
+    Rig r;
+    r.push(s.frame({{8, 2}}));
+    const size_t from = r.out.size();
+    const Stream::Frame fr = s.frame({{12, 3}});
+    r.push(fr, {2, 4, 6, 8});
+    CHECK(r.out.size() == from + 2);  // sources 0 and 1; the rest waits
+    const Stream::Frame nx = s.frame({{8, 2}});
+    r.push(nx.src[0]);
+    std::vector<Bytes> want = {fr.src[0], fr.src[1], fr.src[3], fr.src[5], fr.src[7]};
+    for (unsigned i = 9; i < 12; i++) want.push_back(fr.src[i]);
+    want.push_back(nx.src[0]);
+    CHECK(std::vector<Bytes>(r.out.begin() + long(from), r.out.end()) == want);
+    CHECK(r.f.recovered == 0 && r.f.failed_blocks == 1);
+  }
+
+  {  // Two blocks: block 1's loss is rebuilt when its parity comes; an
+     // unrecoverable block 1 is given up when block 2's parity comes.
+    Stream s;
+    Rig r;
+    r.push(s.frame({{8, 2}}));
+    size_t from = r.out.size();
+    const Stream::Frame a = s.frame({{20, 2}, {20, 2}});
+    r.push(a, {3, 25});
+    CHECK(r.out.size() == from + 40 && sources_out(r, from, a) && r.f.recovered == 2);
+    from = r.out.size();
+    const Stream::Frame b = s.frame({{20, 2}, {20, 2}});
+    r.push(b, {1, 2, 3}, false);
+    for (unsigned i = 0; i < 2; i++) r.push(b.par[i]);
+    CHECK(r.out.size() == from + 1);  // block 1's parity is not enough
+    r.push(b.par[2]);                 // block 2's: block 1 is final
+    CHECK(r.out.size() == from + 37 && r.f.failed_blocks == 1);
+  }
+
+  {  // A frame after one without parity (r = 0) is unarmed: a gap passes at once.
+    Stream s;
+    Rig r;
+    r.push(s.frame({{8, 2}}));
+    r.push(s.frame({{12, 3}}));
+    r.push(s.frame({{12, 0}}));
+    const size_t from = r.out.size();
+    const Stream::Frame fr = s.frame({{12, 3}});
+    r.push(fr, {4}, false);
+    CHECK(r.out.size() == from + 11 && r.f.due_us(r.t) == UINT64_MAX);
+  }
+
+  {  // The stall backstop releases a hold that nothing else ends.
+    Stream s;
+    Rig r;
+    r.push(s.frame({{8, 2}}));
+    const size_t from = r.out.size();
+    const Stream::Frame fr = s.frame({{12, 3}});
+    r.push(fr, {4}, false);
+    CHECK(r.out.size() == from + 4);
+    CHECK(r.f.due_us(r.t) == kFecStallUs);
+    r.f.tick(r.t + kFecStallUs - 1);
+    CHECK(r.out.size() == from + 4);
+    r.f.tick(r.t + kFecStallUs);
+    CHECK(r.out.size() == from + 11 && r.f.failed_blocks == 1 && r.f.due_us(r.t) == UINT64_MAX);
+  }
+
+  {  // Other traffic passes at once while video waits.
+    Stream s;
+    Rig r;
+    r.push(s.frame({{8, 2}}));
+    const Stream::Frame fr = s.frame({{12, 3}});
+    r.push(fr, {4}, false);
+    const size_t n = r.out.size();
+    const Bytes audio = rtp(97, false, 1, 0, 0xAABBCCDD, Bytes(40, 1));
+    const Bytes junk = {1, 2, 3};
+    r.push(audio);
+    r.push(junk);
+    CHECK(r.out.size() == n + 2 && r.out[n] == audio && r.out[n + 1] == junk);
+  }
+
+  {  // A new parity SSRC (venc restarted) flushes the hold and starts unarmed.
+    Stream s;
+    Rig r;
+    r.push(s.frame({{8, 2}}));
+    const size_t from = r.out.size();
+    const Stream::Frame fr = s.frame({{12, 3}});
+    r.push(fr, {4}, false);
+    Stream s2;  // the same timestamp: only the SSRC says it is new
+    s2.ssrc = 0x55667788;
+    s2.ts = 91500;
+    s2.seq = 40000;  // above 2^15: the extended seq must start from the stream's own
+    const Stream::Frame g = s2.frame({{12, 3}});
+    r.push(g.par[0]);
+    CHECK(r.out.size() == from + 11 && r.f.failed_blocks == 1);
+    const size_t n = r.out.size();
+    r.push(g, {4});  // its own frame is unarmed: no hold
+    CHECK(r.out.size() == n + 11);
+    const Stream::Frame h = s2.frame({{12, 3}});  // armed again: recovered
+    r.push(h, {4});
+    CHECK(r.out.size() == n + 23 && sources_out(r, n + 11, h));
+  }
+
+  return check_done("fec");
+}

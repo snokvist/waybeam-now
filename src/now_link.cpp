@@ -36,6 +36,7 @@
 #include <vector>
 
 #include "health_http.h"
+#include "now/fec.h"
 #include "now/health.h"
 #include "now/link.h"
 #include "now/radio.h"
@@ -118,7 +119,8 @@ bool parse(int argc, char** argv, Opts* o) {
 // (the last per-second verdict and reasons), q queue_ms; running totals d
 // delivered, l lost, b blind, tn/ta TX reports and their airings, cd chip
 // drops, hd host drops, rv video received, rh/ru the receiver's highest and
-// unique, rs/rn RSSI sum and count; ra ms since the last receipt; am/gm the
+// unique, rs/rn RSSI sum and count; ra ms since the last receipt; fr/ff the
+// FEC filter's recovered packets and failed blocks (include/now/fec.h); am/gm the
 // verdict's airings and receipt-gap limits (include/now/health.h), so the
 // page draws them where the verdict applies them.
 constexpr uint64_t kLiveIntervalUs = 250000;
@@ -345,8 +347,10 @@ int main(int argc, char** argv) {
   uint64_t next_live = t0 + kLiveIntervalUs;
   std::string verdict = "\"v\":\"down\",\"r\":[]";
   RxFrame fr;
+  // Received video goes through the venc FEC filter (D3): this thread only.
+  FecFilter fec([&out](const uint8_t* p, size_t n) { out[1].send(p, n); });
   while (!g_stop) {
-    if (ad->pop_rx(&fr, 20)) {
+    if (ad->pop_rx(&fr, int((std::min<uint64_t>(20000, fec.due_us(now_us())) + 999) / 1000))) {
       Verdict v;
       {
         std::lock_guard<std::mutex> lk(st.mu);
@@ -382,9 +386,13 @@ int main(int argc, char** argv) {
         }
       }
       // Outside the lock, never blocking (§5.6); the payload lives in `fr`.
-      if (v.kind == Verdict::Kind::Deliver) out[v.video ? 1 : 0].send(v.payload, v.payload_len);
+      if (v.kind == Verdict::Kind::Deliver) {
+        if (v.video) fec.push(v.payload, v.payload_len, now_us());
+        else out[0].send(v.payload, v.payload_len);
+      }
     }
     const uint64_t now = now_us();
+    fec.tick(now);
     if (ad->watchdog()) {
       exit_code = 2;
       g_stop = true;
@@ -420,10 +428,11 @@ int main(int argc, char** argv) {
           "{\"t\":%" PRIu64 ",\"up\":%s,%s,\"q\":%u,\"d\":%" PRIu64 ",\"l\":%" PRIu64 ",\"b\":%" PRIu64
           ",\"tn\":%" PRIu64 ",\"ta\":%" PRIu64 ",\"cd\":%" PRIu64 ",\"hd\":%" PRIu64 ",\"rv\":%" PRIu64
           ",\"rh\":%" PRIu64 ",\"ru\":%" PRIu64 ",\"rs\":%" PRId64 ",\"rn\":%" PRIu64 ",\"ra\":%" PRIu64
-          ",\"am\":%.2f,\"gm\":%u}",
+          ",\"fr\":%" PRIu64 ",\"ff\":%" PRIu64 ",\"am\":%.2f,\"gm\":%u}",
           (now - t0) / 1000, s.link_up ? "true" : "false", verdict.c_str(), s.queue_ms, hs.delivered, hs.lost, blind,
           hs.txr_n, hs.txr_airings, hs.txr_retry_drops + hs.txr_expired, hs.expired_video + hs.overflow_video,
-          hs.rx_video, hs.rx_highest, hs.rx_unique, hs.rssi_sum, hs.rssi_n, rcpt_age_ms, kHealthAiringsMax,
+          hs.rx_video, hs.rx_highest, hs.rx_unique, hs.rssi_sum, hs.rssi_n, rcpt_age_ms, fec.recovered,
+          fec.failed_blocks, kHealthAiringsMax,
           kHealthReceiptGapMs);
       http.publish_live(live);
     }
@@ -455,7 +464,8 @@ int main(int argc, char** argv) {
         "\"rcpt\":{\"send_fail\":%" PRIu64 ",\"heard\":%" PRIu64 ",\"lost\":%" PRIu64 ",\"late\":%" PRIu64
         ",\"rejected\":%" PRIu64 ",\"gap_max_ms\":%.1f,\"tx_gap_max_ms\":%.1f},"
         "\"out\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"absent\":%" PRIu64 ",\"full\":%" PRIu64
-        ",\"errors\":%" PRIu64 ",\"statements\":%" PRIu64 ",\"statements_missed\":%" PRIu64 "},",
+        ",\"errors\":%" PRIu64 ",\"statements\":%" PRIu64 ",\"statements_missed\":%" PRIu64 "},"
+        "\"fec\":{\"recovered\":%" PRIu64 ",\"failed_blocks\":%" PRIu64 "},",
         sec_n, s.link_up ? "true" : "false", l.video_mcs(), s.queue_ms, s.capacity_kbps,
         qs.queued[1], qs.queued[0], st.in_bad, qs.expired[1], qs.expired[0], qs.overflow[1], qs.overflow[0],
         st.sent[1], st.sent[0], st.blind, st.send_fail, st.judged_delivered, st.judged_lost, st.judged_retried,
@@ -465,7 +475,7 @@ int main(int argc, char** argv) {
         double(st.sec_rcpt_tx_gap_max_us) / 1000.0,
         out[1].sent, out[0].sent,
         out[0].absent + out[1].absent, out[0].full + out[1].full, out[0].errors + out[1].errors, stmt_sent,
-        stmt_missed);
+        stmt_missed, fec.recovered, fec.failed_blocks);
     const HealthSample hs = sample(s.link_up, rc);
     st.sec_rcpt_gap_max_us = st.sec_rcpt_tx_gap_max_us = 0;
     const Health h = assess(hs_prev, hs);

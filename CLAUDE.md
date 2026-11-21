@@ -34,6 +34,9 @@ Design history before this repo: waybeam-p2p PR #23.
 - `src/now_link.cpp` is the link itself: sockets in and out, both streams.
   `include/now/health.h` is its health verdict (D25); `src/health_http.cpp`
   serves it and the page on :8093.
+- `include/now/fec.h` and `src/fec.cpp` are the ground's venc FEC filter
+  (D3, coordination `protocols/venc-fec.md`); `src/rlc.cpp` is its RS codec,
+  copied from waybeam-link (`now_fec`, outside the core).
 - `src/now_bench.cpp` is the bench tool (cells 1/2; `--retry` and
   `--lifetime-us` for the D21 sweep, `--lifetime-us 0` for the stock chip).
 - `tests/` holds the headless unit tests, labelled `now`.
