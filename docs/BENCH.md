@@ -975,3 +975,35 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
   - one 60 s run, near field;
   - latency not measured: the hosts' clocks are not synchronised;
   - venc output is real but the scene was static.
+
+### 2026-11-20 the cell 4 bad receipts: zero-copy USB RX on the SSC338Q
+- **Setup:**
+  - as the 8 Mbit/s cell 4 run above: camera .232 (RTL8812EU `0bda:a81a`) at −48 qdB, ground RTL8733BU `0bda:f72b@1-1.2` at −96 qdB, ch36;
+  - venc at 8000 kbit/s.
+- **Cause, found by the correctness review (its raw logs are in its scratch dir, recounted here):**
+  - devourer's default zero-copy RX (`usb.rx_zerocopy`, usbfs DMA memory) hands up stale 64-byte aligned blocks behind a current header and a clean CRC bit;
+  - a software FCS over every frame the chip called clean, A-B-A, same binary:
+
+    | Zero-copy | Length | Software FCS bad | `rx.parse_abort` |
+    |---|---|---|---|
+    | on | 132 s | 275 of 160 000 | 161 |
+    | off | 93 s | **0 of 140 000** | **0** |
+    | on | 58 s | 81 of 60 000 | 37 |
+
+  - the same buffer read twice in one callback differed in whole aligned 64-byte blocks;
+  - the x86 ground had 0 bad of 248 966 frames, 0 aborts.
+- **Why it mattered beyond the statistics:** both directions accept only a number above the last one seen until an epoch change (WIRE §7.6, §7.7). One corrupted frame carrying a high counter or receipt sequence would stop that direction until the far end restarts.
+- **Fix (`fix/rx-host-corruption`):** zero-copy off, and the radio layer checks the FCS itself on the copy it keeps (`rx.fcs_host`, `rx.unverified`).
+- **This branch on air** (logs `bench/logs/2026-11-20-rx-fcs-host/`, 120 s each, camera-side counts from the camera's NDJSON):
+
+  | Arm | Zero-copy | `rx.fcs_host` | `rx.parse_abort` | Video sent / lost (receipts) | Ground video | Link down |
+  |---|---|---|---|---|---|---|
+  | 1 | on (old default) | 1 | 204 | 94 630 / 73 | 94 958 | never |
+  | 2 | off (shipped) | camera log lost | camera log lost | camera log lost | 94 840 | never |
+
+  - The first version of the check read the USB buffer, then copied it, and counted 0 in the same setup with 164 aborts. Checking the copy fixed it.
+  - Arm 1's 1 catch is per frame addressed to this link (about 40 receipts/s); a corrupted address makes a frame foreign and it is dropped before the check.
+- **Counterpart:**
+  - arm 2's camera log was in `/tmp` on .232, which went off the network after the run and was not reachable again; only the ground side of arm 2 is recorded. The zero-copy-off result rests on the review's 0 of 140 000;
+  - near field only; the cause in the kernel (usbfs DMA memory mapped cached on ARM, 4.9.84) is not verified;
+  - waybeam-link on .232 uses the same devourer default and was not checked.
