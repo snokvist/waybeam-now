@@ -79,7 +79,7 @@ class Link {
     out->counter = c;
     out->mcs = video && up ? c_.home : kFloorMcs;  // blind video at the floor rate (D23)
     out->blind = !up;
-    out->age_ms = uint32_t(now_ms - d->t_ms);
+    out->age_ms = uint32_t(TxQueues::age(now_ms, d->t_ms));
     build_mpdu(up ? peer_ : group_, own_, link_, header(kTypeData, video ? kFlagVideo : 0, c), d->data.data(), d->data.size(),
                &out->mpdu);
     return Next::Frame;

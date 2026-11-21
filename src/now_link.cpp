@@ -485,8 +485,7 @@ int main(int argc, char** argv) {
         out[0].absent + out[1].absent, out[0].full + out[1].full, out[0].errors + out[1].errors, stmt_sent,
         stmt_missed, fec.recovered, fec.failed_blocks, fec.parity_pkts);
     const HealthSample hs = sample(s.link_up, rc);
-    st.sec_rcpt_gap_max_us = st.sec_rcpt_tx_gap_max_us = 0;
-    st.sec_video_wait_max_ms = st.sec_video_send_max_us = 0;
+    st.sec_rcpt_gap_max_us = st.sec_rcpt_tx_gap_max_us = st.sec_video_wait_max_ms = st.sec_video_send_max_us = 0;
     const Health h = assess(hs_prev, hs);
     hs_prev = hs;
     const std::string reasons = reasons_json(h.reasons);
