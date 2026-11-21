@@ -1155,3 +1155,14 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
 
 - **Counterpart:** the fault is real on the 8733B, and the pad it already had on master prevents it. Not measured: USB3, and the 8812AU (Jaguar1).
 
+
+### 2026-11-21 the RTL8812AU (Jaguar1) and the bulk-multiple fault: not affected (8812AU → 8733BU, dev host)
+- **Setup:** the 8812AU `0bda:8812@8-1` (USB3, MPS 1024, 40-byte descriptor) sends to the 8733BU `0bda:f72b@1-1.2`, ch36, MCS4, at −72 qdb. A bench build with Jaguar1 switched on (waybeam-now does not build it). devourer's Jaguar1 single-frame path adds no pad (`RtlJaguarDevice::send_packet` builds with `pkt_offset` 0). `NOW_FORCE_LEN=984` cuts every 50th frame longer than 984 B to 984 B, so descriptor + MPDU = 1024. Raw logs: `bench/logs/2026-11-21-8812au-bulk/` (`J984`, 60 s; `J984u`, 20 s with usbmon).
+
+  | Run | Frames cut to 984 B | Sent | Lost |
+  |---|---|---|---|
+  | `J984`, 60 s | 662 | 34 278 | **0** |
+  | `J984u`, 20 s | about 11/s | 10 580 | **0** |
+
+- **The test could have failed:** usbmon on bus 8 during `J984u` saw 56 bulk-OUT transfers of exactly 1024 bytes in 5 s. All completed with status 0, and none was followed by a zero-length packet. So the 8812A chip takes an exact-multiple transfer without a ZLP; no pad is needed and no devourer change follows.
+- **Counterpart:** USB3 only. At USB2 (MPS 512) the same 1024-byte transfer is also an exact multiple, but it was not run.
