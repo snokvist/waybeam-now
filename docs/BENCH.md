@@ -1027,6 +1027,22 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
   - near field;
   - waybeam-now ships with zero-copy off regardless: other cameras run unpatched kernels.
 
+### 2026-11-21 frames that never air: a bulk transfer of an exact bulk-size multiple (RTL8812EU, RTL8812BU)
+- **Symptom:** on a quiet channel the receiver counted about one lost frame every 15–40 s. Every lost frame was one with no CCX report at all (t1: 10 lost, 10 unreported; t2: 4 of 4; t3: 3 of 3). The chip never sent them, and USB reported no error.
+- **Cause:** devourer sends a frame that isn't aggregated on its sync bulk path, which has no ZLP. When the 48-byte descriptor plus the MPDU is an exact multiple of the bulk max packet size (512 at USB2, 1024 at USB3), the chip drops the frame unreported. One video datagram in a few thousand has such a length. The vendor drivers pad 8 bytes in exactly that case; devourer did so only for aggregated transfers.
+- **Proof:** every 50th frame cut to a chosen length, lifetime off, CCX reports on, 90 s per arm. 8812EU `0bda:a81a` on .232 (USB2) or 8812BU `0bda:b812@6-1` on the dev host (USB3), both into the 8733BU `0bda:f72b@1-1.2`. Raw logs: `bench/logs/2026-11-21-rxfilter-A/` (`f976`, `f984`, `g976`, `m2`) and `bench/logs/2026-11-21-x86-8812bu/` (`x976`, `x984`, `y976`).
+
+  | Sender | 976 B before (48 + 976 = 1024) | 984 B before (control) | 976 B with the fix |
+  |---|---|---|---|
+  | 8812EU, USB2 | 804 of 807 lost | 2 of 806 | **0 of 1193** |
+  | 8812BU, USB3 | 976 of 1009 lost | 0 of 1000 | **0 of 1000** |
+
+  - Unforced (`m2`, 180 s): 4 lost, each in a second with such a send; 2 more such sends got through, so it is not certain per send.
+- **Fix:** the snokvist fork `2d54fec` (snokvist/devourer#5), vendored here. The 8733B and Jaguar1 single-frame paths are not changed or measured.
+- **Counterpart:**
+  - the 8812EU arms ran on the SSC338Q, the 8812BU arms on x86;
+  - the 8733BU only sends receipts here, so its path was not exercised.
+
 ### 2026-11-21 the chip lifetime against a keyframe-sized burst (RTL8812BU → RTL8733BU)
 - **Why:** venc hands a whole frame to waybeam-now at once, so its last datagram waits in the chip for all the ones before it. A frame bigger than the lifetime's worth of airtime loses its tail.
 - **Setup:** both adapters on the dev host, ch36, MCS4. Sender 8812BU `0bda:b812@6-1` (USB3) at −40 qdb, receiver 8733BU `0bda:f72b@1-1.2` at −96 qdb. A feeder imitates venc: 30 frames/s at 6.4 Mbit/s in 1400-byte datagrams, and every 30th frame six times the average (about 160 kB, an IDR). `now_link` from a bench-only branch (lifetime by env, per-frame CCX reports). 90 s per arm. Raw logs: `bench/logs/2026-11-21-x86-8812bu/` (`L20`, `L68`).
