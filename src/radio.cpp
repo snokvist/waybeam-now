@@ -201,7 +201,7 @@ struct Adapter::Impl {
   std::condition_variable q_cv;
   std::deque<RxFrame> q;
   int evfd = -1;
-  std::atomic<uint64_t> c_frames{0}, c_crc{0}, c_foreign{0}, c_dropped{0};
+  std::atomic<uint64_t> c_frames{0}, c_crc{0}, c_foreign{0}, c_dropped{0}, c_fcs_host{0}, c_unverified{0};
 
   std::thread rx_thread;
   mutable std::mutex rx_mu;
@@ -304,6 +304,10 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   dc.tx.no_cancel_multipkt = true;                            // §5.6
   dc.tx.usb_agg_max = 0;                                      // §8: no USB batching
   dc.rx.enable_with_tx = true;
+  // devourer's zero-copy RX (usbfs DMA memory) handed up stale 64-byte lines
+  // behind a clean CRC bit on the SSC338Q: 275 of 160 000 frames failed a
+  // software FCS with it on, 0 of 140 000 with it off (bench 2026-11-20).
+  dc.usb.rx_zerocopy = false;
   dc.rx.keep_corrupted = false;
   dc.rx.pool_exhaust = devourer::PoolExhaust::Backpressure;
 
@@ -355,7 +359,20 @@ void Adapter::Impl::on_packet(const Packet& p) {
   f.t_us = now_us();
   f.rssi_dbm = int8_t(std::max(-127, std::min(127, int(at.rssi[0]) - kRssiBiasDb)));
   f.rate = at.data_rate;
-  f.mpdu.assign(d, d + len);
+  // §7.1: the chip's CRC bit covers the air, not the USB path after it, so
+  // where the chip passes the FCS up it is checked again, on the copy kept:
+  // the source buffer can read differently twice (bench 2026-11-20).
+  if (!at.fcs_present) {
+    c_unverified.fetch_add(1, std::memory_order_relaxed);
+    f.mpdu.assign(d, d + len);
+  } else {
+    f.mpdu.assign(d, d + len + kFcsLen);
+    if (fcs32(f.mpdu.data(), len) != get_le32(f.mpdu.data() + len)) {
+      c_fcs_host.fetch_add(1, std::memory_order_relaxed);
+      return;
+    }
+    f.mpdu.resize(len);
+  }
   push(std::move(f));
 }
 
@@ -469,6 +486,8 @@ Adapter::Counters Adapter::counters() const {
   Counters c;
   c.rx_frames = im.c_frames.load(std::memory_order_relaxed);
   c.rx_crc = im.c_crc.load(std::memory_order_relaxed);
+  c.rx_fcs_host = im.c_fcs_host.load(std::memory_order_relaxed);
+  c.rx_unverified = im.c_unverified.load(std::memory_order_relaxed);
   c.rx_foreign = im.c_foreign.load(std::memory_order_relaxed);
   c.rx_dropped_q = im.c_dropped.load(std::memory_order_relaxed);
   return c;

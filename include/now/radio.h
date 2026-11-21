@@ -105,6 +105,8 @@ class Adapter {
   struct Counters {
     uint64_t rx_frames = 0;     // pushed to the queue
     uint64_t rx_crc = 0;        // crc/icv errors dropped
+    uint64_t rx_fcs_host = 0;   // chip said clean, FCS wrong: corrupted on the host side, dropped
+    uint64_t rx_unverified = 0; // this link's frames passed up without an FCS to check
     uint64_t rx_foreign = 0;    // not this link's addr3, or too short
     uint64_t rx_dropped_q = 0;  // queue full
   };
