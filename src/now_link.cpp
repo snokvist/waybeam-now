@@ -111,7 +111,9 @@ constexpr unsigned kTxReportEvery = 8;
 // (the last per-second verdict and reasons), q queue_ms; running totals d
 // delivered, l lost, b blind, tn/ta TX reports and their airings, cd chip
 // drops, hd host drops, rv video received, rh/ru the receiver's highest and
-// unique, rs/rn RSSI sum and count; ra ms since the last receipt.
+// unique, rs/rn RSSI sum and count; ra ms since the last receipt; am/gm the
+// verdict's airings and receipt-gap limits (include/now/health.h), so the
+// page draws them where the verdict applies them.
 constexpr uint64_t kLiveIntervalUs = 250000;
 
 // Everything the three threads share, under one mutex.
@@ -187,8 +189,7 @@ int main(int argc, char** argv) {
   cfg.link_id = o.link_id;
   cfg.ack_addr = node_addr(o.link_id, o.role);
   cfg.txpwr_offset_qdb = o.txpwr_qdb;
-  // The health report's chip sensor (ARCHITECTURE §8), one frame in 8: every
-  // frame cost the camera 76 ms/s of CPU at 775 frames/s (BENCH 2026-11-21).
+  // The health report's chip sensor, one frame in 8 (ARCHITECTURE §8, D25).
   cfg.tx_report = kTxReportEvery;
   cfg.log_level = o.verbose ? Logger::Level::Info : Logger::Level::Warn;
   std::string err;
@@ -309,15 +310,13 @@ int main(int argc, char** argv) {
   uint32_t sec_n = 0;
   HealthSample hs_prev;
   // The health sample as the counters stand now; call with st.mu held.
-  auto sample = [&](bool link_up) {
+  auto sample = [&](bool link_up, const Adapter::Counters& rc) {
     const Link& l = st.link;
     const QueueStats& qs = st.link.queues().stats();
-    const Adapter::Counters rc = ad->counters();
     HealthSample hs;
     hs.link_up = link_up;
     hs.delivered = st.judged_delivered;
     hs.lost = st.judged_lost;
-    hs.blind = st.blind;
     hs.txr_n = rc.txr_n;
     hs.txr_airings = rc.txr_airings;
     hs.txr_retry_drops = rc.txr_retry_drops;
@@ -332,8 +331,6 @@ int main(int argc, char** argv) {
     hs.rcpt_gap_max_ms = uint32_t(st.sec_rcpt_gap_max_us / 1000);
     return hs;
   };
-  // The page's live view (/live), every 250 ms: the running totals and the
-  // last per-second verdict; the page takes the differences.
   const uint64_t t0 = now_us();
   uint64_t next_live = t0 + kLiveIntervalUs;
   std::string verdict = "\"v\":\"down\",\"r\":[]";
@@ -396,20 +393,28 @@ int main(int argc, char** argv) {
     if (now >= next_live) {
       next_live += kLiveIntervalUs;
       if (next_live < now) next_live = now + kLiveIntervalUs;
-      char live[512];
+      // Copied under the lock, formatted after it.
+      const Adapter::Counters rc = ad->counters();
+      Statement s;
+      HealthSample hs;
+      uint64_t blind, rcpt_age_ms;
       {
         std::lock_guard<std::mutex> lk(st.mu);
-        const Statement s = st.link.statement(now / 1000);
-        const HealthSample hs = sample(s.link_up);
-        std::snprintf(live, sizeof live,
-            "{\"t\":%" PRIu64 ",\"up\":%s,%s,\"q\":%u,\"d\":%" PRIu64 ",\"l\":%" PRIu64 ",\"b\":%" PRIu64
-            ",\"tn\":%" PRIu64 ",\"ta\":%" PRIu64 ",\"cd\":%" PRIu64 ",\"hd\":%" PRIu64 ",\"rv\":%" PRIu64
-            ",\"rh\":%" PRIu64 ",\"ru\":%" PRIu64 ",\"rs\":%" PRId64 ",\"rn\":%" PRIu64 ",\"ra\":%" PRIu64 "}",
-            (now - t0) / 1000, s.link_up ? "true" : "false", verdict.c_str(), s.queue_ms, hs.delivered, hs.lost,
-            hs.blind, hs.txr_n, hs.txr_airings, hs.txr_retry_drops + hs.txr_expired,
-            hs.expired_video + hs.overflow_video, hs.rx_video, hs.rx_highest, hs.rx_unique, hs.rssi_sum, hs.rssi_n,
-            st.last_rcpt_us && now > st.last_rcpt_us ? (now - st.last_rcpt_us) / 1000 : 0);
+        s = st.link.statement(now / 1000);
+        hs = sample(s.link_up, rc);
+        blind = st.blind;
+        rcpt_age_ms = st.last_rcpt_us && now > st.last_rcpt_us ? (now - st.last_rcpt_us) / 1000 : 0;
       }
+      char live[512];
+      std::snprintf(live, sizeof live,
+          "{\"t\":%" PRIu64 ",\"up\":%s,%s,\"q\":%u,\"d\":%" PRIu64 ",\"l\":%" PRIu64 ",\"b\":%" PRIu64
+          ",\"tn\":%" PRIu64 ",\"ta\":%" PRIu64 ",\"cd\":%" PRIu64 ",\"hd\":%" PRIu64 ",\"rv\":%" PRIu64
+          ",\"rh\":%" PRIu64 ",\"ru\":%" PRIu64 ",\"rs\":%" PRId64 ",\"rn\":%" PRIu64 ",\"ra\":%" PRIu64
+          ",\"am\":%.2f,\"gm\":%u}",
+          (now - t0) / 1000, s.link_up ? "true" : "false", verdict.c_str(), s.queue_ms, hs.delivered, hs.lost, blind,
+          hs.txr_n, hs.txr_airings, hs.txr_retry_drops + hs.txr_expired, hs.expired_video + hs.overflow_video,
+          hs.rx_video, hs.rx_highest, hs.rx_unique, hs.rssi_sum, hs.rssi_n, rcpt_age_ms, kHealthAiringsMax,
+          kHealthReceiptGapMs);
       http.publish_live(live);
     }
     if (now < next_sec) continue;
@@ -451,11 +456,12 @@ int main(int argc, char** argv) {
         out[1].sent, out[0].sent,
         out[0].absent + out[1].absent, out[0].full + out[1].full, out[0].errors + out[1].errors, stmt_sent,
         stmt_missed);
-    const HealthSample hs = sample(s.link_up);
+    const HealthSample hs = sample(s.link_up, rc);
     st.sec_rcpt_gap_max_us = st.sec_rcpt_tx_gap_max_us = 0;
     const Health h = assess(hs_prev, hs);
     hs_prev = hs;
-    verdict = std::string("\"v\":\"") + verdict_name(h.verdict) + "\",\"r\":" + reasons_json(h.reasons);
+    const std::string reasons = reasons_json(h.reasons);
+    verdict = std::string("\"v\":\"") + verdict_name(h.verdict) + "\",\"r\":" + reasons;
     const size_t used = std::strlen(line);
     std::snprintf(line + used, sizeof line - used,
         "\"txr\":{\"n\":%" PRIu64 ",\"airings\":%" PRIu64 ",\"retry_drops\":%" PRIu64 ",\"expired\":%" PRIu64 "},"
@@ -463,7 +469,7 @@ int main(int argc, char** argv) {
         ",\"airings_per_frame\":%.3f,\"chip_drops\":%" PRIu64 ",\"host_drops\":%" PRIu64 ",\"rx_video\":%" PRIu64
         ",\"rx_lost\":%" PRIu64 ",\"rssi_dbm\":%.1f}}",
         rc.txr_n, rc.txr_airings, rc.txr_retry_drops, rc.txr_expired, verdict_name(h.verdict),
-        reasons_json(h.reasons).c_str(), h.tx_delivered, h.tx_lost, h.airings_per_frame, h.chip_drops, h.host_drops,
+        reasons.c_str(), h.tx_delivered, h.tx_lost, h.airings_per_frame, h.chip_drops, h.host_drops,
         h.rx_video, h.rx_lost, h.rssi_dbm);
     }
     http.publish(line);

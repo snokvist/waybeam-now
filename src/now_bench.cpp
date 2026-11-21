@@ -181,7 +181,7 @@ int main(int argc, char** argv) {
   cfg.link_id = o.link_id;
   if (o.ack) cfg.ack_addr = own;
   cfg.txpwr_offset_qdb = o.txpwr_qdb;
-  cfg.tx_report = o.tx_report ? 1 : 0;  // every frame
+  cfg.tx_report = o.tx_report;  // 1: every frame
   cfg.retry_limit = o.retry;
   cfg.lifetime_us = o.lifetime_us;
   cfg.ack_timeout_us = o.ack_timeout_us;

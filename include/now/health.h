@@ -16,7 +16,7 @@ namespace now {
 struct HealthSample {
   bool link_up = false;
   // What this end sends (judged from the peer's receipts, WIRE §8):
-  uint64_t delivered = 0, lost = 0, blind = 0;
+  uint64_t delivered = 0, lost = 0;
   // The chip's TX reports, unicast only:
   uint64_t txr_n = 0, txr_airings = 0, txr_retry_drops = 0, txr_expired = 0;
   // Host-side drops of video before it reached the radio (§5.2):
@@ -64,6 +64,7 @@ inline Health assess(const HealthSample& a, const HealthSample& b) {
   h.host_drops = d(a.expired_video, b.expired_video) + d(a.overflow_video, b.overflow_video);
   // The first frame a fresh receiver hears sets `highest` (WIRE §8), and a
   // peer restart resets both: count only between two samples of one run.
+  // The health page's graph (src/health_http.cpp, point()) repeats this rule.
   if (a.rx_highest != 0 && b.rx_highest >= a.rx_highest && b.rx_unique >= a.rx_unique)
     h.rx_lost = d(b.rx_unique - a.rx_unique, b.rx_highest - a.rx_highest);
   const uint64_t n = d(a.txr_n, b.txr_n);

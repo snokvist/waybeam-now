@@ -15,8 +15,8 @@ namespace now {
 
 namespace {
 
-// The page: polls /health once a second. Every number shown is from the last
-// second, except where the label says otherwise.
+// The page: polls /live every 250 ms (keys at kLiveIntervalUs in
+// src/now_link.cpp) and graphs the rates over a rolling second.
 const char kPage[] = R"HTML(<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -85,7 +85,8 @@ font-size:11px;max-height:45vh;color:var(--fg)}
 "use strict";
 const POLL=250, KEEP=300;           // ms between polls; seconds kept
 const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-let win=30, paused=false, hoverT=null, S=[], P=[], lastOk=0, busy=false, axis={t0:0,sp:1};
+let win=30, paused=false, hoverT=null, S=[], P=[], lastOk=0, axis={t0:0,sp:1}, lim={};
+const L=30,R=4;                     // graph margins, px
 // Rates over a rolling ~1 s: the sample now against the one about 1 s before.
 function point(i){
  const b=S[i]; let j=i; while(j>0&&b.t-S[j-1].t<=1000)j--; const a=S[j];
@@ -99,9 +100,9 @@ function point(i){
 const CH=[
  {t:"Video",u:"/s",s:[["d","s1","delivered"],["rv","s2","received"],["b","s4","blind"]],min:0},
  {t:"Loss",u:"/s",s:[["l","s3","sent lost"],["rl","s4","received lost"],["cd","s1","chip drops"],["hd","s2","host drops"]],min:0},
- {t:"Airings per frame",u:"",s:[["air","s1","airings"]],min:1,thr:1.5,f:2},
+ {t:"Airings per frame",u:"",s:[["air","s1","airings"]],min:1,thr:"am",f:2},
  {t:"Peer RSSI",u:" dBm",s:[["rssi","s2","rssi"]],f:1,span:6},
- {t:"Receipt age",u:" ms",s:[["ra","s4","age"]],min:0,thr:100}];
+ {t:"Receipt age",u:" ms",s:[["ra","s4","age"]],min:0,thr:"gm"}];
 const box=document.getElementById("charts");
 CH.forEach((c,i)=>{const d=document.createElement("div");d.className="ch";
  d.innerHTML=`<div class="hd"><span class="t">${c.t}</span><span class="lg" id="lg${i}"></span></div><canvas id="cv${i}"></canvas>`;
@@ -119,21 +120,22 @@ function draw(){
   const cv=document.getElementById("cv"+i), w=cv.clientWidth, h=cv.clientHeight;
   if(cv.width!==w*dpr){cv.width=w*dpr;cv.height=h*dpr;}
   const g=cv.getContext("2d"); g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,w,h);
+  const thr=c.thr?lim[c.thr]:null;
   let lo=Infinity,hi=-Infinity;
   V.forEach(p=>c.s.forEach(s=>{const v=p[s[0]];if(v!=null){lo=Math.min(lo,v);hi=Math.max(hi,v);}}));
   if(!isFinite(lo)){lo=hi=c.min!=null?c.min:0;}
-  if(c.thr!=null)hi=Math.max(hi,c.thr);
+  if(thr!=null)hi=Math.max(hi,thr);
   // A graph with a floor keeps it and grows upward; one without (RSSI) is
   // centred on its data. Either way it spans at least c.span, so a nearly
   // flat line sits mid-graph instead of on an edge.
   const span=c.span||1;
   if(c.min!=null){lo=Math.min(c.min,lo);hi=Math.max(hi,lo+span);hi+=(hi-lo)*.1;}
   else{const m=(lo+hi)/2,half=Math.max(hi-lo,span)/2*1.15;lo=m-half;hi=m+half;}
-  const L=30,R=4,T=4,B=4, X=t=>L+(t-t0)/sp*(w-L-R), Y=v=>T+(1-(v-lo)/(hi-lo))*(h-T-B);
+  const T=4,B=4, X=t=>L+(t-t0)/sp*(w-L-R), Y=v=>T+(1-(v-lo)/(hi-lo))*(h-T-B);
   g.font="10px system-ui";g.fillStyle=css("--mute");g.strokeStyle=css("--grid");g.lineWidth=1;
   [lo,(lo+hi)/2,hi].forEach(v=>{const y=Math.round(Y(v))+.5;g.beginPath();g.moveTo(L,y);g.lineTo(w-R,y);g.stroke();
    g.fillText(fmt(v,c.f),2,Math.min(h-2,Math.max(9,y+3)));});
-  if(c.thr!=null){g.setLineDash([3,3]);g.strokeStyle=css("--warn");const y=Y(c.thr);
+  if(thr!=null){g.setLineDash([3,3]);g.strokeStyle=css("--warn");const y=Y(thr);
    g.beginPath();g.moveTo(L,y);g.lineTo(w-R,y);g.stroke();g.setLineDash([]);}
   V.forEach((p,k)=>{if(!p.up&&k){g.fillStyle=css("--bad")+"22";g.fillRect(X(V[k-1].t),T,X(p.t)-X(V[k-1].t),h-T-B);}});
   c.s.forEach(s=>{g.strokeStyle=css("--"+s[1]);g.lineWidth=1.6;g.beginPath();let on=false;
@@ -162,31 +164,30 @@ function head(s){
 }
 async function poll(){
  const started=Date.now();
- if(!busy){busy=true;
-  try{const ac=new AbortController();const to=setTimeout(()=>ac.abort(),1000);
-   const s=await (await fetch("/live",{cache:"no-store",signal:ac.signal})).json();clearTimeout(to);
-   if(s.t!=null){lastOk=Date.now();
+ if(!document.hidden){                 // a background tab does not poll
+  try{const s=await (await fetch("/live",{cache:"no-store",signal:AbortSignal.timeout(1000)})).json();
+   if(s.t!=null){lastOk=Date.now();lim={am:s.am,gm:s.gm};
     if(S.length&&s.t<S[S.length-1].t){S=[];P=[];}          // the link restarted
     S.push(s);while(S.length&&s.t-S[0].t>KEEP*1000+1500)S.shift();
     const p=point(S.length-1); if(p){P.push(p);while(P.length&&p.t-P[0].t>KEEP*1000)P.shift();}
-    head(s); if(p&&!paused){kpis(p);}
+    if(p&&!paused)kpis(p);
    }
   }catch(e){}
-  busy=false;}
- if(Date.now()-lastOk>2000&&S.length)head(S[S.length-1]);
- if(!paused)draw();
+  if(S.length)head(S[S.length-1]);
+  if(!paused)draw();
+ }
  setTimeout(poll,Math.max(20,POLL-(Date.now()-started)));
 }
 document.getElementById("win").onclick=e=>{const b=e.target.closest("button");if(!b)return;
  win=+b.dataset.s;[...e.currentTarget.children].forEach(x=>x.classList.toggle("on",x===b));draw();};
 document.getElementById("pause").onclick=e=>{paused=!paused;e.target.textContent=paused?"Resume":"Pause";draw();};
 function pick(ev){const cv=ev.currentTarget, r=cv.getBoundingClientRect();if(!P.length)return;
- const x=(ev.touches?ev.touches[0].clientX:ev.clientX)-r.left;
- hoverT=axis.t0+Math.min(1,Math.max(0,(x-30)/(r.width-34)))*axis.sp;draw();}
+ const x=ev.clientX-r.left;
+ hoverT=axis.t0+Math.min(1,Math.max(0,(x-L)/(r.width-L-R)))*axis.sp;draw();}
 CH.forEach((c,i)=>{const cv=document.getElementById("cv"+i);
- cv.addEventListener("mousemove",pick);cv.addEventListener("mouseleave",()=>{hoverT=null;draw();});
- cv.addEventListener("click",ev=>{if(hoverT!=null&&ev.pointerType!=="mouse"){hoverT=null;draw();}else pick(ev);});
- cv.addEventListener("touchmove",pick,{passive:true});});
+ cv.addEventListener("pointermove",pick);
+ cv.addEventListener("pointerleave",ev=>{if(ev.pointerType==="mouse"){hoverT=null;draw();}});
+ cv.addEventListener("click",ev=>{if(hoverT!=null&&ev.pointerType!=="mouse"){hoverT=null;draw();}else pick(ev);});});
 document.getElementById("raw").addEventListener("toggle",async e=>{if(!e.target.open)return;
  try{document.getElementById("rawpre").textContent=JSON.stringify(await (await fetch("/health",{cache:"no-store"})).json(),null,1);}catch(x){}});
 window.addEventListener("resize",draw);

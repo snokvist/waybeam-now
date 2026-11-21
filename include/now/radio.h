@@ -48,7 +48,10 @@ std::string format_adapter_spec(const AdapterSpec& s);
 struct RadioCfg {
   uint8_t channel = 36;
   uint16_t link_id = 0;            // addr3 filter in the RX callback (WIRE §1)
-  std::optional<Mac> ack_addr;     // SetAckResponder(this) after bring-up; nullopt = do not answer
+  // SetAckResponder(this) after bring-up; nullopt = do not answer. Set, it also
+  // makes the chip drop other stations' unicast (rx.own_addr_only, D24), so a
+  // bench run without it hears and counts foreign frames too.
+  std::optional<Mac> ack_addr;
   std::optional<int> txpwr_offset_qdb;  // SetTxPowerOffsetQdb after InitWrite (D19)
   unsigned tx_report = 0;          // DeviceConfig tx.report: 0 off, N = a CCX report on every Nth frame
   uint8_t retry_limit = 16;        // D21
@@ -91,9 +94,9 @@ class Adapter {
   // mutex. Returns when the chip's FIFO admits the frame, not when it airs.
   bool send(const devourer::TxMode& mode, const uint8_t* mpdu, size_t len);
 
-  // With RadioCfg::tx_report, every report is counted (Counters::txr_*) and
-  // then passed to this sink, on the backend's C2H thread. Set it before
-  // bring_up().
+  // With RadioCfg::tx_report, every report is passed to this sink, on the
+  // backend's C2H thread, and the valid unicast ones are counted
+  // (Counters::txr_*). Set it before bring_up().
   void set_tx_report_sink(std::function<void(const devourer::TxReport&)> sink);
 
   const char* chip_name() const;
