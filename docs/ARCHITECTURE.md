@@ -26,8 +26,8 @@ For **low to medium range, with low latency and robustness**. It sits beside
 the range-first links (p2plink, waybeam-link) and does not replace them.
 
 Not in scope: range, rate adaptation, RX diversity, spectators, FEC, software
-ARQ, encoder control, channel switching, negotiation, fragmentation, USB
-batching.
+ARQ, encoder control, channel switching (except the user's scan and pick,
+D31), negotiation, fragmentation, USB batching.
 
 ## 2. Decisions (operator)
 
@@ -62,6 +62,8 @@ batching.
 | D27 | 2026-11-21 (operator): WIRE v2. A datagram may be up to 3800 bytes (was 1420). 3800 is the ceiling: devourer's MT7612U RX MAC silently drops an MPDU over 3836 bytes. The producer chooses the size; venc's default stays 1400. Near field, 60 fps, FEC off: 3700-byte datagrams cut datagrams per frame from 15.8 to 6.0 and broken frames from 5.2 % to 2.0 %, with loss per datagram not higher (BENCH 2026-11-21). |
 | D28 | 2026-11-22 (operator): **video is open.** Video DATA and RECEIPTs carry no tag. Any ground configured with a camera's channel and link id receives its video, as with HDZero. A ground that ACKs is still that camera's one peer (D1). |
 | D29 | 2026-11-22 (operator): **control needs the PSK at both ends.** Each end may hold one 128-bit pre-shared key (`--psk FILE`). Every control DATA frame ends in an 8-byte SipHash-2-4 tag keyed to the receiver's control nonce, which each end announces in its receipts (WIRE §4, §5). A receiver delivers control only when the tag verifies and the control replay state passes; only verified frames change that state, and a verified frame from a new sender epoch moves the receiver to a new nonce instead of being delivered, so nothing recorded earlier verifies again (WIRE §7, step 6). An end without a PSK neither sends nor accepts control. No encryption. |
+| D30 | 2026-11-22 (operator): **the camera's link id is its own.** On its first start a camera draws a random 16-bit link id (never 0) and keeps it in its state directory (`--state DIR`, default `/etc/waybeam-now/state`, file `link_id`); from then on it is stable, and it differs between cameras. `--link-id` only seeds a camera without the file. On a 1-in-65,536 collision the user changes one camera's id. Random, not from the factory MAC: devourer reads the MAC only after bring-up, and cheap boards may share one. |
+| D31 | 2026-11-22 (operator): **scanning is a user action on the ground, from the health page.** The scan button makes the running ground mute its TX and listen about 150 ms on each 5 GHz 20 MHz channel (36–48, 52–64, 100–144, 149–165: 25, DFS included), then return to its own. It lists every camera whose receipts it heard: channel, link id, RSSI, whether a ground is linked (the receipt's `heard_ago`) and whether it has a key. The user picks one; the ground writes that channel and link id to its state directory and exits, and the service's restart loop starts it on the pick. The ground never scans or changes channel by itself. This amends §1 "not in scope: channel switching" for these user actions only. |
 | D32 | 2026-11-22 (operator): **control is an IP tunnel inside `now_link`; one link command, the synced jump.** With a PSK and `--tun`, `now_link` opens a TUN interface (camera 10.5.0.1, ground 10.5.0.2, MTU 1400, IPv6 off) and every IP packet is one control datagram, capped at 500 kbit/s with a 4 KiB burst; UDP to port 14550 has its own 200 kbit/s cap. RC and telemetry are plain UDP over it to the hub's CRSF/telemetry port, 14550. The ground's CRSF RC frames take a newest-wins RC slot, aired once to the group address at one MCS below the floor (amends D16 for that slot). `now_link` carries exactly one command of its own, the synced jump: no claim, no CSA negotiation, no other commands. (Amends D8 for the tunnel: it is in-process, not an adaptor.) The jump is not built yet. |
 
 ## 3. Radio mode and rates
@@ -320,10 +322,21 @@ status record: nothing acts on it today (no adaptor for waybeam_venc).
     draws them as an FEC chart, an FEC on/off tag and the parity share.
 - **`net.unix.max_dgram_qlen`** bounds a Unix sender's wait. The link warns
   when it is below 256.
-- **Configuration is command-line flags only:**
-  - adapter, channel, link id, role;
-  - home rate, TX power;
-  - socket names.
+- **Configuration is command-line flags,** plus the state directory:
+  - adapter, role, home rate, TX power, socket names: flags;
+  - link id and channel: the files `link_id` and `channel` in `--state DIR`
+    (default `/etc/waybeam-now/state`), each written atomically. The flags
+    `--link-id` and `--channel` are only the defaults while a file is
+    absent. A camera writes its drawn id (D30); a ground's files come from a
+    pick (D31).
+- **The ground's scan and pick** (D31) are `POST /scan` and
+  `POST /pick?channel=N&link_id=HHHH` on the health page, ground only; the
+  list is `GET /scan`. While the scan runs the ground transmits nothing:
+  its sender idles and the radio refuses a send already waiting (a frame
+  already in the chip's FIFO may still air on the first scanned channel).
+  The ACK responder stays armed; it answers only this ground's own node
+  address, so only a camera with the same link id on a scanned channel would
+  get an ACK. A channel the chip refuses is listed and skipped.
 
 ## 8. The adapters, as measured
 
@@ -382,6 +395,9 @@ vendored commit (`third_party/README.md`).
 | TX power | devourer's default for the chip | A receiver overloaded at the working distance, or RSSI short of the target at the longest |
 | Tunnel: what never goes on the air | multicast (224.0.0.0/4) and broadcast (255.255.255.255, 10.5.0.3) are dropped and counted (`tun.drop_multicast`); a bench host's discovery daemons (SSDP, WS-Discovery, mDNS, IGMP) sent them into wbn0 unasked | An application that needs broadcast or multicast over the tunnel |
 | Tunnel caps: queue, then drop | 16 packets held per cap (operator, 2026-11-22); at 500 kbit/s that is up to about 360 ms before a bulk packet reaches the control queue, whose 200 ms deadline starts only then. Bulk TCP reached about 470 kbit/s one way (pure drop: about 170). Latency-sensitive traffic belongs on port 14550 or RC, not bulk | Interactive use (SSH, a web UI) that stalls behind a transfer |
+| One row per camera, its strongest channel | A camera is on one channel, and D30 ids are unique. Bench 2026-11-22: the RTL8812EU camera near the ground was also heard 25-30 dB weaker at +60 MHz (channel 112 for 100) by both the MT7612U and the RTL8812CU ground, so the scan lists the camera once, on its strongest channel, and names the others (`also`) | Two cameras sharing an id, or a weak far camera whose real channel reads weaker than a leak elsewhere |
+| Scan dwell: 150 ms, the first 10 ms dropped | A camera sends a receipt every 25 ms, so a dwell hears about 5 of a camera on that channel even at 10 % loss; the whole scan is 25 dwells plus 25 retunes: 3.9 s without video on an RTL8812CU ground (retune at most 24 ms), but 24.7 s on the MT7612U, whose backend has no fast retune (each one a full channel set, up to 0.85 s) | A chip whose retune takes so long the dwell misses receipts, or a camera that misses no ground and sends fewer receipts |
+| Upgrade: a camera's first start draws a new id | A camera that ran with the shared default 5742 gets a random id at its first start on this build; its grounds find it by a scan and a pick. `--link-id 5742` in the camera's config, once, keeps the old id instead | Many deployed pairs to move at once |
 | RC slot: what qualifies | UDP to port 14550, at most 128 bytes, first frame CRSF RC channels (address 0xC8, 0xEE or 0xEA; type 0x16); everything else to 14550 is telemetry | An RC source that batches several frames per datagram past 128 bytes, or another RC framing |
 
 **Not shown by any of this:**

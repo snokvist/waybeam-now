@@ -35,7 +35,10 @@ Design history before this repo: waybeam-p2p PR #23.
 - `src/now_link.cpp` is the link itself: sockets in and out, both streams.
   `src/tunnel.h` and `src/tunnel.cpp` are the IP tunnel's glue (D32): the
   TUN interface, the packet classifier (RC slot, port 14550, bulk) and the
-  rate caps.
+  rate caps. `src/state.h` and `src/state.cpp` are the state directory
+  (D30/D31: the link id and channel files, the channel list, a pick);
+  `src/scan.h` is the ground's scan without the radio (D31: the dwell
+  schedule, the settle window, one row per camera).
   `include/now/health.h` is its health verdict (D25); `src/health_http.cpp`
   serves it and the page on :8093.
 - `include/now/fec.h` and `src/fec.cpp` are the ground's venc FEC filter

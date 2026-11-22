@@ -216,6 +216,7 @@ struct Adapter::Impl {
   bool up = false;
   bool ack_armed = false;
   std::atomic<bool> stopped{false};
+  std::atomic<bool> scan{false};  // D31: pass up every link's frames, not only this one's
   std::atomic<uint64_t> send_started_us{0};  // 0: no send in progress
 
   void on_packet(const Packet& p);
@@ -369,7 +370,8 @@ void Adapter::Impl::on_packet(const Packet& p) {
     len -= kFcsLen;
   }
   const uint8_t* d = p.Data.data();
-  if (len < kHdrsLen || std::memcmp(d + 16, link.data(), 6) != 0) {
+  if (len < kHdrsLen || (std::memcmp(d + 16, link.data(), 6) != 0 &&
+                         !(scan.load(std::memory_order_relaxed) && is_link_addr(d + 16)))) {
     c_foreign.fetch_add(1, std::memory_order_relaxed);
     return;
   }
@@ -474,6 +476,21 @@ bool Adapter::pop_rx(RxFrame* out, int timeout_ms) {
 
 int Adapter::rx_fd() const { return impl_->evfd; }
 
+void Adapter::set_scan(bool on) { impl_->scan = on; }
+
+bool Adapter::retune(uint8_t channel, bool full, std::string* err) {
+  Impl& im = *impl_;
+  try {
+    std::lock_guard<std::mutex> lk(im.tx_mu);
+    if (full) im.dev->SetMonitorChannel(make_channel_20(channel));
+    else im.dev->FastRetune(channel);
+    return true;
+  } catch (const std::exception& e) {
+    if (err) *err = e.what();
+    return false;
+  }
+}
+
 bool Adapter::send(const devourer::TxMode& mode, const uint8_t* mpdu, size_t len) {
   Impl& im = *impl_;
   if (len < kDot11Len) return false;
@@ -494,7 +511,7 @@ bool Adapter::send(const devourer::TxMode& mode, const uint8_t* mpdu, size_t len
   frame.resize(rt + len);
   std::memcpy(frame.data() + rt, mpdu, len);
   std::lock_guard<std::mutex> lk(im.tx_mu);
-  if (!im.up || im.stopped) return false;
+  if (!im.up || im.stopped || im.scan) return false;  // D31: TX is muted while the scan listens
   return im.dev->send_packet(frame.data(), frame.size());
 }
 

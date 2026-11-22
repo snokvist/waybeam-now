@@ -38,6 +38,7 @@ enum HealthReason : uint32_t {
   kHealthHostDrops = 1u << 4,   // video dropped before the radio: deadline or full queue
   kHealthRxLost = 1u << 5,      // this end saw gaps in the peer's frame counter
   kHealthReceiptGap = 1u << 6,  // a receipt gap longer than kHealthReceiptGapMs
+  kHealthScan = 1u << 7,        // this end scanned during the second (D31): down by design
 };
 
 inline constexpr double kHealthAiringsMax = 1.5;        // healthy links measure 1.00–1.06
@@ -101,7 +102,7 @@ inline const char* verdict_name(Health::Verdict v) {
 // The reasons as a JSON array of names, e.g. ["tx_lost","retries"].
 inline std::string reasons_json(uint32_t r) {
   static const char* const kNames[] = {"down", "tx_lost", "retries", "chip_drops",
-                                       "host_drops", "rx_lost", "receipt_gap"};
+                                       "host_drops", "rx_lost", "receipt_gap", "scan"};
   std::string s = "[";
   for (unsigned i = 0; i < sizeof kNames / sizeof kNames[0]; i++)
     if (r & (1u << i)) s += std::string(s.size() > 1 ? "," : "") + "\"" + kNames[i] + "\"";

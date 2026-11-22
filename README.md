@@ -66,9 +66,15 @@ On the ground, the link hands the video on as RTP on UDP:
 sudo timeout -k 2 600 build/now_link --adapter 0bda:f72b --role 1 --video-out udp://127.0.0.1:5600
 ```
 
-`now_link --help` lists the rest: `--channel`, `--home`, `--txpwr-qdb`,
+`now_link --help` lists the rest: `--channel`, `--link-id`, `--state`, `--home`, `--txpwr-qdb`,
 `--control-in`/`--control-out`, `--psk`, `--tun`, `--statement-out`. A viewer recipe is in
 `docs/DISTRIBUTION.md` §4.
+
+The camera draws its own link id at first start and keeps it, with the
+channel, in `/etc/waybeam-now/state` (`--state DIR`). The ground finds it
+with the scan button on its health page (`http://<ground>:8093/`): pick a
+camera, and the ground restarts on it. `--link-id` and `--channel` only apply
+while that directory holds no value.
 
 Control needs the same pre-shared key on both ends (`--psk FILE`, 32 hex
 digits, mode 600); video works without one:

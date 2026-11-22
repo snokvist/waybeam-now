@@ -5,13 +5,17 @@
 //   GET /live    a small snapshot every 250 ms: running totals and the last
 //                per-second verdict (keys in src/now_link.cpp); the page
 //                takes the differences
+//   GET /scan    the last scan (D31), as JSON
+//   POST ...     handed to the on_post() handler (the ground's scan and pick)
 //   GET /        one page that polls /live and graphs it
-// Read-only, no authentication. It runs on its own thread, one connection at
-// a time with short timeouts, and reads only the string publish() last set,
-// so a slow or stuck client cannot stall the radio threads.
+// No authentication (operator ruling: the page is on the ground's own LAN).
+// It runs on its own thread, one connection at a time with short timeouts,
+// and reads only the strings last published, so a slow or stuck client
+// cannot stall the radio threads; a POST handler must not block either.
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -19,6 +23,11 @@
 namespace now {
 
 inline constexpr uint16_t kHealthHttpPort = 8093;  // coordination protocols/port-registry.md
+
+struct HttpReply {
+  const char* status = "404 Not Found";
+  std::string body = "not found\n";
+};
 
 class HealthHttp {
  public:
@@ -31,6 +40,10 @@ class HealthHttp {
   bool start(uint16_t port, std::string* err);
   void publish(std::string json);       // /health
   void publish_live(std::string json);  // /live
+  void publish_scan(std::string json);  // /scan
+  // Called on the server thread with the request target ("/pick?a=1").
+  // Set before start().
+  void on_post(std::function<HttpReply(const std::string& target)> f) { post_ = std::move(f); }
   void stop();
 
  private:
@@ -39,7 +52,8 @@ class HealthHttp {
   std::atomic<bool> stop_{false};
   std::thread th_;
   std::mutex mu_;
-  std::string json_ = "{}", live_ = "{}";
+  std::string json_ = "{}", live_ = "{}", scan_ = "{\"state\":\"idle\",\"hits\":[]}";
+  std::function<HttpReply(const std::string&)> post_;
 };
 
 }  // namespace now

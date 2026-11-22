@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// The state directory (D30, D31): values, files, and an atomic replace.
+// Headless: a temporary directory.
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+#include "check.h"
+#include "../src/state.h"
+
+using namespace now;
+
+static void put(const std::string& path, const char* text) {
+  FILE* f = std::fopen(path.c_str(), "w");
+  std::fputs(text, f);
+  std::fclose(f);
+}
+
+int main() {
+  // The channels: 25, all 5 GHz 20 MHz, DFS included; nothing else.
+  CHECK(kNumChannels == 25 && valid_channel(36) && valid_channel(100) && valid_channel(144) && valid_channel(165));
+  CHECK(!valid_channel(0) && !valid_channel(37) && !valid_channel(68) && !valid_channel(169) && !valid_channel(6));
+
+  // Values: exactly 4 hex digits (never 0) and a listed channel, one newline allowed.
+  CHECK(parse_link_id("5742\n") == uint16_t(0x5742) && parse_link_id("a0Ff") == uint16_t(0xA0FF));
+  CHECK(!parse_link_id("") && !parse_link_id("0000\n") && !parse_link_id("574") && !parse_link_id("57421") &&
+        !parse_link_id("57g2") && !parse_link_id("5742\n\n") && !parse_link_id(" 5742"));
+  CHECK(parse_channel("100\n") == uint8_t(100) && parse_channel("36") == uint8_t(36));
+  CHECK(!parse_channel("37") && !parse_channel("-36") && !parse_channel("1000") && !parse_channel("") &&
+        !parse_channel("36 "));
+
+  char tmpl[] = "/tmp/now_state_testXXXXXX";
+  const std::string root = mkdtemp(tmpl);
+  const std::string dir = root + "/a/b";  // created, parents too
+
+  // Absent: nullopt, not bad.
+  bool bad = false;
+  CHECK(!read_link_id(dir, &bad) && !read_channel(dir, &bad) && !bad);
+
+  // Written, read back; a rewrite replaces the value and leaves no temporary file.
+  std::string err;
+  CHECK(write_pick(dir, 149, 0x0abc, &err));
+  CHECK(read_link_id(dir, &bad) == uint16_t(0x0abc) && read_channel(dir, &bad) == uint8_t(149) && !bad);
+  CHECK(write_link_id(dir, 0xbeef, &err) && read_link_id(dir, &bad) == uint16_t(0xbeef));
+  CHECK(access((dir + "/.link_id.tmp").c_str(), F_OK) != 0 && access((dir + "/.channel.tmp").c_str(), F_OK) != 0);
+
+  // Invalid content: nullopt, and bad set for the warning.
+  put(dir + "/channel", "13\n");
+  CHECK(!read_channel(dir, &bad) && bad);
+
+  // A pick whose channel cannot be written puts the old id back: never mixed.
+  CHECK(write_pick(dir, 36, 0x1111, &err) && read_link_id(dir, &bad) == uint16_t(0x1111));
+  CHECK(mkdir((dir + "/.channel.tmp").c_str(), 0755) == 0);  // the channel's temporary file cannot be opened
+  err.clear();
+  CHECK(!write_pick(dir, 100, 0x2222, &err) && err.find("nothing changed") != std::string::npos);
+  bad = false;
+  CHECK(read_link_id(dir, &bad) == uint16_t(0x1111) && read_channel(dir, &bad) == uint8_t(36) && !bad);
+  rmdir((dir + "/.channel.tmp").c_str());
+
+  // A directory that cannot be made: false with a reason.
+  put(root + "/file", "x");
+  err.clear();
+  CHECK(!write_link_id(root + "/file/sub", 1, &err) && !err.empty());
+
+  // The draw: never 0, and not one value every time.
+  bool differs = false;
+  const uint16_t first = draw_link_id();
+  for (int i = 0; i < 64; i++) {
+    const uint16_t v = draw_link_id();
+    CHECK(v != 0);
+    differs = differs || v != first;
+  }
+  CHECK(first != 0 && differs);
+
+  const std::string rm = "rm -rf " + root;
+  CHECK(std::system(rm.c_str()) == 0);
+  return check_done("state");
+}
