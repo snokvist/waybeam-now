@@ -38,7 +38,7 @@ start() {
 			echo "$(date) now_link exited $?" >> "$LOG"
 			[ -f "$STOPFLAG" ] || sleep 2
 		done
-	) &
+	) < /dev/null > /dev/null 2>&1 &  # detached: a start over SSH returns
 	echo $! > "$LOOPPID"
 	echo "OK"
 }
