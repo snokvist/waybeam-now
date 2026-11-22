@@ -119,11 +119,15 @@ struct Air {
 struct Duo {
   std::unique_ptr<Link> e[2];
   uint64_t t = 0, ctl[2] = {}, video[2] = {};
+  unsigned loss_pct = 0;  // each frame and receipt lost with this probability, both ways
+  uint32_t rng = 1;
   Duo(const LinkConfig& a, const LinkConfig& b) {
     e[0] = std::make_unique<Link>(a);
     e[1] = std::make_unique<Link>(b);
   }
   void deliver(int to, const std::vector<uint8_t>& f) {
+    rng = rng * 1103515245u + 12345u;
+    if (loss_pct && (rng >> 16) % 100 < loss_pct) return;
     auto r = e[to]->on_frame(f.data(), f.size(), t);
     if (r.v.kind == Verdict::Kind::Deliver) (r.v.video ? video : ctl)[to]++;
   }
@@ -278,6 +282,21 @@ int main() {
     CHECK(d.ctl[0] - c0 > 150 && d.ctl[1] - c1 > 150);
     d.run(2000);  // and it stays settled
     CHECK(d.moves(0) == 0 && d.moves(1) == 1);
+  }
+  // A lossy air (20 % of frames and receipts lost each way, for 10 s): loss
+  // alone never moves a nonce, and most control still gets through. Then one
+  // restart under the same loss still costs exactly one move.
+  {
+    Duo d(cfg(0, 0xA1), cfg(1, 0xB1));
+    d.loss_pct = 20;
+    d.run(10000);
+    CHECK(d.moves(0) == 0 && d.moves(1) == 0);
+    CHECK(d.ctl[0] > 1400 && d.ctl[1] > 1400);  // of 2000 pushed each way
+    CHECK(d.e[0]->receiver().drops(Drop::BadTag) == 0 && d.e[1]->receiver().drops(Drop::BadTag) == 0);
+    d.e[1] = std::make_unique<Link>(cfg(1, 0xB4));
+    const uint64_t c0 = d.ctl[0];
+    d.run(5000);
+    CHECK(d.moves(0) == 1 && d.moves(1) == 0 && d.ctl[0] - c0 > 600);
   }
   // Both restart at once: nothing to move on either side.
   {

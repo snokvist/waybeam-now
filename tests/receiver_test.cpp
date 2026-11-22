@@ -227,6 +227,41 @@ int main() {
     CHECK(next_nonce(k3, nonce, 0xBBBB) != n1);
   }
 
+  // D29, exhaustive: every single-byte corruption and every truncation of a
+  // tagged control frame. What may still deliver: the bytes outside the tag
+  // (duration, sequence control, and frame-control bits other than
+  // ToDS/FromDS, which §7.1 does not check and the chip may set), and a
+  // flipped video bit, which makes it an open video frame (D28) carrying the
+  // control bytes as video, which anyone could send anyway. Nothing else does,
+  // and no reject moves the control state (the intact frame still delivers).
+  {
+    Psk k{};
+    for (int i = 0; i < 16; i++) k[i] = uint8_t(0x30 + 7 * i);
+    const uint32_t nonce = 0x13572468;
+    auto good = data(0xCAFE, 7, false, false, 33);
+    append_control_tag(k, nonce, &good);
+    int wrong = 0, cases = 0;
+    for (size_t i = 0; i < good.size(); i++)
+      for (uint8_t mask : {uint8_t(0x01), uint8_t(0x08), uint8_t(0x80), uint8_t(0xFF)}) {
+        Receiver rx(kId, 1, k, nonce);
+        auto f = good;
+        f[i] ^= mask;
+        const bool outside = i == 2 || i == 3 || i == 22 || i == 23 || (i == 1 && !(mask & 0x03)) ||
+                             (i == kDot11Len + 2 && (mask & kFlagVideo));
+        const bool delivered = feed(rx, f).kind == Verdict::Kind::Deliver;
+        wrong += delivered != outside;
+        if (!delivered) wrong += feed(rx, good).kind != Verdict::Kind::Deliver;
+        cases++;
+      }
+    for (size_t n = 0; n < good.size(); n++) {
+      Receiver rx(kId, 1, k, nonce);
+      wrong += rx.on_frame(good.data(), n).kind == Verdict::Kind::Deliver;
+      wrong += feed(rx, good).kind != Verdict::Kind::Deliver;
+      cases++;
+    }
+    CHECK(cases > 300 && wrong == 0);
+  }
+
   // heard_ago saturates at 255.
   {
     Receiver rx(kId, 1);

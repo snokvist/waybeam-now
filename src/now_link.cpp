@@ -106,7 +106,7 @@ void usage() {
                "  --control-out PATH   send received control datagrams to this socket\n"
                "  (a PATH may be @name: an abstract socket; waybeam_venc unix://name sends to @name;\n"
                "   an output is an absolute path, @name, or udp://A.B.C.D:PORT, e.g. waybeam-hub's RTP input)\n"
-               "  --psk FILE           the pre-shared key: exactly 32 hex digits (one optional newline),\n"
+               "  --psk FILE           the pre-shared key: exactly 32 hex digits (trailing newlines ok),\n"
                "                       mode 600. Control works only with\n"
                "                       the same key on both ends (D29); without it, video only\n"
                "  --statement-out PATH send the capacity statement here every 100 ms (repeatable)\n"
