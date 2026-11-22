@@ -63,18 +63,50 @@ int main() {
     r.retried = 1;
     r.ctl_nonce = 0x11223344;
     r.heard_ago = 0;
+    Psk k{};  // 00 01 02 ... 0F (WIRE §10)
+    for (int i = 0; i < 16; i++) k[i] = uint8_t(i);
+    r.key_check = key_check(k, r.ctl_nonce);
     uint8_t body[kReceiptLen];
     encode_receipt(r, body);
     auto f = build_mpdu(group_addr(id), node_addr(id, 1), link_addr(id), h, body, sizeof body);
     CHECK(eq(f, {0x08, 0x00, 0x00, 0x00, 0x03, 0x57, 0x4E, 0x12, 0x34, 0xFF, 0x02, 0x57, 0x4E, 0x12, 0x34, 0x01,
                  0x02, 0x57, 0x4E, 0x12, 0x34, 0xFF, 0x00, 0x00, 0x4E, 0x31, 0x00, 0x00, 0x04, 0x03, 0x02, 0x01,
                  0x03, 0x00, 0x00, 0x00, 0xD4, 0xC3, 0xB2, 0xA1, 0x07, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00,
-                 0x01, 0x00, 0x00, 0x00, 0x44, 0x33, 0x22, 0x11, 0x00, 0x00, 0x00, 0x00}));
+                 0x01, 0x00, 0x00, 0x00, 0x44, 0x33, 0x22, 0x11, 0x00, 0x2B, 0x7A, 0x4D}));
     CHECK(f.size() + kFcsLen == 64);  // "On the air it is 64 bytes with the FCS"
     auto d = decode_receipt(f.data() + kHdrsLen, kReceiptLen);
     CHECK(d && d->peer_epoch == 0xA1B2C3D4 && d->highest == 7 && d->unique == 6 && d->retried == 1);
-    CHECK(d && d->ctl_nonce == 0x11223344 && d->heard_ago == 0);
+    CHECK(d && d->ctl_nonce == 0x11223344 && d->heard_ago == 0 && d->key_check == 0x4D7A2B);
     CHECK(!decode_receipt(f.data() + kHdrsLen, kReceiptLen - 1));
+  }
+
+  // D34: the receipt's key check, bytes 21-23, little-endian. Under the PSK
+  // 00 01 02 ... 0F, nonce 0x11223344 checks as 0x4D7A2B (WIRE §10).
+  {
+    Psk k{};
+    for (int i = 0; i < 16; i++) k[i] = uint8_t(i);
+    CHECK(key_check(k, 0x11223344) == 0x4D7A2B);
+    Receipt r;
+    r.ctl_nonce = 0x11223344;
+    r.key_check = key_check(k, r.ctl_nonce);
+    uint8_t b[kReceiptLen];
+    encode_receipt(r, b);
+    CHECK(b[21] == 0x2B && b[22] == 0x7A && b[23] == 0x4D);
+    const auto d = decode_receipt(b, sizeof b);
+    CHECK(d && d->key_check == 0x4D7A2B);
+    // Whose key: ours, another, none (nonce 0), unknown (we hold none, or no check sent).
+    Psk other = k;
+    other[0] ^= 1;
+    CHECK(key_match(k, r.ctl_nonce, r.key_check) == KeyMatch::Ours);
+    CHECK(key_match(other, r.ctl_nonce, r.key_check) == KeyMatch::Other);
+    CHECK(key_match(k, 0, 0) == KeyMatch::None && key_match(std::nullopt, 0, 0) == KeyMatch::None);
+    CHECK(key_match(std::nullopt, r.ctl_nonce, r.key_check) == KeyMatch::Unknown);
+    CHECK(key_match(k, r.ctl_nonce, 0) == KeyMatch::Unknown);
+    CHECK(std::strcmp(key_match_name(KeyMatch::Other), "other") == 0);
+    // Never 0, which means "not sent": over many nonces, and different per nonce.
+    bool zero = false, same = true;
+    for (uint32_t n = 1; n < 20000; n++) zero |= key_check(k, n) == 0, same &= key_check(k, n) == key_check(k, 1);
+    CHECK(!zero && !same);
   }
 
   // A control DATA frame from role 1 to role 0, epoch 0x01020304, counter 9,
@@ -240,16 +272,18 @@ int main() {
     Receipt r;
     r.heard_ago = 3;
     r.ctl_nonce = 0x99;
-    encode_receipt(r, b);
     LinkHeader rh;
     rh.type = kTypeReceipt;
     rh.epoch = 1;
     rh.counter = 7;
     LinkHeader dh = rh;
     dh.type = kTypeData;
+    r.key_check = 0x123456;
+    encode_receipt(r, b);
     auto cam = build_mpdu(group_addr(id), node_addr(id, 0), link_addr(id), rh, b, sizeof b);
     const auto h = scan_hit(cam.data(), cam.size());
     CHECK(h && h->link_id == id && h->heard_ago == 3 && h->keyed);
+    CHECK(h && h->nonce == 0x99 && h->key_check == 0x123456);  // D34
     r.ctl_nonce = 0;
     encode_receipt(r, b);
     cam = build_mpdu(group_addr(id), node_addr(id, 0), link_addr(id), rh, b, sizeof b);

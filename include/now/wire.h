@@ -202,6 +202,30 @@ inline uint32_t next_nonce(const Psk& k, uint32_t nonce, uint32_t epoch) {
   return n ? n : 1;
 }
 
+// D34, WIRE §5: the receipt's key check, SipHash-2-4 under the PSK over the
+// sender's control nonce alone (4 bytes, LE; no tag's message is that
+// short), its low 24 bits, never 0. Anyone holding the same key can tell
+// from a receipt that it matches, before transmitting anything.
+inline uint32_t key_check(const Psk& k, uint32_t nonce) {
+  uint8_t m[4];
+  put_le32(m, nonce);
+  const uint32_t c = uint32_t(siphash24(k, m, sizeof m)) & 0xFFFFFF;
+  return c ? c : 1;
+}
+
+// Whose key a peer holds, from its receipt and our own key (D34).
+enum class KeyMatch : uint8_t { None, Ours, Other, Unknown };
+inline const char* key_match_name(KeyMatch m) {
+  static const char* const kName[] = {"none", "ours", "other", "unknown"};
+  return kName[int(m)];
+}
+// None: the peer holds no key. Unknown: we hold none, or its build sends no check.
+inline KeyMatch key_match(const std::optional<Psk>& k, uint32_t nonce, uint32_t check) {
+  if (!nonce) return KeyMatch::None;
+  if (!k || !check) return KeyMatch::Unknown;
+  return check == key_check(*k, nonce) ? KeyMatch::Ours : KeyMatch::Other;
+}
+
 // ---- WIRE §5: RECEIPT payload ------------------------------------------------
 
 struct Receipt {
@@ -211,6 +235,7 @@ struct Receipt {
   uint32_t retried = 0;
   uint32_t ctl_nonce = 0;  // D29: this end's control nonce; 0 = it holds no PSK
   uint8_t heard_ago = 255;
+  uint32_t key_check = 0;  // D34: 24 bits, key_check(psk, ctl_nonce); 0 = not sent
 };
 
 inline void encode_receipt(const Receipt& r, uint8_t* out) {
@@ -220,7 +245,9 @@ inline void encode_receipt(const Receipt& r, uint8_t* out) {
   put_le32(out + 12, r.retried);
   put_le32(out + 16, r.ctl_nonce);
   out[20] = r.heard_ago;
-  out[21] = out[22] = out[23] = 0;
+  out[21] = uint8_t(r.key_check);
+  out[22] = uint8_t(r.key_check >> 8);
+  out[23] = uint8_t(r.key_check >> 16);
 }
 
 inline std::optional<Receipt> decode_receipt(const uint8_t* p, size_t len) {
@@ -232,6 +259,7 @@ inline std::optional<Receipt> decode_receipt(const uint8_t* p, size_t len) {
   r.retried = get_le32(p + 12);
   r.ctl_nonce = get_le32(p + 16);
   r.heard_ago = p[20];
+  r.key_check = uint32_t(p[21]) | uint32_t(p[22]) << 8 | uint32_t(p[23]) << 16;
   return r;
 }
 
@@ -290,6 +318,7 @@ struct ScanHit {
   uint16_t link_id = 0;
   uint8_t heard_ago = 255;  // the camera's receipt: 255 = no ground (§5)
   bool keyed = false;       // its receipt announces a control nonce (D29)
+  uint32_t nonce = 0, key_check = 0;  // D34: whose key, with key_match()
 };
 
 // A camera's (role 0) RECEIPT on any link: this version, group-addressed
@@ -303,7 +332,7 @@ inline std::optional<ScanHit> scan_hit(const uint8_t* d, size_t len) {
   if (f->addr1 != group_addr(id) || f->addr2 != node_addr(id, 0)) return std::nullopt;
   const auto r = decode_receipt(f->payload, f->payload_len);
   if (!r) return std::nullopt;
-  return ScanHit{id, r->heard_ago, r->ctl_nonce != 0};
+  return ScanHit{id, r->heard_ago, r->ctl_nonce != 0, r->ctl_nonce, r->key_check};
 }
 
 }  // namespace now

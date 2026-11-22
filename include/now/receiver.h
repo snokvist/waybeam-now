@@ -143,6 +143,7 @@ class Receiver {
     r.unique = unique_;
     r.retried = retried_;
     r.ctl_nonce = psk_ ? nonce_ : 0;
+    r.key_check = psk_ ? key_check(*psk_, nonce_) : 0;  // D34
     if (!has_peer_) {
       r.heard_ago = 255;
     } else if (heard_this_interval_) {

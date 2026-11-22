@@ -377,6 +377,7 @@ int main() {
     d.e[1] = std::make_unique<Link>(cfg(1, 0xB3));
     d.run(1000);
     CHECK(d.moves(0) == 0 && d.moves(1) == 0 && d.ctl[0] > 150 && d.ctl[1] > 150);
+    CHECK(d.e[0]->peer_key() == KeyMatch::Ours && d.e[1]->peer_key() == KeyMatch::Ours);  // D34, after the nonces moved
   }
   // Different keys: no control either way, every tag counted as bad; video
   // flows as before (D28).
@@ -387,6 +388,7 @@ int main() {
     d.run(1000);
     CHECK(d.ctl[0] == 0 && d.ctl[1] == 0 && d.video[0] > 400 && d.video[1] > 400);
     CHECK(d.e[0]->receiver().drops(Drop::BadTag) > 150 && d.e[1]->receiver().drops(Drop::BadTag) > 150);
+    CHECK(d.e[0]->peer_key() == KeyMatch::Other && d.e[1]->peer_key() == KeyMatch::Other);  // D34: known without control
   }
   // One end without a key: its receipts say nonce 0, so the keyed end's
   // control waits in its queue and expires there; the keyless end sends no
@@ -399,6 +401,7 @@ int main() {
     d.run(1000);
     CHECK(d.ctl[0] == 0 && d.ctl[1] == 0 && d.video[0] > 400 && d.video[1] > 400);
     CHECK(d.e[0]->peer_nonce() == 0 && d.e[1]->peer_nonce() != 0);
+    CHECK(d.e[0]->peer_key() == KeyMatch::None && d.e[1]->peer_key() == KeyMatch::Unknown);  // D34
     const QueueStats& qs = d.e[0]->queues().stats();
     CHECK(qs.expired[0] + qs.overflow[0] > 150 && d.e[1]->receiver().drops(Drop::NoKey) == 0);
   }

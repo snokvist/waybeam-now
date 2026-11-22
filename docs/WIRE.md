@@ -31,6 +31,11 @@ one MCS below the floor (sections 3, 6, 7, 8). Flag bit 2 marks the link's
 one command, the synced jump (section 4). Until this version is frozen both
 ends always run the same build.
 
+Same version, 2026-11-22 (D34, operator): the receipt's last 3 bytes, reserved
+until now, carry a key check: who holds the same PSK can tell from any
+receipt, without transmitting (section 5). 0 there means "not sent", so a
+receiver of an older build's receipts knows it cannot tell.
+
 ## 1. Addresses
 
 Both ends are configured with the same 16-bit `link_id` and with different
@@ -149,7 +154,7 @@ header. On the air it is 64 bytes with the FCS.
 | 12 | 4 | retried | of those, how many were delivered from a copy with the 802.11 Retry bit set |
 | 16 | 4 | ctl_nonce | this end's control nonce (D29): 0 if it holds no PSK; otherwise random, never 0, drawn at start and moved each time it takes control from a new sender epoch (section 7, step 6) |
 | 20 | 1 | heard_ago | receipt intervals since this end last heard the peer. 0 = within the current interval; saturates at 255; 255 whenever no peer epoch is held |
-| 21 | 3 | reserved | sent as 0, ignored on receipt |
+| 21 | 3 | key_check | D34: 0 if this end holds no PSK; otherwise the low 24 bits of SipHash-2-4 under the PSK over `ctl_nonce` alone (4 bytes, LE), and 1 where those are 0. No control tag's message is 4 bytes long. A receiver holding a PSK compares it with its own computation over the same nonce: equal is the same key, different is another key, 0 is a sender that does not say |
 
 - "Delivered" means a DATA frame that passed the counter test in section 7,
   step 6. "Heard" means any frame that passed steps 1 to 4, so duplicates,
@@ -302,12 +307,13 @@ payload:
 
 The receipt role 1 sends back, with its own epoch 0x01020304 and receipt
 sequence 3, after delivering 6 of those 7 frames, one of them from a retry
-copy, control nonce 0x11223344, peer heard in the current interval:
+copy, control nonce 0x11223344, peer heard in the current interval, under the
+PSK `00 01 02 … 0F` (key check 0x4D7A2B):
 
 ```
 08 00 00 00  03 57 4E 12 34 FF  02 57 4E 12 34 01  02 57 4E 12 34 FF  00 00
 4E 31 00 00  04 03 02 01  03 00 00 00
-D4 C3 B2 A1  07 00 00 00  06 00 00 00  01 00 00 00  44 33 22 11  00 00 00 00
+D4 C3 B2 A1  07 00 00 00  06 00 00 00  01 00 00 00  44 33 22 11  00 2B 7A 4D
 ```
 
 A control DATA frame from role 1 to role 0, epoch 0x01020304, counter 9,
