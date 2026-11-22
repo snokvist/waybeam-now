@@ -1508,6 +1508,8 @@ echoes every control datagram back (`--control-out` = its own
   nonce (the second before the ground heard the restart). The 99 datagrams
   not echoed are that gap. No second move on either side.
 - t4: a keyless camera refuses `--control-in` at start (exit 64).
+- t5, 40 s, same key, after the `/simplify` refactor (`bafa322`): 1,600 of
+  1,600 echoed, p50 3.6 ms, p99 10.8 ms, 0 bad tags.
 - **Counterpart:** one camera and one ground, near field, short runs, one
   restart (of the camera only; a ground restart is covered by
   `tests/link_test.cpp` only). The first t3 run showed the ground reading
