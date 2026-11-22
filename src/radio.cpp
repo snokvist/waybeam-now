@@ -202,6 +202,7 @@ struct Adapter::Impl {
   const char* busy_src = nullptr;  // "clm", "chtime", or none
   bool busy_armed = false;         // a window armed and not yet read (main thread only)
   uint64_t busy_due_us = 0;
+  bool busy_warned = false;  // an arm failure is logged once until an arm succeeds
 
   // Occupancy, while the scan is on (occ_reset / occ).
   std::atomic<uint64_t> occ_from_us{UINT64_MAX};
@@ -545,11 +546,13 @@ uint32_t Adapter::arm_busy(uint32_t window_us) {
       w = im.dev->ArmChannelBusy(window_us);
     }
     im.busy_armed = w != 0;
+    if (w) im.busy_warned = false;
     im.busy_due_us = now_us() + w + 1000;  // from the arm's end, a little past: an early read is no reading
     return w;
   } catch (const std::exception& e) {
     im.busy_armed = false;
-    im.logger->warn("now: busy window not armed: {}", e.what());
+    if (!im.busy_warned) im.logger->warn("now: busy window not armed: {}", e.what());
+    im.busy_warned = true;
     return 0;
   }
 }

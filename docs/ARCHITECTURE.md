@@ -350,7 +350,7 @@ status record: nothing acts on it today (no adaptor for waybeam_venc).
   address, so only a camera with the same link id on a scanned channel would
   get an ACK. A channel the chip refuses is listed and skipped.
 - **Occupancy.** Each dwell is also measured, so the user can pick a quiet
-  channel. `/scan` carries `seq` (the scan's number since start), `dwell_ms`
+  channel. After the first scan, `/scan` carries `seq` (the scan's number since start), `dwell_ms`
   (the window `frames` counts over, after the settle), `occ_rx`, `busy_src`
   and `occ`: one entry per dwelt channel, as
   `{"ch","frames","rssi_max","busy_pct","busy_ms"}`.
@@ -368,7 +368,8 @@ status record: nothing acts on it today (no adaptor for waybeam_venc).
     non-Wi-Fi energy included (`busy_src` `clm`); the MT7612U uses its MAC
     channel timers, which count its own TX as busy too (`chtime`); `busy_src` is `null` on a chip without one. The ground
     sends nothing while it scans, and a scan starts once the home channel's
-    window has finished (a Jaguar1/2 trigger mid-window does not restart it).
+    window has finished (a Jaguar1/2 trigger mid-window does not restart it;
+    the ground stays silent up to about 0.2 s longer).
     `null` means no reading (the arm failed or the window was spoiled), never
     a quiet channel. One window is a sample (devourer measured a per-window
     spread of about 36 points on an ambient channel), so rank channels on

@@ -638,8 +638,7 @@ int main(int argc, char** argv) {
   // map a trigger mid-window does not restart it (devourer BusyWindow.h), so
   // the first dwell's arm would read nothing, or the home window's figure.
   constexpr uint32_t kBusyWindowUs = 200000;
-  bool busy_ok = o.role == 1;  // false on a camera, and when the chip never arms one
-  bool busy_armed_once = false;
+  const bool busy_ok = o.role == 1 && ad->busy_src();  // the ground, on a chip with a busy engine
   uint64_t busy_retry = 0;  // after a failed arm: not before this
   uint32_t busy_sum = 0, busy_n = 0;
   bool busy_tx = false;
@@ -655,9 +654,7 @@ int main(int argc, char** argv) {
       }
     }
     if (ad->busy_armed() || ow != kIdle || now < busy_retry) return;  // a request: finish the window, arm no new one
-    if (ad->arm_busy(kBusyWindowUs)) busy_armed_once = true;
-    else if (!busy_armed_once) busy_ok = false;  // this chip arms none
-    else busy_retry = now + kBusyWindowUs;      // a transient failure: back off
+    if (!ad->arm_busy(kBusyWindowUs)) busy_retry = now + kBusyWindowUs;  // a failed arm: back off
   };
   auto scan_json = [&](bool done) {  // without the closing brace: the log line adds fields
     std::string j = std::string("{\"state\":\"") + (done ? "done\"" : "scanning\"");
