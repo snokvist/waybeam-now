@@ -136,11 +136,11 @@ struct Duo {
     rng = rng * 1103515245u + 12345u;
     if (loss_pct && (rng >> 16) % 100 < loss_pct) return;
     auto r = e[to]->on_frame(f.data(), f.size(), t);
-    if (r.v.kind != Verdict::Kind::Deliver) return;
-    if (r.v.cmd) {
+    if (r.v.kind == Verdict::Kind::Command) {
       if (const auto j = decode_jump(r.v.payload, r.v.payload_len)) jumps[to].push_back({t, *j});
       return;
     }
+    if (r.v.kind != Verdict::Kind::Deliver) return;
     (r.v.rc ? rc : r.v.video ? video : ctl)[to]++;
   }
   void run(int ms) {

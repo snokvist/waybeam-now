@@ -277,12 +277,11 @@ struct JumpCmd {
 inline void encode_jump(const JumpCmd& j, uint8_t* out) {
   out[0] = kCmdJump;
   out[1] = j.ch;
-  out[2] = uint8_t(j.ms_left);
-  out[3] = uint8_t(j.ms_left >> 8);
+  put_le16(out + 2, j.ms_left);
 }
 inline std::optional<JumpCmd> decode_jump(const uint8_t* p, size_t len) {
   if (len != kJumpLen || p[0] != kCmdJump) return std::nullopt;
-  return JumpCmd{p[1], uint16_t(p[2] | p[3] << 8)};
+  return JumpCmd{p[1], get_le16(p + 2)};
 }
 
 // ---- D31: a camera heard by the scan ---------------------------------------

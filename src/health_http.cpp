@@ -186,11 +186,10 @@ function head(s){
  document.getElementById("why").textContent=stale?"":(s.r.length?s.r.join(", "):(s.up?"link up":"link down"));
  document.getElementById("meta").textContent=`ch ${s.ch} · id ${s.id} · up ${Math.floor(s.t/1000)} s · rcpt ${s.ra} ms · q ${s.q} ms`;
  if(s.sc){pill.textContent="scanning";pill.className="pill";if(!scanLoop)scanShow();}
- if(s.jp){pill.textContent=`moving to ${s.jc}`;pill.className="pill";}
- if(s.ro===1){const mv=document.getElementById("mv");mv.style.display="";
-  if(!mvInit){mvInit=true;document.getElementById("mvch").innerHTML=CHS.map(c=>`<option>${c}</option>`).join("");}
+ if(s.jp!=="idle"){pill.textContent=`moving to ${s.jc}`;pill.className="pill";}
+ if(s.ro===1){document.getElementById("mv").style.display="";
   document.getElementById("mvbtn").disabled=!s.cj;
-  document.getElementById("mvst").textContent=s.jp===1?`announced: ${s.jc}`:s.jp===2?`on ${s.jc}, keeping it once the link holds 2 s`:s.cj?"":"needs the link up with the key on both ends";}
+  document.getElementById("mvst").textContent=s.jp==="armed"?`announced: ${s.jc}`:s.jp==="trial"?`on ${s.jc}, keeping it once the link holds 2 s`:s.cj?"":"needs the link up with the key on both ends";}
  const sp=document.getElementById("scan");if(s.ro===1&&sp.style.display){sp.style.display="";scanShow();}
  cur={ch:s.ch,id:s.id};
 }
@@ -223,8 +222,6 @@ CH.forEach((c,i)=>{const cv=document.getElementById("cv"+i);
 document.getElementById("raw").addEventListener("toggle",async e=>{if(!e.target.open)return;
  try{document.getElementById("rawpre").textContent=JSON.stringify(await (await fetch("/health",{cache:"no-store"})).json(),null,1);}catch(x){}});
 // D31: the scan and pick (ground only). A pick restarts now_link on it.
-const CHS=[36,40,44,48,52,56,60,64,100,104,108,112,116,120,124,128,132,136,140,144,149,153,157,161,165];
-let mvInit=false;
 let cur={}, scanLoop=false;           // scanLoop: scanShow is polling /scan
 const esc=v=>String(v).replace(/[^0-9a-zA-Z .-]/g,"");
 async function scanShow(){
@@ -249,6 +246,8 @@ document.getElementById("mvbtn").onclick=async e=>{const b=e.target,ch=document.
  b.textContent="Move";
  try{const r=await fetch(`/jump?channel=${encodeURIComponent(ch)}`,{method:"POST"});
   document.getElementById("mvst").textContent=await r.text();}catch(x){}};
+fetch("/scan",{cache:"no-store"}).then(r=>r.json()).then(r=>{   // the channels, from the link (kChannels)
+ document.getElementById("mvch").innerHTML=(r.chs||[]).map(c=>`<option>${+c}</option>`).join("");}).catch(()=>{});
 window.addEventListener("resize",draw);
 poll();
 </script></body></html>

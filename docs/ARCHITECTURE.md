@@ -331,8 +331,9 @@ status record: nothing acts on it today (no adaptor for waybeam_venc).
     pick (D31).
 - **The synced jump** (D32) is `POST /jump?channel=N` on the ground's
   health page (the Cameras panel's "Move the link"). It needs the link up
-  with the key on both ends; `/live` shows `jp` (0 idle, 1 armed, 2 on
-  trial), `jc` its channel, and `cj` whether one may start now. A failed jump
+  with the key on both ends; `/live` shows `jp` (`idle`, `armed`, `trial`),
+  `jc` its channel, and `cj` whether one may start now. `/scan` lists the
+  channels (`chs`) the page offers. A failed jump
   costs at most about 10 s of video. A split (one end committed, the other
   reverted) is found by a scan. A JUMP the camera never received stays
   fresh under the replay rule until the next control frame; replayed, it

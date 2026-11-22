@@ -36,13 +36,14 @@ class SyncedJump {
     arm(ch, now + kAnnounceUs);
     return true;
   }
-  // Camera: an authentic JUMP captured at `t`. Arms from Idle; in Armed, a
-  // repeat for the same channel only brings the deadline forward; anything
-  // else is ignored.
-  void heard(uint8_t ch, uint16_t ms_left, uint64_t t) {
+  // Camera: an authentic JUMP captured at `t`. Arms from Idle (true); in
+  // Armed, a repeat for the same channel only brings the deadline forward;
+  // anything else is ignored.
+  bool heard(uint8_t ch, uint16_t ms_left, uint64_t t) {
     const uint64_t d = t + uint64_t(ms_left) * 1000;
-    if (state_ == State::Idle) arm(ch, d);
-    else if (state_ == State::Armed && ch == ch_) deadline_ = std::min(deadline_, d);
+    if (state_ == State::Idle) return arm(ch, d), true;
+    if (state_ == State::Armed && ch == ch_) deadline_ = std::min(deadline_, d);
+    return false;
   }
   // A receipt from the peer, captured at `t`.
   void receipt(uint64_t t, uint8_t heard_ago) {
@@ -61,13 +62,12 @@ class SyncedJump {
     if (now >= retuned_ + kRevertUs) return end(Act::Revert);
     return Act::None;
   }
-  // The retune to channel() returned at `now`; a refused retune reverts.
-  Act retuned(bool ok, uint64_t now) {
-    if (!ok) return end(Act::Revert);
-    state_ = State::Trial;
+  // The retune to channel() returned at `now`; a refused one ends the jump
+  // (the caller goes back).
+  void retuned(bool ok, uint64_t now) {
+    state_ = ok ? State::Trial : State::Idle;
     retuned_ = now;
     good_since_ = 0;
-    return Act::None;
   }
   // How long the caller may wait before tick() is due.
   uint64_t wait_us(uint64_t now, uint64_t cap) const {

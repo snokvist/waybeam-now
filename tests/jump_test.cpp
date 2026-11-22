@@ -40,7 +40,9 @@ int main() {
   {
     SyncedJump j;
     j.heard(44, 0, 0);
-    CHECK(j.tick(1 * s, true) == A::Retune && j.retuned(true, 1 * s) == A::None && j.state() == S::Trial);
+    CHECK(j.tick(1 * s, true) == A::Retune);
+    j.retuned(true, 1 * s);
+    CHECK(j.state() == S::Trial);
     j.receipt(1 * s - 1, 0);  // queued before the retune: the old channel's
     CHECK(j.tick(1 * s + SyncedJump::kCommitUs, true) == A::None);
     j.receipt(1 * s + 100 * ms, 2);  // the peer does not hear this end yet
@@ -73,8 +75,10 @@ int main() {
     j.retuned(true, 1 * s);
     CHECK(j.tick(1 * s + SyncedJump::kRevertUs - 1, true) == A::None);
     CHECK(j.tick(1 * s + SyncedJump::kRevertUs, true) == A::Revert && j.state() == S::Idle);
-    j.heard(52, 0, 20 * s);
-    CHECK(j.tick(20 * s, true) == A::Retune && j.retuned(false, 20 * s) == A::Revert && j.state() == S::Idle);
+    CHECK(j.heard(52, 0, 20 * s) && !j.heard(52, 0, 20 * s));  // armed once
+    CHECK(j.tick(20 * s, true) == A::Retune);
+    j.retuned(false, 20 * s);
+    CHECK(j.state() == S::Idle);
   }
   return check_done("jump");
 }

@@ -42,7 +42,8 @@ enum class Drop : uint8_t {
 };
 
 struct Verdict {
-  enum class Kind : uint8_t { Drop, Deliver, Receipt, Heard };
+  // Command: the link command (D32), for the link itself, never an output.
+  enum class Kind : uint8_t { Drop, Deliver, Command, Receipt, Heard };
   Kind kind = Kind::Drop;
   Drop drop = Drop::None;
   bool peer_restarted = false;  // §7.4: tell the sender side (Sender::on_peer_restart)
@@ -50,7 +51,6 @@ struct Verdict {
   // Deliver: the datagram and its stream.
   bool video = false;
   bool rc = false;  // from the peer's RC slot (D32)
-  bool cmd = false;  // the link command (D32): for the link itself, never the control output
   const uint8_t* payload = nullptr;
   size_t payload_len = 0;
   // Receipt: the decoded receipt and its sequence number, for the sender side.
@@ -117,10 +117,9 @@ class Receiver {
         }
         if (!fresh && video) return drop(v, Drop::Duplicate);  // a duplicate still counts as heard (§5)
       }
-      v.kind = Verdict::Kind::Deliver;
+      v.kind = !video && (h.flags & kFlagCommand) ? Verdict::Kind::Command : Verdict::Kind::Deliver;
       v.video = video;
       v.rc = rc;
-      v.cmd = !video && (h.flags & kFlagCommand);
       v.payload = f->payload;
       v.payload_len = f->payload_len - (video ? 0 : kTagLen);
       return v;
