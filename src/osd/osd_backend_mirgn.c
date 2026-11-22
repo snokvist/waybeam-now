@@ -123,6 +123,7 @@ int osd_backend_open(const osd_layout* l, int vw, int vh) {
   }
   g_attached = 1;
   rgn_canvas c;
+  memset(&c, 0, sizeof c);  // printed below even when the fetch failed
   if ((r = g_sdk.canvas(HANDLE, &c)) || !canvas_ok(&c, l->w, l->h)) {
     fprintf(stderr, "wbn_osd: MI_RGN_GetCanvasInfo: %d, canvas %ux%u stride %u for %dx%d\n", r, c.size.w,
             c.size.h, c.stride, l->w, l->h);

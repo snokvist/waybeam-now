@@ -106,8 +106,8 @@ static int size_ok(int w, int h) { return w > 0 && h > 0 && w <= VIDEO_MAX && h 
 
 // The size venc encodes: /api/v1/modes encode_width/encode_height (what the
 // encoder channel was created at, after the clamp to the sensor mode, zoom
-// and framing). An older venc, or one whose channel is not up yet, has no
-// such size: then video0.size from /api/v1/config, which is what was
+// and framing); 0 there means not yet, a miss. Only a venc without those
+// keys falls back to video0.size from /api/v1/config, which is what was
 // REQUESTED and can be larger than what is encoded.
 static int venc_size(const struct sockaddr_in* venc, int* w, int* h) {
   char b[16384];
@@ -115,9 +115,10 @@ static int venc_size(const struct sockaddr_in* venc, int* w, int* h) {
     static const char kW[] = "\"encode_width\":", kH[] = "\"encode_height\":";
     const char* ew = strstr(b, kW);
     const char* eh = strstr(b, kH);
-    if (ew && eh && sscanf(ew + sizeof kW - 1, "%5d", w) == 1 && sscanf(eh + sizeof kH - 1, "%5d", h) == 1 &&
-        size_ok(*w, *h))
-      return 0;
+    if (ew && eh)
+      return sscanf(ew + sizeof kW - 1, "%5d", w) == 1 && sscanf(eh + sizeof kH - 1, "%5d", h) == 1 && size_ok(*w, *h)
+                 ? 0
+                 : -1;
   }
   if (!venc_get(venc, "/api/v1/config", b, sizeof b)) return -1;
   const char* v = strstr(b, "\"video0\"");

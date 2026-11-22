@@ -2,6 +2,7 @@
 // Layout, font atlas and per-cell blit (osd_render.h).
 #include "osd_render.h"
 
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -44,7 +45,9 @@ int osd_font_from_rgba(osd_font* f, const uint8_t* rgba, int w, int h, int cell_
   // Footprint sums stay in 32 bits (r <= gw*gh * 255 * 255) up to this glyph area.
   if (gw < 1 || w < gw || gw * gh >= 66051) return -1;
   const int pages = w / gw;
-  f->px = (uint16_t*)malloc((size_t)pages * 256u * (size_t)cell_w * (size_t)cell_h * sizeof *f->px);
+  const uint64_t bytes = (uint64_t)pages * 256u * (uint64_t)cell_w * (uint64_t)cell_h * sizeof *f->px;
+  if (bytes > SIZE_MAX) return -1;  // an absurd cell on a 32-bit target
+  f->px = (uint16_t*)malloc((size_t)bytes);
   if (!f->px) return -1;
   f->glyph_w = cell_w;
   f->glyph_h = cell_h;
