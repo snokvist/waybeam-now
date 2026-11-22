@@ -64,7 +64,9 @@ cd builder && ./builder.sh hi3516cv6xx_waybeam_lean
 `builder.sh` re-clones `openipc/` (OpenIPC/firmware, depth 1), copies
 `package/*` and the one device directory in, and runs `make BOARD=`. **The
 upstream clone moves**, so two builds of the same builder commit can differ.
-The 2026-11-22 set was built on OpenIPC/firmware `fd2528a`.
+In the 2026-11-22 set the SSC338Q image
+sits on OpenIPC/firmware `fd2528a` and the CV610 image on `803fea5`; the
+release notes pin both.
 
 | Profile | Output in `openipc/output/images/` | Size (2026-11-22) |
 |---|---|---|
