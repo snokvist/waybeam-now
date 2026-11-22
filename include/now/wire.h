@@ -276,7 +276,7 @@ struct ScanHit {
 // a ground's receipts included, is nullopt.
 inline std::optional<ScanHit> scan_hit(const uint8_t* d, size_t len) {
   const auto f = view_mpdu(d, len);
-  if (!f || f->hdr.magic != kMagic || f->hdr.version != kVersion || f->hdr.type != kTypeReceipt) return std::nullopt;
+  if (!f || (f->fc0 & 0x0C) != 0x08 || f->hdr.magic != kMagic || f->hdr.version != kVersion || f->hdr.type != kTypeReceipt) return std::nullopt;
   if (!is_link_addr(f->addr3.data())) return std::nullopt;
   const uint16_t id = uint16_t(f->addr3[3] << 8 | f->addr3[4]);
   if (f->addr1 != group_addr(id) || f->addr2 != node_addr(id, 0)) return std::nullopt;

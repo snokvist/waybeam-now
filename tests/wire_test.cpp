@@ -261,6 +261,9 @@ int main() {
     const auto dat = build_mpdu(group_addr(id), node_addr(id, 0), link_addr(id), dh, b, sizeof b);
     CHECK(!scan_hit(gnd.data(), gnd.size()) && !scan_hit(mix.data(), mix.size()) && !scan_hit(uni.data(), uni.size()));
     CHECK(!scan_hit(dat.data(), dat.size()) && !scan_hit(cam.data(), cam.size() - 1) && !scan_hit(cam.data(), 10));
+    auto mg = cam;
+    mg[0] = 0x00;  // a management frame's frame control
+    CHECK(!scan_hit(mg.data(), mg.size()));
     auto v2 = cam;
     v2[kDot11Len + 1] = uint8_t(2 << 4 | kTypeReceipt);
     CHECK(!scan_hit(v2.data(), v2.size()));

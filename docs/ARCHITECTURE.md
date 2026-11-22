@@ -332,7 +332,11 @@ status record: nothing acts on it today (no adaptor for waybeam_venc).
 - **The ground's scan and pick** (D31) are `POST /scan` and
   `POST /pick?channel=N&link_id=HHHH` on the health page, ground only; the
   list is `GET /scan`. While the scan runs the ground transmits nothing:
-  its sender idles and the radio refuses a send already waiting.
+  its sender idles and the radio refuses a send already waiting (a frame
+  already in the chip's FIFO may still air on the first scanned channel).
+  The ACK responder stays armed; it answers only this ground's own node
+  address, so only a camera with the same link id on a scanned channel would
+  get an ACK. A channel the chip refuses is listed and skipped.
 
 ## 8. The adapters, as measured
 

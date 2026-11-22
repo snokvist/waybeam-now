@@ -66,7 +66,7 @@ struct Opts {
   uint8_t role = 0;
   uint16_t link_id = 0x5742;
   uint8_t channel = 36;
-  bool link_id_set = false;            // given on the command line
+  bool link_id_set = false, channel_set = false;  // given on the command line
   std::string state = kStateDir;       // D30/D31: link_id and channel kept here
   uint8_t home = 4;
   std::optional<int> txpwr_qdb;
@@ -142,7 +142,7 @@ bool parse(int argc, char** argv, Opts* o) {
     else if (a == "--role" && (v = val())) o->role = uint8_t(std::atoi(v));
     else if (a == "--link-id" && (v = val())) o->link_id = uint16_t(std::strtoul(v, nullptr, 16)), o->link_id_set = true;
     else if (a == "--state" && (v = val())) o->state = v;
-    else if (a == "--channel" && (v = val())) o->channel = uint8_t(std::atoi(v));
+    else if (a == "--channel" && (v = val())) o->channel = uint8_t(std::atoi(v)), o->channel_set = true;
     else if (a == "--home" && (v = val())) o->home = uint8_t(std::atoi(v));
     else if (a == "--txpwr-qdb" && (v = val())) o->txpwr_qdb = std::atoi(v);
     else if (a == "--video-in" && (v = val())) o->video_in = v;
@@ -161,6 +161,7 @@ bool parse(int argc, char** argv, Opts* o) {
   if (o->adapter.empty() || o->role > 1) return false;
   if (o->home < kFloorMcs || o->home > kTopMcs) return false;  // D15
   if (!valid_channel(o->channel)) return false;  // 5 GHz, 20 MHz (§3)
+  if (o->link_id == 0) return false;               // never 0 (D30)
   if (o->psk.empty() && (!o->control_in.empty() || !o->control_out.empty())) {
     std::fprintf(stderr, "--control-in/--control-out need --psk (D29)\n");
     return false;
@@ -229,7 +230,10 @@ void on_signal(int) { g_stop = true; }
 // --link-id or draws one, and keeps it. Returns where the id came from.
 const char* resolve_state(Opts* o, bool* saved, Logger& lg) {
   bool bad = false;
-  if (const auto ch = read_channel(o->state, &bad)) o->channel = *ch;
+  if (const auto ch = read_channel(o->state, &bad)) {
+    if (o->channel_set && *ch != o->channel) lg.warn("--channel {} ignored: {}/channel holds {}", o->channel, o->state, *ch);
+    o->channel = *ch;
+  }
   if (bad) lg.warn("{}/channel is not a 5 GHz 20 MHz channel; using {}", o->state, o->channel);
   bad = false;
   *saved = false;
@@ -339,6 +343,9 @@ int main(int argc, char** argv) {
     if (t != "/scan" && t.rfind("/pick?", 0) != 0) return {};
     if (scanning) return {"409 Conflict", "scanning\n"};
     if (t == "/scan") {
+      // Published here too, so a page polling at once sees the scan start.
+      http.publish_scan("{\"state\":\"scanning\",\"ch\":0,\"i\":0,\"n\":" + std::to_string(kNumChannels) +
+                        ",\"retune_max_us\":0,\"hits\":[],\"fail\":[]}");
       scan_req = true;
       return {"202 Accepted", "scanning\n"};
     }
@@ -350,8 +357,16 @@ int main(int argc, char** argv) {
     const auto ch = parse_channel(arg("channel="));
     const auto id = parse_link_id(arg("link_id="));
     if (!ch || !id) return {"400 Bad Request", "need channel=N&link_id=HHHH\n"};
+    // The id first, the channel last: a failed channel write restores the
+    // old id (or none), so the two never mix.
     std::string werr;
-    if (!write_channel(o.state, *ch, &werr) || !write_link_id(o.state, *id, &werr)) return {"500 Internal Server Error", werr + "\n"};
+    const auto old_id = read_link_id(o.state, nullptr);
+    if (!write_link_id(o.state, *id, &werr)) return {"500 Internal Server Error", werr + "\n"};
+    if (!write_channel(o.state, *ch, &werr)) {
+      std::string e2;
+      const bool back = old_id ? write_link_id(o.state, *old_id, &e2) : std::remove((o.state + "/link_id").c_str()) == 0;
+      return {"500 Internal Server Error", werr + (back ? "; nothing changed\n" : "; the link id may be the new one\n")};
+    }
     std::printf("{\"ev\":\"pick\",\"channel\":%u,\"link_id\":\"%04x\"}\n", *ch, *id);
     std::fflush(stdout);
     g_stop = true;  // exit 0; the service loop starts now_link on the pick
@@ -621,8 +636,10 @@ int main(int argc, char** argv) {
     return ok;
   };
   auto dwell = [&] {
-    if (!tune(kChannels[scan_i], false)) refused.push_back(kChannels[scan_i]);
-    dwell_end = now_us() + kDwellUs;
+    // A refused channel is skipped: the radio is still on the one before.
+    const bool ok = tune(kChannels[scan_i], false);
+    if (!ok) refused.push_back(kChannels[scan_i]);
+    dwell_end = ok ? now_us() + kDwellUs : 0;
     http.publish_scan(scan_json("scanning"));
   };
   auto scan_tick = [&] {
