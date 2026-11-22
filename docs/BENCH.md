@@ -1766,3 +1766,40 @@ Counterparts:
 - **Near field,** −20 to −50 dBm: at range the retry limit matters more, in
   the direction of the ch 100 rows.
 - The operator rules on D33; `--retry` stays at 16 until then.
+
+## 2026-11-22 — stale frames at a ground start (RTL8812EU)
+
+**Found by** a peer's player: at every ground start, audio jumped about 63
+packets (1.26 s) and video showed one gap, with `rx_lost` 0.
+
+**Setup.** .232 camera (`227502f`, venc audio on the video socket), ch 100,
+link 5742. Ground on the dev host, `--video-out udp://127.0.0.1:5600`,
+captured from before the ground starts (`tcpdump` on `lo`). Raw:
+`bench/logs/joingap/`.
+
+| Ground | Build | First forwarded, then the jump | Audio missing | Video missing |
+|---|---|---|---|---|
+| RTL8812EU (1-1) | `227502f` | 2 audio, 5 video | 62 | 1,119 |
+| RTL8812EU (1-1) | this fix | none | 0 | 0 (`rx.stale` 13) |
+| MT7612U (1-3) | `227502f` | none | 0 | 0 |
+
+**Cause, timed with a debug build** (host µs per RX callback, the 802.11
+sequence number): 1.5 ms after `InitWrite` returns, the RTL8812EU hands up 8
+frames, sequence 3065–3072. The next frame is 1,425 sequence numbers later
+(about 1.2 s), and from there the stream is live. The chip buffered those 8
+during its own initialization and was deaf for the rest of it. The RX queue
+never filled. `now_link`'s main loop starts 36 ms after the RX start.
+
+**Fix:** the main loop drops what is queued when it starts (`rx.stale`), as
+the inputs already do (D5). `rx.queue_full` now reports the RX queue's
+overflow, which `now_link` never printed.
+
+**Counterparts:**
+- **One run per arm.**
+- **The fix rests on timing:** the backlog arrived at +1.5 ms, the loop
+  started at +36 ms on x86. A slower ground widens that margin, since only
+  the loop start moves.
+- **The MT7612U** showed no backlog. The RTL8812BU, CU and AU, and the
+  RTL8733BU, were not tried.
+- **The cost:** the first ~36 ms of live frames are dropped with the
+  backlog, once per start.

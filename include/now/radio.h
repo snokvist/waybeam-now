@@ -93,9 +93,9 @@ class Adapter {
   bool bring_up(std::string* err);
 
   bool pop_rx(RxFrame* out, int timeout_ms);
-  // Empties the queue and returns how many frames it held: for the caller's
-  // loop to drop what was heard before it started (a full queue keeps the
-  // oldest, so the backlog is stale and a gap follows it).
+  // Empties the queue and returns how many frames it held, for the caller's
+  // loop to drop what arrived before it started: a chip can hand up frames it
+  // buffered during InitWrite, ahead of a deaf calibration (BENCH 2026-11-22).
   uint64_t drop_rx_queue();
   int rx_fd() const;  // eventfd written on every push
 

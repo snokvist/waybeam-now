@@ -759,10 +759,12 @@ int main(int argc, char** argv) {
     if (jump.state() != SyncedJump::State::Idle) moved_this_sec |= kHealthJump;
     else if (owner.load(std::memory_order_relaxed) == kJump) owner = kIdle;
   };
-  // The radio has been hearing since bring_up(): what it queued meanwhile is
-  // older than anything a receiver expects, and the full queue dropped what
-  // came after it. Forwarded, it would lead the live stream by up to the
-  // start-up time, then a gap (D5, as the inputs' stale drain).
+  // What the radio queued before this loop is stale: the RTL8812EU hands up
+  // about 8 frames it buffered during InitWrite within 1.5 ms of the RX
+  // start, about 1.2 s older than the live stream behind them; forwarded,
+  // they lead it with a gap (BENCH 2026-11-22). This loop starts about 36 ms
+  // after the RX start on x86. Dropped once and counted, as the inputs'
+  // stale drain (D5).
   {
     const uint64_t stale = ad->drop_rx_queue();
     std::lock_guard<std::mutex> lk(st.mu);
