@@ -617,7 +617,7 @@ int main(int argc, char** argv) {
   std::string verdict = "\"v\":\"down\",\"r\":[]";
   // D29: the control status (health.h), judged once a second from the
   // control delivered and tags failed since the second before.
-  const char* ctl_status = control_status(psk.has_value(), false, false, 0, 0, UINT64_MAX);
+  const char* ctl_status = control_status(psk.has_value(), false, false, false, 0, 0, UINT64_MAX);
   uint64_t ctl_ok_prev = 0, ctl_bad_prev = 0, ctl_ok_sec = 0;  // ctl_ok_sec: the last second with control delivered
   RxFrame fr;
   // Received video goes through the venc FEC filter (D3): this thread only.
@@ -666,8 +666,9 @@ int main(int argc, char** argv) {
       const Scan::Heard& e = rows[k].best;
       std::string also;
       for (uint8_t c : rows[k].also) also += (also.empty() ? "" : ",") + std::to_string(c);
-      std::snprintf(b, sizeof b, "%s{\"ch\":%u,\"id\":\"%04x\",\"rssi\":%d,\"n\":%u,\"ago\":%u,\"key\":%s,\"also\":[%s]}",
-                    k ? "," : "", e.ch, e.h.link_id, e.rssi(), e.n, e.h.heard_ago, e.h.keyed ? "true" : "false", also.c_str());
+      std::snprintf(b, sizeof b, "%s{\"ch\":%u,\"id\":\"%04x\",\"rssi\":%d,\"n\":%u,\"ago\":%u,\"key\":%s,\"km\":\"%s\",\"also\":[%s]}",
+                    k ? "," : "", e.ch, e.h.link_id, e.rssi(), e.n, e.h.heard_ago, e.h.nonce ? "true" : "false",
+                    key_match_name(key_match(psk, e.h.nonce, e.h.key_check)), also.c_str());
       j += b;
     }
     j += "],\"fail\":[";
@@ -760,7 +761,7 @@ int main(int argc, char** argv) {
     if (req || jump.state() == SyncedJump::State::Trial) {  // the lock only when the jump needs the link's state
       std::lock_guard<std::mutex> lk(st.mu);
       up = st.link.sender().link_up(now / 1000);
-      keyed = psk && st.link.peer_nonce();
+      keyed = st.link.keyed();
     }
     if (req) {  // the page's jump (ground): checked again here, where the link is
       const uint8_t ch = uint8_t(jump_to.load());
@@ -911,6 +912,7 @@ int main(int argc, char** argv) {
       HealthSample hs;
       uint64_t blind, rcpt_age_ms;
       TunRc u;
+      KeyMatch km;
       {
         std::lock_guard<std::mutex> lk(st.mu);
         s = st.link.statement(now / 1000);
@@ -918,7 +920,8 @@ int main(int argc, char** argv) {
         blind = st.blind;
         rcpt_age_ms = st.last_rcpt_us && now > st.last_rcpt_us ? (now - st.last_rcpt_us) / 1000 : 0;
         u = tun_rc();
-        can_jump = o.role == 1 && s.link_up && psk && st.link.peer_nonce();
+        km = st.link.peer_key();
+        can_jump = o.role == 1 && s.link_up && st.link.keyed();
       }
       static const char* const kJumpName[] = {"idle", "armed", "trial"};
       char live[900];
@@ -928,14 +931,14 @@ int main(int argc, char** argv) {
           ",\"rh\":%" PRIu64 ",\"ru\":%" PRIu64 ",\"rs\":%" PRId64 ",\"rn\":%" PRIu64 ",\"ra\":%" PRIu64
           ",\"fr\":%" PRIu64 ",\"ff\":%" PRIu64 ",\"fp\":%" PRIu64 ",\"am\":%.2f,\"gm\":%u,\"cs\":\"%s\",\"un\":%d,\"ut\":%" PRIu64 ",\"ur\":%" PRIu64
           ",\"ub\":%" PRIu64 ",\"uc\":%" PRIu64 ",\"ks\":%" PRIu64 ",\"kr\":%" PRIu64 ",\"ke\":%" PRIu64
-          ",\"kd\":%" PRIu64 ",\"kl\":%" PRIu64 ",\"kg\":%" PRIu64 ",\"ro\":%u,\"id\":\"%04x\",\"ch\":%u,\"sc\":%d,\"jp\":\"%s\",\"jc\":%u,\"cj\":%d,\"bp\":%d,\"bt\":%d}",
+          ",\"kd\":%" PRIu64 ",\"kl\":%" PRIu64 ",\"kg\":%" PRIu64 ",\"ro\":%u,\"id\":\"%04x\",\"ch\":%u,\"sc\":%d,\"jp\":\"%s\",\"jc\":%u,\"cj\":%d,\"km\":\"%s\",\"bp\":%d,\"bt\":%d}",
           (now - t0) / 1000, s.link_up ? "true" : "false", verdict.c_str(), s.queue_ms, hs.delivered, hs.lost, blind,
           hs.txr_n, hs.txr_airings, hs.txr_retry_drops + hs.txr_expired, hs.expired_video + hs.overflow_video,
           hs.rx_video, hs.rx_highest, hs.rx_unique, hs.rssi_sum, hs.rssi_n, rcpt_age_ms, fec.recovered,
           fec.failed_blocks, fec.parity_pkts, kHealthAiringsMax,
           kHealthReceiptGapMs, ctl_status, tun_fd >= 0, u.tx_bytes, u.rx_bytes, u.drop_cap, u.drop_tel, u.rc_sent,
           u.rc_replaced, u.rc_expired, u.rc_delivered, u.rc_lost, u.rc_gap_ms, o.role, o.link_id, o.channel,
-          scan.running() ? 1 : 0, kJumpName[int(jump.state())], unsigned(jump.channel()), can_jump ? 1 : 0, bp, bt);
+          scan.running() ? 1 : 0, kJumpName[int(jump.state())], unsigned(jump.channel()), can_jump ? 1 : 0, key_match_name(km), bp, bt);
       http.publish_live(live);
     }
     if (now < next_sec) continue;
@@ -968,7 +971,7 @@ int main(int argc, char** argv) {
       st.sec_rc_gap_max_us = 0;
       const uint64_t ok = st.rx_delivered[0] + l.receiver().rc_delivered(), bad = l.receiver().drops(Drop::BadTag);
       if (ok > ctl_ok_prev) ctl_ok_sec = sec_n;
-      ctl_status = control_status(psk.has_value(), s.link_up, l.peer_nonce() != 0, bad - ctl_bad_prev,
+      ctl_status = control_status(psk.has_value(), s.link_up, l.peer_nonce() != 0, l.peer_key() == KeyMatch::Other, bad - ctl_bad_prev,
                                   ok - ctl_ok_prev, ctl_ok_sec ? sec_n - ctl_ok_sec : UINT64_MAX);
       ctl_ok_prev = ok;
       ctl_bad_prev = bad;

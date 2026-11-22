@@ -13,8 +13,8 @@
 // frame still goes, group-addressed: once, with no ACK (D23).
 //
 // Control (D29) goes only with a PSK and once the peer's control nonce is
-// known from its receipts; until then it waits in its queue (and expires at
-// its deadline). Each control frame is tagged as it is handed over, so a
+// known from its receipts, and not while their key check says another key
+// (D34); until then it waits in its queue (and expires at its deadline). Each control frame is tagged as it is handed over, so a
 // nonce change never leaves a backlog tagged with the old one.
 //
 // The RC stream (D32) goes first of all, at most every 4 ms, to the group
@@ -159,6 +159,7 @@ class Link {
     if (r.v.kind == Verdict::Kind::Receipt) {
       r.j = tx_.on_receipt(r.v.receipt, now_ms);
       peer_nonce_ = r.v.receipt.ctl_nonce;
+      peer_km_ = key_match(c_.psk, peer_nonce_, r.v.receipt.key_check);
     }
     return r;
   }
@@ -177,6 +178,13 @@ class Link {
 
   uint8_t video_mcs() const { return c_.home; }
   uint32_t peer_nonce() const { return peer_nonce_; }  // 0: unknown, or the peer holds no PSK
+  // Whose key the peer holds, from its last receipt (D34); Unknown before
+  // one, or from a build without the check.
+  KeyMatch peer_key() const { return peer_km_; }
+  // Control, RC and a jump can reach the peer: both ends hold a key, and its
+  // receipts do not say another one (D29, D34; a build without the check is
+  // taken on trust).
+  bool keyed() const { return c_.psk && peer_nonce_ && peer_km_ != KeyMatch::Other; }
   Sender& sender() { return tx_; }
   const Receiver& receiver() const { return rx_; }
   TxQueues& queues() { return q_; }
@@ -196,12 +204,12 @@ class Link {
   Receiver rx_;
   Sender tx_;
   TxQueues q_;
-  bool keyed() const { return c_.psk && peer_nonce_; }
   bool jump_pending(uint64_t now_ms) const { return jump_ch_ && now_ms < jump_deadline_ms_ && keyed(); }
   bool rc_open(uint64_t now_ms) const { return !rc_counter_ || now_ms - last_rc_ms_ >= kRcIntervalMs; }
 
   uint32_t rcpt_seq_ = 0;
   uint32_t peer_nonce_ = 0;
+  KeyMatch peer_km_ = KeyMatch::Unknown;
   uint32_t rc_counter_ = 0;  // RC's own counter (WIRE §3); also how many were sent
   uint64_t last_rc_ms_ = 0;
   uint8_t jump_ch_ = 0;  // 0: no jump announced
