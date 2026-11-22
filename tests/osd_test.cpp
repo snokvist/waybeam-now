@@ -133,6 +133,28 @@ int main() {
     CHECK(wrong == 0);
     osd_font_free(&g);
     CHECK(osd_font_from_rgba(&g, s.data(), 48, 100, 24, 36) == -1);  // not 256 glyphs tall
+
+    // Upscaling 1.5x keeps every stroke the same weight: glyph c holds a
+    // 1-px white vertical line at column c. Area resampling spreads each
+    // over 1.5 px (alpha 15 + 7 = 22 per row, the half pixel being 127 of
+    // 255, whichever way it straddles); nearest-neighbour would make it 1 or
+    // 2 px (15 or 30).
+    Bytes lines(size_t(24) * 36 * 256 * 4, 0);
+    for (int c = 0; c < 24; c++)
+      for (int y = 0; y < 36; y++) {
+        uint8_t* px = &lines[(size_t(c * 36 + y) * 24 + size_t(c)) * 4];
+        px[0] = px[1] = px[2] = px[3] = 0xFF;
+      }
+    osd_font u;
+    CHECK(osd_font_from_rgba(&u, lines.data(), 24, 36 * 256, 36, 54) == 0);
+    int uneven = 0;
+    for (int c = 0; c < 24; c++) {
+      int sum = 0;
+      for (int x = 0; x < 36; x++) sum += u.px[size_t(c * 54 + 20) * 36 + size_t(x)] >> 12;
+      uneven += sum != 22;
+    }
+    CHECK(uneven == 0);
+    osd_font_free(&u);
   }
 
   // Canvas: full first draw, then only what changed; blink; bad page.

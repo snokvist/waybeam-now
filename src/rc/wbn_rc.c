@@ -99,8 +99,11 @@ int main(int argc, char** argv) {
   memset(&sin, 0, sizeof sin);
   sin.sin_family = AF_INET;
   sin.sin_port = htons((uint16_t)port);
-  if (tl.sock < 0 || inet_pton(AF_INET, bind_addr, &sin.sin_addr) != 1 ||
-      bind(tl.sock, (struct sockaddr*)&sin, sizeof sin) < 0) {
+  if (inet_pton(AF_INET, bind_addr, &sin.sin_addr) != 1) {
+    fprintf(stderr, "wbn_rc: --bind %s: not an IPv4 address\n", bind_addr);
+    return 2;
+  }
+  if (tl.sock < 0 || bind(tl.sock, (struct sockaddr*)&sin, sizeof sin) < 0) {
     fprintf(stderr, "wbn_rc: UDP %s:%u: %s\n", bind_addr, port, strerror(errno));
     return 1;
   }

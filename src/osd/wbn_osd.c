@@ -29,6 +29,7 @@
 enum {
   FALLBACK_K = 12,         // 24x36 cells: the window size proven on both SoCs
   REBIND_AFTER_MS = 1000,  // commits failing this long: rebuild the overlay
+  VIDEO_MAX = 8192,        // a larger size from venc or --video is refused
   RETRY_MS = 1000,         // a build that failed is tried again this much later
   KEEPALIVE_MS = 3000,     // --canvas-keepalive: resend when DRAWs stall this long
 };
@@ -39,7 +40,7 @@ typedef struct {
 } fonts;
 
 // The sheet whose glyph height equals the cell's (no scaling), else the one
-// with the tallest glyph (scaling down keeps strokes; up blurs them). Then
+// with the tallest glyph (scaling down keeps detail; up only softens). Then
 // decoded and converted to the cell size.
 static int font_load(const fonts* fs, int cell_w, int cell_h, osd_font* out, const char** used) {
   int exact = -1, tall = -1;
@@ -90,7 +91,8 @@ static int venc_size(const struct sockaddr_in* venc, int* w, int* h) {
     static const char req[] = "GET /api/v1/config HTTP/1.0\r\nHost: localhost\r\n\r\n";
     if (send(s, req, sizeof req - 1, MSG_NOSIGNAL) == (ssize_t)(sizeof req - 1)) {
       ssize_t k;
-      while (n < sizeof b - 1 && (k = recv(s, b + n, sizeof b - 1 - n, 0)) > 0) n += (size_t)k;
+      const uint64_t until = wbn_now_us() + 500000u;  // the whole answer, not each read
+      while (n < sizeof b - 1 && wbn_now_us() < until && (k = recv(s, b + n, sizeof b - 1 - n, 0)) > 0) n += (size_t)k;
     }
   }
   close(s);
@@ -98,7 +100,8 @@ static int venc_size(const struct sockaddr_in* venc, int* w, int* h) {
   const char* v = strstr(b, "\"video0\"");
   const char* z = v ? strstr(v, "\"size\"") : NULL;
   if (!z || !(z = strchr(z + 6, '"'))) return -1;
-  return sscanf(z + 1, "%dx%d", w, h) == 2 && *w > 0 && *h > 0 ? 0 : -1;
+  // "auto" (venc's default when width/height are 0) does not parse: unknown.
+  return sscanf(z + 1, "%5dx%5d", w, h) == 2 && *w > 0 && *h > 0 && *w <= VIDEO_MAX && *h <= VIDEO_MAX ? 0 : -1;
 }
 
 static void usage(void) {
@@ -109,10 +112,11 @@ static void usage(void) {
           "  --msp-udp PORT     MSP DisplayPort as UDP datagrams (14653 by convention)\n"
           "  --msp-uart DEV     MSP DisplayPort from the FC's UART (--msp-baud, default 115200)\n"
           "  --font PNG         msposd font sheet (24x36 glyphs for 720p); --font-1080: 36x54\n"
-          "  --video WxH        the encoded size; default: venc's video0.size (--venc, 127.0.0.1:80)\n"
+          "  --video WxH        the encoded size; default: venc's video0.size (--venc, 127.0.0.1:80).\n"
+          "                     Needed when venc's size is \"auto\": no overlay until it is known\n"
           "  --grid CxR         the FC's canvas (default 53x20, at most 60x22)\n"
           "  --max-k N          cell at most 2N x 3N (default: fill the video)\n"
-          "  --hz N             overlay commits per second at most (default 5)\n"
+          "  --hz N             overlay commits per second at most (default 5, 4..50: blink is 2 Hz)\n"
           "  --canvas-keepalive send MSP_SET_OSD_CANVAS on the UART when DRAWs stall.\n"
           "                     Only for an FC already in HD MSP mode: Betaflight reboots\n"
           "                     to switch modes, and keeps the size for its element clamp.\n");
@@ -160,9 +164,9 @@ int main(int argc, char** argv) {
   venc.sin_family = AF_INET;
   char vhost[64];
   unsigned vport = 0;
-  if ((!udp_port == !uart) || udp_port > 65535 || !fs.n || !baud || !hz || hz > 50 || !stats_s || cols < 1 ||
+  if ((!udp_port == !uart) || udp_port > 65535 || !fs.n || !baud || hz < 4 || hz > 50 || !stats_s || cols < 1 ||
       rows < 1 || cols > DP_COLS_MAX || rows > DP_ROWS_MAX || max_k < 0 ||
-      (video && (sscanf(video, "%dx%d", &vw, &vh) != 2 || vw < 1 || vh < 1)) ||
+      (video && (sscanf(video, "%5dx%5d", &vw, &vh) != 2 || vw < 1 || vh < 1 || vw > VIDEO_MAX || vh > VIDEO_MAX)) ||
       sscanf(venc_arg, "%63[^:]:%u", vhost, &vport) != 2 || !vport || vport > 65535 ||
       inet_pton(AF_INET, vhost, &venc.sin_addr) != 1 || (keepalive && !uart)) {
     usage();
@@ -182,8 +186,11 @@ int main(int argc, char** argv) {
     memset(&sin, 0, sizeof sin);
     sin.sin_family = AF_INET;
     sin.sin_port = htons((uint16_t)udp_port);
-    if (in < 0 || inet_pton(AF_INET, bind_addr, &sin.sin_addr) != 1 ||
-        bind(in, (struct sockaddr*)&sin, sizeof sin) < 0) {
+    if (inet_pton(AF_INET, bind_addr, &sin.sin_addr) != 1) {
+      fprintf(stderr, "wbn_osd: --bind %s: not an IPv4 address\n", bind_addr);
+      return 2;
+    }
+    if (in < 0 || bind(in, (struct sockaddr*)&sin, sizeof sin) < 0) {
       fprintf(stderr, "wbn_osd: UDP %s:%u: %s\n", bind_addr, udp_port, strerror(errno));
       return 1;
     }
@@ -202,6 +209,7 @@ int main(int argc, char** argv) {
   int stride = 0, open = 0, fallback = 0, failed = 0;
   uint64_t renders = 0, commits = 0, rects = 0, commit_err = 0, rebuilds = 0, keepalives = 0;
   uint64_t fail_since = 0, last_draw_us = 0, retry_at = 0;
+  int size_misses = 0;  // venc polls in a row without a size
   uint32_t last_gen = 0;
   const uint64_t t0 = wbn_now_us(), tick_us = 1000000u / hz;
   uint64_t next_tick = t0, next_stats = t0 + (uint64_t)stats_s * 1000000u, next_size = t0;
@@ -239,8 +247,17 @@ int main(int argc, char** argv) {
 
     // The source size: venc's, polled; unknown means no overlay (venc gone).
     if (!video && now >= next_size) {
-      if (venc_size(&venc, &want_w, &want_h)) want_w = want_h = 0;
-      next_size = now + (want_w ? 5000000u : 1000000u);
+      int w = 0, h = 0;
+      if (!venc_size(&venc, &w, &h)) {
+        size_misses = 0;
+        want_w = w;
+        want_h = h;
+      } else if (++size_misses == 2) {  // one slow answer (a mode switch) is not "venc gone"
+        want_w = want_h = 0;
+        printf("{\"ev\":\"size_unknown\",\"hint\":\"venc down, or video0.size is auto: use --video\"}\n");
+        fflush(stdout);
+      }
+      next_size = now + (size_misses ? 1000000u : 5000000u);
     }
     // (Re)build when the size changed, or the overlay has been failing.
     const int stale = open && fail_since && now - fail_since >= REBIND_AFTER_MS * 1000u;

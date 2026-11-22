@@ -31,8 +31,9 @@ typedef struct {
   int glyph_w, glyph_h, pages;
 } osd_font;
 // From an RGBA8 sheet (msposd layout: glyph height = h / 256, width 2/3 of
-// it). A sheet whose glyph differs from cell_w x cell_h is box-filtered to it
-// once here, so the blit is always 1:1. 0, or -1 (bad geometry, no memory).
+// it). A sheet whose glyph differs from cell_w x cell_h is box-resampled to
+// it once here (area-weighted, up or down), so the blit is always 1:1. 0, or
+// -1 (bad geometry, no memory).
 int osd_font_from_rgba(osd_font* f, const uint8_t* rgba, int w, int h, int cell_w, int cell_h);
 void osd_font_free(osd_font* f);
 

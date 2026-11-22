@@ -42,28 +42,33 @@ int osd_font_from_rgba(osd_font* f, const uint8_t* rgba, int w, int h, int cell_
   f->glyph_w = cell_w;
   f->glyph_h = cell_h;
   f->pages = pages;
-  // Each atlas pixel averages the source pixels its footprint covers (a box
-  // filter; 1:1 when the sizes match), in premultiplied alpha so transparent
-  // neighbours do not darken the edges. Footprints are per glyph, so no
-  // glyph bleeds into the next.
+  // Each atlas pixel is the area-weighted average of the source pixels its
+  // footprint overlaps (exact box resampling, up or down; 1:1 when the sizes
+  // match), in premultiplied alpha so transparent neighbours do not darken
+  // edges. Coordinates are in 1/cell units, so every weight is an integer.
+  // Footprints stay inside their glyph: no glyph bleeds into the next.
   for (int p = 0; p < pages; p++)
     for (int g = 0; g < 256; g++)
       for (int y = 0; y < cell_h; y++) {
-        const int sy0 = y * gh / cell_h, sy1 = (y + 1) * gh / cell_h > sy0 ? (y + 1) * gh / cell_h : sy0 + 1;
+        const int fy0 = y * gh, fy1 = fy0 + gh;  // footprint, in 1/cell_h of a source row
         for (int x = 0; x < cell_w; x++) {
-          const int sx0 = x * gw / cell_w, sx1 = (x + 1) * gw / cell_w > sx0 ? (x + 1) * gw / cell_w : sx0 + 1;
-          unsigned long r = 0, gg = 0, b = 0, a = 0, n = 0;
-          for (int sy = sy0; sy < sy1; sy++)
-            for (int sx = sx0; sx < sx1; sx++) {
+          const int fx0 = x * gw, fx1 = fx0 + gw;
+          uint64_t r = 0, gg = 0, b = 0, a = 0, area = 0;
+          for (int sy = fy0 / cell_h; sy * cell_h < fy1; sy++) {
+            const int oy = (fy1 < (sy + 1) * cell_h ? fy1 : (sy + 1) * cell_h) - (fy0 > sy * cell_h ? fy0 : sy * cell_h);
+            for (int sx = fx0 / cell_w; sx * cell_w < fx1; sx++) {
+              const int ox = (fx1 < (sx + 1) * cell_w ? fx1 : (sx + 1) * cell_w) - (fx0 > sx * cell_w ? fx0 : sx * cell_w);
+              const uint64_t wgt = (uint64_t)ox * (uint64_t)oy;
               const uint8_t* s = rgba + ((size_t)(g * gh + sy) * (size_t)w + (size_t)(p * gw + sx)) * 4;
-              r += (unsigned long)s[0] * s[3];
-              gg += (unsigned long)s[1] * s[3];
-              b += (unsigned long)s[2] * s[3];
-              a += s[3];
-              n++;
+              r += wgt * s[0] * s[3];
+              gg += wgt * s[1] * s[3];
+              b += wgt * s[2] * s[3];
+              a += wgt * s[3];
+              area += wgt;
             }
+          }
           uint16_t v = 0;
-          if (a) v = argb4444((unsigned)(r / a), (unsigned)(gg / a), (unsigned)(b / a), (unsigned)(a / n));
+          if (a) v = argb4444((unsigned)(r / a), (unsigned)(gg / a), (unsigned)(b / a), (unsigned)(a / area));
           f->px[(size_t)(g * cell_h + y) * (size_t)aw + (size_t)(p * cell_w + x)] = v;
         }
       }
