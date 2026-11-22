@@ -1,103 +1,116 @@
-# Proposal: PSK authentication, link identity, ground channel search
+# Proposal: open video, a PSK-locked control link, camera identity, user scan
 
-Status: **proposed, not ruled** (2026-11-22). Nothing here is in
-`ARCHITECTURE.md` or `WIRE.md` yet. Once the operator rules, the accepted
-rows move into the D-table and the wire changes become WIRE version 3 in
-the same commit, and this file is deleted.
+Status: **proposed, not ruled** (2026-11-22, revised the same day after the
+operator's direction). Nothing here is in `ARCHITECTURE.md` or `WIRE.md`
+yet. Once the operator rules, the accepted rows move into the D-table and
+the wire change becomes WIRE version 3 in the same commit, and this file is
+deleted.
+
+## The model
+
+An HDZero-like video link:
+
+- **The camera works on its own.** It boots on its configured channel with
+  an identity of its own and sends video. Nothing has to be paired before a
+  ground can watch it.
+- **A ground finds a camera by scanning, when the user asks.** It lists what
+  it hears; the user picks one. The ground never moves by itself.
+- **Video is open.** Any ground that picks the camera sees it.
+- **The control link only works with a matching PSK on both ends.** It
+  carries remote control, telemetry and anything IP-like. Without the key,
+  video still works and control does not.
+
+The operator's constraints: lean, no encryption, and none of waybeam-link's
+command-and-control (claim, CSA, quickconnect, scout).
 
 ## Why
 
-- **No authentication.** Any radio on the channel that knows the link id can
-  inject video and control (`ARCHITECTURE.md` §9: "the control stream is
-  unauthenticated"). Remote control over the control stream needs that
-  closed before flight.
-- **Collisions.** Every unit ships with link id `5742`, so two pairs on one
-  channel share addresses. Seen on 2026-11-21: .232 booted onto the CV610's
-  link and channel (`BENCH.md`, the 8733BU live run).
-- **Channel changes need both ends edited.** On 2026-11-22, channel 36 went
-  bad: an 8812EU next to the ground got 2.4–3.7 Mbit/s there, against 13 on
-  channel 100. Recovering took a config edit on the camera and a restart of
-  the ground with a new `--channel`.
-
-The operator's constraints: no encryption, lean, and none of waybeam-link's
-command-and-control (claim, CSA, quickconnect, scout).
+- **The link id collides today.** Every unit ships with link id `5742`, so
+  two cameras on one channel share addresses. Seen on 2026-11-21: .232
+  booted onto the CV610's link and channel (`BENCH.md`, the 8733BU live run).
+- **Finding a camera means editing config.** On 2026-11-22 channel 36 went
+  bad, and recovering took a config edit on the camera and a restart of the
+  ground with a new `--channel`.
+- **The control stream is unauthenticated** (`ARCHITECTURE.md` §9). Remote
+  control over it needs a key before flight.
 
 ## Proposed rows
 
 | Row | Proposal |
 |---|---|
-| D28 | **Authentication, no encryption.** Both ends hold one 128-bit pre-shared key (PSK). Every frame, DATA on both streams and RECEIPT, ends in an 8-byte SipHash-2-4 tag keyed by the PSK. A frame with a bad tag is dropped and counted (`rx.bad_tag`); it never adopts an epoch, counts as heard or reaches a socket. Payloads stay in the clear. |
-| D29 | **Replay is closed by binding the receiver's epoch.** The tag covers the frame and the epoch the sender holds for its peer. A receiver accepts a control DATA or a RECEIPT only when the tag verifies against its own current epoch. It accepts a video DATA against its own epoch or against 0, so blind video still goes out before the camera has heard a ground (D23). A frame recorded before this process started cannot verify. |
-| D30 | **The link id comes from the PSK.** `link_id` = the low 16 bits of SipHash-2-4(PSK, "waybeam-now link id"), and `--link-id` is removed. Pairing is giving a camera and a ground the same PSK file. Different pairs get different addresses with no coordination; on a 1-in-65,536 collision, the tags still keep the two pairs apart. |
-| D31 | **The ground searches; the camera never moves.** The camera stays on the channel in its config. A ground whose link has been down for 2 s steps through its channel list. It dwells 150 ms on each and stays on the first channel where a frame verifies (D28). While up it never moves. No message is sent to drive the search: the camera's blind video and receipts (D23, every 25 ms) are the beacon. This amends §1 "not in scope: channel switching" for the ground only. |
-| D32 | **Remote control rides the control stream, through relays.** CRSF and telemetry go as opaque control datagrams (D13, MCS2 D16, 200 ms deadline), relayed to and from UDP by a separate process on each end (D8; `socat`, as video is today). `now_link` gets no command set, no claim and no remote actuation. |
+| D28 | **Video is open.** Video DATA and RECEIPTs carry no tag. Any ground configured with (or that has picked) a camera's channel and link id receives its video, as with HDZero. A ground that ACKs is still that camera's one peer (1:1, D1). |
+| D29 | **The control stream needs the PSK at both ends.** Each end may hold one 128-bit pre-shared key. Every control DATA frame ends in an 8-byte SipHash-2-4 tag over the link header, the payload and the epoch the sender holds for its peer. A receiver delivers a control frame only when the tag verifies against its own current epoch, so a frame recorded before this process started cannot be replayed. An end without a PSK neither sends nor accepts control. A failed tag is dropped and counted (`rx.bad_tag`), and the health page (D25) shows `control: no key` or `control: key mismatch`. Video is unaffected either way. |
+| D30 | **The camera's link id is its own.** By default, `link_id` = the low 16 bits of SipHash-2-4 (fixed key) over the camera radio's factory MAC (devourer `GetPermanentMacAddress`). It is stable across boots, with nothing stored, and differs between cameras. If the chip reports no MAC, a random id is drawn once and kept in `/etc/waybeam-now/link_id`. `--link-id` stays as an override. On a 1-in-65,536 collision, the user changes one camera's id. |
+| D31 | **Scanning is a user action on the ground.** A scan steps through the ground's channel list, listening about 150 ms on each, and reports every camera heard: channel, link id, RSSI, and whether video is flowing. The camera's blind video and receipts while down (D23, receipts every 25 ms) are what it hears; nothing is sent to it. The user picks one, and the ground stores that channel and link id and keeps them until the next pick. The ground never scans or changes channel on its own. This amends §1 "not in scope: channel switching" for this ground action only. |
+| D32 | **Remote control rides the control stream through relays.** CRSF, telemetry or IP datagrams go as opaque control datagrams (D13, MCS2 per D16, 200 ms deadline), relayed to and from UDP by a separate process on each end (D8; `socat`, as video is today). `now_link` gets no command set, no claim and no remote actuation. |
 
 ## Wire changes (WIRE version 3)
 
 - **Version nibble 3.** A version 2 receiver drops every frame, so both ends
   update together.
-- **Tag:** 8 bytes, little-endian, after the payload, on every frame:
-  `SipHash-2-4(PSK, peer_epoch || link header || payload)`. Here
-  `peer_epoch` is the 4-byte epoch the sender holds for its peer, or 0 if it
-  holds none. It is not carried on the air; the receiver supplies its own
-  epoch, and for video retries with 0.
-- **Payload ceiling:** the MT7612U limit stays 3836 bytes without the FCS
-  (D27). 24 + 12 + payload + 8 ≤ 3836, so the DATA payload ceiling becomes
-  **3792** (was 3800). venc's defaults (1400; ≤ 3788, or ≤ 3780 with FEC) are
-  already under it.
-- **RECEIPT:** 24-byte payload plus the tag; 72 bytes on the air with the FCS.
-- **Receiver rules (WIRE §7):** a new step between 3 and 4. Verify the tag
-  (control and receipt against this end's own epoch; video against it, then
-  0), and drop and count on a failure. Epoch adoption (step 4) therefore only
-  ever follows an authentic frame.
-- **Examples (WIRE §10):** new byte vectors with a fixed PSK, both epoch
-  cases and one bad tag.
+- **Control DATA only:** an 8-byte tag, little-endian, after the payload:
+  `SipHash-2-4(PSK, peer_epoch || link header || payload)`. Here `peer_epoch`
+  is the 4-byte epoch the sender holds for its peer. It is not carried on
+  the air; the receiver supplies its own epoch.
+- **A control frame is never sent before the sender holds a peer epoch,**
+  that is, before it has heard the peer.
+- **Video DATA and RECEIPT are unchanged.** The video ceiling stays 3800
+  bytes. The control ceiling is 3792, so that 24 + 12 + 3792 + 8 stays within
+  the MT7612U's 3836 (D27).
+- **Receiver rules (WIRE §7, step 6):** a control DATA frame is delivered only
+  if its tag verifies; otherwise it is dropped and counted.
+- **Examples (WIRE §10):** one new byte vector with a fixed PSK and epoch,
+  and one with a bad tag.
 
-## Configuration
+## Configuration and interface
 
-- `--psk FILE`: 32 hex characters, the 16 bytes. The file is readable by
-  root only, and `now_link` refuses to start on a looser mode. A missing PSK
-  refuses start too, because there is no unauthenticated mode.
-- `--gen-psk`: prints a new key from `getrandom`.
-- `--channels LIST` (ground only, D31), for example `36,40,44,48,100,104,...`.
-  `--channel` stays the starting channel, and the camera's only channel.
-- The health page (D25) gains the current channel, the search state and
-  `bad_tag`.
+- **Camera:** `--channel` only. The link id comes from D30. `--psk FILE` is
+  optional: without it, control is off.
+- **Ground:** `--channel` and `--link-id`, as written by the last pick, and
+  an optional `--psk FILE`.
+- **PSK file:** 32 hex characters, readable by root only (`now_link` refuses
+  a looser mode). `--gen-psk` prints a new key from `getrandom`.
+- **Scan:**
+  - `now_link --scan [--channels LIST]` on the ground runs one scan, prints
+    JSON (one object per camera heard) and exits. The adapter must be free,
+    so the ground link is stopped first.
+  - A ground UI calls it, shows the list and writes the pick to the config.
+  - A button on the health page could do the same later. Proposed: the CLI
+    first, because it needs no runtime retune.
 
 ## Cost and what is reused
 
 - **SipHash-2-4:** about 100 lines, copied from waybeam-p2p `src/auth.cpp`
-  (same author; tested there against the reference vectors). No Monocypher:
-  it is only needed for encryption, which is not proposed.
-- **CPU (estimate, to measure):** at the 8 Mbit/s cap that is about 1 MB/s
-  hashed. 64-bit SipHash on a 32-bit Cortex-A7 is roughly 10 cycles per
-  byte, so under 1 % of one core on the SSC338Q. Each control frame or
-  receipt is one verify; a video frame is at most two.
-- **Search:** devourer's `FastRetune` (intra-band). A full 25-channel list is
-  about 4 s worst case; a short list is quicker.
-- **Lines:** roughly 300 in `now_core`/`now_link` plus tests. Core guardrail
+  (same author; tested there against the reference vectors). It serves both
+  the tag (D29) and the id hash (D30). No Monocypher, which would only be
+  needed for encryption.
+- **CPU:** one hash per control frame (at most a few hundred a second).
+  Video is not hashed. Negligible.
+- **Scan:** devourer's `FastRetune`, or one `--channel` bring-up per step.
+  25 channels at 150 ms is about 4 s.
+- **Lines:** roughly 200 in `now_core`/`now_link` plus tests. Core guardrail
   (§10) checked at review.
 
 ## Counterparts and limits
 
-- An attacker can still **jam**, and can still **read** video and control:
-  there is no encryption, by ruling.
-- A forged frame costs the receiver one or two hashes and a counter; it
-  cannot change link state.
-- **The ACK responder answers any frame to its address, tag or not.** A
-  forger can therefore fake ACKs to the camera's own address. That only
-  makes the camera believe a frame landed. Receipts, which are tagged, stay
-  the liveness truth (D20, D25).
-- **Search only finds cameras on the ground's list.** A camera moved to a
-  channel off that list is never found.
-- **A 16-bit id can collide** (D30). The pairs then share addresses and the
-  ACK responder: tags keep each pair's data apart, but airtime is shared.
-  Changing one PSK fixes it.
+- **Anyone can watch the video,** by design (D28), as with HDZero or analog.
+- **Anyone can jam, and can read control.** There is no encryption, by
+  ruling.
+- **A second ground that picks the same camera and ACKs** shares the
+  camera's peer address with the first. Both answer, and the link misbehaves
+  for both. 1:1 is the contract (D1). A scan shows whether a camera's video
+  is already flowing to someone.
+- **The ACK responder answers any frame to its address.** A forger can make
+  the camera believe a video frame landed. Receipts are the liveness truth
+  (D20, D25), and only control needs to be unforgeable.
+- **A scan only finds cameras on the listed channels.**
 
 ## Open questions for the operator
 
-1. Tag video too (proposed: yes, 8 bytes per frame), or only control and
-   receipts?
-2. The 2 s down time before searching, and the 150 ms dwell.
-3. The ground's default channel list: all of UNII-1 and UNII-3 plus 100–144,
-   or only the non-DFS channels?
+1. Scan as a one-shot CLI first (proposed), or a health-page button from the
+   start?
+2. The scan's default channel list: UNII-1, 100–144 and UNII-3, or the
+   non-DFS channels only?
+3. Should the camera's channel be settable from the ground over the control
+   link (PSK-locked), or stay a camera config value only (proposed: config
+   only)?
