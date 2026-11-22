@@ -75,6 +75,7 @@ struct Opts {
   std::vector<std::string> statement_out;
   uint16_t http_port = kHealthHttpPort;  // 0: no health page
   unsigned tx_report = 8;  // a TX report on every Nth frame; 0: none (ARCHITECTURE §8, D25)
+  unsigned retry = 16;     // the chip's retry limit (D21; D33 tests 5-7 against it)
   bool mute = false;       // bench: no ACKs, no receipts, so the peer stays down and sends blind (D23)
   bool verbose = false;
   std::string psk;         // D29: the PSK file; empty = no control
@@ -127,6 +128,7 @@ void usage() {
                "                       control sockets (D32)\n"
                "  --statement-out PATH send the capacity statement here every 100 ms (repeatable)\n"
                "  --http-port N        the link health page and /health JSON (default 8093; 0 = off)\n"
+               "  --retry N            the chip's retry limit, 1..16 (default 16, D21); D33's A/B tests 5-7\n"
                "  --tx-report N        a chip TX report on every Nth frame, the health report's airings\n"
                "                       and chip-drop sensor (default 8; 0 = off)\n"
                "  --mute               bench only: answer no ACKs and send no receipts, so the peer's\n"
@@ -157,6 +159,10 @@ bool parse(int argc, char** argv, Opts* o) {
     else if (a == "--statement-out" && (v = val())) o->statement_out.push_back(v);
     else if (a == "--http-port" && (v = val())) o->http_port = uint16_t(std::atoi(v));
     else if (a == "--tx-report" && (v = val())) o->tx_report = unsigned(std::atoi(v));
+    else if (a == "--retry" && (v = val())) {
+      o->retry = unsigned(std::atoi(v));
+      if (o->retry < 1 || o->retry > 16) return false;
+    }
     else if (a == "--psk" && (v = val())) o->psk = v;
     else if (a == "--tun") o->tun = true;
     else if (a == "--mute") o->mute = true;
@@ -331,6 +337,7 @@ int main(int argc, char** argv) {
   if (!o.mute) cfg.ack_addr = node_addr(o.link_id, o.role);  // muted: no ACK responder, so no own_addr_only (D24)
   cfg.txpwr_offset_qdb = o.txpwr_qdb;
   cfg.tx_report = o.tx_report;
+  cfg.retry_limit = uint8_t(o.retry);
   cfg.sends_video = o.role == 0;
   cfg.log_level = o.verbose ? Logger::Level::Info : Logger::Level::Warn;
   std::string err;
@@ -391,10 +398,10 @@ int main(int argc, char** argv) {
   const uint32_t epoch = draw_epoch();
   std::printf("{\"ev\":\"up\",\"chip\":\"%s\",\"adapter\":\"%s\",\"role\":%u,\"link_id\":\"%04x\",\"channel\":%u,"
               "\"home\":%u,\"stbc\":%s,\"mute\":%s,\"txpwr_qdb\":%d,\"qlen\":%d,\"state\":\"%s\",\"id_from\":\"%s\","
-              "\"id_saved\":%s}\n",
+              "\"id_saved\":%s,\"retry\":%u}\n",
               ad->chip_name(), format_adapter_spec(spec).c_str(), o.role, o.link_id, o.channel, o.home,
               ad->stbc() ? "true" : "false", o.mute ? "true" : "false", o.txpwr_qdb.value_or(0), qlen, o.state.c_str(),
-              id_from, id_saved ? "true" : "false");
+              id_from, id_saved ? "true" : "false", o.retry);
   std::fflush(stdout);
 
   signal(SIGINT, on_signal);
