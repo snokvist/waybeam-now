@@ -36,7 +36,7 @@ class SipHash24 {
       blen_ = 0;
     }
     for (; n >= 8; p += 8, n -= 8) compress(le64(p));
-    std::memcpy(buf_, p, n);
+    if (n) std::memcpy(buf_, p, n);  // p may be null when n is 0
     blen_ = n;
   }
   uint64_t final() {

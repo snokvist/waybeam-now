@@ -295,8 +295,9 @@ int main(int argc, char** argv) {
       which[n++] = Stream(i);
       // The sockets were bound before the radio came up: whatever waited in
       // the kernel meanwhile has an age no deadline saw (D5). Drop it once.
+      // Bounded: the kernel holds at most net.unix.max_dgram_qlen per socket.
       uint64_t stale = 0;
-      while (in[i].recv(buf.data(), buf.size()) >= 0) stale++;
+      while (stale < 4096 && in[i].recv(buf.data(), buf.size()) >= 0) stale++;
       std::lock_guard<std::mutex> lk(st.mu);
       st.in_stale += stale;
     }
