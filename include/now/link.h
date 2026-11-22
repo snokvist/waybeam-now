@@ -13,8 +13,8 @@
 // frame still goes, group-addressed: once, with no ACK (D23).
 //
 // Control (D29) goes only with a PSK and once the peer's control nonce is
-// known from its receipts; until then it waits in its queue (and expires at
-// its deadline). Each control frame is tagged as it is handed over, so a
+// known from its receipts, and not while their key check says another key
+// (D34); until then it waits in its queue (and expires at its deadline). Each control frame is tagged as it is handed over, so a
 // nonce change never leaves a backlog tagged with the old one.
 //
 // The RC stream (D32) goes first of all, at most every 4 ms, to the group

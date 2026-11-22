@@ -269,7 +269,9 @@ holds a non-zero control nonce for the peer: the `ctl_nonce` of the peer's
 last accepted receipt. It is kept when the peer appears to restart (§7.4),
 since an untagged frame can fake that: a really restarted peer rejects the
 old nonce's tags until its next receipt brings the new one.
-Until then control waits in its queue and expires at its deadline. The tag
+Until then control waits in its queue and expires at its deadline. It waits
+the same way while the peer's last receipt carries a key check (§5, D34)
+that says another key: the peer would only drop it. The tag
 is computed when the frame is handed to the radio, with the nonce held
 then, so a nonce change never leaves a backlog tagged under the old one.
 
@@ -277,7 +279,7 @@ then, so a nonce change never leaves a backlog tagged under the old one.
 it. It goes ahead of control and video (a due receipt still goes first), at most every 4 ms, and is dropped after
 20 ms unsent. Its frame goes to the group address, so it is aired once and
 never retried behind a newer one, at MCS1, with flag bit 3, the RC counter
-and the control tag. It needs the peer's nonce like any control.
+and the control tag. It needs the peer's nonce, and no other key's check, like any control.
 
 ## 9. The capacity statement
 

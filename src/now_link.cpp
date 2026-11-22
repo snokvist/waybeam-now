@@ -617,7 +617,7 @@ int main(int argc, char** argv) {
   std::string verdict = "\"v\":\"down\",\"r\":[]";
   // D29: the control status (health.h), judged once a second from the
   // control delivered and tags failed since the second before.
-  const char* ctl_status = control_status(psk.has_value(), false, false, 0, 0, UINT64_MAX);
+  const char* ctl_status = control_status(psk.has_value(), false, false, false, 0, 0, UINT64_MAX);
   uint64_t ctl_ok_prev = 0, ctl_bad_prev = 0, ctl_ok_sec = 0;  // ctl_ok_sec: the last second with control delivered
   RxFrame fr;
   // Received video goes through the venc FEC filter (D3): this thread only.
@@ -971,7 +971,7 @@ int main(int argc, char** argv) {
       st.sec_rc_gap_max_us = 0;
       const uint64_t ok = st.rx_delivered[0] + l.receiver().rc_delivered(), bad = l.receiver().drops(Drop::BadTag);
       if (ok > ctl_ok_prev) ctl_ok_sec = sec_n;
-      ctl_status = control_status(psk.has_value(), s.link_up, l.peer_nonce() != 0, bad - ctl_bad_prev,
+      ctl_status = control_status(psk.has_value(), s.link_up, l.peer_nonce() != 0, l.peer_key() == KeyMatch::Other, bad - ctl_bad_prev,
                                   ok - ctl_ok_prev, ctl_ok_sec ? sec_n - ctl_ok_sec : UINT64_MAX);
       ctl_ok_prev = ok;
       ctl_bad_prev = bad;
