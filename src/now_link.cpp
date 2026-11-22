@@ -871,8 +871,7 @@ int main(int argc, char** argv) {
         h.rx_video, h.rx_lost, h.rssi_dbm);
     }
     http.publish(line);
-    std::fputs(line, stdout);
-    std::fputc('\n', stdout);
+    std::printf("%s\n", line);  // one call: devourer's tx.report lines come from another thread
     std::fflush(stdout);
   }
 
