@@ -172,6 +172,7 @@ struct State {
   uint64_t judged_delivered = 0, judged_lost = 0, judged_retried = 0;
   uint64_t rx_delivered[2] = {}, rx_dup = 0, heard = 0;
   uint64_t in_bad = 0;         // empty or oversize datagrams (WIRE §4), not sent
+  uint64_t in_stale = 0;       // queued in the kernel before the reader started, dropped
   int64_t rssi_sum = 0;
   uint64_t rssi_n = 0;
   // Receipts, the beacon (§5.3): own sends that failed; the peer's lost
@@ -292,6 +293,12 @@ int main(int argc, char** argv) {
       if (in[i].fd() < 0) continue;
       p[n] = {in[i].fd(), POLLIN, 0};
       which[n++] = Stream(i);
+      // The sockets were bound before the radio came up: whatever waited in
+      // the kernel meanwhile has an age no deadline saw (D5). Drop it once.
+      uint64_t stale = 0;
+      while (in[i].recv(buf.data(), buf.size()) >= 0) stale++;
+      std::lock_guard<std::mutex> lk(st.mu);
+      st.in_stale += stale;
     }
     while (!g_stop) {
       if (poll(p, n, 100) <= 0) continue;
@@ -523,7 +530,7 @@ int main(int argc, char** argv) {
     }
     std::snprintf(line, sizeof line,
         "{\"ev\":\"sec\",\"t\":%u,\"link_up\":%s,\"mcs\":%u,\"queue_ms\":%u,\"capacity_kbps\":%u,"
-        "\"in\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"bad\":%" PRIu64 ",\"expired_video\":%" PRIu64
+        "\"in\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"bad\":%" PRIu64 ",\"stale\":%" PRIu64 ",\"expired_video\":%" PRIu64
         ",\"expired_control\":%" PRIu64 ",\"overflow_video\":%" PRIu64 ",\"overflow_control\":%" PRIu64 "},"
         "\"tx\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"blind\":%" PRIu64 ",\"send_fail\":%" PRIu64
         ",\"delivered\":%" PRIu64 ",\"lost\":%" PRIu64 ",\"retried\":%" PRIu64 ",\"wait_max_ms\":%" PRIu64 ",\"send_max_us\":%" PRIu64 "},"
@@ -537,7 +544,7 @@ int main(int argc, char** argv) {
         "\"ctl\":{\"status\":\"%s\",\"peer_nonce\":%s,\"no_key\":%" PRIu64 ",\"bad_tag\":%" PRIu64
         ",\"new_epoch\":%" PRIu64 "},",
         sec_n, s.link_up ? "true" : "false", l.video_mcs(), s.queue_ms, s.capacity_kbps,
-        qs.queued[1], qs.queued[0], st.in_bad, qs.expired[1], qs.expired[0], qs.overflow[1], qs.overflow[0],
+        qs.queued[1], qs.queued[0], st.in_bad, st.in_stale, qs.expired[1], qs.expired[0], qs.overflow[1], qs.overflow[0],
         st.sent[1], st.sent[0], st.blind, st.send_fail, st.judged_delivered, st.judged_lost, st.judged_retried, st.sec_video_wait_max_ms, st.sec_video_send_max_us,
         st.rx_delivered[1], st.rx_delivered[0], st.rx_dup, st.heard,
         st.rssi_n ? double(st.rssi_sum) / double(st.rssi_n) : 0.0, rc.rx_fcs_host, rc.rx_unverified, rc.rx_stbc, st.rcpt_send_fail,
