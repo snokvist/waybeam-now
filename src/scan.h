@@ -13,6 +13,9 @@
 //   mean RSSI; the lowest channel on a tie). The others are `also`: a camera
 //   near the ground is also heard 25-30 dB weaker at +60 MHz (bench
 //   2026-11-22, two ground chips). heard() keeps every channel's own figures.
+// - occ(): each dwelt channel's occupancy, which the caller measures (frames
+//   from no link and their strongest RSSI, the busy airtime) and hands in at
+//   the dwell's end, before next().
 #pragma once
 #include <algorithm>
 #include <cstdint>
@@ -44,6 +47,13 @@ class Scan {
     uint8_t ch;
     bool full;  // the way home: the whole channel set
   };
+  struct Occ {
+    uint8_t ch = 0;
+    uint32_t frames = 0;
+    int rssi_max = 0;            // meaningful when frames > 0
+    std::optional<uint8_t> busy;  // nullopt: no reading, never a quiet 0
+    uint32_t busy_us = 0;        // the window measured
+  };
 
 
   bool running() const { return running_; }
@@ -56,6 +66,8 @@ class Scan {
     home_ = home;
     heard_.clear();
     refused_.clear();
+    occ_.clear();
+    seq_++;
     i_ = 0;
     retune_max_us_ = 0;
     t0_ = now;
@@ -68,7 +80,16 @@ class Scan {
     if (!running_) return;
     retune_max_us_ = std::max(retune_max_us_, took_us);
     if (!ok) refused_.push_back(channel());
+    dwelt_ = ok;
     dwell_end_ = ok ? now + kDwellUs : now;
+  }
+  // The dwell is over: next() is due, and a tuned channel's occupancy is
+  // wanted first.
+  bool dwell_over(uint64_t now) const { return running_ && dwelt_ && now >= dwell_end_; }
+  void occupancy(uint32_t frames, int rssi_max, std::optional<uint8_t> busy, uint32_t busy_us) {
+    if (!running_ || !dwelt_) return;
+    occ_.push_back({channel(), frames, rssi_max, busy, busy_us});
+    dwelt_ = false;  // once per dwell
   }
   // The next tune once the dwell is over; after the last channel, home, and
   // the scan has ended.
@@ -116,16 +137,20 @@ class Scan {
   }
   const std::vector<Heard>& heard() const { return heard_; }
   const std::vector<uint8_t>& refused() const { return refused_; }
+  const std::vector<Occ>& occ() const { return occ_; }
   uint64_t retune_max_us() const { return retune_max_us_; }
   uint64_t started_us() const { return t0_; }
+  uint32_t seq() const { return seq_; }  // scans started since this process began
 
  private:
   uint8_t home_ = 0;
-  bool running_ = false;
+  bool running_ = false, dwelt_ = false;
   size_t i_ = 0;
+  uint32_t seq_ = 0;
   uint64_t dwell_end_ = 0, settle_until_ = 0, t0_ = 0, retune_max_us_ = 0;
   std::vector<Heard> heard_;
   std::vector<uint8_t> refused_;
+  std::vector<Occ> occ_;
 };
 
 }  // namespace now

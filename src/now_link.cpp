@@ -195,7 +195,8 @@ bool parse(int argc, char** argv, Opts* o) {
 // (D29); D32: un tunnel on, ut/ur tunnel bytes out/in, ub/uc bulk and 14550
 // cap drops, ks/kr/ke RC sent/replaced/expired, kd/kl RC delivered/lost, kg
 // the last second's longest RC gap in ms; D30/D31: ro role, id link id, ch
-// channel, sc 1 while a scan runs.
+// channel, sc 1 while a scan runs; bp the home channel's busy % (ground
+// only, -1 none) and bt 1 when this radio sent in those windows.
 constexpr uint64_t kLiveIntervalUs = 250000;
 
 // Everything the three threads share, under one mutex.
@@ -626,6 +627,35 @@ int main(int argc, char** argv) {
   SyncedJump jump;  // D32, below
   // The health reasons for a retune by design (scan, jump): this second's and the last's.
   uint32_t moved_this_sec = 0, moved_last_sec = 0;
+  // Busy airtime. The scan's dwells say which engine answered (/scan
+  // busy_src). On the ground's home channel, while nothing else owns the
+  // radio, kBusyWindowUs windows back to back; each second's mean is /live's
+  // bp (-1: no reading) and bt whether this radio sent in them. Not on a
+  // camera: arming and reading take the TX mutex, which lengthened the
+  // longest video send from 2.7 to 10 ms (bench 2026-11-22), and a sender's
+  // CLM reads low anyway.
+  // A requested scan waits for the home window to finish: on the Jaguar1/2
+  // map a trigger mid-window does not restart it (devourer BusyWindow.h), so
+  // the first dwell's arm would read nothing, or the home window's figure.
+  constexpr uint32_t kBusyWindowUs = 200000;
+  const bool busy_ok = o.role == 1 && ad->busy_src();  // the ground, on a chip with a busy engine
+  uint64_t busy_retry = 0;  // after a failed arm: not before this
+  uint32_t busy_sum = 0, busy_n = 0;
+  bool busy_tx = false;
+  int bp = -1, bt = 0;
+  auto busy_tick = [&](uint64_t now) {
+    const int ow = owner.load(std::memory_order_relaxed);
+    if (!busy_ok || ow == kScan) return;  // the scan reads its own windows
+    if (ad->busy_elapsed(now)) {  // spoiled (none) if a jump retuned in it
+      if (const auto b = ad->read_busy()) {
+        busy_sum += b->pct;
+        busy_n++;
+        busy_tx |= b->own_tx;
+      }
+    }
+    if (ad->busy_armed() || ow != kIdle || now < busy_retry) return;  // a request: finish the window, arm no new one
+    if (!ad->arm_busy(kBusyWindowUs)) busy_retry = now + kBusyWindowUs;  // a failed arm: back off
+  };
   auto scan_json = [&](bool done) {  // without the closing brace: the log line adds fields
     std::string j = std::string("{\"state\":\"") + (done ? "done\"" : "scanning\"");
     if (!done) j += ",\"ch\":" + std::to_string(scan.channel()) + ",\"i\":" + std::to_string(scan.index());
@@ -642,6 +672,16 @@ int main(int argc, char** argv) {
     }
     j += "],\"fail\":[";
     for (size_t k = 0; k < scan.refused().size(); k++) j += (k ? "," : "") + std::to_string(scan.refused()[k]);
+    j += "],\"seq\":" + std::to_string(scan.seq()) + ",\"dwell_ms\":" + std::to_string((Scan::kDwellUs - Scan::kSettleUs) / 1000);
+    const char* src = ad->busy_src();
+    j += std::string(",\"occ_rx\":\"") + (ad->rx_sees_all() ? "all" : "group") + "\",\"busy_src\":" +
+         (src ? std::string("\"") + src + "\"" : std::string("null")) + ",\"occ\":[";
+    for (size_t k = 0; k < scan.occ().size(); k++) {
+      const Scan::Occ& e = scan.occ()[k];
+      j += std::string(k ? "," : "") + "{\"ch\":" + std::to_string(e.ch) + ",\"frames\":" + std::to_string(e.frames) +
+           ",\"rssi_max\":" + (e.frames ? std::to_string(e.rssi_max) : "null") +
+           ",\"busy_pct\":" + (e.busy ? std::to_string(*e.busy) : "null") + ",\"busy_ms\":" + std::to_string(e.busy_us / 1000) + "}";
+    }
     return j + "]";
   };
   auto tune = [&](const Scan::Tune& t) {
@@ -651,6 +691,10 @@ int main(int argc, char** argv) {
     if (!ok) logger->warn("scan: channel {} refused: {}", t.ch, e);
     const uint64_t t1 = now_us();
     scan.tuned(ok, t1, t1 - t0);
+    if (ok && scan.running()) {  // the dwell's occupancy, read in scan_tick when it ends
+      ad->occ_reset(t1 + Scan::kSettleUs);
+      ad->arm_busy(uint32_t(Scan::kDwellUs - Scan::kSettleUs));  // armed after the tune: done before the dwell ends
+    }
     return ok;
   };
   // Home is the one channel that must work: without it, exit for a restart.
@@ -661,6 +705,7 @@ int main(int argc, char** argv) {
   };
   auto scan_tick = [&] {
     if (owner.load(std::memory_order_relaxed) == kScanReq) {
+      if (ad->busy_armed()) return;  // the home window first (above)
       const Scan::Tune first = scan.start(now_us(), o.channel);
       owner = kScan;
       ad->set_scan(true);
@@ -669,7 +714,13 @@ int main(int argc, char** argv) {
       moved_this_sec |= kHealthScan;
       return;
     }
-    const auto t = scan.next(now_us());
+    const uint64_t now = now_us();
+    if (scan.dwell_over(now)) {
+      const Adapter::Occ c = ad->occ();
+      const auto b = ad->read_busy();  // none if the dwell's arm failed
+      scan.occupancy(c.frames, c.rssi_max, b ? std::optional<uint8_t>(b->pct) : std::nullopt, b ? b->window_us : 0);
+    }
+    const auto t = scan.next(now);
     if (!t) return;
     moved_this_sec |= kHealthScan;
     if (scan.running()) {
@@ -768,6 +819,7 @@ int main(int argc, char** argv) {
     scan_tick();
     const uint64_t t_pass = now_us();
     jump_tick(t_pass);
+    busy_tick(t_pass);
     const uint64_t wait_us = jump.wait_us(t_pass, scan.wait_us(t_pass, std::min<uint64_t>(20000, fec.due_us(t_pass))));
     bool got = ad->pop_rx(&fr, int((wait_us + 999) / 1000));
     if (got && scan.take(fr.t_us, fr.mpdu.data(), fr.mpdu.size(), fr.rssi_dbm)) got = false;  // the scan's, not the Link's
@@ -876,19 +928,23 @@ int main(int argc, char** argv) {
           ",\"rh\":%" PRIu64 ",\"ru\":%" PRIu64 ",\"rs\":%" PRId64 ",\"rn\":%" PRIu64 ",\"ra\":%" PRIu64
           ",\"fr\":%" PRIu64 ",\"ff\":%" PRIu64 ",\"fp\":%" PRIu64 ",\"am\":%.2f,\"gm\":%u,\"cs\":\"%s\",\"un\":%d,\"ut\":%" PRIu64 ",\"ur\":%" PRIu64
           ",\"ub\":%" PRIu64 ",\"uc\":%" PRIu64 ",\"ks\":%" PRIu64 ",\"kr\":%" PRIu64 ",\"ke\":%" PRIu64
-          ",\"kd\":%" PRIu64 ",\"kl\":%" PRIu64 ",\"kg\":%" PRIu64 ",\"ro\":%u,\"id\":\"%04x\",\"ch\":%u,\"sc\":%d,\"jp\":\"%s\",\"jc\":%u,\"cj\":%d}",
+          ",\"kd\":%" PRIu64 ",\"kl\":%" PRIu64 ",\"kg\":%" PRIu64 ",\"ro\":%u,\"id\":\"%04x\",\"ch\":%u,\"sc\":%d,\"jp\":\"%s\",\"jc\":%u,\"cj\":%d,\"bp\":%d,\"bt\":%d}",
           (now - t0) / 1000, s.link_up ? "true" : "false", verdict.c_str(), s.queue_ms, hs.delivered, hs.lost, blind,
           hs.txr_n, hs.txr_airings, hs.txr_retry_drops + hs.txr_expired, hs.expired_video + hs.overflow_video,
           hs.rx_video, hs.rx_highest, hs.rx_unique, hs.rssi_sum, hs.rssi_n, rcpt_age_ms, fec.recovered,
           fec.failed_blocks, fec.parity_pkts, kHealthAiringsMax,
           kHealthReceiptGapMs, ctl_status, tun_fd >= 0, u.tx_bytes, u.rx_bytes, u.drop_cap, u.drop_tel, u.rc_sent,
           u.rc_replaced, u.rc_expired, u.rc_delivered, u.rc_lost, u.rc_gap_ms, o.role, o.link_id, o.channel,
-          scan.running() ? 1 : 0, kJumpName[int(jump.state())], unsigned(jump.channel()), can_jump ? 1 : 0);
+          scan.running() ? 1 : 0, kJumpName[int(jump.state())], unsigned(jump.channel()), can_jump ? 1 : 0, bp, bt);
       http.publish_live(live);
     }
     if (now < next_sec) continue;
     next_sec += 1000000;
     sec_n++;
+    bp = busy_n ? int(busy_sum / busy_n) : -1;
+    bt = busy_tx ? 1 : 0;
+    busy_sum = busy_n = 0;
+    busy_tx = false;
     // Formatted under the lock, written after it: a stalled stdout must not
     // stall the reader and sender with it.
     char line[3584];
@@ -970,10 +1026,10 @@ int main(int argc, char** argv) {
         "\"txr\":{\"n\":%" PRIu64 ",\"airings\":%" PRIu64 ",\"retry_drops\":%" PRIu64 ",\"expired\":%" PRIu64 "},"
         "\"health\":{\"verdict\":\"%s\",\"reasons\":%s,\"tx_delivered\":%" PRIu64 ",\"tx_lost\":%" PRIu64
         ",\"airings_per_frame\":%.3f,\"chip_drops\":%" PRIu64 ",\"host_drops\":%" PRIu64 ",\"rx_video\":%" PRIu64
-        ",\"rx_lost\":%" PRIu64 ",\"rssi_dbm\":%.1f}}",
+        ",\"rx_lost\":%" PRIu64 ",\"rssi_dbm\":%.1f},\"busy\":{\"pct\":%d,\"own_tx\":%s}}",
         rc.txr_n, rc.txr_airings, rc.txr_retry_drops, rc.txr_expired, verdict_name(h.verdict),
         reasons.c_str(), h.tx_delivered, h.tx_lost, h.airings_per_frame, h.chip_drops, h.host_drops,
-        h.rx_video, h.rx_lost, h.rssi_dbm);
+        h.rx_video, h.rx_lost, h.rssi_dbm, bp, bt ? "true" : "false");
     }
     http.publish(line);
     std::printf("%s\n", line);  // one call: devourer's tx.report lines come from another thread
