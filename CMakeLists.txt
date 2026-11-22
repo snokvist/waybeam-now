@@ -49,6 +49,12 @@ target_include_directories(now_fec PUBLIC include)
 add_executable(now_link src/now_link.cpp src/health_http.cpp src/tunnel.cpp src/state.cpp)
 target_link_libraries(now_link PRIVATE now_io now_fec)
 
+# The camera's CRSF RC relay (src/rc/): C, no devourer, no SDK.
+add_library(wbn_crsf STATIC src/rc/crsf_fwd.c)
+target_include_directories(wbn_crsf PUBLIC src/rc)
+add_executable(wbn_rc src/rc/wbn_rc.c)
+target_link_libraries(wbn_rc PRIVATE wbn_crsf)
+
 enable_testing()
 foreach(t wire receiver sender queue link health tunnel)
   add_executable(${t}_test tests/${t}_test.cpp)
@@ -79,4 +85,10 @@ add_executable(fec_test tests/fec_test.cpp)
 target_link_libraries(fec_test PRIVATE now_fec)
 add_test(NAME fec COMMAND fec_test)
 set_tests_properties(fec PROPERTIES LABELS now)
+
+# wbn_rc's framing, lock and UART queue, without a UART.
+add_executable(rc_test tests/rc_test.cpp)
+target_link_libraries(rc_test PRIVATE wbn_crsf)
+add_test(NAME rc COMMAND rc_test)
+set_tests_properties(rc PROPERTIES LABELS now)
 # `ctest -L now`: devourer's own selftests are registered but never built here.
