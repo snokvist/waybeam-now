@@ -57,8 +57,12 @@ command-and-control (claim, CSA negotiation, quickconnect, scout).
   learned from the peer's receipts; it is not carried in the frame; the
   receiver supplies its own.
 - **RECEIPT:** the reserved `trials` field (offset 16, WIRE §5) becomes
-  `ctl_nonce`, this end's control nonce (0 without a PSK). Drawn at start
-  from `getrandom`.
+  `ctl_nonce`, this end's control nonce: 0 means "no PSK" (the health page
+  shows "peer has no key"). With a PSK it is drawn like the epoch, random
+  and never 0, at start and on every redraw.
+- **The tag is computed when the frame is handed to the radio
+  (`Link::next`), not when queued,** so a nonce change never leaves a
+  backlog tagged with the old nonce.
 - **Flags:** bit 2 (0x04) = link command (never delivered to the tunnel);
   bit 3 (0x08) = RC slot frame. Both are under the tag.
 - **Counters:** the RC slot has its own counter sequence, so RC never
@@ -101,8 +105,10 @@ untagged (video) frame can never reset it.
   counters (`highest`, `unique`) that receipts report, so control is never
   booked as video loss. RC frames are counted on their own (`rx.rc`), not
   in the receipt statistics.
-- **Limit:** a forged receipt can flip the nonce the sender tags with until
-  the next real receipt (25 ms): jamming-equivalent, as for the epoch.
+- **Limit:** a forged receipt with a high sequence number flips the nonce
+  the sender tags with, and makes later real receipts stale (WIRE §7.7),
+  until the peer's epoch changes. Control fails closed; the same single
+  frame already takes the link down today, so this adds no exposure.
 - **Test:** both ends sending control; restart each end; the nonce redraws
   stop after one.
 
@@ -217,7 +223,8 @@ ends switch at the same moment.
 ## Scan details (D31)
 
 - The RX filter switches at runtime (atomic) from an exact addr3 match to
-  the prefix `02 57 4E ?? ?? FF`; TX mute is a runtime flag (today `--mute`
+  the prefix `02 57 4E ?? ?? FF`; frames matched by prefix go to the scan
+  list only, never through `Link::on_frame`; TX mute is a runtime flag (today `--mute`
   is fixed at start).
 - Each dwell is an index and a deadline in the main loop, using
   `FastRetune` (RX only); the first ~10 ms of a dwell is ignored. The scan
@@ -295,4 +302,5 @@ ends switch at the same moment.
 8. No authentication on the health page.
 
 Reviews: three passes on 2026-11-22 (one agent each), every finding folded
-in above except the health-page authentication (ruled out).
+in above except the health-page authentication (ruled out). Final verdict
+of the third pass: **ready to build.**
