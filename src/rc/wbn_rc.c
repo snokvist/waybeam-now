@@ -94,19 +94,7 @@ int main(int argc, char** argv) {
   if (ufd < 0) return 1;
   telem tl;
   memset(&tl, 0, sizeof tl);
-  tl.sock = socket(AF_INET, SOCK_DGRAM, 0);
-  struct sockaddr_in sin;
-  memset(&sin, 0, sizeof sin);
-  sin.sin_family = AF_INET;
-  sin.sin_port = htons((uint16_t)port);
-  if (inet_pton(AF_INET, bind_addr, &sin.sin_addr) != 1) {
-    fprintf(stderr, "wbn_rc: --bind %s: not an IPv4 address\n", bind_addr);
-    return 2;
-  }
-  if (tl.sock < 0 || bind(tl.sock, (struct sockaddr*)&sin, sizeof sin) < 0) {
-    fprintf(stderr, "wbn_rc: UDP %s:%u: %s\n", bind_addr, port, strerror(errno));
-    return 1;
-  }
+  if ((tl.sock = wbn_udp_bind("wbn_rc", bind_addr, port)) < 0) return tl.sock == -2 ? 2 : 1;
   tl.to.sin_family = AF_INET;
   tl.to.sin_port = htons((uint16_t)tport);
   printf("{\"ev\":\"up\",\"uart\":\"%s\",\"baud\":%u,\"bind\":\"%s\",\"port\":%u,\"telem_port\":%u,\"lock_ms\":%u}\n",

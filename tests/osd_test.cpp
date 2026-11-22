@@ -49,6 +49,10 @@ static Bytes sheet(int gw, int gh, int pages) {
     }
   return s;
 }
+// Atlas pixel (x, y) of glyph g on page p.
+static uint16_t at(const osd_font& f, int p, int g, int x, int y) {
+  return osd_font_glyph(&f, p, g)[size_t(y) * size_t(f.glyph_w) + size_t(x)];
+}
 static uint16_t solid(int g, int p) {  // sheet()'s colour after ARGB4444 rounding
   auto q = [](unsigned v) { return (v * 15 + 127) / 255; };
   return uint16_t(0xF000 | q(unsigned(g)) << 8 | q(16u * unsigned(p)) << 4 | q(0xAA));
@@ -116,10 +120,9 @@ int main() {
     osd_font f;
     CHECK(osd_font_from_rgba(&f, s.data(), 48, 36 * 256, 24, 36) == 0);
     CHECK(f.pages == 2 && f.glyph_w == 24 && f.glyph_h == 36);
-    const size_t aw = 48;
-    CHECK(f.px[size_t('A' * 36) * aw] == solid('A', 0));
-    CHECK(f.px[size_t('A' * 36 + 35) * aw + 24 + 23] == solid('A', 1));
-    CHECK(f.px[size_t(DP_BLANK * 36 + 10) * aw + 5] == 0);
+    CHECK(at(f, 0, 'A', 0, 0) == solid('A', 0));
+    CHECK(at(f, 1, 'A', 23, 35) == solid('A', 1));
+    CHECK(at(f, 0, DP_BLANK, 5, 10) == 0);
     osd_font_free(&f);
 
     osd_font g;
@@ -127,8 +130,8 @@ int main() {
     int wrong = 0;
     for (int y = 0; y < 54; y++)
       for (int x = 0; x < 36; x++) {
-        wrong += g.px[size_t('7' * 54 + y) * 72 + size_t(x)] != solid('7', 0);  // solid stays solid
-        wrong += g.px[size_t(DP_BLANK * 54 + y) * 72 + 36 + size_t(x)] != 0;     // clear stays clear
+        wrong += at(g, 0, '7', x, y) != solid('7', 0);  // solid stays solid
+        wrong += at(g, 1, DP_BLANK, x, y) != 0;         // clear stays clear
       }
     CHECK(wrong == 0);
     osd_font_free(&g);
@@ -150,29 +153,29 @@ int main() {
     int uneven = 0;
     for (int c = 0; c < 24; c++) {
       int sum = 0;
-      for (int x = 0; x < 36; x++) sum += u.px[size_t(c * 54 + 20) * 36 + size_t(x)] >> 12;
+      for (int x = 0; x < 36; x++) sum += at(u, 0, c, x, 20) >> 12;
       uneven += sum != 22;
     }
     CHECK(uneven == 0);
     osd_font_free(&u);
   }
 
-  // Canvas: full first draw, then only what changed; blink; bad page.
+  // Canvas: a clear buffer draws only what is not blank, then only what
+  // changed; spans split at gaps; blink; bad page.
   {
     const Bytes s = sheet(24, 36, 2);
     osd_font f;
     osd_font_from_rgba(&f, s.data(), 48, 36 * 256, 24, 36);
     osd_layout l;
     osd_layout_calc(1280, 720, 53, 20, 0, &l);
-    std::vector<uint16_t> buf(size_t(l.w) * size_t(l.h), 0x1234);
+    std::vector<uint16_t> buf(size_t(l.w) * size_t(l.h), 0);
     msp_dp d;
     msp_dp_init(&d, 53, 20);
     osd_canvas c;
     osd_canvas_reset(&c);
-    osd_rect r[DP_ROWS_MAX];
+    osd_rect r[OSD_RECTS_MAX];
 
-    CHECK(osd_canvas_update(&c, &d, &f, &l, 0, buf.data(), l.w, r) == 20);  // first: every row
-    CHECK(r[0].x == 0 && r[0].w == 1272 && r[19].y == 19 * 36 && buf[0] == 0);
+    CHECK(osd_canvas_update(&c, &d, &f, &l, 0, buf.data(), l.w, r) == 0);    // a blank grid on a clear buffer
     CHECK(osd_canvas_update(&c, &d, &f, &l, 100, buf.data(), l.w, r) == 0);  // nothing moved
 
     // One cell on page 1, in colour: one rect, the glyph at its place.
@@ -188,11 +191,19 @@ int main() {
     feed(&d, dp(DP_DRAW_SCREEN));
     CHECK(osd_canvas_update(&c, &d, &f, &l, 300, buf.data(), l.w, r) == 0);
 
-    // Blink: off in the second half-second, back on after; a span covers both.
+    // Spans: cells 3 apart share one rect; 4 or more unchanged cells split it.
+    feed(&d, write_str(9, 2, "x"));
+    feed(&d, write_str(9, 6, "y"));
+    feed(&d, write_str(9, 50, "z"));
+    feed(&d, dp(DP_DRAW_SCREEN));
+    CHECK(osd_canvas_update(&c, &d, &f, &l, 300, buf.data(), l.w, r) == 2);
+    CHECK(r[0].x == 48 && r[0].w == 5 * 24 && r[1].x == 50 * 24 && r[1].w == 24 && r[1].y == 9 * 36);
+
+    // Blink: off in the second half-second, back on after.
     feed(&d, write_str(7, 2, "B", DP_ATTR_BLINK));
     feed(&d, write_str(7, 9, "C"));
     feed(&d, dp(DP_DRAW_SCREEN));
-    CHECK(osd_canvas_update(&c, &d, &f, &l, 400, buf.data(), l.w, r) == 1 && r[0].x == 48 && r[0].w == 8 * 24);
+    CHECK(osd_canvas_update(&c, &d, &f, &l, 400, buf.data(), l.w, r) == 2 && r[0].x == 48 && r[1].x == 9 * 24);
     CHECK(osd_canvas_update(&c, &d, &f, &l, 600, buf.data(), l.w, r) == 1 && r[0].x == 48 && r[0].w == 24);
     CHECK(buf[size_t(7 * 36) * 1272 + 48] == 0);
     CHECK(osd_canvas_update(&c, &d, &f, &l, 1000, buf.data(), l.w, r) == 1);

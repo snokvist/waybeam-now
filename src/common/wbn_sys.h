@@ -16,6 +16,11 @@ uint64_t wbn_now_us(void);
 // (no flow control). The fd, or -1 with the reason on stderr after `who`.
 int wbn_uart_open(const char* who, const char* dev, unsigned baud);
 
+// A non-blocking UDP socket bound to addr:port. The fd; -2 when addr is not
+// an IPv4 address (a usage error), -1 when the socket or bind failed; the
+// reason on stderr after `who`.
+int wbn_udp_bind(const char* who, const char* addr, unsigned port);
+
 // Set by TERM/INT/HUP/QUIT and by USR1.
 extern volatile sig_atomic_t wbn_stop, wbn_stats;
 // Installs the handlers, ignores SIGPIPE and blocks the five signals; *wait

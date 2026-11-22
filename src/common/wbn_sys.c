@@ -2,11 +2,14 @@
 // wbn_sys.h. uart_open from waybeam-hub 69f98d6 src/mod_telemetry.c.
 #include "wbn_sys.h"
 
+#include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <netinet/in.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -51,6 +54,24 @@ int wbn_uart_open(const char* who, const char* dev, unsigned baud) {
   if (ioctl(fd, TCSETS2, &tio) < 0) {
     fprintf(stderr, "%s: %s: TCSETS2 %u baud: %s\n", who, dev, baud, strerror(errno));
     close(fd);
+    return -1;
+  }
+  return fd;
+}
+
+int wbn_udp_bind(const char* who, const char* addr, unsigned port) {
+  struct sockaddr_in sin;
+  memset(&sin, 0, sizeof sin);
+  sin.sin_family = AF_INET;
+  sin.sin_port = htons((uint16_t)port);
+  if (inet_pton(AF_INET, addr, &sin.sin_addr) != 1) {
+    fprintf(stderr, "%s: --bind %s: not an IPv4 address\n", who, addr);
+    return -2;
+  }
+  const int fd = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0);
+  if (fd < 0 || bind(fd, (struct sockaddr*)&sin, sizeof sin) < 0) {
+    fprintf(stderr, "%s: UDP %s:%u: %s\n", who, addr, port, strerror(errno));
+    if (fd >= 0) close(fd);
     return -1;
   }
   return fd;

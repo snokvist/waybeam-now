@@ -5,7 +5,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { BLINK_MS = 500 };
+enum {
+  BLINK_MS = 500,
+  SPAN_GAP = 4,  // this many unchanged cells in a row end a dirty span
+};
 
 int osd_layout_calc(int vw, int vh, int cols, int rows, int max_k, osd_layout* out) {
   if (cols < 1 || rows < 1) return -1;
@@ -30,18 +33,23 @@ static uint16_t argb4444(unsigned r, unsigned g, unsigned b, unsigned a) {
                     ((b * 15 + 127) / 255));
 }
 
+const uint16_t* osd_font_glyph(const osd_font* f, int page, int glyph) {
+  return f->px + ((size_t)page * 256u + (size_t)glyph) * (size_t)f->glyph_h * (size_t)f->glyph_w;
+}
+
 int osd_font_from_rgba(osd_font* f, const uint8_t* rgba, int w, int h, int cell_w, int cell_h) {
   memset(f, 0, sizeof *f);
   if (h <= 0 || h % 256 || cell_w < 1 || cell_h < 1) return -1;
   const int gh = h / 256, gw = gh * 2 / 3;
-  if (gw < 1 || w < gw) return -1;
+  // Footprint sums stay in 32 bits (r <= gw*gh * 255 * 255) up to this glyph area.
+  if (gw < 1 || w < gw || gw * gh >= 66051) return -1;
   const int pages = w / gw;
-  const int aw = pages * cell_w, ah = 256 * cell_h;
-  f->px = (uint16_t*)malloc((size_t)aw * (size_t)ah * sizeof *f->px);
+  f->px = (uint16_t*)malloc((size_t)pages * 256u * (size_t)cell_w * (size_t)cell_h * sizeof *f->px);
   if (!f->px) return -1;
   f->glyph_w = cell_w;
   f->glyph_h = cell_h;
   f->pages = pages;
+  uint16_t* out = f->px;  // glyph after glyph, page 0's 256 first
   // Each atlas pixel is the area-weighted average of the source pixels its
   // footprint overlaps (exact box resampling, up or down; 1:1 when the sizes
   // match), in premultiplied alpha so transparent neighbours do not darken
@@ -51,25 +59,28 @@ int osd_font_from_rgba(osd_font* f, const uint8_t* rgba, int w, int h, int cell_
     for (int g = 0; g < 256; g++)
       for (int y = 0; y < cell_h; y++) {
         const int fy0 = y * gh, fy1 = fy0 + gh;  // footprint, in 1/cell_h of a source row
-        for (int x = 0; x < cell_w; x++) {
+        for (int x = 0; x < cell_w; x++, out++) {
+          if (gw == cell_w && gh == cell_h) {  // 1:1, the common case
+            const uint8_t* s = rgba + ((size_t)(g * gh + y) * (size_t)w + (size_t)(p * gw + x)) * 4;
+            *out = s[3] ? argb4444(s[0], s[1], s[2], s[3]) : 0;
+            continue;
+          }
           const int fx0 = x * gw, fx1 = fx0 + gw;
-          uint64_t r = 0, gg = 0, b = 0, a = 0, area = 0;
+          uint32_t r = 0, gg = 0, b = 0, a = 0;
           for (int sy = fy0 / cell_h; sy * cell_h < fy1; sy++) {
             const int oy = (fy1 < (sy + 1) * cell_h ? fy1 : (sy + 1) * cell_h) - (fy0 > sy * cell_h ? fy0 : sy * cell_h);
             for (int sx = fx0 / cell_w; sx * cell_w < fx1; sx++) {
               const int ox = (fx1 < (sx + 1) * cell_w ? fx1 : (sx + 1) * cell_w) - (fx0 > sx * cell_w ? fx0 : sx * cell_w);
-              const uint64_t wgt = (uint64_t)ox * (uint64_t)oy;
+              const uint32_t wgt = (uint32_t)(ox * oy);
               const uint8_t* s = rgba + ((size_t)(g * gh + sy) * (size_t)w + (size_t)(p * gw + sx)) * 4;
               r += wgt * s[0] * s[3];
               gg += wgt * s[1] * s[3];
               b += wgt * s[2] * s[3];
               a += wgt * s[3];
-              area += wgt;
             }
           }
-          uint16_t v = 0;
-          if (a) v = argb4444((unsigned)(r / a), (unsigned)(gg / a), (unsigned)(b / a), (unsigned)(a / area));
-          f->px[(size_t)(g * cell_h + y) * (size_t)aw + (size_t)(p * cell_w + x)] = v;
+          // The footprint's area is gw * gh in these units.
+          *out = a ? argb4444(r / a, gg / a, b / a, a / (uint32_t)(gw * gh)) : 0;
         }
       }
   return 0;
@@ -78,10 +89,13 @@ int osd_font_from_rgba(osd_font* f, const uint8_t* rgba, int w, int h, int cell_
 void osd_font_free(osd_font* f) {
   free(f->px);
   f->px = NULL;
+  f->glyph_w = f->glyph_h = f->pages = 0;
 }
 
 void osd_canvas_reset(osd_canvas* c) {
-  memset(c, 0, sizeof *c);
+  for (int r = 0; r < DP_ROWS_MAX; r++)
+    for (int col = 0; col < DP_COLS_MAX; col++) c->drawn[r][col] = (dp_cell){DP_BLANK, 0};
+  c->gen = 0;
   c->blink = -1;
 }
 
@@ -93,9 +107,8 @@ static void blit(const osd_font* f, const osd_layout* l, int row, int col, uint8
     for (int y = 0; y < l->cell_h; y++) memset(dst + (size_t)y * (size_t)stride, 0, bytes);
     return;
   }
-  const size_t aw = (size_t)f->pages * (size_t)f->glyph_w;
-  const uint16_t* src = f->px + (size_t)glyph * (size_t)f->glyph_h * aw + (size_t)page * (size_t)f->glyph_w;
-  for (int y = 0; y < l->cell_h; y++) memcpy(dst + (size_t)y * (size_t)stride, src + (size_t)y * aw, bytes);
+  const uint16_t* src = osd_font_glyph(f, page, glyph);
+  for (int y = 0; y < l->cell_h; y++) memcpy(dst + (size_t)y * (size_t)stride, src + (size_t)y * (size_t)l->cell_w, bytes);
 }
 
 int osd_canvas_update(osd_canvas* c, const msp_dp* d, const osd_font* f, const osd_layout* l, uint64_t now_ms,
@@ -105,20 +118,29 @@ int osd_canvas_update(osd_canvas* c, const msp_dp* d, const osd_font* f, const o
   int n = 0;
   for (int r = 0; r < d->rows; r++) {
     int lo = -1, hi = -1;
-    for (int col = 0; col < d->cols; col++) {
-      const dp_cell* s = &d->front[r][col];
-      uint8_t glyph = s->glyph, page = s->attr & DP_ATTR_PAGE;
-      if ((s->attr & DP_ATTR_BLINK) && blink) glyph = DP_BLANK;
-      if (page >= f->pages) page = 0;
-      if (glyph == DP_BLANK) page = 0;
-      dp_cell* was = &c->drawn[r][col];
-      if (c->blink >= 0 && was->glyph == glyph && was->attr == page) continue;
-      blit(f, l, r, col, glyph, page, buf, stride);
-      *was = (dp_cell){glyph, page};
-      if (lo < 0) lo = col;
-      hi = col;
+    for (int col = 0; col <= d->cols; col++) {
+      int changed = 0;
+      if (col < d->cols) {
+        const dp_cell* s = &d->front[r][col];
+        uint8_t glyph = s->glyph, page = s->attr & DP_ATTR_PAGE;
+        if ((s->attr & DP_ATTR_BLINK) && blink) glyph = DP_BLANK;
+        if (page >= f->pages) page = 0;
+        if (glyph == DP_BLANK) page = 0;
+        dp_cell* was = &c->drawn[r][col];
+        if (was->glyph != glyph || was->attr != page) {
+          blit(f, l, r, col, glyph, page, buf, stride);
+          *was = (dp_cell){glyph, page};
+          changed = 1;
+        }
+      }
+      if (changed) {
+        if (lo < 0) lo = col;
+        hi = col;
+      } else if (lo >= 0 && (col == d->cols || col - hi >= SPAN_GAP)) {  // the span ends
+        rects[n++] = (osd_rect){lo * l->cell_w, r * l->cell_h, (hi - lo + 1) * l->cell_w, l->cell_h};
+        lo = -1;
+      }
     }
-    if (lo >= 0) rects[n++] = (osd_rect){lo * l->cell_w, r * l->cell_h, (hi - lo + 1) * l->cell_w, l->cell_h};
   }
   c->gen = d->generation;
   c->blink = blink;

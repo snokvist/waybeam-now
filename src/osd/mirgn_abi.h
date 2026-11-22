@@ -3,7 +3,7 @@
 // libmi_rgn.so, declared locally so the repo carries no SDK headers (the
 // approach waybeam_venc's sdk/ssc338q/hal/star/i6_rgn.h takes). Field for
 // field from the SDK's mi_rgn_datatype.h / mi_common_datatype.h; MI_BOOL is
-// one byte. tools/abi_check.c asserts every size and offset against the real
+// one byte. tools/abi_check_mirgn.c asserts every size and offset against the real
 // headers: build it with -DSDK_INC=<dir of mi_rgn.h> on the ARM toolchain.
 #pragma once
 #include <stdint.h>

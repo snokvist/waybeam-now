@@ -13,36 +13,28 @@ const char* const osd_backend_name = "file";
 
 static osd_layout g_l;
 static int g_vw, g_vh;
-static uint16_t* g_buf;
 static uint8_t* g_rgb;
 
-int osd_backend_open(const osd_layout* l, int vw, int vh, uint16_t** buf, int* stride) {
+int osd_backend_open(const osd_layout* l, int vw, int vh) {
   osd_backend_close();
-  g_buf = (uint16_t*)calloc((size_t)l->w * (size_t)l->h, sizeof *g_buf);
-  g_rgb = (uint8_t*)malloc((size_t)vw * (size_t)vh * 3);
-  if (!g_buf || !g_rgb) {
-    osd_backend_close();
-    return -1;
-  }
+  if (!(g_rgb = (uint8_t*)malloc((size_t)vw * (size_t)vh * 3))) return -1;
   g_l = *l;
   g_vw = vw;
   g_vh = vh;
-  *buf = g_buf;
-  *stride = l->w;
   return 0;
 }
 
-int osd_backend_commit(const osd_rect* r, int n) {
+int osd_backend_commit(const uint16_t* buf, int stride, const osd_rect* r, int n) {
   (void)r;
   (void)n;
-  if (!g_buf) return -1;
+  if (!g_rgb) return -1;
   for (int y = 0; y < g_vh; y++)
     for (int x = 0; x < g_vw; x++) {
       unsigned v = ((x >> 4) + (y >> 4)) & 1 ? 0x60 : 0x50;  // the "video"
       unsigned c[3] = {v, v, v};
       const int wx = x - g_l.x, wy = y - g_l.y;
       if (wx >= 0 && wy >= 0 && wx < g_l.w && wy < g_l.h) {
-        const uint16_t p = g_buf[(size_t)wy * (size_t)g_l.w + (size_t)wx];
+        const uint16_t p = buf[(size_t)wy * (size_t)stride + (size_t)wx];
         const unsigned a = (p >> 12) * 17;
         for (int i = 0; i < 3; i++) c[i] = (((p >> (8 - 4 * i)) & 15) * 17 * a + c[i] * (255 - a)) / 255;
       }
@@ -64,8 +56,6 @@ int osd_backend_commit(const osd_rect* r, int n) {
 }
 
 void osd_backend_close(void) {
-  free(g_buf);
   free(g_rgb);
-  g_buf = NULL;
   g_rgb = NULL;
 }

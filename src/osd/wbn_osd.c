@@ -2,8 +2,8 @@
 // wbn_osd: the flight controller's MSP DisplayPort grid on the camera's
 // encoder overlay, msposd-style. MSP arrives from the FC's UART or as UDP
 // datagrams (a ground relay, or tools/mspdp_sim.py); the grid is scaled to
-// the encoded video (venc's video0.size, or --video) in whole 2:3 cells and
-// drawn changed-cells-only into the overlay at --hz. One backend is linked
+// the encoded video (asked of venc, or --video) in whole 2:3 cells and drawn
+// changed-cells-only into the overlay at --hz. One backend is linked
 // per build (osd_backend.h). stdout is NDJSON, blocking: a file or
 // /dev/null, never a pipe that can stall.
 #define _GNU_SOURCE  // ppoll
@@ -34,25 +34,21 @@ enum {
   KEEPALIVE_MS = 3000,     // --canvas-keepalive: resend when DRAWs stall this long
 };
 
-typedef struct {
-  const char* path[2];  // --font, --font-1080
-  int n;
-} fonts;
-
 // The sheet whose glyph height equals the cell's (no scaling), else the one
-// with the tallest glyph (scaling down keeps detail; up only softens). Then
-// decoded and converted to the cell size.
-static int font_load(const fonts* fs, int cell_w, int cell_h, osd_font* out, const char** used) {
+// with the tallest glyph (scaling down keeps detail; up only softens), each
+// file read once; then decoded and converted to the cell size.
+static int font_load(const char* const path[2], int cell_w, int cell_h, osd_font* out, const char** used) {
+  unsigned char* b[2] = {NULL, NULL};
+  size_t n[2] = {0, 0};
   int exact = -1, tall = -1;
   unsigned tall_h = 0;
-  for (int i = 0; i < fs->n; i++) {
-    unsigned char* b = NULL;
-    size_t n = 0;
+  for (int i = 0; i < 2; i++) {
+    if (!path[i]) continue;
     unsigned w = 0, h = 0;
     LodePNGState st;
     lodepng_state_init(&st);
-    if (lodepng_load_file(&b, &n, fs->path[i]) || lodepng_inspect(&w, &h, &st, b, n) || !h || h % 256) {
-      fprintf(stderr, "wbn_osd: %s: not a 256-glyph font sheet\n", fs->path[i]);
+    if (lodepng_load_file(&b[i], &n[i], path[i]) || lodepng_inspect(&w, &h, &st, b[i], n[i]) || !h || h % 256) {
+      fprintf(stderr, "wbn_osd: %s: not a 256-glyph font sheet\n", path[i]);
     } else {
       if (h / 256 == (unsigned)cell_h && exact < 0) exact = i;
       if (h > tall_h) {
@@ -61,20 +57,21 @@ static int font_load(const fonts* fs, int cell_w, int cell_h, osd_font* out, con
       }
     }
     lodepng_state_cleanup(&st);
-    free(b);
   }
   const int best = exact >= 0 ? exact : tall;
-  if (best < 0) return -1;
-  unsigned char* rgba = NULL;
-  unsigned w = 0, h = 0;
-  const unsigned err = lodepng_decode32_file(&rgba, &w, &h, fs->path[best]);
-  if (err) {
-    fprintf(stderr, "wbn_osd: %s: %s\n", fs->path[best], lodepng_error_text(err));
-    return -1;
+  int r = -1;
+  if (best >= 0) {
+    unsigned char* rgba = NULL;
+    unsigned w = 0, h = 0;
+    const unsigned err = lodepng_decode32(&rgba, &w, &h, b[best], n[best]);
+    if (err)
+      fprintf(stderr, "wbn_osd: %s: %s\n", path[best], lodepng_error_text(err));
+    else if (!(r = osd_font_from_rgba(out, rgba, (int)w, (int)h, cell_w, cell_h)))
+      *used = path[best];
+    free(rgba);
   }
-  const int r = osd_font_from_rgba(out, rgba, (int)w, (int)h, cell_w, cell_h);
-  free(rgba);
-  *used = fs->path[best];
+  free(b[0]);
+  free(b[1]);
   return r;
 }
 
@@ -84,15 +81,20 @@ static size_t venc_get(const struct sockaddr_in* venc, const char* path, char* b
   size_t n = 0;
   const int s = socket(AF_INET, SOCK_STREAM, 0);
   if (s >= 0) {
-    const struct timeval tv = {0, 300000};
+    const uint64_t until = wbn_now_us() + 500000u;
+    struct timeval tv = {0, 300000};
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
     setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
     char req[128];
     const int rl = snprintf(req, sizeof req, "GET %s HTTP/1.0\r\nHost: localhost\r\n\r\n", path);
     if (!connect(s, (const struct sockaddr*)venc, sizeof *venc) && send(s, req, (size_t)rl, MSG_NOSIGNAL) == rl) {
-      ssize_t k;
-      const uint64_t until = wbn_now_us() + 500000u;
-      while (n < cap - 1 && wbn_now_us() < until && (k = recv(s, b + n, cap - 1 - n, 0)) > 0) n += (size_t)k;
+      for (uint64_t now; n < cap - 1 && (now = wbn_now_us()) < until;) {
+        tv.tv_usec = (suseconds_t)(until - now);  // each read waits only for what is left
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        const ssize_t k = recv(s, b + n, cap - 1 - n, 0);
+        if (k <= 0) break;
+        n += (size_t)k;
+      }
     }
     close(s);
   }
@@ -110,9 +112,12 @@ static int size_ok(int w, int h) { return w > 0 && h > 0 && w <= VIDEO_MAX && h 
 static int venc_size(const struct sockaddr_in* venc, int* w, int* h) {
   char b[16384];
   if (venc_get(venc, "/api/v1/modes", b, sizeof b)) {
-    const char* ew = strstr(b, "\"encode_width\":");
-    const char* eh = strstr(b, "\"encode_height\":");
-    if (ew && eh && sscanf(ew + 15, "%5d", w) == 1 && sscanf(eh + 16, "%5d", h) == 1 && size_ok(*w, *h)) return 0;
+    static const char kW[] = "\"encode_width\":", kH[] = "\"encode_height\":";
+    const char* ew = strstr(b, kW);
+    const char* eh = strstr(b, kH);
+    if (ew && eh && sscanf(ew + sizeof kW - 1, "%5d", w) == 1 && sscanf(eh + sizeof kH - 1, "%5d", h) == 1 &&
+        size_ok(*w, *h))
+      return 0;
   }
   if (!venc_get(venc, "/api/v1/config", b, sizeof b)) return -1;
   const char* v = strstr(b, "\"video0\"");
@@ -142,7 +147,7 @@ static void usage(void) {
 
 int main(int argc, char** argv) {
   const char *uart = NULL, *bind_addr = "0.0.0.0", *video = NULL, *venc_arg = "127.0.0.1:80";
-  fonts fs = {{NULL, NULL}, 0};
+  const char* font_path[2] = {NULL, NULL};  // --font, --font-1080
   unsigned udp_port = 0, baud = 115200, hz = 5, stats_s = 10;
   int cols = 53, rows = 20, max_k = 0, keepalive = 0;
   for (int i = 1; i < argc; i++) {
@@ -160,8 +165,8 @@ int main(int argc, char** argv) {
     else if (!strcmp(a, "--msp-uart")) uart = v;
     else if (!strcmp(a, "--msp-baud")) baud = (unsigned)strtoul(v, NULL, 10);
     else if (!strcmp(a, "--bind")) bind_addr = v;
-    else if (!strcmp(a, "--font")) fs.path[0] = v;
-    else if (!strcmp(a, "--font-1080")) fs.path[1] = v;
+    else if (!strcmp(a, "--font")) font_path[0] = v;
+    else if (!strcmp(a, "--font-1080")) font_path[1] = v;
     else if (!strcmp(a, "--video")) video = v;
     else if (!strcmp(a, "--venc")) venc_arg = v;
     else if (!strcmp(a, "--grid")) {
@@ -174,17 +179,15 @@ int main(int argc, char** argv) {
       return 2;
     }
   }
-  if (fs.path[0]) fs.n = 1;
-  if (fs.path[1]) fs.path[fs.n++] = fs.path[1];
   int vw = 0, vh = 0;
   struct sockaddr_in venc;
   memset(&venc, 0, sizeof venc);
   venc.sin_family = AF_INET;
   char vhost[64];
   unsigned vport = 0;
-  if ((!udp_port == !uart) || udp_port > 65535 || !fs.n || !baud || hz < 4 || hz > 50 || !stats_s || cols < 1 ||
+  if ((!udp_port == !uart) || udp_port > 65535 || (!font_path[0] && !font_path[1]) || !baud || hz < 4 || hz > 50 || !stats_s || cols < 1 ||
       rows < 1 || cols > DP_COLS_MAX || rows > DP_ROWS_MAX || max_k < 0 ||
-      (video && (sscanf(video, "%5dx%5d", &vw, &vh) != 2 || vw < 1 || vh < 1 || vw > VIDEO_MAX || vh > VIDEO_MAX)) ||
+      (video && (sscanf(video, "%5dx%5d", &vw, &vh) != 2 || !size_ok(vw, vh))) ||
       sscanf(venc_arg, "%63[^:]:%u", vhost, &vport) != 2 || !vport || vport > 65535 ||
       inet_pton(AF_INET, vhost, &venc.sin_addr) != 1 || (keepalive && !uart)) {
     usage();
@@ -195,25 +198,8 @@ int main(int argc, char** argv) {
   sigset_t wait_mask;
   wbn_signals(&wait_mask);
 
-  int in = -1;
-  if (uart) {
-    in = wbn_uart_open("wbn_osd", uart, baud);
-  } else {
-    in = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0);  // the drain reads until empty
-    struct sockaddr_in sin;
-    memset(&sin, 0, sizeof sin);
-    sin.sin_family = AF_INET;
-    sin.sin_port = htons((uint16_t)udp_port);
-    if (inet_pton(AF_INET, bind_addr, &sin.sin_addr) != 1) {
-      fprintf(stderr, "wbn_osd: --bind %s: not an IPv4 address\n", bind_addr);
-      return 2;
-    }
-    if (in < 0 || bind(in, (struct sockaddr*)&sin, sizeof sin) < 0) {
-      fprintf(stderr, "wbn_osd: UDP %s:%u: %s\n", bind_addr, udp_port, strerror(errno));
-      return 1;
-    }
-  }
-  if (in < 0) return 1;
+  const int in = uart ? wbn_uart_open("wbn_osd", uart, baud) : wbn_udp_bind("wbn_osd", bind_addr, udp_port);
+  if (in < 0) return in == -2 ? 2 : 1;
   printf("{\"ev\":\"up\",\"backend\":\"%s\",\"input\":\"%s\",\"grid\":\"%dx%d\",\"hz\":%u,\"video\":\"%s\"}\n",
          osd_backend_name, uart ? uart : "udp", cols, rows, hz, video ? video : "venc");
   fflush(stdout);
@@ -222,16 +208,16 @@ int main(int argc, char** argv) {
   msp_dp_init(&d, cols, rows);
   static osd_canvas cv;
   osd_layout lay;
-  osd_font font = {NULL, 0, 0, 0};
-  uint16_t* buf = NULL;
-  int stride = 0, open = 0, fallback = 0, failed = 0;
+  osd_font font = {NULL, 0, 0, 0};  // kept across rebuilds while the cell size holds
+  const char* font_used = "";
+  uint16_t* buf = NULL;  // the window, drawn here, committed rect by rect
+  int open = 0, fallback = 0, failed = 0, full_pending = 0;
   uint64_t renders = 0, commits = 0, rects = 0, commit_err = 0, rebuilds = 0, keepalives = 0;
   uint64_t fail_since = 0, last_draw_us = 0, retry_at = 0;
   int size_misses = 0;  // venc polls in a row without a size
   uint32_t last_gen = 0;
   const uint64_t t0 = wbn_now_us(), tick_us = 1000000u / hz;
   uint64_t next_tick = t0, next_stats = t0 + (uint64_t)stats_s * 1000000u, next_size = t0;
-  int want_w = vw, want_h = vh;  // the size the overlay should be built for
 
   while (!wbn_stop && !failed) {
     const uint64_t now0 = wbn_now_us();
@@ -265,72 +251,83 @@ int main(int argc, char** argv) {
 
     // The source size: venc's, polled; unknown means no overlay (venc gone).
     if (!video && now >= next_size) {
-      int w = 0, h = 0;
-      if (!venc_size(&venc, &w, &h)) {
+      int w = vw, h = vh, nw = 0, nh = 0;
+      if (!venc_size(&venc, &nw, &nh)) {
         size_misses = 0;
-        want_w = w;
-        want_h = h;
+        w = nw;
+        h = nh;
       } else if (++size_misses == 2) {  // one slow answer (a mode switch) is not "venc gone"
-        want_w = want_h = 0;
+        w = h = 0;
         printf("{\"ev\":\"size_unknown\",\"hint\":\"venc down, or video0.size is auto: use --video\"}\n");
         fflush(stdout);
       }
       next_size = now + (size_misses ? 1000000u : 5000000u);
-    }
-    // (Re)build when the size changed, or the overlay has been failing.
-    const int stale = open && fail_since && now - fail_since >= REBIND_AFTER_MS * 1000u;
-    if (!wbn_stop && (want_w != vw || want_h != vh || stale || (!open && want_w && now >= retry_at))) {
-      if (open) {
-        osd_backend_close();
-        osd_font_free(&font);
+      if (w != vw || h != vh) {
+        vw = w;
+        vh = h;
         open = 0;
+        osd_backend_close();
+        retry_at = 0;
       }
-      vw = want_w;
-      vh = want_h;
+    }
+    // Commits failing this long: rebuild.
+    if (open && fail_since && now - fail_since >= REBIND_AFTER_MS * 1000u) {
+      open = 0;
+      osd_backend_close();
+      retry_at = 0;
+    }
+    if (!wbn_stop && !open && vw && now >= retry_at) {
+      rebuilds++;
       fail_since = 0;
-      if (vw) {
-        rebuilds++;
-        fallback = 0;
-        const char* used = "";
-        int ok = !osd_layout_calc(vw, vh, cols, rows, max_k, &lay) &&
-                 !font_load(&fs, lay.cell_w, lay.cell_h, &font, &used);
-        if (ok && osd_backend_open(&lay, vw, vh, &buf, &stride)) {
-          // A larger window than the proven one did not fit: the proven size.
+      full_pending = 0;
+      // The cell that fills the video, then (when only the overlay refused
+      // it) the proven 1272x720 window.
+      const int caps[2] = {max_k, FALLBACK_K};
+      for (int i = 0; i < 2 && !open; i++) {
+        if (osd_layout_calc(vw, vh, cols, rows, caps[i], &lay)) break;
+        if (font.glyph_w != lay.cell_w || font.glyph_h != lay.cell_h) {
           osd_font_free(&font);
-          ok = lay.k > FALLBACK_K && !osd_layout_calc(vw, vh, cols, rows, FALLBACK_K, &lay) &&
-               !font_load(&fs, lay.cell_w, lay.cell_h, &font, &used) &&
-               !osd_backend_open(&lay, vw, vh, &buf, &stride);
-          fallback = ok;
+          if (font_load(font_path, lay.cell_w, lay.cell_h, &font, &font_used)) break;
         }
-        if (ok) {
+        free(buf);
+        if (!(buf = (uint16_t*)calloc((size_t)lay.w * (size_t)lay.h, sizeof *buf))) break;
+        if (!osd_backend_open(&lay, vw, vh)) {
           open = 1;
-          osd_canvas_reset(&cv);
-          printf("{\"ev\":\"overlay\",\"video\":\"%dx%d\",\"k\":%d,\"cell\":\"%dx%d\",\"window\":[%d,%d,%d,%d],"
-                 "\"fallback\":%s,\"font\":\"%s\"}\n",
-                 vw, vh, lay.k, lay.cell_w, lay.cell_h, lay.x, lay.y, lay.w, lay.h, fallback ? "true" : "false",
-                 used);
-        } else {
-          osd_font_free(&font);
-          retry_at = now + RETRY_MS * 1000u;
-          printf("{\"ev\":\"overlay_failed\",\"video\":\"%dx%d\"}\n", vw, vh);
+          fallback = i;
+        } else if (lay.k <= FALLBACK_K) {
+          break;
         }
-        fflush(stdout);
       }
+      if (open) {
+        osd_canvas_reset(&cv);  // the buffer and the overlay are both clear
+        printf("{\"ev\":\"overlay\",\"video\":\"%dx%d\",\"k\":%d,\"cell\":\"%dx%d\",\"window\":[%d,%d,%d,%d],"
+               "\"fallback\":%s,\"font\":\"%s\"}\n",
+               vw, vh, lay.k, lay.cell_w, lay.cell_h, lay.x, lay.y, lay.w, lay.h, fallback ? "true" : "false",
+               font_used);
+      } else {
+        retry_at = now + RETRY_MS * 1000u;
+        printf("{\"ev\":\"overlay_failed\",\"video\":\"%dx%d\"}\n", vw, vh);
+      }
+      fflush(stdout);
     }
 
     if (now >= next_tick) {
       next_tick += tick_us;
       if (next_tick <= now) next_tick = now + tick_us;  // no catching up after a stall
       if (open) {
-        osd_rect r[DP_ROWS_MAX];
-        const int n = osd_canvas_update(&cv, &d, &font, &lay, now / 1000u, buf, stride, r);
+        static osd_rect r[OSD_RECTS_MAX];
+        int n = osd_canvas_update(&cv, &d, &font, &lay, now / 1000u, buf, lay.w, r);
+        if (full_pending) {  // the last commit failed: whatever it carried, send it all
+          r[0] = (osd_rect){0, 0, lay.w, lay.h};
+          n = 1;
+        }
         if (n) {
           renders++;
           rects += (uint64_t)n;
-          if (osd_backend_commit(r, n)) {
+          full_pending = osd_backend_commit(buf, lay.w, r, n) != 0;
+          if (full_pending) {
             commit_err++;
             if (!fail_since) fail_since = now;
-            osd_canvas_reset(&cv);  // redraw all once it works again
           } else {
             commits++;
             fail_since = 0;
@@ -350,17 +347,18 @@ int main(int argc, char** argv) {
       next_stats = now + (uint64_t)stats_s * 1000000u;
       printf("{\"ev\":\"stats\",\"t\":%" PRIu64 ",\"video\":\"%dx%d\",\"open\":%s,\"k\":%d,\"fallback\":%s"
              ",\"msp\":{\"frames\":%" PRIu64 ",\"bad\":%" PRIu64 ",\"draws\":%" PRIu64 ",\"writes\":%" PRIu64
-             ",\"dropped\":%" PRIu64 ",\"clipped\":%" PRIu64 ",\"heartbeats\":%" PRIu64 "}"
+             ",\"clears\":%" PRIu64 ",\"dropped\":%" PRIu64 ",\"clipped\":%" PRIu64 ",\"heartbeats\":%" PRIu64 "}"
              ",\"osd\":{\"renders\":%" PRIu64 ",\"rects\":%" PRIu64 ",\"commits\":%" PRIu64 ",\"commit_err\":%" PRIu64
              ",\"rebuilds\":%" PRIu64 ",\"keepalives\":%" PRIu64 "}}\n",
              (now - t0) / 1000000u, vw, vh, open ? "true" : "false", open ? lay.k : 0, fallback ? "true" : "false",
-             d.frames, d.bad, d.draws, d.writes, d.dropped, d.clipped, d.heartbeats, renders, rects, commits,
+             d.frames, d.bad, d.draws, d.writes, d.clears, d.dropped, d.clipped, d.heartbeats, renders, rects, commits,
              commit_err, rebuilds, keepalives);
       fflush(stdout);
     }
   }
   osd_backend_close();
   osd_font_free(&font);
+  free(buf);
   close(in);
   return failed;
 }
