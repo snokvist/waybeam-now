@@ -1808,3 +1808,38 @@ overflow, which `now_link` never printed.
   RTL8733BU, were not tried.
 - **The cost:** the first ~36 ms of live frames are dropped with the
   backlog, once per start.
+
+## 2026-11-22 — the first CV610 on air, and the camera-set checks
+
+**Setup.**
+- Camera .181: Hi3516CV610, IMX662, RTL8733BU (0bda:f72b), on the builder
+  lean image with venc 0.90.0 and the bundle (now_link `e91369e`).
+- Ground: MT7612U on the dev host (1-3), keyed, `--tun`, ch 44, link 5743.
+- The ground counted the stream at UDP 5600 for 10–15 s per arm: RTP gaps
+  per payload type, and slices and IDRs per frame from the H.265 NAL headers.
+
+| Arm | Link | Video at the ground | FEC | Camera queue |
+|---|---|---|---|---|
+| CV610 stock venc config (1 slice, 1 s IDR GOP), 2600 kb/s, 117 s | up 117/117, tunnel ping 5/5 at about 3 ms, RSSI −43 | PT 97 and 98, 0 gaps | 0 rebuilt, 0 failed | `stale` 0, `queue_full` 0 |
+| Release config at 2600 kb/s (`racing`, 6 slices) | up, tunnel 5/5 at about 3 ms | 100.0 fps, 6 slices in all 1,500 frames, 0 IDR, 0 gaps | 0 failed | — |
+| Release config at 8000 kb/s, 65 s | up 65/65, RSSI −42 | 100.0 fps, about 6.4 Mb/s arriving; gaps: 1 video, 4 audio in 20 s | 19 rebuilt, **4 failed** | **155 video expired** |
+
+**SSC338Q control,** .232 on its release image: RTL8812EU, ch 100, link
+5742, keyed, at 8000 kb/s. Link up, tunnel 5/5 at about 3 ms, 100.0 fps.
+1,492 of 1,500 frames showed 6 slices; the other 8 counted 12, i.e. two
+frames run together where no end-of-frame marker was seen, with 0 RTP gaps.
+No IDRs, and audio had 0 gaps.
+
+**Reading.**
+- The CV610 backend runs the standard intra refresh and slices exactly as
+  Star6E does.
+- At 8000 kb/s the 8733BU pairing on ch 44 loses a little where 2600 kb/s
+  lost nothing. Not yet explained: the channel, the 8733BU's BCC-only RX, or
+  its airtime at MCS 4. The set ships at 8000 kb/s (operator); this is to be
+  troubleshot.
+
+**Counterparts:**
+- One run per arm, a static scene, near field.
+- The 8000 kb/s arm ran right after the bitrate was changed live; its
+  `expired_video` counts since now_link's start, which includes about 8 min
+  with no ground.

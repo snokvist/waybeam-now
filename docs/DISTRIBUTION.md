@@ -1,76 +1,95 @@
 # Distribution: the lean camera, its userspace, and releases
 
-This repo will hold the camera distribution for waybeam-now: the lean base
-image, waybeam_venc, and waybeam-now, released together as tested sets. **No
-release is built yet**: we are still experimenting. This file keeps the recipes
-and the knowledge, so nothing has to be rediscovered when we do build one.
+waybeam-now ships to cameras as **tested sets**: a lean firmware image that
+carries the encoder (waybeam_venc), plus a now_link bundle installed onto the
+overlay. Each set is a release on this repo, with every file attached (§5).
 
-Status on 2026-11-21: one camera, .232 (SSC338Q, imx415, RTL8812EU), runs the
-lean image with the userspace installed by hand as in §4.
+**Status on 2026-11-22:** the first set is `camera-set-2026.11.22`. Both bench
+cameras run it.
+- **.232** (SSC338Q, IMX415, RTL8812EU) is now at **192.168.2.119**. The image
+  replaced its placeholder MAC (§3).
+- **.181** (Hi3516CV610, IMX662, RTL8733BU) is now at 192.168.2.142.
 
 ## 1. The pieces
 
 | Piece | Comes from | Lands on the camera as |
 |---|---|---|
-| Lean base image | snokvist/builder, profile `ssc338q_waybeam_lean` (`devices/waybeam-lean/`, PR #26, merged `08784de`) | kernel (mtd2) + squashfs rootfs (mtd3), flashed |
-| Kernel usbfs fix | OpenIPC/linux#280, carried by builder package `infinity6e-usbfs` until it merges (§6) | inside the kernel |
-| waybeam_venc | `waybeam_venc` (binary named `waybeam`) | `/usr/bin/waybeam`, `/etc/waybeam.json` |
-| Sensor drivers | `waybeam_venc/sensors/star6e/sensor_imx{335,415}_star6e.ko` | `/lib/modules/4.9.84/sigmastar/sensor_imx{335,415}_mipi.ko` |
-| Tuned ISP bins | `builder/package/waybeam-distribution-star6e/files/` (e.g. `imx415_greg_fpvXVIII-gpt200.bin`) | `/etc/sensors/` |
-| waybeam-now | this repo, `now_link` | `/usr/bin/now_link` |
+| SSC338Q lean image | snokvist/builder `ssc338q_waybeam_lean` (`devices/waybeam-lean/`, #26, #27) | uImage kernel and squashfs rootfs, flashed |
+| CV610 lean image | snokvist/builder `hi3516cv6xx_waybeam_lean` (`devices/waybeam-lean-cv610/`, #28) | FIT kernel and squashfs rootfs, flashed |
+| waybeam_venc | builder's `package/waybeam`, pinned to OpenIPC/waybeam `2ca7b6b` (0.90.0) | **in the image**: `/usr/bin/waybeam`, `/etc/waybeam.json`, `/etc/init.d/S95waybeam` |
+| SSC338Q sensor drivers | venc's `drivers/`, built against the image's kernel (`BR2_PACKAGE_WAYBEAM_STAR6E_OWN`) | in the image: `/lib/modules/4.9.84/sigmastar/sensor_imx{335,415}_mipi.ko` |
+| CV610 encoder runtime | venc: `load-cv610-online`, `S95waybeam.cv610`, `open_sys_config_imx662.ko`, `open_pm_stub.ko`, `libsns_imx662.so` | in the image: `/usr/bin`, `/usr/lib/cv610/` |
+| Kernel usbfs fix (SSC338Q) | OpenIPC/linux#280, carried by builder's `infinity6e-usbfs` until it merges (§6) | inside the kernel |
+| waybeam-now | this repo: `now_link`, `packaging/` | the bundle, on the overlay: `/usr/bin/now_link`, `/etc/init.d/S96waybeam-now`, `/etc/waybeam-now/` |
 
-**The base carries no sensor driver.** OpenIPC's stock imx415 driver lists
-different modes from venc's own: the same `sensor.mode = 3` is 1472x816@120 on
-the stock driver and 1728x972@100 on venc's. With the stock driver and a config
-written for venc's, the ISP stalled (`ISP P0 FIFO FULL` in dmesg, venc printing
-`waiting for encoder data`). The sensor driver therefore always travels with
-the venc config that names its modes.
+**The sensor driver travels with venc's config.** OpenIPC's stock imx415
+driver lists different modes from venc's. The same `sensor.mode = 3` is
+1472x816@120 on the stock driver and 1728x972@100 on venc's. With the stock
+driver and a config written for venc's, the ISP stalled: `ISP P0 FIFO FULL`
+in dmesg, and venc printing `waiting for encoder data`. The SSC338Q image
+therefore builds venc's drivers and installs them over the stock names.
 
-**The base keeps:** mhal and all 13 `mi_*` modules, `sensor_config.ko` (the
-boot loader's sensor detection uses it), the stock ISP bins as a fallback,
-`load_sigmastar`, ipctool, dropbear, the u-boot env tools, libopus (venc audio;
-without it venc falls back to PCM), the PWM kernel patch the hub needs, and USB
-host plus usbfs (all devourer needs). No WiFi stack, no curl.
+**Both images' `/etc/waybeam.json` is the same setup:**
+- Output: `unix://now-video`, venc FEC on, Opus on the video socket
+  (`audioPort: 0`).
+- Video: 1280x720@100 with the sensor mode auto-picked (`mode: -1`),
+  `resilience: racing` (fast intra refresh, 2 s GOP), 6 slices, CBR
+  8000 kb/s.
+
+Checked at the ground on both boards: 100.0 fps, 6 slices per frame, no IDRs
+(the intra refresh replaces them), and video and audio with 0 RTP gaps.
+
+**The images also share these choices:**
+- **Root has the standard bench password** (`/etc/shadow` in the image).
+  Upstream's first-boot claim gate (`/usr/sbin/openipc-claim`, root's login
+  shell) counts any non-empty root password as claimed and passes
+  `ssh … '<command>'` straight through, so a freshly flashed camera can be
+  set up over SSH. Change it on any camera that leaves the bench.
+- **No kernel Wi-Fi stack**: no `cfg80211` and no `8812eu` or `8733bu` driver.
+  now_link claims the USB adapter from userspace.
+- **CV610 only:** the image has no `load_hisilicon`. venc's
+  `load-cv610-online` loads the MPP modules and refuses to start once
+  `open_pm` is loaded, so the stock `S70vendor` must find nothing to run.
+  The image keeps one stock sensor plugin, `libsns_imx335.so`. The vendor PQ
+  library (`libbin.so`) is not shipped, so `isp.sensorBin` does nothing;
+  venc only warns.
 
 ## 2. Building
 
-### Lean base image (builder)
+### The images (builder)
 ```
 cd builder && ./builder.sh ssc338q_waybeam_lean
+cd builder && ./builder.sh hi3516cv6xx_waybeam_lean
 ```
-`builder.sh` deletes and re-clones `openipc/` (OpenIPC/firmware, depth 1) every
-run, copies `package/*` and the one device dir in, and runs `make BOARD=`.
-By hand, on an existing clone, after editing the profile:
-```
-cp devices/waybeam-lean/br-ext-chip-sigmastar/configs/ssc338q_waybeam_lean_defconfig openipc/br-ext-chip-sigmastar/configs/
-cp devices/waybeam-lean/general/scripts/excludes/ssc338q_lean.list openipc/general/scripts/excludes/
-cd openipc && make BOARD=ssc338q_waybeam_lean TARGET=$PWD/output
-```
-Output: `openipc/output/images/uImage.ssc338q` and `rootfs.squashfs.ssc338q`.
-Check `tar tf rootfs.ssc338q.tar` for what you expect (and do not expect):
-Buildroot's rootfs is not what a recipe wrote until you look.
+`builder.sh` re-clones `openipc/` (OpenIPC/firmware, depth 1), copies
+`package/*` and the one device directory in, and runs `make BOARD=`. **The
+upstream clone moves**, so two builds of the same builder commit can differ.
+In the 2026-11-22 set the SSC338Q image
+sits on OpenIPC/firmware `fd2528a` and the CV610 image on `803fea5`; the
+release notes pin both.
 
-- The variant is `lean`, so the exclude list is `ssc338q_lean.list` and
-  `/etc/os-release` says `BUILD_PLATFORM=ssc338q_lean`. The existing
-  `devices/waybeam` profiles' exclude lists never run (the build looks for
-  `ssc338q_waybeam.list`, not `_eu`/`_au`); the lean profile does not have that
-  bug.
-- Sizes on 2026-11-21: kernel 1987 KiB of a 2048 KiB partition, rootfs about
-  3980 KiB of 8192 KiB.
+| Profile | Output in `openipc/output/images/` | Size (2026-11-22) |
+|---|---|---|
+| `ssc338q_waybeam_lean` | `uImage.ssc338q`, `rootfs.squashfs.ssc338q` | kernel 2.03 MB of 2 MiB; rootfs 3.85 MB (limit 5 MiB) |
+| `hi3516cv6xx_waybeam_lean` | `fitImage`, `rootfs.squashfs`, `firmware.bin` | FIT 2.05 MB of 2752K; rootfs 3.88 MB of 8 MB |
+
+- **CV610 `firmware.bin`** is the FIT followed by the rootfs at the next
+  64 KB block. The fork's sysupgrade and `mkfullimage.sh` read that layout.
+  **Never write it raw at 0x50000**: flash `fitImage` and `rootfs.squashfs`
+  with sysupgrade (§3).
+- Check `unsquashfs -l` for what you expect, and for what you do not:
+  Buildroot's rootfs is not what a recipe wrote until you look.
 - The `ERROR: we shouldn't have a /etc/ld.so.conf` lines in the build log are
   Buildroot's own guard text, not failures.
 
 ### waybeam_venc
-```
-cd waybeam_venc && make build SOC_BUILD=star6e
-```
-The toolchain is `waybeam_venc/toolchain/toolchain.sigmastar-infinity6e`. The
-binary loads the SigmaStar MI libraries with `dlopen`, so it needs only libc
-and libm from the base. Sensor drivers are built with venc's `drivers`
-targets and vendored under `sensors/star6e/`; .232 runs
-`sensors/star6e/sensor_imx415_star6e.ko` (md5 prefix `f5942bc2`).
+It is built inside the image, from the pin in builder's
+`package/waybeam/waybeam.mk`; a new venc is a pin bump and a rebuild. For a
+bench binary by hand: `cd waybeam_venc && make build SOC_BUILD=star6e`. It
+loads the SigmaStar MI libraries with `dlopen`, so it needs only libc and
+libm from the base.
 
-### now_link
+### now_link, SSC338Q (glibc)
 ```
 PKG_CONFIG_LIBDIR=/home/snokvist/dev/waybeam-p2p/pc \
 cmake -S . -B build-ssc338q -DCMAKE_BUILD_TYPE=Release \
@@ -80,50 +99,111 @@ cmake -S . -B build-ssc338q -DCMAKE_BUILD_TYPE=Release \
 cmake --build build-ssc338q --target now_link
 arm-openipc-linux-gnueabihf-strip -o now_link.stripped build-ssc338q/now_link
 ```
-- libusb is linked statically, from waybeam-link's armv7 build
+- **libusb** is linked statically, from waybeam-link's armv7 build
   (`waybeam-link/build/ssc338q/libusb/libusb-1.0.a`), found through pkg-config
   (`waybeam-p2p/pc/libusb-1.0.pc`). Without `PKG_CONFIG_LIBDIR` the host's
-  libusb headers are picked up and the cross compiler refuses them.
-- Do not point the toolchain at `builder/openipc/output/host`: `builder.sh`
+  libusb headers are picked up, and the cross compiler refuses them.
+- **libstdc++ and libgcc** are linked in too, so the binary needs only libc,
+  libm and the loader. The split-NOR lean base (OpenIPC/firmware #2918) ships
+  no libstdc++, and a dynamic now_link exits 127 there.
+- **Don't point the toolchain at `builder/openipc/output/host`**: `builder.sh`
   deletes it on its next run.
-- libstdc++ and libgcc are linked in too, so the binary needs only libc,
-  libm and the loader: the lean SSC338Q image does not ship libstdc++ (the
-  split-NOR base from 2026-11-21 dropped it, and a dynamic now_link then
-  fails to start).
-- The stripped binary is about 3.6 MB (`e91369e`).
+- **Size:** about 3.6 MB stripped (`e91369e`).
+
+### now_link, CV610 (musl)
+The toolchain is `waybeam_venc/toolchain/arm-openipc-linux-musleabi_sdk-buildroot`,
+through waybeam-link's `cmake/toolchain-cv610.cmake`. It reads the path from the
+environment, so that CMake's compiler checks see it.
+```
+export WBLINK_CV610_TOOLCHAIN=/home/snokvist/dev/waybeam-coordination/waybeam_venc/toolchain/arm-openipc-linux-musleabi_sdk-buildroot
+WL=/home/snokvist/dev/waybeam-link
+cmake -S $WL/third_party/libusb-cmake -B libusb-cv610 -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_TOOLCHAIN_FILE=$WL/cmake/toolchain-cv610.cmake -DLIBUSB_BUILD_SHARED_LIBS=OFF \
+  -DLIBUSB_BUILD_TESTING=OFF -DLIBUSB_BUILD_EXAMPLES=OFF -DLIBUSB_ENABLE_UDEV=OFF
+cmake --build libusb-cv610
+# pc-cv610/libusb-1.0.pc:
+#   Cflags: -I$WL/third_party/libusb-cmake/libusb/libusb -I$WL/cmake/libusb-include
+#   Libs: -L<abs>/libusb-cv610 -lusb-1.0 -lpthread
+PKG_CONFIG_LIBDIR=$PWD/pc-cv610 cmake -S . -B build-cv610 -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_TOOLCHAIN_FILE=$WL/cmake/toolchain-cv610.cmake
+cmake --build build-cv610 --target now_link
+$WBLINK_CV610_TOOLCHAIN/bin/arm-openipc-linux-musleabi-strip -o now_link.cv610 build-cv610/now_link
+```
+- **Libraries:** it needs only `libc.so` (musl).
+- **Size:** about 3.6 MB stripped (`e91369e`).
+- **Use a fresh build directory:** one reused from another checkout keeps its
+  old source path, and the binary comes out stale.
+
+### The bundles
+```
+packaging/mkbundle.sh <now_link, stripped> <out dir> <BUILD_PLATFORM>...
+packaging/mkbundle.sh now_link.stripped out ssc338q_lean
+packaging/mkbundle.sh now_link.cv610 out hi3516cv6xx_lean
+```
+Each command writes `waybeam-now-<git describe>-<first platform>.tar`.
 
 ## 3. Flashing a lean camera
 
-Over Ethernet. Serial is not required; connect the console (ttyS0, 115200)
-only if the camera does not come back.
+Over Ethernet. Serial is not required; connect the console only if the camera
+does not come back (SSC338Q ttyS0, CV610 ttyAMA0, 115200).
 
-1. **Back up first.** Raw partitions if there is no backup yet
-   (`cat /dev/mtdN`), and always the overlay: `ssh root@cam 'tar cf - -C / overlay' > overlay.tar`.
-   The flash wipes the overlay, and with it configs, calibration, hand-installed
-   drivers and the SSH key. .232's are in
-   `builder/backups/232-pre-lean-20261121/` and `232-pre-usbfs-20261121/`.
-2. Check `cat /proc/cmdline` contains `8192k(rootfs)`.
-3. Copy both images to `/tmp` with `scp -O` and compare `md5sum` with the build.
-4. Flash:
+1. **Back up first.**
+   - The raw partitions if there is no backup yet (`cat /dev/mtdN`).
+   - Always the overlay: `ssh root@cam 'tar cf - -C /overlay/root .' > overlay.tar`.
+   - `fw_printenv`.
+2. **Remove overlay copies of image files.** A file in `/overlay/root` hides
+   the image's copy after the flash. Check `/usr/bin/waybeam`,
+   `/etc/init.d/S95waybeam`, `/lib/modules/` and `/etc/waybeam.json`. venc's
+   `/api/v1/set` saves `/etc/waybeam.json` there. Delete them from
+   `/overlay/root`, not through `/`: deleting through `/` leaves a whiteout.
+3. **Copy both images to `/tmp`** with `scp -O`, and compare `md5sum` with
+   the build.
+4. **Flash:**
    ```
-   sysupgrade --kernel=/tmp/uImage.ssc338q --rootfs=/tmp/rootfs.squashfs.ssc338q -z -n -f -x
+   # SSC338Q
+   sysupgrade --kernel=/tmp/uImage.ssc338q --rootfs=/tmp/rootfs.squashfs.ssc338q -z -f
+   # CV610: run it detached, so a dropped session does not matter
+   nohup sysupgrade --kernel=/tmp/fitImage --rootfs=/tmp/rootfs.squashfs -z -f --no_ramfs > /tmp/su.log 2>&1 &
    ```
-   `-z` no self-update, `-n` wipe the overlay, `-f` force, `-x` no reboot.
-   sysupgrade writes the kernel, then the rootfs, then erases the overlay, and
-   ignores a dropped SSH session. A failed write exits before the erase, so
-   an erased overlay means both images were written.
-5. **The SSH session drops and the key stops working** once the overlay is
-   erased; the old image keeps running from RAM with a password you may not
-   know. Power-cycle the camera. (`-x` has also rebooted .232 by itself once.)
-6. After the reboot: log in as root with password `12345` (the stock OpenIPC
-   hash). The host key changed, so remove the old one first:
-   `ssh-keygen -R <ip>`. Put your key back in `/root/.ssh/authorized_keys`.
-7. Check: `uname -v` (the new build), `grep BUILD_PLATFORM /etc/os-release`
-   = `ssc338q_lean`, `lsmod` shows mhal and the 13 `mi_*`, no `cfg80211` or
-   `8812eu`, and `df /overlay` is nearly empty.
+   - `-z`: no self-update.
+   - `-f` is required between local builds. Each calls itself
+     `local-<date>-build`, and without `-f` sysupgrade prints "Same version,
+     nothing to update", **writes the kernel, skips the rootfs and reboots**.
+     That looks like a success.
+   - `--no_ramfs` (CV610): the hand-off to a RAM root rebooted .181 without
+     writing the rootfs or leaving a log; flashing from the running rootfs
+     works.
+   - Add `-n` only to wipe the overlay on purpose.
+5. **SSC338Q may not reboot on its own.** During the flash, SSH refuses every
+   login while the old system runs on from RAM. Twice .232 needed a power
+   cycle.
+6. **After the boot, check the flash, not the reboot:**
+   `head -c <size> /dev/mtdblockN | md5sum` against the image file.
+   - SSC338Q: kernel `mtdblock3`, rootfs `mtdblock4`.
+   - CV610: kernel `mtdblock1`, rootfs `mtdblock2`.
 
-**Restore over serial** (at the u-boot prompt, Ctrl-C at power-on;
-`bootdelay=0`):
+**One-time changes when moving to this set:**
+- **The SSC338Q flash layout changes** to upstream's split NOR
+  (OpenIPC/firmware #2918). The partitions become firmware, kernel, a rootfs
+  sized to the image, and a **10 MB overlay** (`mtdblock5`, was 5.7 MB on
+  `mtdblock4`). The first flash across that boundary **loses the overlay**:
+  - restore your files from step 1's tar;
+  - then `chown -R root:root` them, because a tar unpacked from the host
+    leaves uid 1000 and dropbear then refuses `authorized_keys`;
+  - the jffs2 warnings at the first mount are the old rootfs bytes, which it
+    reclaims.
+
+  CV610 keeps its fixed layout and its overlay.
+- **The MAC and IP change once.** At first boot the image replaces the
+  bootloader's placeholder MAC (`00:00:23:34:45:xx`) with a generated one and
+  saves it in `ethaddr`, so DHCP hands out a new address. Find the camera
+  with `nmap -sn` and its MAC; give it a DHCP reservation.
+- **Logging in:** with the overlay kept, your own password and key still
+  apply. With it lost, log in with the bench password and put your key back
+  in `/etc/dropbear/authorized_keys`.
+
+**Restore over serial (SSC338Q, the old fixed layout)**, at the u-boot prompt
+(Ctrl-C at power-on; `bootdelay=0`):
 ```
 setenv ipaddr <cam-ip>; setenv serverip <tftp-ip>
 tftpboot ${baseaddr} mtd2.bin; sf probe 0; sf erase 0x50000 0x200000; sf write ${baseaddr} 0x50000 ${filesize}
@@ -131,107 +211,110 @@ tftpboot ${baseaddr} mtd3.bin; sf probe 0; sf erase 0x250000 0x800000; sf write 
 sf probe 0; sf erase 0xA50000 0x5B0000
 reset
 ```
-**Do not use `run urnor`** on these cameras: u-boot's `rootsize` is 0x500000
-(5 MiB) while the partition is 8 MiB, so a rootfs over 5 MiB (the old 7.1 MiB
-image, any raw `mtd3.bin`) is written onto flash that was never erased.
-Erase 0x800000 explicitly as above, or `fw_setenv rootsize 0x800000` first.
+**Do not use `run urnor`** on these cameras. u-boot's `rootsize` is 0x500000
+(5 MiB) while the partition is 8 MiB, so a rootfs over 5 MiB is written onto
+flash that was never erased. Erase 0x800000 explicitly as above, or run
+`fw_setenv rootsize 0x800000` first.
 
-## 4. Installing the userspace by hand (how .232 runs today)
+## 4. Installing now_link
 
-1. **Sensor driver**, then reboot (a `.ko` swap needs one; `load_sigmastar`
-   loads it at boot by the u-boot env `sensor`):
-   ```
-   cat sensors/star6e/sensor_imx415_star6e.ko | ssh root@cam 'cat > /lib/modules/4.9.84/sigmastar/sensor_imx415_mipi.ko'
-   ```
-2. **venc config.** venc reads `/etc/waybeam.json` from a fixed path. For
-   waybeam-now, `outgoing.server` is `unix://now-video`. The sensor mode index
-   in it is only meaningful with venc's driver (§1).
-3. **Socket queue.** `echo 256 > /proc/sys/net/unix/max_dgram_qlen` before
-   venc and now_link start (venc warns that the default 10 is too shallow;
-   the kernel copies the value into each socket at creation). The queue that
-   fills is now_link's receiving socket, so the bundle's `S96waybeam-now`
-   raises it before now_link creates that socket; venc's CV610 init does not
-   raise it.
-4. **venc**: `/usr/bin/waybeam`, started at boot by venc's own
-   `init.d/S95waybeam` (it also raises the socket queue of step 3).
-5. **now_link** on the camera: `/usr/bin/now_link`, started at boot by
-   `packaging/S96waybeam-now` from `/etc/waybeam-now/now_link.conf`
-   (`packaging/now_link.conf`, with `ADAPTER` filled in). By hand:
-   ```
-   now_link --adapter 0bda:a81a --role 0 --txpwr-qdb -48 --video-in @now-video
-   ```
-   The init script refuses while the config names no adapter or
-   `waybeam_hub` runs, restarts `now_link` 2 s after it exits, logs only
-   warnings (`/tmp/now_link.log`, capped) and leaves the per-second report
-   to the health page. Stop it (`/etc/init.d/S96waybeam-now stop`) before a
-   bench run by hand. The link id and channel live in
-   `/etc/waybeam-now/state` (D30): a camera on this build draws its id at
-   its first start, so a ground still on the old shared `5742` must scan and
-   pick it, unless `--link-id 5742` is added to `ARGS` before that first
-   start. A bench run by hand should pass its own `--state` (a directory in
-   `/tmp`), so it neither reads nor writes the service's values.
-   and on the ground (8733BU on the dev host):
-   ```
-   sudo timeout -k 2 <s> now_link --adapter 0bda:f72b@1-1.2 --role 1 --txpwr-qdb -96 --video-out udp://127.0.0.1:5600
-   ```
-6. **Viewer on the dev host** (RTP H.265 on UDP 5600):
-   ```
-   gst-launch-1.0 -q udpsrc port=5600 buffer-size=4194304 \
-     caps="application/x-rtp,media=video,clock-rate=90000,encoding-name=H265" \
-     ! rtph265depay ! h265parse ! vulkanh265dec ! vulkandownload ! videoconvert ! autovideosink sync=false
-   ```
-   - Hardware decode is Vulkan Video on the Radeon 760M. This Ubuntu's Mesa
-     ships no Radeon VA-API driver (`mesa-va-drivers` has no candidate); VA-API
-     would need a third-party package.
-   - `avdec_h265 max-threads=4` in place of the Vulkan pair decodes in software.
-   - No `rtpjitterbuffer`: loopback is in order, and `drop-on-latency` drops
-     packets itself.
-   - Kill the viewer with `pkill -x gst-launch-1.0`, never `pkill -f` with a
-     string your own shell's command line contains.
+```
+cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /tmp/b/b.tar && tar xf /tmp/b/b.tar -C /tmp/b && sh /tmp/b/waybeam-now-*/install.sh'
+```
+- **First install:** edit `/etc/waybeam-now/now_link.conf` and set
+  `ADAPTER` (`lsusb`: `0bda:a81a` RTL8812EU, `0bda:f72b` RTL8733BU). The
+  service refuses to start while it names no adapter, so an install never
+  radiates unconfigured.
+- **The default `ARGS`** carry `--psk /etc/waybeam-now/psk --tun`: control
+  through the keyed tunnel (camera 10.5.0.1, ground 10.5.0.2).
+- **`S96waybeam-now`** does the following before now_link starts:
+  - raises `net.unix.max_dgram_qlen` to 256. The kernel copies the value into
+    each socket at creation, and the queue that fills is now_link's receiving
+    socket. venc's CV610 init doesn't raise it;
+  - loads `tun`, which is a module on CV610;
+  - refuses to start while `waybeam_hub` runs;
+  - restarts now_link 2 s after it exits;
+  - logs only warnings, to `/tmp/now_link.log` (capped).
+- **Link id and channel** live in `/etc/waybeam-now/state` (D30).
+- **Before a bench run by hand,** stop the service
+  (`/etc/init.d/S96waybeam-now stop`), and pass the run its own `--state`
+  directory in `/tmp`.
+- **The ground** (the dev host):
+  ```
+  sudo timeout -k 2 <s> now_link --adapter 0e8d:7612@1-3 --role 1 --channel <ch> --link-id <id> \
+    --psk ~/.config/waybeam-now/psk --tun --txpwr-qdb -80 --video-out udp://127.0.0.1:5600
+  ```
+- **The viewer on the dev host** (RTP H.265 and Opus on UDP 5600; split by
+  payload type, 97 video and 98 audio):
+  ```
+  gst-launch-1.0 -q udpsrc port=5600 buffer-size=4194304 \
+    caps="application/x-rtp,media=video,clock-rate=90000,encoding-name=H265" \
+    ! rtph265depay ! h265parse ! vulkanh265dec ! vulkandownload ! videoconvert ! autovideosink sync=false
+  ```
+  - Hardware decode is Vulkan Video on the Radeon 760M; `avdec_h265
+    max-threads=4` decodes in software.
+  - Kill the viewer with `pkill -x gst-launch-1.0`.
 
-## 5. The release (planned, not built)
+**Space.** The overlay holds now_link (3.2–3.6 MB raw, about 1.6–1.8 MB on
+jffs2, which compresses; pages are unpacked only as they load) plus the
+configs.
+- SSC338Q: about 2.4 MB used of 10 MB.
+- CV610: about 2.2 MB of 5 MB.
 
-**A release is a tested set**, named for the set and not for one component,
-e.g. `camera-set-2026.11.21`. Its notes pin the builder, waybeam_venc and
-waybeam-now commits it was built from and the bench run that tested it.
-Assets:
+## 5. The release
+
+**A release is a tested set**, named for the set rather than for one
+component. The first is `camera-set-2026.11.22`. Its notes pin the builder,
+waybeam_venc, waybeam-now and upstream OpenIPC/firmware commits, and the bench
+runs that tested it.
 
 | Asset | Contents |
 |---|---|
-| `lean-ssc338q-<set>.tar` | `uImage.ssc338q`, `rootfs.squashfs.ssc338q`, md5s |
-| `waybeam-venc-<ver>-ssc338q.tar` | `/usr/bin/waybeam`, `json_cli`, `/etc/waybeam.json` (installed only when absent), the tuned ISP bins, the sensor drivers under their `_mipi.ko` names, `S95waybeam` |
-| `waybeam-now-<ver>-<platform>.tar` | `/usr/bin/now_link` (stripped), `S96waybeam-now`, `/etc/waybeam-now/now_link.conf` (installed only when absent). Built by `packaging/mkbundle.sh <now_link> <out dir> <BUILD_PLATFORM>...`; installed by its `install.sh` |
-| `install.sh` | the same script in every bundle |
+| `uImage.ssc338q`, `rootfs.squashfs.ssc338q` | the SSC338Q lean image |
+| `fitImage`, `rootfs.squashfs` | the CV610 lean image |
+| `firmware.bin` | CV610 FIT and rootfs packed (§2: not for raw writes) |
+| `openipc.*.tgz` | builder's own archives of the same images |
+| `waybeam-now-<ver>-ssc338q_lean.tar`, `waybeam-now-<ver>-hi3516cv6xx_lean.tar` | the bundles |
+| `MD5SUMS` | every asset |
 
-Copies of the files go on the page, not links: builder's and venc's own release
-pages hold one rolling build each, so a link does not stay pinned. waybeam-now
-is a **private** repo, so downloads need a GitHub login; fine while a host
-pushes to the camera, not if cameras ever pull.
+- **Copies go on the page, not links:** builder's and venc's own release pages
+  each hold one rolling build, so a link would not stay pinned.
+- **Downloads need a GitHub login,** since waybeam-now is private. That's fine
+  while a host pushes to the camera, but not if cameras ever pull.
+
+**The shared key.** Every bundle carries the same `psk`, and with it anyone
+holding a bundle can join the link and reach the camera's IP stack. Together
+with the bench root password, that is a bench default, not a flight setup.
+Before flight, put a fresh 32-byte key in `/etc/waybeam-now/psk` (mode 0600)
+on the camera and in the ground's `--psk` file. The bundle never overwrites
+the key.
 
 **Bundle rules** (one shape for every repo):
-- Plain `tar` (busybox tar on the camera has no `-z`), files at their rootfs
-  paths, plus `MANIFEST` (version, allowed `BUILD_PLATFORM`, sha256 and size
+- **Format:** a plain `tar` (busybox tar has no `-z`), files at their rootfs
+  paths, plus `MANIFEST` (version, allowed `BUILD_PLATFORM`s, sha256 and size
   per file).
-- `install.sh`, run from `/tmp`, re-runnable:
+- **`install.sh`,** run from `/tmp`, re-runnable:
   1. refuse unless `uname -m` is `armv7l` and `BUILD_PLATFORM` is allowed;
   2. check every sha256;
-  3. check free space on `/overlay` with margin (a full overlay once left
+  3. check free space on `/overlay`, with a margin (a full overlay once left
      truncated binaries on .232);
-  4. stop the service; per file: truncate the old one (`: > f` frees blocks
-     when `rm` cannot), copy to `f.new`, check, `mv` over;
-  5. never overwrite an operator config;
-  6. a sensor driver change says that a reboot is needed.
-  `install.sh --remove` deletes what MANIFEST lists and leaves the configs
-  and the state directory (`/etc/waybeam-now/state`).
+  4. stop the service; for each file, copy to `f.new`, check it, and `mv` it
+     over. Only when there's no room for both copies, truncate the old one
+     first (`: > f` frees blocks when `rm` of a running binary cannot);
+  5. never overwrite an operator config or the key.
+
+  `install.sh --remove` deletes what MANIFEST lists and leaves the configs,
+  the key and the state directory. `ROOT=<dir>` installs under a directory on
+  the host, as a test.
 - **One radio owner.** waybeam-now, a standalone waybeam-link and the hub with
   its in-process link all claim the same USB adapter. Each init script refuses
-  to start while another owner runs (`pidof`, never `ps | grep`), and the
-  waybeam-now one also refuses while its config names no adapter, so an
-  install or reboot never radiates unconfigured.
-- Logs go to `/tmp`, never the overlay.
-- Space: hub 2.3 MB, now_link 3.2 MB, venc 0.3 MB against a 5.7 MiB jffs2
-  overlay. All three together are not yet shown to fit; check `df /overlay`
-  after every install.
+  to start while another owner runs (`pidof`, never `ps | grep`).
+- **Logs go to `/tmp`,** never the overlay.
+
+**Known issue (2026-11-22, to troubleshoot):** at 8000 kb/s, CV610's
+RTL8733BU on ch 44 loses some video. Over 65 s, FEC rebuilt 19 blocks and
+failed on 4, and 155 video packets expired on the camera. The same pairing
+at 2600 kb/s lost nothing (BENCH 2026-11-22, the first CV610 runs).
 
 ## 6. The kernel patch and when it retires
 
@@ -254,7 +337,7 @@ pushes to the camera, not if cameras ever pull.
 | On a patched kernel, zero-copy saves no CPU: off 118.7 and 117.7 ms/s, on 121.0 (kernel `#12`, 90 s each) | **Zero-copy stays off by default**, patched or not. The kernel fix still matters for anything that turns zero-copy on (waybeam-link does by default) | this file; logs `bench/logs/2026-11-21-rxfilter-A/z0,z1,z0b,zL2` |
 | A frame whose USB transfer is an exact bulk-size multiple never airs | fixed in the devourer fork `2d54fec`, vendored by PR #20 | BENCH 2026-11-21 |
 | A 20 ms chip lifetime drops the tail of every keyframe-sized frame | lifetime 68 ms (D21), PR #19 | BENCH 2026-11-21 |
-| Stock and venc sensor drivers disagree on mode indices | no sensor driver in the base; venc's travels with venc | §1 |
+| Stock and venc sensor drivers disagree on mode indices | the SSC338Q image builds venc's drivers and installs them over the stock names | §1 |
 
 ## 8. Upstream follow-ups
 
