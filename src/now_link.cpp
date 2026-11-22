@@ -637,37 +637,27 @@ int main(int argc, char** argv) {
   // A requested scan waits for the home window to finish: on the Jaguar1/2
   // map a trigger mid-window does not restart it (devourer BusyWindow.h), so
   // the first dwell's arm would read nothing, or the home window's figure.
-  std::optional<bool> busy_clm;
   constexpr uint32_t kBusyWindowUs = 200000;
-  uint64_t busy_due = 0;       // when the armed window has elapsed; 0: none armed
   bool busy_ok = o.role == 1;  // false on a camera, and when the chip never arms one
   bool busy_armed_once = false;
+  uint64_t busy_retry = 0;  // after a failed arm: not before this
   uint32_t busy_sum = 0, busy_n = 0;
   bool busy_tx = false;
   int bp = -1, bt = 0;
   auto busy_tick = [&](uint64_t now) {
-    if (!busy_ok) return;
     const int ow = owner.load(std::memory_order_relaxed);
-    if (ow == kScan || ow == kJump) {
-      busy_due = 0;  // a retune spoils the window; a fresh one once idle
-      return;
-    }
-    if (busy_due && now >= busy_due) {
+    if (!busy_ok || ow == kScan) return;  // the scan reads its own windows
+    if (ad->busy_elapsed(now)) {  // spoiled (none) if a jump retuned in it
       if (const auto b = ad->read_busy()) {
         busy_sum += b->pct;
         busy_n++;
         busy_tx |= b->own_tx;
       }
-      busy_due = 0;
     }
-    if (busy_due || ow != kIdle) return;  // a request: finish the window, arm no new one
-    const uint32_t w = ad->arm_busy(kBusyWindowUs);
-    if (w) {
-      busy_armed_once = true;
-      busy_due = now_us() + w + 1000;  // from the arm's end, a little past: an early read is no reading
-    } else if (!busy_armed_once) {
-      busy_ok = false;  // this chip arms none
-    }  // else a transient failure: the next pass tries again
+    if (ad->busy_armed() || ow != kIdle || now < busy_retry) return;  // a request: finish the window, arm no new one
+    if (ad->arm_busy(kBusyWindowUs)) busy_armed_once = true;
+    else if (!busy_armed_once) busy_ok = false;  // this chip arms none
+    else busy_retry = now + kBusyWindowUs;      // a transient failure: back off
   };
   auto scan_json = [&](bool done) {  // without the closing brace: the log line adds fields
     std::string j = std::string("{\"state\":\"") + (done ? "done\"" : "scanning\"");
@@ -686,8 +676,9 @@ int main(int argc, char** argv) {
     j += "],\"fail\":[";
     for (size_t k = 0; k < scan.refused().size(); k++) j += (k ? "," : "") + std::to_string(scan.refused()[k]);
     j += "],\"seq\":" + std::to_string(scan.seq()) + ",\"dwell_ms\":" + std::to_string((Scan::kDwellUs - Scan::kSettleUs) / 1000);
+    const char* src = ad->busy_src();
     j += std::string(",\"occ_rx\":\"") + (ad->rx_sees_all() ? "all" : "group") + "\",\"busy_src\":" +
-         (!busy_clm ? "null" : *busy_clm ? "\"clm\"" : "\"chtime\"") + ",\"occ\":[";
+         (src ? std::string("\"") + src + "\"" : std::string("null")) + ",\"occ\":[";
     for (size_t k = 0; k < scan.occ().size(); k++) {
       const Scan::Occ& e = scan.occ()[k];
       j += std::string(k ? "," : "") + "{\"ch\":" + std::to_string(e.ch) + ",\"frames\":" + std::to_string(e.frames) +
@@ -696,7 +687,6 @@ int main(int argc, char** argv) {
     }
     return j + "]";
   };
-  bool dwell_armed = false;  // this dwell's busy window
   auto tune = [&](const Scan::Tune& t) {
     const uint64_t t0 = now_us();
     std::string e;
@@ -706,9 +696,7 @@ int main(int argc, char** argv) {
     scan.tuned(ok, t1, t1 - t0);
     if (ok && scan.running()) {  // the dwell's occupancy, read in scan_tick when it ends
       ad->occ_reset(t1 + Scan::kSettleUs);
-      // Armed after the tune, done before the dwell ends; unarmed, the read is skipped (an unarmed
-      // read is devourer's ~2 ms sample on Realtek, not the dwell).
-      dwell_armed = ad->arm_busy(uint32_t(Scan::kDwellUs - Scan::kSettleUs)) != 0;
+      ad->arm_busy(uint32_t(Scan::kDwellUs - Scan::kSettleUs));  // armed after the tune: done before the dwell ends
     }
     return ok;
   };
@@ -720,7 +708,7 @@ int main(int argc, char** argv) {
   };
   auto scan_tick = [&] {
     if (owner.load(std::memory_order_relaxed) == kScanReq) {
-      if (busy_due) return;  // the home window first (above)
+      if (ad->busy_armed()) return;  // the home window first (above)
       const Scan::Tune first = scan.start(now_us(), o.channel);
       owner = kScan;
       ad->set_scan(true);
@@ -732,9 +720,8 @@ int main(int argc, char** argv) {
     const uint64_t now = now_us();
     if (scan.dwell_over(now)) {
       const Adapter::Occ c = ad->occ();
-      const auto b = dwell_armed ? ad->read_busy() : std::nullopt;
-      if (b) busy_clm = b->clm;
-      scan.occupancy({0, c.frames, c.rssi_max, b ? std::optional<uint8_t>(b->pct) : std::nullopt, b ? b->window_us : 0});
+      const auto b = ad->read_busy();  // none if the dwell's arm failed
+      scan.occupancy(c.frames, c.rssi_max, b ? std::optional<uint8_t>(b->pct) : std::nullopt, b ? b->window_us : 0);
     }
     const auto t = scan.next(now);
     if (!t) return;

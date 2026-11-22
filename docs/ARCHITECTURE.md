@@ -366,7 +366,7 @@ status record: nothing acts on it today (no adaptor for waybeam_venc).
     140 ms from there (the settle included); on the MT7612U, arm to read,
     about 150 ms. Realtek uses CLM, which counts receive-side deferral,
     non-Wi-Fi energy included (`busy_src` `clm`); the MT7612U uses its MAC
-    channel timers, which count its own TX as busy too (`chtime`). The ground
+    channel timers, which count its own TX as busy too (`chtime`); `busy_src` is `null` on a chip without one. The ground
     sends nothing while it scans, and a scan starts once the home channel's
     window has finished (a Jaguar1/2 trigger mid-window does not restart it).
     `null` means no reading (the arm failed or the window was spoiled), never

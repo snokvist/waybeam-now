@@ -109,6 +109,7 @@ constexpr size_t kRxQueueCap = 128;
 
 // devourer carries RSSI as an unsigned byte biased by +110 on every backend.
 constexpr int kRssiBiasDb = 110;
+int8_t rssi_dbm(const rx_pkt_attrib& at) { return int8_t(std::max(-127, std::min(127, int(at.rssi[0]) - kRssiBiasDb))); }
 
 bool parse_hex16(const std::string& s, uint16_t* out) {
   if (s.empty() || s.size() > 4) return false;
@@ -198,6 +199,9 @@ struct Adapter::Impl {
   Mac link{};
   std::string chip;
   bool rx_all = true;  // false: the chip drops other stations' unicast (D24)
+  const char* busy_src = nullptr;  // "clm", "chtime", or none
+  bool busy_armed = false;         // a window armed and not yet read (main thread only)
+  uint64_t busy_due_us = 0;
 
   // Occupancy, while the scan is on (occ_reset / occ).
   std::atomic<uint64_t> occ_from_us{UINT64_MAX};
@@ -342,7 +346,12 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   static constexpr const char* kSendsVideo[] = {"RTL8733B", "RTL8812A", "RTL8822B", "RTL8822C", "RTL8822E"};
   const bool realtek =
       std::any_of(std::begin(kSendsVideo), std::end(kSendsVideo), [&](const char* c) { return im.chip == c; });
-  im.rx_all = !(realtek && dc.rx.own_addr_only);  // the filters are inert on the others
+  // own_addr_only is honoured by these generations (DeviceConfig rx), inert elsewhere.
+  using Gen = devourer::ChipGeneration;
+  const Gen g = caps.generation;
+  const bool rx_filters = g == Gen::Jaguar1 || g == Gen::Jaguar2 || g == Gen::Jaguar3 || g == Gen::Rtl8733b;
+  im.rx_all = !(rx_filters && dc.rx.own_addr_only);
+  im.busy_src = !caps.busy_airtime_ok ? nullptr : g == Gen::Mt7612u ? "chtime" : "clm";
   if (!realtek) {
     if (cfg.sends_video)
       return fail(im.chip + " has no chip lifetime, so stale video would not expire (D20): ground only (--role 1)");
@@ -388,7 +397,7 @@ void Adapter::Impl::on_packet(const Packet& p) {
   }
   RxFrame f;
   f.t_us = now_us();
-  f.rssi_dbm = int8_t(std::max(-127, std::min(127, int(at.rssi[0]) - kRssiBiasDb)));
+  f.rssi_dbm = rssi_dbm(at);
   f.rate = at.data_rate;
   if (at.stbc) c_stbc.fetch_add(1, std::memory_order_relaxed);
   // §7.1: the chip's CRC bit covers the air, not the USB path after it, so
@@ -414,7 +423,7 @@ void Adapter::Impl::on_packet(const Packet& p) {
 void Adapter::Impl::note_occ(const rx_pkt_attrib& at, const uint8_t* d, size_t len) {
   if (((d[0] >> 2) & 3) == 1 || now_us() < occ_from_us.load(std::memory_order_relaxed)) return;
   if (at.fcs_present && fcs32(d, len) != get_le32(d + len)) return;
-  const int rssi = std::max(-127, std::min(127, int(at.rssi[0]) - kRssiBiasDb));
+  const int rssi = rssi_dbm(at);
   occ_n.fetch_add(1, std::memory_order_relaxed);
   int m = occ_rssi_max.load(std::memory_order_relaxed);
   while (rssi > m && !occ_rssi_max.compare_exchange_weak(m, rssi, std::memory_order_relaxed)) {
@@ -530,16 +539,29 @@ bool Adapter::rx_sees_all() const { return impl_->rx_all; }
 uint32_t Adapter::arm_busy(uint32_t window_us) {
   Impl& im = *impl_;
   try {
-    std::lock_guard<std::mutex> lk(im.tx_mu);
-    return im.dev->ArmChannelBusy(window_us);
+    uint32_t w;
+    {
+      std::lock_guard<std::mutex> lk(im.tx_mu);
+      w = im.dev->ArmChannelBusy(window_us);
+    }
+    im.busy_armed = w != 0;
+    im.busy_due_us = now_us() + w + 1000;  // from the arm's end, a little past: an early read is no reading
+    return w;
   } catch (const std::exception& e) {
+    im.busy_armed = false;
     im.logger->warn("now: busy window not armed: {}", e.what());
     return 0;
   }
 }
 
+bool Adapter::busy_armed() const { return impl_->busy_armed; }
+bool Adapter::busy_elapsed(uint64_t now) const { return impl_->busy_armed && now >= impl_->busy_due_us; }
+const char* Adapter::busy_src() const { return impl_->busy_src; }
+
 std::optional<Adapter::Busy> Adapter::read_busy() {
   Impl& im = *impl_;
+  if (!im.busy_armed) return std::nullopt;  // unarmed, devourer reads a ~2 ms sample, not the window
+  im.busy_armed = false;
   devourer::ChannelBusy b;
   try {
     std::lock_guard<std::mutex> lk(im.tx_mu);
@@ -549,7 +571,7 @@ std::optional<Adapter::Busy> Adapter::read_busy() {
     return std::nullopt;
   }
   if (!b.valid || !b.valid_busy) return std::nullopt;
-  return Busy{b.busy_pct, b.window_us, b.own_tx_in_window, b.source == devourer::BusySource::Clm};
+  return Busy{b.busy_pct, b.window_us, b.own_tx_in_window};
 }
 
 bool Adapter::send(const devourer::TxMode& mode, const uint8_t* mpdu, size_t len) {

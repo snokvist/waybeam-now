@@ -115,16 +115,16 @@ int main() {
     s.tuned(true, 1000, 10);  // 36
     CHECK(!s.dwell_over(1000 + Scan::kDwellUs - 1));
     CHECK(s.dwell_over(1000 + Scan::kDwellUs));
-    s.occupancy({0, 12, -61, uint8_t(23), 140000});
-    s.occupancy({0, 99, -10, uint8_t(99), 140000});  // a second one for the same dwell: ignored
+    s.occupancy(12, -61, uint8_t(23), 140000);
+    s.occupancy(99, -10, uint8_t(99), 140000);  // a second one for the same dwell: ignored
     CHECK(!s.dwell_over(1000 + Scan::kDwellUs));
     CHECK(s.next(1000 + Scan::kDwellUs)->ch == 40);
     s.tuned(false, 200000, 10);  // 40 refused
     CHECK(!s.dwell_over(200000));
-    s.occupancy({0, 5, -70, std::nullopt, 0});
+    s.occupancy(5, -70, std::nullopt, 0);
     CHECK(s.next(200000)->ch == 44);
     s.tuned(true, 200000, 10);  // 44: no busy reading
-    s.occupancy({0, 0, -128, std::nullopt, 0});
+    s.occupancy(0, -128, std::nullopt, 0);
     CHECK(s.occ().size() == 2);
     CHECK(s.occ()[0].ch == 36 && s.occ()[0].frames == 12 && s.occ()[0].rssi_max == -61 && s.occ()[0].busy == 23 &&
           s.occ()[0].busy_us == 140000);

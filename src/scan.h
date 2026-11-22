@@ -86,10 +86,9 @@ class Scan {
   // The dwell is over: next() is due, and a tuned channel's occupancy is
   // wanted first.
   bool dwell_over(uint64_t now) const { return running_ && dwelt_ && now >= dwell_end_; }
-  void occupancy(Occ o) {
+  void occupancy(uint32_t frames, int rssi_max, std::optional<uint8_t> busy, uint32_t busy_us) {
     if (!running_ || !dwelt_) return;
-    o.ch = channel();
-    occ_.push_back(o);
+    occ_.push_back({channel(), frames, rssi_max, busy, busy_us});
     dwelt_ = false;  // once per dwell
   }
   // The next tune once the dwell is over; after the last channel, home, and

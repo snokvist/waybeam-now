@@ -128,17 +128,23 @@ class Adapter {
   bool rx_sees_all() const;
 
   // Busy airtime (devourer ArmChannelBusy / GetChannelBusy), under the TX
-  // mutex. arm_busy returns the window armed in µs (the hardware clamps it);
-  // 0: none armed (this chip cannot, or the arm failed). read_busy: nullopt when there is no reading
-  // (not elapsed, spoiled by a retune, or none), never a quiet 0.
+  // mutex, from one thread. arm_busy returns the window armed in µs (the
+  // hardware clamps it); 0: none armed (this chip cannot, or the arm failed).
+  // busy_elapsed: an armed window is due for reading. read_busy consumes the
+  // armed window: nullopt when none is armed, or no reading (not elapsed,
+  // spoiled by a retune), never a quiet 0.
   struct Busy {
     uint8_t pct = 0;
     uint32_t window_us = 0;
     bool own_tx = false;  // this radio sent in the window: CLM reads low, the MT7612U's timers high
-    bool clm = false;     // Realtek CLM (receive-side deferral), else the MT7612U's channel timers
   };
   uint32_t arm_busy(uint32_t window_us);
+  bool busy_armed() const;
+  bool busy_elapsed(uint64_t now) const;
   std::optional<Busy> read_busy();
+  // "clm" (Realtek, receive-side deferral), "chtime" (the MT7612U's channel
+  // timers, own TX counted), nullptr: the chip has no busy engine.
+  const char* busy_src() const;
 
   const char* chip_name() const;
   bool stbc() const;  // RadioCfg::stbc and the chip can (TxCaps::stbc_ok)
