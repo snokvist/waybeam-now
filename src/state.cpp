@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <charconv>
 #include <cstdio>
 #include <cstring>
 #include <random>
@@ -68,6 +69,32 @@ bool write_file(const std::string& dir, const char* name, const std::string& tex
   return true;
 }
 
+// The file's value through `parse`; nullopt when absent, and `bad` when its
+// content does not parse.
+template <class T>
+std::optional<T> read_value(const std::string& dir, const char* name, std::optional<T> (*parse)(const std::string&),
+                            bool* bad) {
+  const auto t = read_file(dir + "/" + name);
+  if (!t) return std::nullopt;
+  const auto v = parse(*t);
+  if (!v && bad) *bad = true;
+  return v;
+}
+
+std::string id_text(uint16_t id) {
+  char b[8];
+  std::snprintf(b, sizeof b, "%04x\n", id);
+  return b;
+}
+
+// Digits only, all of them (no prefix, no space), in `base`.
+std::optional<unsigned> whole_number(const std::string& t, int base) {
+  unsigned v = 0;
+  const auto r = std::from_chars(t.data(), t.data() + t.size(), v, base);
+  if (r.ec != std::errc() || r.ptr != t.data() + t.size()) return std::nullopt;  // unsigned: no sign either
+  return v;
+}
+
 }  // namespace
 
 bool valid_channel(unsigned ch) {
@@ -79,56 +106,42 @@ bool valid_channel(unsigned ch) {
 std::optional<uint16_t> parse_link_id(const std::string& text) {
   const auto t = value_of(text);
   if (!t || t->size() != 4) return std::nullopt;
-  unsigned long v = 0;
-  for (char c : *t) {
-    const int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
-    if (d < 0) return std::nullopt;
-    v = v * 16 + unsigned(d);
-  }
-  if (v == 0) return std::nullopt;
-  return uint16_t(v);
+  const auto v = whole_number(*t, 16);
+  if (!v || *v == 0) return std::nullopt;
+  return uint16_t(*v);
 }
 
 std::optional<uint8_t> parse_channel(const std::string& text) {
   const auto t = value_of(text);
   if (!t || t->size() > 3) return std::nullopt;
-  unsigned v = 0;
-  for (char c : *t) {
-    if (c < '0' || c > '9') return std::nullopt;
-    v = v * 10 + unsigned(c - '0');
-  }
-  if (!valid_channel(v)) return std::nullopt;
-  return uint8_t(v);
+  const auto v = whole_number(*t, 10);
+  if (!v || !valid_channel(*v)) return std::nullopt;
+  return uint8_t(*v);
 }
 
 std::optional<uint16_t> read_link_id(const std::string& dir, bool* bad) {
-  const auto t = read_file(dir + "/link_id");
-  if (!t) return std::nullopt;
-  const auto v = parse_link_id(*t);
-  if (!v && bad) *bad = true;
-  return v;
+  return read_value<uint16_t>(dir, "link_id", parse_link_id, bad);
 }
-
 std::optional<uint8_t> read_channel(const std::string& dir, bool* bad) {
-  const auto t = read_file(dir + "/channel");
-  if (!t) return std::nullopt;
-  const auto v = parse_channel(*t);
-  if (!v && bad) *bad = true;
-  return v;
+  return read_value<uint8_t>(dir, "channel", parse_channel, bad);
 }
 
 bool write_link_id(const std::string& dir, uint16_t id, std::string* err) {
-  char b[8];
-  std::snprintf(b, sizeof b, "%04x\n", id);
-  return write_file(dir, "link_id", b, err);
+  return write_file(dir, "link_id", id_text(id), err);
 }
 
-bool write_channel(const std::string& dir, uint8_t ch, std::string* err) {
-  return write_file(dir, "channel", std::to_string(ch) + "\n", err);
+bool write_pick(const std::string& dir, uint8_t ch, uint16_t id, std::string* err) {
+  const auto old_id = read_link_id(dir, nullptr);
+  if (!write_link_id(dir, id, err)) return false;
+  if (write_file(dir, "channel", std::to_string(ch) + "\n", err)) return true;
+  // The id first, the channel last: undo the id, so the two never mix.
+  std::string e2;
+  const bool back = old_id ? write_link_id(dir, *old_id, &e2) : ::unlink((dir + "/link_id").c_str()) == 0;
+  if (err) *err += back ? "; nothing changed" : "; the link id may be the new one";
+  return false;
 }
 
-uint16_t draw_link_id() {
-  std::random_device rd;  // the kernel's generator, as draw_epoch
+uint16_t draw_link_id() {  std::random_device rd;  // the kernel's generator, as draw_epoch
   uint16_t v = 0;
   while (v == 0) v = uint16_t(rd());
   return v;

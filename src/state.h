@@ -30,9 +30,11 @@ std::optional<uint8_t> parse_channel(const std::string& text);
 std::optional<uint16_t> read_link_id(const std::string& dir, bool* bad);
 std::optional<uint8_t> read_channel(const std::string& dir, bool* bad);
 
-// Creates the directory (and its parent) if needed. false + err on failure.
+// Each creates the directory (and its parents) if needed; false + err on
+// failure. A pick writes the id first and the channel last, and on a failed
+// channel write puts the old id back (or none), so the two never mix.
 bool write_link_id(const std::string& dir, uint16_t id, std::string* err);
-bool write_channel(const std::string& dir, uint8_t ch, std::string* err);
+bool write_pick(const std::string& dir, uint8_t ch, uint16_t id, std::string* err);
 
 uint16_t draw_link_id();  // random, never 0 (D30)
 

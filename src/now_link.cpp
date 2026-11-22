@@ -43,6 +43,7 @@
 #include <vector>
 
 #include "health_http.h"
+#include "scan.h"
 #include "state.h"
 #include "tunnel.h"
 #include "now/fec.h"
@@ -58,15 +59,14 @@ namespace {
 constexpr uint64_t kReceiptIntervalUs = Link::kReceiptIntervalMs * 1000;
 constexpr int kQlenWant = 256;                   // §7: waybeam_venc's own figure
 constexpr uint64_t kStatementIntervalUs = 100000;  // WIRE §9
-constexpr uint64_t kDwellUs = 150000;   // D31: a scan's listen per channel
-constexpr uint64_t kSettleUs = 10000;   // frames this soon after a retune may be from the channel before
 
 struct Opts {
   std::string adapter;
   uint8_t role = 0;
-  uint16_t link_id = 0x5742;
+  std::optional<uint16_t> link_id_flag;  // --link-id, --channel: the defaults while the state has none
+  std::optional<uint8_t> channel_flag;
+  uint16_t link_id = 0;  // resolved by resolve_state (D30, D31)
   uint8_t channel = 36;
-  bool link_id_set = false, channel_set = false;  // given on the command line
   std::string state = kStateDir;       // D30/D31: link_id and channel kept here
   uint8_t home = 4;
   std::optional<int> txpwr_qdb;
@@ -140,9 +140,13 @@ bool parse(int argc, char** argv, Opts* o) {
     const char* v = nullptr;
     if (a == "--adapter" && (v = val())) o->adapter = v;
     else if (a == "--role" && (v = val())) o->role = uint8_t(std::atoi(v));
-    else if (a == "--link-id" && (v = val())) o->link_id = uint16_t(std::strtoul(v, nullptr, 16)), o->link_id_set = true;
+    else if (a == "--link-id" && (v = val())) {
+      if (!(o->link_id_flag = parse_link_id(v))) return false;  // 4 hex digits, not 0000 (D30)
+    }
     else if (a == "--state" && (v = val())) o->state = v;
-    else if (a == "--channel" && (v = val())) o->channel = uint8_t(std::atoi(v)), o->channel_set = true;
+    else if (a == "--channel" && (v = val())) {
+      if (!(o->channel_flag = parse_channel(v))) return false;  // 5 GHz, 20 MHz (§3)
+    }
     else if (a == "--home" && (v = val())) o->home = uint8_t(std::atoi(v));
     else if (a == "--txpwr-qdb" && (v = val())) o->txpwr_qdb = std::atoi(v);
     else if (a == "--video-in" && (v = val())) o->video_in = v;
@@ -160,8 +164,6 @@ bool parse(int argc, char** argv, Opts* o) {
   }
   if (o->adapter.empty() || o->role > 1) return false;
   if (o->home < kFloorMcs || o->home > kTopMcs) return false;  // D15
-  if (!valid_channel(o->channel)) return false;  // 5 GHz, 20 MHz (§3)
-  if (o->link_id == 0) return false;               // never 0 (D30)
   if (o->psk.empty() && (!o->control_in.empty() || !o->control_out.empty())) {
     std::fprintf(stderr, "--control-in/--control-out need --psk (D29)\n");
     return false;
@@ -230,27 +232,32 @@ void on_signal(int) { g_stop = true; }
 // --link-id or draws one, and keeps it. Returns where the id came from.
 const char* resolve_state(Opts* o, bool* saved, Logger& lg) {
   bool bad = false;
+  o->channel = o->channel_flag.value_or(36);
   if (const auto ch = read_channel(o->state, &bad)) {
-    if (o->channel_set && *ch != o->channel) lg.warn("--channel {} ignored: {}/channel holds {}", o->channel, o->state, *ch);
+    if (o->channel_flag && *ch != *o->channel_flag)
+      lg.warn("--channel {} ignored: {}/channel holds {}", *o->channel_flag, o->state, *ch);
     o->channel = *ch;
   }
   if (bad) lg.warn("{}/channel is not a 5 GHz 20 MHz channel; using {}", o->state, o->channel);
   bad = false;
   *saved = false;
   if (const auto id = read_link_id(o->state, &bad)) {
-    if (o->link_id_set && *id != o->link_id) lg.warn("--link-id {:04x} ignored: {}/link_id holds {:04x}", o->link_id, o->state, *id);
+    if (o->link_id_flag && *id != *o->link_id_flag)
+      lg.warn("--link-id {:04x} ignored: {}/link_id holds {:04x}", *o->link_id_flag, o->state, *id);
     o->link_id = *id;
     *saved = true;
     return "state";
   }
   if (bad) lg.warn("{}/link_id is not 4 hex digits", o->state);
-  if (o->role == 1) return "flag";  // a ground's files come from a pick
-  const char* from = o->link_id_set ? "flag" : "drawn";
-  if (!o->link_id_set) o->link_id = draw_link_id();
+  if (o->role == 1) {  // a ground's files come from a pick
+    o->link_id = o->link_id_flag.value_or(0x5742);
+    return "flag";
+  }
+  o->link_id = o->link_id_flag ? *o->link_id_flag : draw_link_id();
   std::string err;
   if (!(*saved = write_link_id(o->state, o->link_id, &err)))
     lg.error("cannot keep link id {:04x} ({}): it changes at every start until fixed", o->link_id, err);
-  return from;
+  return o->link_id_flag ? "flag" : "drawn";
 }
 
 }  // namespace
@@ -337,18 +344,16 @@ int main(int argc, char** argv) {
   }
   // D31: the scan runs on the main thread; the page asks for it, and the
   // sender stays quiet while it runs.
-  std::atomic<bool> scan_req{false}, scanning{false};
+  enum : int { kScanIdle, kScanRequested, kScanRunning };
+  std::atomic<int> scan_phase{kScanIdle};  // the HTTP thread requests; the main thread runs it
   HealthHttp http;
   if (o.role == 1) http.on_post([&](const std::string& t) -> HttpReply {
     if (t != "/scan" && t.rfind("/pick?", 0) != 0) return {};
-    if (scanning) return {"409 Conflict", "scanning\n"};
-    if (t == "/scan") {
-      // Published here too, so a page polling at once sees the scan start.
-      http.publish_scan("{\"state\":\"scanning\",\"ch\":0,\"i\":0,\"n\":" + std::to_string(kNumChannels) +
-                        ",\"retune_max_us\":0,\"hits\":[],\"fail\":[]}");
-      scan_req = true;
-      return {"202 Accepted", "scanning\n"};
-    }
+    int idle = kScanIdle;
+    if (t == "/scan")
+      return scan_phase.compare_exchange_strong(idle, kScanRequested) ? HttpReply{"202 Accepted", "scanning\n"}
+                                                                      : HttpReply{"409 Conflict", "scanning\n"};
+    if (scan_phase != kScanIdle) return {"409 Conflict", "scanning\n"};
     // A pick: keep it, then exit so the service loop restarts on it.
     auto arg = [&t](const char* k) {
       const size_t p = t.find(k);
@@ -357,16 +362,8 @@ int main(int argc, char** argv) {
     const auto ch = parse_channel(arg("channel="));
     const auto id = parse_link_id(arg("link_id="));
     if (!ch || !id) return {"400 Bad Request", "need channel=N&link_id=HHHH\n"};
-    // The id first, the channel last: a failed channel write restores the
-    // old id (or none), so the two never mix.
     std::string werr;
-    const auto old_id = read_link_id(o.state, nullptr);
-    if (!write_link_id(o.state, *id, &werr)) return {"500 Internal Server Error", werr + "\n"};
-    if (!write_channel(o.state, *ch, &werr)) {
-      std::string e2;
-      const bool back = old_id ? write_link_id(o.state, *old_id, &e2) : std::remove((o.state + "/link_id").c_str()) == 0;
-      return {"500 Internal Server Error", werr + (back ? "; nothing changed\n" : "; the link id may be the new one\n")};
-    }
+    if (!write_pick(o.state, *ch, *id, &werr)) return {"500 Internal Server Error", werr + "\n"};
     std::printf("{\"ev\":\"pick\",\"channel\":%u,\"link_id\":\"%04x\"}\n", *ch, *id);
     std::fflush(stdout);
     g_stop = true;  // exit 0; the service loop starts now_link on the pick
@@ -490,7 +487,7 @@ int main(int argc, char** argv) {
     uint64_t last_rcpt_tx = 0;
     while (!g_stop) {
       const uint64_t now = now_us();
-      if (scanning) {  // D31: TX muted while the scan listens; what waits expires
+      if (scan_phase.load(std::memory_order_relaxed) != kScanIdle) {  // D31: TX muted while the scan listens
         next_rcpt = now + kReceiptIntervalUs;
         std::unique_lock<std::mutex> lk(st.mu);
         st.cv.wait_for(lk, std::chrono::milliseconds(5));
@@ -598,107 +595,79 @@ int main(int argc, char** argv) {
   RxFrame fr;
   // Received video goes through the venc FEC filter (D3): this thread only.
   FecFilter fec([&out](const uint8_t* p, size_t n) { out[1].send(p, n); });
-  // D31: the scan. Each dwell is a channel and a deadline; frames heard
-  // within kSettleUs of a retune (home included) are dropped. Every camera
-  // receipt heard is listed; none goes through the Link.
-  struct Heard {
-    uint8_t ch;
-    ScanHit h;
-    int64_t rssi_sum;
-    uint32_t n;
-  };
-  std::vector<Heard> heard;
-  std::vector<uint8_t> refused;  // channels the chip would not tune to
-  size_t scan_i = 0;
-  uint64_t dwell_end = 0, settle_until = 0, scan_t0 = 0, retune_max_us = 0;
-  auto scan_json = [&](const char* state) {
-    std::string j = std::string("{\"state\":\"") + state + "\",\"ch\":" + std::to_string(kChannels[scan_i]) +
-                    ",\"i\":" + std::to_string(scan_i) + ",\"n\":" + std::to_string(kNumChannels) +
-                    ",\"retune_max_us\":" + std::to_string(retune_max_us) + ",\"hits\":[";
-    // One row per camera, on the channel it was strongest on: a camera near
-    // the ground is also heard weaker on another channel (bench 2026-11-22:
-    // 25-30 dB down at +60 MHz, on two ground chips). The others are `also`.
-    auto mean = [](const Heard& e) { return e.rssi_sum / int64_t(e.n); };
-    char b[160];
-    bool first = true;
-    for (const Heard& e : heard) {
+  // D31: the scan (src/scan.h) runs on this thread; the radio calls are here.
+  Scan scan(o.channel);
+  bool scanned_this_sec = false;
+  auto scan_json = [&](bool done) {  // without the closing brace: the log line adds fields
+    std::string j = std::string("{\"state\":\"") + (done ? "done\"" : "scanning\"");
+    if (!done) j += ",\"ch\":" + std::to_string(scan.channel()) + ",\"i\":" + std::to_string(scan.index());
+    j += ",\"n\":" + std::to_string(kNumChannels) + ",\"retune_max_us\":" + std::to_string(scan.retune_max_us()) + ",\"hits\":[";
+    char b[200];
+    const auto rows = scan.rows();
+    for (size_t k = 0; k < rows.size(); k++) {
+      const Scan::Heard& e = rows[k].best;
       std::string also;
-      bool best = true;
-      for (const Heard& x : heard) {
-        if (&x == &e || x.h.link_id != e.h.link_id) continue;
-        if (mean(x) > mean(e) || (mean(x) == mean(e) && x.ch < e.ch)) best = false;
-        else also += (also.empty() ? "" : ",") + std::to_string(x.ch);
-      }
-      if (!best) continue;
+      for (uint8_t c : rows[k].also) also += (also.empty() ? "" : ",") + std::to_string(c);
       std::snprintf(b, sizeof b, "%s{\"ch\":%u,\"id\":\"%04x\",\"rssi\":%d,\"n\":%u,\"ago\":%u,\"key\":%s,\"also\":[%s]}",
-                    first ? "" : ",", e.ch, e.h.link_id, int(mean(e)), e.n, e.h.heard_ago, e.h.keyed ? "true" : "false",
-                    also.c_str());
+                    k ? "," : "", e.ch, e.h.link_id, e.rssi(), e.n, e.h.heard_ago, e.h.keyed ? "true" : "false", also.c_str());
       j += b;
-      first = false;
     }
     j += "],\"fail\":[";
-    for (size_t k = 0; k < refused.size(); k++) j += (k ? "," : "") + std::to_string(refused[k]);
-    return j + "]}";
+    for (size_t k = 0; k < scan.refused().size(); k++) j += (k ? "," : "") + std::to_string(scan.refused()[k]);
+    return j + "]";
   };
-  auto tune = [&](uint8_t ch, bool full) {
-    const uint64_t t = now_us();
+  auto tune = [&](const Scan::Tune& t) {
+    const uint64_t t0 = now_us();
     std::string e;
-    const bool ok = ad->retune(ch, full, &e);
-    if (!ok) logger->warn("scan: channel {} refused: {}", ch, e);
-    settle_until = now_us() + kSettleUs;
-    if (!full) retune_max_us = std::max(retune_max_us, now_us() - t);
+    const bool ok = ad->retune(t.ch, t.full, &e);
+    if (!ok) logger->warn("scan: channel {} refused: {}", t.ch, e);
+    const uint64_t t1 = now_us();
+    scan.tuned(ok, t1, t1 - t0);
     return ok;
   };
-  auto dwell = [&] {
-    // A refused channel is skipped: the radio is still on the one before.
-    const bool ok = tune(kChannels[scan_i], false);
-    if (!ok) refused.push_back(kChannels[scan_i]);
-    dwell_end = ok ? now_us() + kDwellUs : 0;
-    http.publish_scan(scan_json("scanning"));
-  };
   auto scan_tick = [&] {
-    if (scan_req.exchange(false) && !scanning) {
-      heard.clear();
-      refused.clear();
-      scan_i = 0;
-      retune_max_us = 0;
-      scan_t0 = now_us();
-      scanning = true;
+    if (scan_phase.load(std::memory_order_relaxed) == kScanRequested) {
+      const Scan::Tune first = scan.start(now_us());
+      scan_phase = kScanRunning;
       ad->set_scan(true);
-      dwell();
-    } else if (scanning && now_us() >= dwell_end) {
-      if (++scan_i < kNumChannels) return dwell();
-      scan_i = kNumChannels - 1;
-      if (!tune(o.channel, true)) {  // home is the one channel that must work
-        logger->error("cannot return to channel {}; exiting for a restart", o.channel);
-        exit_code = 2;
-        g_stop = true;
-      }
-      ad->set_scan(false);
-      scanning = false;
-      const std::string j = scan_json("done");
-      http.publish_scan(j);
-      std::printf("{\"ev\":\"scan\",\"ms\":%" PRIu64 ",%s\n", (now_us() - scan_t0) / 1000, j.c_str() + 1);
-      std::fflush(stdout);
+      http.publish_scan(scan_json(false) + "}");  // before the first tune: up to 0.85 s on an MT7612U
+      tune(first);
+      scanned_this_sec = true;
+      return;
     }
+    const auto t = scan.next(now_us());
+    if (!t) return;
+    scanned_this_sec = true;
+    if (scan.running()) {
+      tune(*t);
+      http.publish_scan(scan_json(false) + "}");
+      return;
+    }
+    if (!tune(*t)) {  // home is the one channel that must work
+      logger->error("cannot return to channel {}; exiting for a restart", o.channel);
+      exit_code = 2;
+      g_stop = true;
+    }
+    ad->set_scan(false);
+    scan_phase = kScanIdle;
+    const std::string j = scan_json(true);
+    http.publish_scan(j + "}");
+    std::string raw;  // every channel's own figures, for the one-row rule's evidence
+    char b[96];
+    for (const Scan::Heard& e : scan.heard()) {
+      std::snprintf(b, sizeof b, "%s{\"ch\":%u,\"id\":\"%04x\",\"rssi\":%d,\"n\":%u}", raw.empty() ? "" : ",", e.ch,
+                    e.h.link_id, e.rssi(), e.n);
+      raw += b;
+    }
+    std::printf("{\"ev\":\"scan\",\"ms\":%" PRIu64 ",%s,\"heard\":[%s]}\n", (now_us() - scan.started_us()) / 1000, j.c_str() + 1,
+                raw.c_str());
+    std::fflush(stdout);
   };
   while (!g_stop) {
     scan_tick();
-    uint64_t wait_us = std::min<uint64_t>(20000, fec.due_us(now_us()));
-    if (scanning) wait_us = std::min(wait_us, dwell_end > now_us() ? dwell_end - now_us() : 0);
+    const uint64_t wait_us = scan.wait_us(now_us(), std::min<uint64_t>(20000, fec.due_us(now_us())));
     bool got = ad->pop_rx(&fr, int((wait_us + 999) / 1000));
-    if (got && (scanning || fr.t_us < settle_until)) {
-      got = false;
-      const auto h = scanning && fr.t_us >= settle_until ? scan_hit(fr.mpdu.data(), fr.mpdu.size()) : std::nullopt;
-      if (h) {
-        const uint8_t ch = kChannels[scan_i];
-        auto e = std::find_if(heard.begin(), heard.end(), [&](const Heard& x) { return x.ch == ch && x.h.link_id == h->link_id; });
-        if (e == heard.end()) e = heard.insert(heard.end(), Heard{ch, *h, 0, 0});
-        e->h = *h;  // the latest receipt's heard_ago and key
-        e->rssi_sum += fr.rssi_dbm;
-        e->n++;
-      }
-    }
+    if (got && scan.take(fr.t_us, fr.mpdu.data(), fr.mpdu.size(), fr.rssi_dbm)) got = false;  // the scan's, not the Link's
     if (got) {
       Verdict v;
       {
@@ -799,7 +768,7 @@ int main(int argc, char** argv) {
           fec.failed_blocks, fec.parity_pkts, kHealthAiringsMax,
           kHealthReceiptGapMs, ctl_status, tun_fd >= 0, u.tx_bytes, u.rx_bytes, u.drop_cap, u.drop_tel, u.rc_sent,
           u.rc_replaced, u.rc_expired, u.rc_delivered, u.rc_lost, u.rc_gap_ms, o.role, o.link_id, o.channel,
-          scanning ? 1 : 0);
+          scan.running() ? 1 : 0);
       http.publish_live(live);
     }
     if (now < next_sec) continue;
@@ -870,7 +839,9 @@ int main(int argc, char** argv) {
         u.rc_delivered, u.rc_lost, u.rc_gap_ms);
     const HealthSample hs = sample(s.link_up, rc);
     st.sec_rcpt_gap_max_us = st.sec_rcpt_tx_gap_max_us = st.sec_video_wait_max_ms = st.sec_video_send_max_us = 0;
-    const Health h = assess(hs_prev, hs);
+    Health h = assess(hs_prev, hs);
+    if (scanned_this_sec) h.reasons |= kHealthScan;  // down by design, not an outage
+    scanned_this_sec = scan.running();
     hs_prev = hs;
     const std::string reasons = reasons_json(h.reasons);
     verdict = std::string("\"v\":\"") + verdict_name(h.verdict) + "\",\"r\":" + reasons;

@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// The ground's scan (ARCHITECTURE D31), without the radio: which channel to
+// tune to and when, which frames are heard, and the list it ends with. The
+// caller (now_link's main thread) does the tuning and hands every received
+// frame here first. Pure; not thread-safe.
+//
+// - A dwell listens kDwellUs on one of kChannels. Frames stamped within
+//   kSettleUs after any tune (the way home included) may be from the channel
+//   before and are dropped.
+// - A channel the chip refuses is listed and skipped at once: the radio is
+//   still on the channel before.
+// - rows(): one per camera, on the channel it was heard strongest on (by
+//   mean RSSI; the lowest channel on a tie). The others are `also`: a camera
+//   near the ground is also heard 25-30 dB weaker at +60 MHz (bench
+//   2026-11-22, two ground chips). heard() keeps every channel's own figures.
+#pragma once
+#include <algorithm>
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+#include "now/wire.h"
+#include "state.h"
+
+namespace now {
+
+class Scan {
+ public:
+  static constexpr uint64_t kDwellUs = 150000;
+  static constexpr uint64_t kSettleUs = 10000;
+
+  struct Heard {
+    uint8_t ch = 0;
+    ScanHit h;  // the latest receipt's
+    int64_t rssi_sum = 0;
+    uint32_t n = 0;
+    int rssi() const { return int(rssi_sum / int64_t(n)); }
+  };
+  struct Row {
+    Heard best;
+    std::vector<uint8_t> also;
+  };
+  struct Tune {
+    uint8_t ch;
+    bool full;  // the way home: the whole channel set
+  };
+
+  explicit Scan(uint8_t home) : home_(home) {}
+
+  bool running() const { return running_; }
+  // While running: the channel being listened to, and its index.
+  uint8_t channel() const { return kChannels[i_]; }
+  size_t index() const { return i_; }
+
+  // Starts a scan at `now`: the first tune.
+  Tune start(uint64_t now) {
+    heard_.clear();
+    refused_.clear();
+    i_ = 0;
+    retune_max_us_ = 0;
+    t0_ = now;
+    running_ = true;
+    return {kChannels[0], false};
+  }
+  // The last tune returned at `now`, after `took_us`; ok false: refused.
+  void tuned(bool ok, uint64_t now, uint64_t took_us) {
+    settle_until_ = now + kSettleUs;
+    if (!running_) return;
+    retune_max_us_ = std::max(retune_max_us_, took_us);
+    if (!ok) refused_.push_back(channel());
+    dwell_end_ = ok ? now + kDwellUs : now;
+  }
+  // The next tune once the dwell is over; after the last channel, home, and
+  // the scan has ended.
+  std::optional<Tune> next(uint64_t now) {
+    if (!running_ || now < dwell_end_) return std::nullopt;
+    if (i_ + 1 < kNumChannels) return Tune{kChannels[++i_], false};
+    running_ = false;
+    return Tune{home_, true};
+  }
+  // How long the caller may wait for a frame before next() is due.
+  uint64_t wait_us(uint64_t now, uint64_t cap) const {
+    return !running_ ? cap : std::min(cap, dwell_end_ > now ? dwell_end_ - now : 0);
+  }
+  // A received frame: true when it is the scan's, not the Link's (all of
+  // them while running, and the stale ones after a tune). A camera receipt
+  // heard on the dwell's channel is listed.
+  bool take(uint64_t t_us, const uint8_t* mpdu, size_t len, int rssi) {
+    if (t_us < settle_until_) return true;
+    if (!running_) return false;
+    if (const auto h = scan_hit(mpdu, len)) {
+      auto e = std::find_if(heard_.begin(), heard_.end(),
+                            [&](const Heard& x) { return x.ch == channel() && x.h.link_id == h->link_id; });
+      if (e == heard_.end()) e = heard_.insert(heard_.end(), Heard{channel(), *h, 0, 0});
+      e->h = *h;
+      e->rssi_sum += rssi;
+      e->n++;
+    }
+    return true;
+  }
+
+  std::vector<Row> rows() const {
+    std::vector<Heard> s = heard_;
+    std::sort(s.begin(), s.end(), [](const Heard& a, const Heard& b) {
+      if (a.h.link_id != b.h.link_id) return a.h.link_id < b.h.link_id;
+      return a.rssi() != b.rssi() ? a.rssi() > b.rssi() : a.ch < b.ch;
+    });
+    std::vector<Row> r;
+    for (const Heard& e : s) {
+      if (!r.empty() && r.back().best.h.link_id == e.h.link_id) r.back().also.push_back(e.ch);
+      else r.push_back(Row{e, {}});
+    }
+    for (Row& x : r) std::sort(x.also.begin(), x.also.end());
+    std::sort(r.begin(), r.end(), [](const Row& a, const Row& b) { return a.best.ch < b.best.ch; });
+    return r;
+  }
+  const std::vector<Heard>& heard() const { return heard_; }
+  const std::vector<uint8_t>& refused() const { return refused_; }
+  uint64_t retune_max_us() const { return retune_max_us_; }
+  uint64_t started_us() const { return t0_; }
+
+ private:
+  uint8_t home_;
+  bool running_ = false;
+  size_t i_ = 0;
+  uint64_t dwell_end_ = 0, settle_until_ = 0, t0_ = 0, retune_max_us_ = 0;
+  std::vector<Heard> heard_;
+  std::vector<uint8_t> refused_;
+};
+
+}  // namespace now

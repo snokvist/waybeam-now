@@ -42,7 +42,7 @@ int main() {
 
   // Written, read back; a rewrite replaces the value and leaves no temporary file.
   std::string err;
-  CHECK(write_link_id(dir, 0x0abc, &err) && write_channel(dir, 149, &err));
+  CHECK(write_pick(dir, 149, 0x0abc, &err));
   CHECK(read_link_id(dir, &bad) == uint16_t(0x0abc) && read_channel(dir, &bad) == uint8_t(149) && !bad);
   CHECK(write_link_id(dir, 0xbeef, &err) && read_link_id(dir, &bad) == uint16_t(0xbeef));
   CHECK(access((dir + "/.link_id.tmp").c_str(), F_OK) != 0 && access((dir + "/.channel.tmp").c_str(), F_OK) != 0);
@@ -50,6 +50,15 @@ int main() {
   // Invalid content: nullopt, and bad set for the warning.
   put(dir + "/channel", "13\n");
   CHECK(!read_channel(dir, &bad) && bad);
+
+  // A pick whose channel cannot be written puts the old id back: never mixed.
+  CHECK(write_pick(dir, 36, 0x1111, &err) && read_link_id(dir, &bad) == uint16_t(0x1111));
+  CHECK(mkdir((dir + "/.channel.tmp").c_str(), 0755) == 0);  // the channel's temporary file cannot be opened
+  err.clear();
+  CHECK(!write_pick(dir, 100, 0x2222, &err) && err.find("nothing changed") != std::string::npos);
+  bad = false;
+  CHECK(read_link_id(dir, &bad) == uint16_t(0x1111) && read_channel(dir, &bad) == uint8_t(36) && !bad);
+  rmdir((dir + "/.channel.tmp").c_str());
 
   // A directory that cannot be made: false with a reason.
   put(root + "/file", "x");
