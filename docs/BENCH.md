@@ -1638,3 +1638,32 @@ on .232). Raw logs: `bench/logs/2026-11-22-tun/`.
   longest gap 33 ms, 2 replaced, 0 expired; 48 and 87 bulk packets dropped at
   the caps, 0 at 14550; video 0 FEC failed blocks, 0 expired; camera CPU
   21.7 %; ping 178 ms on average behind the transfers (6 % lost).
+
+## 2026-11-22 — D30 + D31: the camera's link id, the ground's scan and pick
+
+Camera .232, RTL8812EU (`0bda:a81a`), `--txpwr-qdb -48`, ch 100, its state
+in `/tmp` per run (the service's `/etc` untouched). Grounds on the dev host:
+MT7612U (`0e8d:7612@1-3`, `-80`) and RTL8812CU (`0bda:c812@5-1`, `-48`).
+Raw logs: `bench/logs/2026-11-22-scan/` (t2–t6). Runs ≤ 100 s.
+
+| Trial | Result |
+|---|---|
+| T1 identity | Fresh state: id drawn (6130), saved; restart: the same id, `id_from: state`; a fresh state with `--link-id 5742`: `flag`, saved. No temporary file left |
+| T2 scan + pick (MT7612U on 36, camera on 100) | Listed 100 / 6130 at −29 dBm, key, no ground; pick wrote `channel` 100 and `link_id` 6130 and exited 0 |
+| T3 restart on the pick | Linked good with the key; `--channel 36` ignored with a warning. A scan while linked: link down 24 s, then up by itself |
+| T4 a camera held by another ground | MT7612U scanning lists it with `ago` 0 (linked); the 8812CU's link stayed up all 76 s of the camera's run |
+| T5 / T6 the 8812CU scanning | 3.9 s for 25 channels, retune at most 24 ms (15 ms in T6); the page's two-tap pick restarted it on 100 / 1589, linked, 5,976 video frames until the camera's window ended |
+
+Counterparts:
+
+- **The MT7612U scans in 24.7 s,** not 4 s: its backend has no fast retune, so
+  each channel is a full set (up to 0.85 s), and the link is down that long.
+- **The camera is heard on more than its channel:** 25–30 dB weaker at +60 MHz
+  (112 for 100) on both ground chips, and once at 124 (−64 to −78 dBm). The
+  scan lists one row per camera, its strongest channel, and names the others;
+  the log keeps every channel's own figures (`heard`). A far camera whose real
+  channel reads weaker than such a leak would be listed on the wrong one.
+- **A camera's own ground reads "no ground" in that ground's scan:** it is
+  muted for the scan, so the camera drops it; the page marks that row current.
+- Seen along the way, fixed in this branch: devourer's `tx.report` lines could
+  land between a per-second line and its newline (8812CU ground).
