@@ -75,7 +75,8 @@ targets and vendored under `sensors/star6e/`; .232 runs
 PKG_CONFIG_LIBDIR=/home/snokvist/dev/waybeam-p2p/pc \
 cmake -S . -B build-ssc338q -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_TOOLCHAIN_FILE=/home/snokvist/dev/waybeam-p2p/cmake/toolchain-ssc338q.cmake \
-  -DP2P_SSC338Q_TOOLCHAIN=/home/snokvist/dev/waybeam-coordination/waybeam_venc/toolchain/toolchain.sigmastar-infinity6e
+  -DP2P_SSC338Q_TOOLCHAIN=/home/snokvist/dev/waybeam-coordination/waybeam_venc/toolchain/toolchain.sigmastar-infinity6e \
+  "-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc"
 cmake --build build-ssc338q --target now_link
 arm-openipc-linux-gnueabihf-strip -o now_link.stripped build-ssc338q/now_link
 ```
@@ -85,7 +86,11 @@ arm-openipc-linux-gnueabihf-strip -o now_link.stripped build-ssc338q/now_link
   libusb headers are picked up and the cross compiler refuses them.
 - Do not point the toolchain at `builder/openipc/output/host`: `builder.sh`
   deletes it on its next run.
-- The stripped binary is about 3.2 MB (`e91369e`).
+- libstdc++ and libgcc are linked in too, so the binary needs only libc,
+  libm and the loader: the lean SSC338Q image does not ship libstdc++ (the
+  split-NOR base from 2026-11-21 dropped it, and a dynamic now_link then
+  fails to start).
+- The stripped binary is about 3.6 MB (`e91369e`).
 
 ## 3. Flashing a lean camera
 
