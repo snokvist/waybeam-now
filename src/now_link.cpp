@@ -209,6 +209,7 @@ struct State {
   uint64_t rx_delivered[2] = {}, rx_dup = 0, heard = 0;
   uint64_t in_bad = 0;         // empty or oversize datagrams (WIRE §4), not sent
   uint64_t in_stale = 0;       // queued in the kernel before the reader started, dropped
+  uint64_t rx_stale = 0;       // heard before the main loop started, dropped
   // The tunnel (D32): packets and bytes from wbn0 to the link and from the
   // link to wbn0; drops at the bulk and port-14550 caps; failed writes.
   struct TunCounters {
@@ -758,6 +759,15 @@ int main(int argc, char** argv) {
     if (jump.state() != SyncedJump::State::Idle) moved_this_sec |= kHealthJump;
     else if (owner.load(std::memory_order_relaxed) == kJump) owner = kIdle;
   };
+  // The radio has been hearing since bring_up(): what it queued meanwhile is
+  // older than anything a receiver expects, and the full queue dropped what
+  // came after it. Forwarded, it would lead the live stream by up to the
+  // start-up time, then a gap (D5, as the inputs' stale drain).
+  {
+    const uint64_t stale = ad->drop_rx_queue();
+    std::lock_guard<std::mutex> lk(st.mu);
+    st.rx_stale = stale;
+  }
   while (!g_stop) {
     scan_tick();
     const uint64_t t_pass = now_us();
@@ -919,7 +929,8 @@ int main(int argc, char** argv) {
         "\"tx\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"blind\":%" PRIu64 ",\"send_fail\":%" PRIu64
         ",\"delivered\":%" PRIu64 ",\"lost\":%" PRIu64 ",\"retried\":%" PRIu64 ",\"wait_max_ms\":%" PRIu64 ",\"send_max_us\":%" PRIu64 "},"
         "\"rx\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"dup\":%" PRIu64 ",\"heard\":%" PRIu64
-        ",\"rssi\":%.1f,\"fcs_host\":%" PRIu64 ",\"unverified\":%" PRIu64 ",\"stbc\":%" PRIu64 "},"
+        ",\"rssi\":%.1f,\"fcs_host\":%" PRIu64 ",\"unverified\":%" PRIu64 ",\"stbc\":%" PRIu64
+        ",\"stale\":%" PRIu64 ",\"queue_full\":%" PRIu64 "},"
         "\"rcpt\":{\"send_fail\":%" PRIu64 ",\"heard\":%" PRIu64 ",\"lost\":%" PRIu64 ",\"late\":%" PRIu64
         ",\"rejected\":%" PRIu64 ",\"gap_max_ms\":%.1f,\"tx_gap_max_ms\":%.1f},"
         "\"out\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"absent\":%" PRIu64 ",\"full\":%" PRIu64
@@ -935,7 +946,7 @@ int main(int argc, char** argv) {
         qs.queued[1], qs.queued[0], st.in_bad, st.in_stale, qs.expired[1], qs.expired[0], qs.overflow[1], qs.overflow[0],
         st.sent[1], st.sent[0], st.blind, st.send_fail, st.judged_delivered, st.judged_lost, st.judged_retried, st.sec_video_wait_max_ms, st.sec_video_send_max_us,
         st.rx_delivered[1], st.rx_delivered[0], st.rx_dup, st.heard,
-        st.rssi_n ? double(st.rssi_sum) / double(st.rssi_n) : 0.0, rc.rx_fcs_host, rc.rx_unverified, rc.rx_stbc, st.rcpt_send_fail,
+        st.rssi_n ? double(st.rssi_sum) / double(st.rssi_n) : 0.0, rc.rx_fcs_host, rc.rx_unverified, rc.rx_stbc, st.rx_stale, rc.rx_dropped_q, st.rcpt_send_fail,
         st.rcpt_heard, st.rcpt_lost, st.rcpt_late, st.rcpt_rejected, double(st.sec_rcpt_gap_max_us) / 1000.0,
         double(st.sec_rcpt_tx_gap_max_us) / 1000.0,
         out[1].sent, out[0].sent,

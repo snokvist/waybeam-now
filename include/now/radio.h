@@ -93,6 +93,10 @@ class Adapter {
   bool bring_up(std::string* err);
 
   bool pop_rx(RxFrame* out, int timeout_ms);
+  // Empties the queue and returns how many frames it held: for the caller's
+  // loop to drop what was heard before it started (a full queue keeps the
+  // oldest, so the backlog is stale and a gap follows it).
+  uint64_t drop_rx_queue();
   int rx_fd() const;  // eventfd written on every push
 
   // Radiotap (no_ack for a group addr1) + `mpdu` -> send_packet under the TX
