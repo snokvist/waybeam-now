@@ -116,21 +116,24 @@ remaining time, and both ends switch at the same moment.
   unthrottled copy through the tunnel would take video's airtime. Enough for
   SSH, MAVLink and a web UI, not for bulk transfers. **The CRSF UDP port is
   exempt from the cap**, so a transfer never drops RC.
-- **RC is newest-wins (proposed, awaiting the operator).** Packets to the
-  CRSF port go to a third `now_link` input, `--rc-in`: a one-slot lane
-  where a new packet replaces the waiting one (counted), sent before other
-  control, with a 20 ms host deadline. Today RC would sit in the control
-  FIFO (32 deep, 200 ms deadline) and arrive stale on a bad link. On the
-  far end it leaves through `--control-out` like any control frame, so the
-  wire and the output are unchanged. HW retries stay at the session's 16:
-  devourer sets the retry limit per session, not per frame, and a ~60-byte
-  frame's whole chain is a few milliseconds, shorter than an RC period, so
-  a retry only ever resends the newest stick position (estimate, to be
-  measured).
-- Works only when both ends hold the same PSK (D29); without it the tunnel
-  passes nothing and video is unaffected.
-- The camera image has `/dev/net/tun` and `ip` but no `socat`, which is why
-  this is a small program and not a `socat` line.
+- **RC lane (operator, 2026-11-22: a priority input for UDP CRSF).**
+  Packets to the CRSF port go to a third `now_link` input, `--rc-in`: a
+  one-slot lane where a new packet replaces the waiting one (counted), sent
+  before all other control and video, with a 20 ms host deadline.
+  - **Aired once, no retries:** an RC frame goes to the link's group
+    address, as blind video does while down (D23), so the chip sends it once
+    and waits for no ACK. The next packet supersedes it anyway. The receiver
+    already accepts group-addressed DATA (WIRE §7). It is still tagged (D29).
+  - **MCS0 (proposed; amends D16 for this lane only):** about 165 µs per
+    ~100-byte frame, against about 80 µs at MCS2: 2.5 % of the air at
+    150 Hz, and several dB more range than video. The tunnel and other
+    control stay at MCS2: a 1400-byte frame at MCS0 is about 1.75 ms per
+    airing.
+  - **Limit:** devourer has no per-frame queue select, so an RC frame can
+    still wait in the chip behind one video frame's retry chain (about
+    10–30 ms worst case, ARCHITECTURE §5.2). To be measured.
+  - On the far end it leaves through `--control-out` like any control
+    frame; the wire is unchanged.
 
 ## Configuration and interface
 
