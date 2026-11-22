@@ -15,7 +15,7 @@
 // - Both buffers cleared at create: the SDK recycles them unzeroed.
 // - 50 ms between detach and destroy, as venc's debug OSD settles.
 // - A venc restart deletes every region (its sys_exit wipes the table): the
-//   commits then fail and wbn_osd rebuilds the overlay after about 1 s.
+//   commits then fail and wbn_osd rebuilds the overlay after 1-2 s.
 #include <dlfcn.h>
 #include <stdio.h>
 #include <string.h>
@@ -119,7 +119,7 @@ int osd_backend_open(const osd_layout* l, int vw, int vh) {
   p.u.overlay.y = l->y;
   p.u.overlay.fg_alpha = 255;  // ARGB4444 carries its own alpha per pixel
   p.u.overlay.layer = LAYER;
-  p.u.overlay.dst = HIRGN_JPEG_MAIN;
+  p.u.overlay.dst = HIRGN_JPEG_MAIN;  // 0; only a JPEG channel reads it
   if ((r = g_sdk.attach(HANDLE, &g_chn, &p))) {  // venc not up: its channel does not exist
     fprintf(stderr, "wbn_osd: ss_mpi_rgn_attach_to_chn VENC 0/0 at %d,%d: 0x%x\n", l->x, l->y, (unsigned)r);
     osd_backend_close();

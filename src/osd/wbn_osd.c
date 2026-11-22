@@ -327,7 +327,7 @@ int main(int argc, char** argv) {
         // deletes the region, and only a failing commit says so.
         if (n || now - last_commit_us >= IDLE_COMMIT_MS * 1000u) {
           last_commit_us = now;
-          renders++;
+          renders += n != 0;  // commits that carried a change; idle ones are commits + commit_err - renders
           rects += (uint64_t)n;
           full_pending = osd_backend_commit(buf, lay.w, r, n) != 0;
           if (full_pending) {
