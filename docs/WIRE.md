@@ -23,9 +23,13 @@ Version 3, 2026-11-22 (ARCHITECTURE D28, D29, operator): control DATA
 carries an 8-byte tag under a pre-shared key, keyed to the receiver's
 control nonce, which each end announces in its receipts (the reserved
 `trials` field). Video and receipts are unchanged and untagged. A version 2
-receiver drops every frame. Flag bits 2 and 3 are reserved for the RC slot
-and the link command (proposal #41, D32); their rules are added to this
-version before it is frozen. Until then both ends always run the same build.
+receiver drops every frame.
+
+Same version, 2026-11-22 (D32): flag bit 3 marks a control frame from the
+ground's RC slot, on its own counter, aired once to the group address at
+one MCS below the floor (sections 3, 6, 7, 8). Flag bit 2 stays reserved
+for the link command; its rules are added before this version is frozen.
+Until then both ends always run the same build.
 
 ## 1. Addresses
 
@@ -67,7 +71,7 @@ solicits an ACK and a group addr1 never does (devourer
 |---|---|---|---|
 | 0 | 1 | magic | `4E` |
 | 1 | 1 | version and type | high nibble: version, 3. Low nibble: type, 0 = DATA, 1 = RECEIPT |
-| 2 | 1 | flags | bit 0: stream, 0 = control, 1 = video. Bit 1: trial copy (reserved since 2026-11-20: sent as 0). Bits 2 and 3: reserved for the RC slot and the link command (see the version 3 note). DATA only. Other bits are sent as 0 and ignored on receipt |
+| 2 | 1 | flags | bit 0: stream, 0 = control, 1 = video. Bit 1: trial copy (reserved since 2026-11-20: sent as 0). Bit 2: reserved for the link command (sent as 0). Bit 3: RC slot, on a control frame only (section 8). DATA only. Other bits are sent as 0 and ignored on receipt |
 | 3 | 1 | reserved | sent as 0, ignored on receipt |
 | 4 | 4 | epoch | the sender's epoch: random, never 0, drawn once at process start and never changed |
 | 8 | 4 | counter | DATA: the frame counter. RECEIPT: the receipt's own sequence number |
@@ -75,6 +79,10 @@ solicits an ACK and a group addr1 never does (devourer
 - The frame counter starts at 1 and goes up by one for every DATA frame, in
   the order frames are handed to the radio, across both streams. A trial
   copy carries the counter of the frame it copies and does not advance it.
+- An RC-slot frame (flag bit 3) carries the RC counter instead: its own
+  sequence, starting at 1 and going up by one per RC frame, so the frame
+  counter, which receipts count, never has gaps from frames that are never
+  acknowledged.
 - The receipt sequence starts at 1 and goes up by one per receipt.
 - Neither wraps. A process whose frame counter would wrap exits and is
   restarted, which draws a new epoch. That is 69 days at 714 frames a
@@ -139,6 +147,7 @@ set at bring-up; STBC when the sender has two TX chains (ARCHITECTURE D26). Powe
 |---|---|
 | DATA, video stream | the home rate, set by the operator: MCS2, 3, 4 or 5; MCS2 while the link is down (blind, ARCHITECTURE D23) |
 | DATA, control stream | MCS2 (with its tag) |
+| DATA, RC slot | MCS1 (one below the floor; D32), always to the group address, with its tag |
 | RECEIPT | MCS2 |
 
 ## 7. Receiver rules
@@ -187,7 +196,14 @@ For each received frame, in order:
      its counter is above the highest control counter; set that counter to
      it; update `highest`, `unique` and `retried` as for video, if the
      counter is above `highest`; and deliver the datagram, without its tag,
-     to the control socket.
+     to the control socket (or the tunnel).
+
+   RC DATA (control with flag bit 3) follows the control rules above, with
+   these differences: the duplicate test uses its own highest RC counter
+   (set to 0 with the control counter at a nonce move), it never changes
+   `highest`, `unique` or `retried`, and a counter that skips ahead counts
+   the skipped values as RC lost, except on the first RC frame after a
+   start or a nonce move.
 7. RECEIPT: drop unless its sequence number is above the last one accepted;
    otherwise record that sequence and hand the receipt to the sender side.
 
@@ -230,6 +246,12 @@ last accepted receipt, forgotten (set to 0) when the peer restarts (§7.4).
 Until then control waits in its queue and expires at its deadline. The tag
 is computed when the frame is handed to the radio, with the nonce held
 then, so a nonce change never leaves a backlog tagged under the old one.
+
+**The RC slot** (D32, ground only) holds one datagram: a newer one replaces
+it. It goes ahead of everything, at most every 4 ms, and is dropped after
+20 ms unsent. Its frame goes to the group address, so it is aired once and
+never retried behind a newer one, at MCS1, with flag bit 3, the RC counter
+and the control tag. It needs the peer's nonce like any control.
 
 ## 9. The capacity statement
 
@@ -275,6 +297,15 @@ nonce 0x11223344 (the tag is the last 8 bytes):
 08 00 00 00  02 57 4E 12 34 00  02 57 4E 12 34 01  02 57 4E 12 34 FF  00 00
 4E 30 00 00  04 03 02 01  09 00 00 00  52 43
 5B 82 B1 73 57 AB EF F3
+```
+
+The ground's first RC-slot frame under the same PSK and nonce: role 1, epoch
+0x01020304, RC counter 1, datagram `C8 18 16 00`, to the group address:
+
+```
+08 00 00 00  03 57 4E 12 34 FF  02 57 4E 12 34 01  02 57 4E 12 34 FF  00 00
+4E 30 08 00  04 03 02 01  01 00 00 00  C8 18 16 00
+CC 1C 59 F7 EA 0B C8 9A
 ```
 
 A capacity statement for a link that is up at 8000 kbit/s with a 3 ms queue
