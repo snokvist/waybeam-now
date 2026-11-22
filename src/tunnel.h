@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+#include "now/wire.h"
+
 namespace now {
 
 constexpr uint16_t kTelemetryPort = 14550;  // the hub's CRSF/telemetry port (port registry)
@@ -32,7 +34,7 @@ inline TunPath classify(const uint8_t* p, size_t n, bool ground) {
   const size_t ihl = size_t(p[0] & 0x0F) * 4;
   const bool later_fragment = ((p[6] & 0x1F) | p[7]) != 0;
   if (p[9] != 17 || ihl < 20 || n < ihl + 8 || later_fragment) return TunPath::Bulk;
-  const uint16_t src = uint16_t(p[ihl] << 8 | p[ihl + 1]), dst = uint16_t(p[ihl + 2] << 8 | p[ihl + 3]);
+  const uint16_t src = get_be16(p + ihl), dst = get_be16(p + ihl + 2);
   if (src != kTelemetryPort && dst != kTelemetryPort) return TunPath::Bulk;
   const uint8_t* u = p + ihl + 8;
   const bool crsf_rc = n >= ihl + 8 + 3 && (u[0] == 0xC8 || u[0] == 0xEE || u[0] == 0xEA) && u[2] == 0x16;

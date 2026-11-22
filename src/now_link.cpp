@@ -181,18 +181,20 @@ struct State {
   std::condition_variable cv;  // the reader and a receipt wake the sender
   Link link;
   // Cumulative counters, printed as they stand once a second.
-  uint64_t sent[2] = {}, send_fail = 0, blind = 0;
+  uint64_t sent[kStreams] = {}, send_fail = 0, blind = 0;  // by Stream
   uint64_t judged_delivered = 0, judged_lost = 0, judged_retried = 0;
   uint64_t rx_delivered[2] = {}, rx_dup = 0, heard = 0;
   uint64_t in_bad = 0;         // empty or oversize datagrams (WIRE §4), not sent
   uint64_t in_stale = 0;       // queued in the kernel before the reader started, dropped
   // The tunnel (D32): packets and bytes from wbn0 to the link and from the
   // link to wbn0; drops at the bulk and port-14550 caps; failed writes.
-  uint64_t tun_tx_pkts = 0, tun_tx_bytes = 0, tun_rx_pkts = 0, tun_rx_bytes = 0;
-  uint64_t tun_drop_cap = 0, tun_drop_tel = 0, tun_drop_mcast = 0, tun_write_fail = 0;
+  struct TunCounters {
+    uint64_t tx_pkts = 0, tx_bytes = 0, rx_pkts = 0, rx_bytes = 0;
+    uint64_t drop_cap = 0, drop_tel = 0, drop_mcast = 0, write_fail = 0;
+  } tun;
   // The RC slot (D32): frames aired; on the receiving end the last RC
   // arrival and this second's longest gap between two.
-  uint64_t rc_sent = 0, last_rc_us = 0, sec_rc_gap_max_us = 0, rc_gap_ms = 0;
+  uint64_t last_rc_us = 0, sec_rc_gap_max_us = 0, rc_gap_ms = 0;
   int64_t rssi_sum = 0;
   uint64_t rssi_n = 0;
   // Receipts, the beacon (§5.3): own sends that failed; the peer's lost
@@ -316,6 +318,15 @@ int main(int argc, char** argv) {
   std::thread reader;
   if (in[0].fd() >= 0 || in[1].fd() >= 0 || tun_fd >= 0) reader = std::thread([&] {
     std::vector<uint8_t> buf(kMaxPayload + 1);
+    // The inputs were opened before the radio came up: whatever waited in
+    // the kernel meanwhile has an age no deadline saw (D5). Drop it once,
+    // bounded (the kernel holds a bounded queue per socket and interface).
+    auto drain = [&](auto got_one) {
+      uint64_t stale = 0;
+      while (stale < 4096 && got_one()) stale++;
+      std::lock_guard<std::mutex> lk(st.mu);
+      st.in_stale += stale;
+    };
     pollfd p[3];
     Stream which[2] = {};
     nfds_t n = 0;
@@ -323,72 +334,57 @@ int main(int argc, char** argv) {
       if (in[i].fd() < 0) continue;
       p[n] = {in[i].fd(), POLLIN, 0};
       which[n++] = Stream(i);
-      // The sockets were bound before the radio came up: whatever waited in
-      // the kernel meanwhile has an age no deadline saw (D5). Drop it once.
-      // Bounded: the kernel holds at most net.unix.max_dgram_qlen per socket.
-      uint64_t stale = 0;
-      while (stale < 4096 && in[i].recv(buf.data(), buf.size()) >= 0) stale++;
-      std::lock_guard<std::mutex> lk(st.mu);
-      st.in_stale += stale;
+      drain([&] { return in[i].recv(buf.data(), buf.size()) >= 0; });
     }
-    // The tunnel: the same stale drop, then its own poll entry, last.
+    // The tunnel (D32): its own poll entry, last. Its two caps queue, then
+    // drop: [0] bulk, [1] port 14550.
     const nfds_t tun_i = n;
-    Shaper cap(kTunCapBps, kTunBurst), tel_cap(kTelemetryCapBps, kTunBurst);
-    // Held packets that the caps now allow go to the control queue.
-    auto release = [&](uint64_t t) {
-      for (Shaper* sh : {&tel_cap, &cap})
-        sh->release(t, [&](std::vector<uint8_t> pk) {
-          std::lock_guard<std::mutex> lk(st.mu);
-          st.tun_tx_pkts++;
-          st.tun_tx_bytes += pk.size();
-          st.link.push(Stream::Control, std::move(pk), t / 1000);
-          st.cv.notify_one();
-        });
-    };
     if (tun_fd >= 0) {
-      uint64_t stale = 0;
-      while (stale < 4096 && read(tun_fd, buf.data(), buf.size()) > 0) stale++;
       p[n++] = {tun_fd, POLLIN, 0};
-      std::lock_guard<std::mutex> lk(st.mu);
-      st.in_stale += stale;
+      drain([&] { return read(tun_fd, buf.data(), buf.size()) > 0; });
     }
+    Shaper cap[2] = {Shaper(kTunCapBps, kTunBurst), Shaper(kTelemetryCapBps, kTunBurst)};
+    auto to_link = [&](Stream s, std::vector<uint8_t> pk, uint64_t t) {
+      std::lock_guard<std::mutex> lk(st.mu);
+      st.tun.tx_pkts++;
+      st.tun.tx_bytes += pk.size();
+      st.link.push(s, std::move(pk), t / 1000);
+      st.cv.notify_one();
+    };
+    auto release = [&](uint64_t t) {
+      for (Shaper& sh : cap) sh.release(t, [&](std::vector<uint8_t> pk) { to_link(Stream::Control, std::move(pk), t); });
+    };
     while (!g_stop) {
       // Wake for the next held packet's turn, or every 100 ms.
       int wait_ms = 100;
-      for (const Shaper* sh : {&cap, &tel_cap})
-        if (const uint64_t due = sh->due_us()) {
-          const uint64_t t = now_us();
-          wait_ms = std::min<int>(wait_ms, due > t ? int((due - t + 999) / 1000) : 0);
-        }
+      const uint64_t t0 = now_us();
+      for (const Shaper& sh : cap)
+        if (const uint64_t due = sh.due_us()) wait_ms = std::min<int>(wait_ms, due > t0 ? int((due - t0 + 999) / 1000) : 0);
       const int pr = poll(p, n, wait_ms);
-      if (tun_fd >= 0) release(now_us());
-      if (pr <= 0) continue;
-      for (nfds_t i = 0; i < n; i++) {
-        if (!(p[i].revents & POLLIN)) continue;
-        if (tun_fd >= 0 && i == tun_i) {
-          long len;
-          while ((len = read(tun_fd, buf.data(), buf.size())) > 0) {
-            const uint64_t t = now_us();
-            const TunPath path = classify(buf.data(), size_t(len), o.role == 1);
+      const uint64_t t = now_us();
+      if (pr > 0 && tun_fd >= 0 && (p[tun_i].revents & POLLIN)) {
+        long len;
+        while ((len = read(tun_fd, buf.data(), buf.size())) > 0) {
+          const TunPath path = classify(buf.data(), size_t(len), o.role == 1);
+          const bool tel = path == TunPath::Telemetry;
+          if (size_t(len) > kMaxControl || path == TunPath::Multicast) {
             std::lock_guard<std::mutex> lk(st.mu);
-            if (size_t(len) > kMaxControl) {
-              st.in_bad++;
-              continue;
-            } else if (path == TunPath::Multicast) {
-              st.tun_drop_mcast++;
-              continue;
-            } else if (path == TunPath::Rc) {  // newest wins; bounded by its size and interval
-              st.link.push_rc(std::vector<uint8_t>(buf.begin(), buf.begin() + len), t / 1000);
-              st.tun_tx_pkts++;
-              st.tun_tx_bytes += uint64_t(len);
-              st.cv.notify_one();
-            } else if (!(path == TunPath::Telemetry ? tel_cap : cap).push(std::vector<uint8_t>(buf.begin(), buf.begin() + len))) {
-              (path == TunPath::Telemetry ? st.tun_drop_tel : st.tun_drop_cap)++;  // the cap's queue is full
-            }
+            (size_t(len) > kMaxControl ? st.in_bad : st.tun.drop_mcast)++;
+            continue;
           }
-          release(now_us());
-          continue;
+          std::vector<uint8_t> pk(buf.begin(), buf.begin() + len);
+          if (path == TunPath::Rc) {  // newest wins; bounded by its size and pace
+            to_link(Stream::Rc, std::move(pk), t);
+          } else if (!cap[tel].push(std::move(pk))) {  // the cap's queue is full
+            std::lock_guard<std::mutex> lk(st.mu);
+            (tel ? st.tun.drop_tel : st.tun.drop_cap)++;
+          }
         }
+      }
+      if (cap[0].held() || cap[1].held()) release(t);
+      if (pr <= 0) continue;
+      for (nfds_t i = 0; i < tun_i; i++) {
+        if (!(p[i].revents & POLLIN)) continue;
         const Stream s = which[i];
         long len;
         while ((len = in[size_t(s)].recv(buf.data(), buf.size())) >= 0) {
@@ -461,8 +457,7 @@ int main(int argc, char** argv) {
         st.sec_video_wait_max_ms = std::max<uint64_t>(st.sec_video_wait_max_ms, h.age_ms);
         st.sec_video_send_max_us = std::max(st.sec_video_send_max_us, send_us);
       }
-      if (h.rc) st.rc_sent++;
-      else st.sent[size_t(h.stream)]++;
+      st.sent[size_t(h.stream)]++;
       st.blind += h.blind;
       st.send_fail += !ok;
     }
@@ -496,16 +491,14 @@ int main(int argc, char** argv) {
     return hs;
   };
   // The tunnel and RC counters as they stand; call with st.mu held.
-  struct TunRc {
-    uint64_t tx_pkts, tx_bytes, rx_pkts, rx_bytes, drop_cap, drop_tel, drop_mcast, write_fail;
+  struct TunRc : State::TunCounters {
     uint64_t rc_queued, rc_replaced, rc_expired, rc_sent, rc_delivered, rc_lost, rc_gap_ms;
   };
   auto tun_rc = [&]() {
     const QueueStats& qs = st.link.queues().stats();
     const Receiver& r = st.link.receiver();
-    return TunRc{st.tun_tx_pkts, st.tun_tx_bytes, st.tun_rx_pkts, st.tun_rx_bytes, st.tun_drop_cap, st.tun_drop_tel,
-                 st.tun_drop_mcast, st.tun_write_fail, qs.rc_queued, qs.rc_replaced, qs.rc_expired, st.rc_sent, r.rc_delivered(),
-                 r.rc_lost(), st.rc_gap_ms};
+    return TunRc{st.tun, qs.queued[2], qs.overflow[2], qs.expired[2], st.sent[2], r.rc_delivered(), r.rc_lost(),
+                 st.rc_gap_ms};
   };
   const uint64_t t0 = now_us();
   uint64_t next_live = t0 + kLiveIntervalUs;
@@ -564,9 +557,9 @@ int main(int argc, char** argv) {
         else {
           const bool ok = write(tun_fd, v.payload, v.payload_len) == long(v.payload_len);
           std::lock_guard<std::mutex> lk(st.mu);
-          st.tun_write_fail += !ok;
-          st.tun_rx_pkts += ok;
-          st.tun_rx_bytes += ok ? v.payload_len : 0;
+          st.tun.write_fail += !ok;
+          st.tun.rx_pkts += ok;
+          st.tun.rx_bytes += ok ? v.payload_len : 0;
         }
       }
     }

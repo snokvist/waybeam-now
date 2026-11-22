@@ -9,15 +9,15 @@
 // untagged video frame that flips the peer epoch (§7.4) cannot reopen it.
 // A verified frame from a new sender epoch is not delivered and moves this
 // end to a new nonce, so nothing tagged before verifies again. The nonce
-// RC (D32): a control frame with the RC flag is replay-checked against its
-// own counter, delivered like control, and kept out of the receipt
-// statistics (it is never acknowledged, and its counter is not the frame
-// counter); gaps in that counter are counted as RC lost.
-//
 // starts random (the caller's draw); each move derives the next one under the
 // PSK, so without the key it cannot be predicted (receipts are untagged: a
 // predictable next nonce could be announced in a forged receipt and the
 // sender's frames under it harvested for a later replay).
+//
+// RC (D32): a control frame with the RC flag is replay-checked against its
+// own counter, delivered like control, and kept out of the receipt
+// statistics (it is never acknowledged, and its counter is not the frame
+// counter); gaps in that counter are counted as RC lost.
 //
 // Not thread-safe: the caller serialises on_frame and make_receipt.
 #pragma once
@@ -107,22 +107,18 @@ class Receiver {
         const Drop d = control(h, mpdu, len, rc);
         if (d != Drop::None) return drop(v, d);
       }
-      if (rc) {
-        v.kind = Verdict::Kind::Deliver;
-        v.rc = true;
-        v.payload = f->payload;
-        v.payload_len = f->payload_len - kTagLen;
-        return v;
+      if (!rc) {  // RC is on its own counter, outside the receipt statistics
+        const bool fresh = h.counter > highest_;
+        if (fresh) {
+          highest_ = h.counter;
+          unique_++;
+          if (f->retry()) retried_++;
+        }
+        if (!fresh && video) return drop(v, Drop::Duplicate);  // a duplicate still counts as heard (§5)
       }
-      const bool fresh = h.counter > highest_;
-      if (fresh) {
-        highest_ = h.counter;
-        unique_++;
-        if (f->retry()) retried_++;
-      }
-      if (!fresh && video) return drop(v, Drop::Duplicate);  // a duplicate still counts as heard (§5)
       v.kind = Verdict::Kind::Deliver;
       v.video = video;
+      v.rc = rc;
       v.payload = f->payload;
       v.payload_len = f->payload_len - (video ? 0 : kTagLen);
       return v;

@@ -15,10 +15,10 @@ int main() {
     q.push(Stream::Video, dg(1), 0);
     q.push(Stream::Video, dg(2), 0);
     q.push(Stream::Control, dg(3), 0);
-    auto a = q.pop(1, true), b = q.pop(1, true), c = q.pop(1, true);
+    auto a = q.pop(1, TxQueues::kAll), b = q.pop(1, TxQueues::kAll), c = q.pop(1, TxQueues::kAll);
     CHECK(a && a->stream == Stream::Control && a->data[0] == 3);
     CHECK(b && b->data[0] == 1 && c && c->data[0] == 2);
-    CHECK(!q.pop(1, true) && q.empty());
+    CHECK(!q.pop(1, TxQueues::kAll) && q.empty());
   }
   // Deadlines: video 20 ms, control 200 ms; at the deadline still sent, past
   // it dropped and counted.
@@ -28,9 +28,9 @@ int main() {
     q.push(Stream::Control, dg(2), 100);
     CHECK(q.video_age_ms(120) == 20);
     CHECK(q.video_age_ms(121) == 0 && q.stats().expired[1] == 1);
-    CHECK(q.pop(300, true) && q.stats().expired[0] == 0);  // control at 200 ms: still goes
+    CHECK(q.pop(300, TxQueues::kAll) && q.stats().expired[0] == 0);  // control at 200 ms: still goes
     q.push(Stream::Control, dg(3), 100);
-    CHECK(!q.pop(301, true) && q.stats().expired[0] == 1);
+    CHECK(!q.pop(301, TxQueues::kAll) && q.stats().expired[0] == 1);
     CHECK(q.stats().expired[0] + q.stats().expired[1] == 2);
   }
   // Bounds: a push to a full stream drops its oldest, counted in overflow
@@ -43,14 +43,14 @@ int main() {
     CHECK(q.stats().expired[1] == 0 && q.stats().overflow[1] == 1 && q.stats().queued[1] == 129);
     for (int i = 0; i < 33; i++) q.push(Stream::Control, dg(uint8_t(i)), 0);
     CHECK(q.stats().overflow[0] == 1 && q.stats().overflow[1] == 1);
-    auto c = q.pop(0, true);
+    auto c = q.pop(0, TxQueues::kAll);
     CHECK(c && c->stream == Stream::Control && c->data[0] == 1);  // 0 was dropped
-    for (int i = 0; i < 31; i++) q.pop(0, true);
-    auto a = q.pop(0, true);
+    for (int i = 0; i < 31; i++) q.pop(0, TxQueues::kAll);
+    auto a = q.pop(0, TxQueues::kAll);
     CHECK(a && a->stream == Stream::Video && a->data[0] == 1);  // 0 was dropped
-    for (int i = 0; i < 126; i++) q.pop(0, true);
-    auto last = q.pop(0, true);
-    CHECK(last && last->data[0] == 200 && !q.pop(0, true));  // the newest stays
+    for (int i = 0; i < 126; i++) q.pop(0, TxQueues::kAll);
+    auto last = q.pop(0, TxQueues::kAll);
+    CHECK(last && last->data[0] == 200 && !q.pop(0, TxQueues::kAll));  // the newest stays
   }
   // Nothing popping (link down or a blocked send): entries past their
   // deadline expire, so the queue never fills with stale ones.
@@ -63,23 +63,23 @@ int main() {
   {
     TxQueues q;
     q.push(Stream::Video, dg(1), 100);
-    CHECK(q.video_age_ms(99) == 0 && q.pop(99, true));
+    CHECK(q.video_age_ms(99) == 0 && q.pop(99, TxQueues::kAll));
   }
-  // The RC slot (D32): newest wins, the replaced one counted; 20 ms deadline;
-  // independent of the two streams.
+  // The RC stream (D32): a queue of one, so newest wins (the replaced one is
+  // counted as overflow); 20 ms deadline; first in line, unless held back.
   {
     TxQueues q;
     q.push(Stream::Control, dg(9), 0);
-    q.push_rc(dg(1), 0);
-    q.push_rc(dg(2), 1);
-    CHECK(q.stats().rc_queued == 2 && q.stats().rc_replaced == 1 && q.rc_waiting(1));
-    auto r = q.pop_rc(1);
-    CHECK(r && r->data[0] == 2 && !q.rc_waiting(1) && !q.pop_rc(1));
-    auto c = q.pop(1, true);
-    CHECK(c && c->stream == Stream::Control && c->data[0] == 9);  // the control FIFO untouched
-    q.push_rc(dg(3), 10);
-    CHECK(q.rc_waiting(30) && !q.rc_waiting(31) && q.stats().rc_expired == 1);
-    CHECK(!q.pop_rc(31));
+    q.push(Stream::Rc, dg(1), 0);
+    q.push(Stream::Rc, dg(2), 1);
+    CHECK(q.stats().queued[2] == 2 && q.stats().overflow[2] == 1 && q.waiting(Stream::Rc, 1));
+    auto held = q.pop(1, TxQueues::kAll & ~bit(Stream::Rc));  // RC held back: control goes
+    CHECK(held && held->stream == Stream::Control && held->data[0] == 9);
+    auto r = q.pop(1, TxQueues::kAll);
+    CHECK(r && r->stream == Stream::Rc && r->data[0] == 2 && !q.waiting(Stream::Rc, 1) && !q.pop(1, TxQueues::kAll));
+    q.push(Stream::Rc, dg(3), 10);
+    CHECK(q.waiting(Stream::Rc, 30) && !q.waiting(Stream::Rc, 31) && q.stats().expired[2] == 1);
+    CHECK(!q.pop(31, TxQueues::kAll));
   }
   return check_done("queue");
 }

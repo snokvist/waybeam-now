@@ -31,10 +31,10 @@ constexpr size_t kFcsLen = 4;
 constexpr uint8_t kMagic = 0x4E;
 constexpr uint8_t kVersion = 3;
 enum : uint8_t { kTypeData = 0, kTypeReceipt = 1 };
-// DATA flags byte (WIRE §3). Trial: reserved, sent as 0. Command: reserved
-// for the link command (D32). Rc: a control frame from the RC slot, on its
-// own counter (D32).
-enum : uint8_t { kFlagVideo = 0x01, kFlagTrial = 0x02, kFlagCommand = 0x04, kFlagRc = 0x08 };
+// DATA flags byte (WIRE §3). Trial: reserved, sent as 0. Bit 2 (0x04):
+// reserved for the link command (D32). Rc: a control frame from the RC
+// stream, on its own counter (D32).
+enum : uint8_t { kFlagVideo = 0x01, kFlagTrial = 0x02, kFlagRc = 0x08 };
 constexpr uint8_t kFcRetry = 0x08;  // frame control byte 1, bit 3
 
 // ---- WIRE §1: addresses, all derived from link_id + role --------------------
@@ -72,6 +72,7 @@ inline uint32_t fcs32(const uint8_t* p, size_t n) {
   return ~c;
 }
 inline uint16_t get_le16(const uint8_t* p) { return uint16_t(p[0] | (p[1] << 8)); }
+inline uint16_t get_be16(const uint8_t* p) { return uint16_t(p[0] << 8 | p[1]); }  // network order (IP, RTP)
 inline uint32_t get_le32(const uint8_t* p) {
   return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
 }

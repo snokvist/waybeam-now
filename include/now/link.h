@@ -17,7 +17,7 @@
 // its deadline). Each control frame is tagged as it is handed over, so a
 // nonce change never leaves a backlog tagged with the old one.
 //
-// The RC slot (D32) goes first of all, at most every 4 ms, to the group
+// The RC stream (D32) goes first of all, at most every 4 ms, to the group
 // address (aired once, no ACK, so a lost one is never retried behind a newer
 // one) at one MCS below the floor, tagged, on its own counter so receipts'
 // loss figures never see it.
@@ -45,7 +45,6 @@ struct Handover {
   uint8_t mcs = kFloorMcs;
   std::vector<uint8_t> mpdu;  // without FCS
   bool blind = false;         // sent while down, to the group address (D23)
-  bool rc = false;            // from the RC slot: group-addressed, kRcMcs (D32)
   uint32_t age_ms = 0;        // how long the datagram waited in the queue
 };
 
@@ -79,51 +78,42 @@ class Link {
   }
 
   void push(Stream s, std::vector<uint8_t> data, uint64_t now_ms) { q_.push(s, std::move(data), now_ms); }
-  void push_rc(std::vector<uint8_t> data, uint64_t now_ms) { q_.push_rc(std::move(data), now_ms); }
 
-  // When next() will have the RC slot to hand over although it has nothing
-  // now (the slot waits out kRcIntervalMs); 0: not waiting on that.
+  // When next() will have RC to hand over although it has nothing now (RC
+  // waits out kRcIntervalMs); 0: not waiting on that.
   uint64_t rc_due_ms(uint64_t now_ms) {
-    if (!keyed() || !q_.rc_waiting(now_ms) || !rc_sent_ || now_ms - last_rc_ms_ >= kRcIntervalMs) return 0;
+    if (!keyed() || !q_.waiting(Stream::Rc, now_ms) || rc_open(now_ms)) return 0;
     return last_rc_ms_ + kRcIntervalMs;
   }
+  uint32_t rc_sent() const { return rc_counter_; }
 
-  // What to hand over now, if anything. Control goes first, at the floor;
-  // video at the home rate. Up: to the peer; down: to the group address
-  // (D23). Wrap: the frame counter would wrap; the process must exit and be
-  // restarted (WIRE §3).
+  // What to hand over now, if anything: RC (paced, kRcMcs, always to the
+  // group address, its own counter), then control at the floor, then video
+  // at the home rate. Up: to the peer; down: to the group address (D23).
+  // Wrap: a counter would wrap; the process must exit and be restarted
+  // (WIRE §3).
   Next next(uint64_t now_ms, Handover* out) {
     const bool up = tx_.link_up(now_ms);
-    if (keyed() && (!rc_sent_ || now_ms - last_rc_ms_ >= kRcIntervalMs)) {
-      if (auto r = q_.pop_rc(now_ms)) {
-        if (rc_counter_ == UINT32_MAX) return Next::Wrap;
-        rc_sent_ = true;
-        last_rc_ms_ = now_ms;
-        out->stream = Stream::Control;
-        out->counter = ++rc_counter_;
-        out->mcs = kRcMcs;
-        out->blind = false;
-        out->rc = true;
-        out->age_ms = uint32_t(TxQueues::age(now_ms, r->t_ms));
-        build_mpdu(group_, own_, link_, header(kTypeData, kFlagRc, rc_counter_), r->data.data(), r->data.size(),
-                   &out->mpdu);
-        append_control_tag(*c_.psk, peer_nonce_, &out->mpdu);
-        return Next::Frame;
-      }
-    }
-    auto d = q_.pop(now_ms, keyed());
+    const unsigned allowed = bit(Stream::Video) | (keyed() ? bit(Stream::Control) : 0) |
+                             (keyed() && rc_open(now_ms) ? bit(Stream::Rc) : 0);
+    auto d = q_.pop(now_ms, allowed);
     if (!d) return Next::None;
-    const uint32_t c = tx_.take_counter();
-    if (!c) return Next::Wrap;
-    const bool video = d->stream == Stream::Video;
+    const bool video = d->stream == Stream::Video, rc = d->stream == Stream::Rc;
+    uint32_t c;
+    if (rc) {
+      if (rc_counter_ == UINT32_MAX) return Next::Wrap;
+      c = ++rc_counter_;
+      last_rc_ms_ = now_ms;
+    } else if (!(c = tx_.take_counter())) {
+      return Next::Wrap;
+    }
     out->stream = d->stream;
     out->counter = c;
-    out->mcs = video && up ? c_.home : kFloorMcs;  // blind video at the floor rate (D23)
-    out->blind = !up;
-    out->rc = false;
+    out->mcs = rc ? kRcMcs : video && up ? c_.home : kFloorMcs;  // blind video at the floor rate (D23)
+    out->blind = !up && !rc;
     out->age_ms = uint32_t(TxQueues::age(now_ms, d->t_ms));
-    build_mpdu(up ? peer_ : group_, own_, link_, header(kTypeData, video ? kFlagVideo : 0, c), d->data.data(), d->data.size(),
-               &out->mpdu);
+    build_mpdu(up && !rc ? peer_ : group_, own_, link_, header(kTypeData, rc ? kFlagRc : video ? kFlagVideo : 0, c),
+               d->data.data(), d->data.size(), &out->mpdu);
     if (!video) append_control_tag(*c_.psk, peer_nonce_, &out->mpdu);  // WIRE §4
     return Next::Frame;
   }
@@ -183,11 +173,11 @@ class Link {
   Sender tx_;
   TxQueues q_;
   bool keyed() const { return c_.psk && peer_nonce_; }
+  bool rc_open(uint64_t now_ms) const { return !rc_counter_ || now_ms - last_rc_ms_ >= kRcIntervalMs; }
 
   uint32_t rcpt_seq_ = 0;
   uint32_t peer_nonce_ = 0;
-  uint32_t rc_counter_ = 0;  // the RC slot's own counter (WIRE §3)
-  bool rc_sent_ = false;
+  uint32_t rc_counter_ = 0;  // RC's own counter (WIRE §3); also how many were sent
   uint64_t last_rc_ms_ = 0;
 };
 

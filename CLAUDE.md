@@ -26,7 +26,7 @@ Design history before this repo: waybeam-p2p PR #23.
   - `siphash.h`: SipHash-2-4, the tag's MAC
   - `receiver.h`: WIRE §7
   - `sender.h`: WIRE §8 + link up/down
-  - `queue.h`: the two stream queues (drop-oldest bounds, deadlines, priority)
+  - `queue.h`: the stream queues, control, video and RC (drop-oldest bounds, deadlines, priority)
   - `link.h`: one end of the link without the radio (all of the above wired
     together; `now_link` and `now_bench` drive it)
 - `include/now/radio.h` and `src/radio.cpp` are the devourer glue, forked from

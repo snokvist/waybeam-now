@@ -118,8 +118,10 @@ struct Air {
 // receipt reaches the other end. Counts control delivered at each end.
 struct Duo {
   std::unique_ptr<Link> e[2];
-  uint64_t t = 0, ctl[2] = {}, video[2] = {};
+  uint64_t t = 0, ctl[2] = {}, video[2] = {}, rc[2] = {};
   unsigned loss_pct = 0;  // each frame and receipt lost with this probability, both ways
+  int rc_every = 0;       // the ground (e[1]) offers an RC datagram every this many ms (0: none)
+  uint64_t rc_bad = 0;    // RC frames handed over not at kRcMcs or not group-addressed
   uint32_t rng = 1;
   Duo(const LinkConfig& a, const LinkConfig& b) {
     e[0] = std::make_unique<Link>(a);
@@ -129,7 +131,7 @@ struct Duo {
     rng = rng * 1103515245u + 12345u;
     if (loss_pct && (rng >> 16) % 100 < loss_pct) return;
     auto r = e[to]->on_frame(f.data(), f.size(), t);
-    if (r.v.kind == Verdict::Kind::Deliver) (r.v.video ? video : ctl)[to]++;
+    if (r.v.kind == Verdict::Kind::Deliver) (r.v.rc ? rc : r.v.video ? video : ctl)[to]++;
   }
   void run(int ms) {
     for (int i = 0; i < ms; i++) {
@@ -138,11 +140,16 @@ struct Duo {
         if (t % 5 == 0) e[s]->push(Stream::Control, dg(t, 0, 40), t);
         if (t % 2 == 0) e[s]->push(Stream::Video, dg(t, 0, 200), t);
       }
+      if (rc_every && t % uint64_t(rc_every) == 0) e[1]->push(Stream::Rc, {0xC8, 0x18, 0x16, uint8_t(t)}, t);
       if (t % Link::kReceiptIntervalMs == 0)
         for (int s = 0; s < 2; s++) deliver(1 - s, e[s]->receipt_frame());
       Handover h;
       for (int s = 0; s < 2; s++)
-        while (e[s]->next(t, &h) == Link::Next::Frame) deliver(1 - s, h.mpdu);
+        while (e[s]->next(t, &h) == Link::Next::Frame) {
+          if (h.stream == Stream::Rc)
+            rc_bad += h.mcs != kRcMcs || view_mpdu(h.mpdu.data(), h.mpdu.size())->addr1 != group_addr(0x5742);
+          deliver(1 - s, h.mpdu);
+        }
     }
   }
   uint64_t moves(int s) const { return e[s]->receiver().drops(Drop::NewControlEpoch); }
@@ -322,57 +329,35 @@ int main() {
     l.on_frame(rf.data(), rf.size(), 0);
     CHECK(l.peer_nonce() == 0x11223344);
     l.push(Stream::Control, std::vector<uint8_t>(30, 0x77), 1);
-    l.push_rc({0xC8, 0x18, 0x16, 0x00}, 1);
+    l.push(Stream::Rc, {0xC8, 0x18, 0x16, 0x00}, 1);
     Handover h;
-    CHECK(l.next(1, &h) == Link::Next::Frame && h.rc && h.mcs == kRcMcs && h.counter == 1);
+    CHECK(l.next(1, &h) == Link::Next::Frame && h.stream == Stream::Rc && h.mcs == kRcMcs && h.counter == 1 && !h.blind);
     const std::vector<uint8_t> want = {
         0x08, 0x00, 0x00, 0x00, 0x03, 0x57, 0x4E, 0x12, 0x34, 0xFF, 0x02, 0x57, 0x4E, 0x12, 0x34, 0x01,
         0x02, 0x57, 0x4E, 0x12, 0x34, 0xFF, 0x00, 0x00, 0x4E, 0x30, 0x08, 0x00, 0x04, 0x03, 0x02, 0x01,
         0x01, 0x00, 0x00, 0x00, 0xC8, 0x18, 0x16, 0x00, 0xCC, 0x1C, 0x59, 0xF7, 0xEA, 0x0B, 0xC8, 0x9A};
     CHECK(h.mpdu == want);
-    CHECK(l.next(1, &h) == Link::Next::Frame && !h.rc && h.mcs == kFloorMcs && h.counter == 1);  // then control
+    CHECK(l.next(1, &h) == Link::Next::Frame && h.stream == Stream::Control && h.mcs == kFloorMcs && h.counter == 1);  // then control
     // Pacing: a new RC 2 ms later waits for the 4 ms interval; rc_due_ms says when.
-    l.push_rc({0xC8, 0x18, 0x16, 0x01}, 3);
+    l.push(Stream::Rc, {0xC8, 0x18, 0x16, 0x01}, 3);
     CHECK(l.next(3, &h) == Link::Next::None && l.rc_due_ms(3) == 5);
-    l.push_rc({0xC8, 0x18, 0x16, 0x02}, 4);  // newer replaces it
-    CHECK(l.next(5, &h) == Link::Next::Frame && h.rc && h.counter == 2 && h.mpdu[kHdrsLen + 3] == 0x02);
-    CHECK(l.queues().stats().rc_replaced == 1 && l.rc_due_ms(5) == 0);
+    l.push(Stream::Rc, {0xC8, 0x18, 0x16, 0x02}, 4);  // newer replaces it
+    CHECK(l.next(5, &h) == Link::Next::Frame && h.stream == Stream::Rc && h.counter == 2 && h.mpdu[kHdrsLen + 3] == 0x02);
+    CHECK(l.queues().stats().overflow[2] == 1 && l.rc_due_ms(5) == 0 && l.rc_sent() == 2);
   }
-  // RC end to end: the ground offers RC every 2 ms (faster than the slot's
-  // 4 ms) with control and video both ways. RC arrives at about 250/s, never
-  // through the receipt statistics (the camera's frame counter shows no loss),
-  // and no RC goes before the peer's nonce is known.
+  // RC end to end: the ground offers RC every 2 ms (faster than the 4 ms
+  // pace) with control and video both ways. RC arrives at about 250/s, always
+  // group-addressed at kRcMcs, never through the receipt statistics (the
+  // camera's frame counter shows no loss), with control alongside.
   {
     Duo d(cfg(0, 0xA1), cfg(1, 0xB1));
-    uint64_t rc_at_cam = 0;
-    for (int i = 0; i < 2000; i++) {
-      d.t++;
-      if (d.t % 2 == 0) d.e[1]->push_rc({0xC8, 0x18, 0x16, uint8_t(d.t)}, d.t);
-      if (d.t % 5 == 0) d.e[1]->push(Stream::Control, dg(d.t, 0, 40), d.t);
-      if (d.t % 2 == 0) d.e[0]->push(Stream::Video, dg(d.t, 0, 200), d.t);
-      if (d.t % Link::kReceiptIntervalMs == 0)
-        for (int s = 0; s < 2; s++) {
-          const auto f = d.e[s]->receipt_frame();
-          d.deliver(1 - s, f);
-        }
-      Handover h;
-      for (int s = 0; s < 2; s++)
-        while (d.e[s]->next(d.t, &h) == Link::Next::Frame) {
-          if (h.rc) {
-            CHECK(s == 1 && h.mcs == kRcMcs && view_mpdu(h.mpdu.data(), h.mpdu.size())->addr1 == group_addr(0x5742));
-            auto r = d.e[0]->on_frame(h.mpdu.data(), h.mpdu.size(), d.t);
-            rc_at_cam += r.v.kind == Verdict::Kind::Deliver && r.v.rc;
-          } else {
-            d.deliver(1 - s, h.mpdu);
-          }
-        }
-    }
-    CHECK(rc_at_cam > 450 && rc_at_cam <= 501);  // 2 s at one per 4 ms at most
-    CHECK(d.e[0]->receiver().rc_lost() == 0 && d.e[0]->receiver().rc_delivered() == rc_at_cam);
-    CHECK(d.e[1]->queues().stats().rc_replaced > 400);
-    // The ground's own unicast counter has no RC in it: the camera's receipts say nothing was lost.
+    d.rc_every = 2;
+    d.run(2000);
+    CHECK(d.rc[0] > 450 && d.rc[0] <= 501 && d.rc_bad == 0);  // 2 s at one per 4 ms at most
+    CHECK(d.e[0]->receiver().rc_lost() == 0 && d.e[0]->receiver().rc_delivered() == d.rc[0]);
+    CHECK(d.e[1]->queues().stats().overflow[2] > 400 && d.e[1]->rc_sent() == d.rc[0]);
     CHECK(d.e[0]->receiver().unique() > 350 && d.e[0]->receiver().highest() == d.e[0]->receiver().unique());
-    CHECK(d.ctl[0] > 350);  // and control went alongside
+    CHECK(d.ctl[0] > 350);
   }
   // Both restart at once: nothing to move on either side.
   {
