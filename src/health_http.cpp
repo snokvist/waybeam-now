@@ -183,7 +183,7 @@ function head(s){
  CH.forEach((ch,i)=>{if(ch.opt)document.getElementById("cv"+i).parentElement.style.display=s[ch.opt]?"":"none";});
  document.getElementById("why").textContent=stale?"":(s.r.length?s.r.join(", "):(s.up?"link up":"link down"));
  document.getElementById("meta").textContent=`ch ${s.ch} · id ${s.id} · up ${Math.floor(s.t/1000)} s · rcpt ${s.ra} ms · q ${s.q} ms`;
- if(s.sc){pill.textContent="scanning";pill.className="pill";}
+ if(s.sc){pill.textContent="scanning";pill.className="pill";if(!scanLoop)scanShow();}
  const sp=document.getElementById("scan");if(s.ro===1&&sp.style.display){sp.style.display="";scanShow();}
  cur={ch:s.ch,id:s.id};
 }
@@ -216,12 +216,12 @@ CH.forEach((c,i)=>{const cv=document.getElementById("cv"+i);
 document.getElementById("raw").addEventListener("toggle",async e=>{if(!e.target.open)return;
  try{document.getElementById("rawpre").textContent=JSON.stringify(await (await fetch("/health",{cache:"no-store"})).json(),null,1);}catch(x){}});
 // D31: the scan and pick (ground only). A pick restarts now_link on it.
-let cur={};
+let cur={}, scanLoop=false;           // scanLoop: scanShow is polling /scan
 const esc=v=>String(v).replace(/[^0-9a-zA-Z .-]/g,"");
 async function scanShow(){
  let r;try{r=await (await fetch("/scan",{cache:"no-store"})).json();}catch(e){setTimeout(scanShow,1000);return;}
  const st=document.getElementById("scst"), b=document.getElementById("scbtn");
- b.disabled=r.state==="scanning";
+ b.disabled=r.state==="scanning";scanLoop=r.state==="scanning";
  st.textContent=r.state==="scanning"?`listening on ${r.ch} (${r.i+1}/${r.n})`:r.state==="done"?`${r.hits.length} heard`+(r.fail.length?`, ${r.fail.length} channels refused`:""):"";
  const g=h=>h.ago===255?"none":h.ago*25<1000?"linked":`${Math.round(h.ago*25/1000)} s ago`;
  document.getElementById("sctab").innerHTML=r.hits.length?"<tr><th>Channel</th><th>Link id</th><th>RSSI</th><th>Ground</th><th>Key</th><th>Also heard on</th><th></th></tr>"+

@@ -597,7 +597,7 @@ int main(int argc, char** argv) {
   FecFilter fec([&out](const uint8_t* p, size_t n) { out[1].send(p, n); });
   // D31: the scan (src/scan.h) runs on this thread; the radio calls are here.
   Scan scan(o.channel);
-  bool scanned_this_sec = false;
+  bool scanned_this_sec = false, scanned_last_sec = false;
   auto scan_json = [&](bool done) {  // without the closing brace: the log line adds fields
     std::string j = std::string("{\"state\":\"") + (done ? "done\"" : "scanning\"");
     if (!done) j += ",\"ch\":" + std::to_string(scan.channel()) + ",\"i\":" + std::to_string(scan.index());
@@ -840,7 +840,10 @@ int main(int argc, char** argv) {
     const HealthSample hs = sample(s.link_up, rc);
     st.sec_rcpt_gap_max_us = st.sec_rcpt_tx_gap_max_us = st.sec_video_wait_max_ms = st.sec_video_send_max_us = 0;
     Health h = assess(hs_prev, hs);
-    if (scanned_this_sec) h.reasons |= kHealthScan;  // down by design, not an outage
+    // Down by design, not an outage; also the second after, which books the
+    // scan's counter gap when frames resume.
+    if (scanned_this_sec || scanned_last_sec) h.reasons |= kHealthScan;
+    scanned_last_sec = scanned_this_sec;
     scanned_this_sec = scan.running();
     hs_prev = hs;
     const std::string reasons = reasons_json(h.reasons);
