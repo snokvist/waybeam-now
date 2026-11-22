@@ -166,8 +166,7 @@ int main() {
     const uint32_t nonce = 0x0BADF00D;
     auto ctl = [&](uint32_t epoch, uint32_t counter, uint32_t tag_nonce, const Psk& key, size_t len = 20) {
       auto f = data(epoch, counter, false, false, len);
-      const uint64_t t = control_tag(key, tag_nonce, f.data(), f.size());
-      for (size_t i = 0; i < kTagLen; i++) f.push_back(uint8_t(t >> (8 * i)));
+      append_control_tag(key, tag_nonce, &f);
       return f;
     };
     // An end without a PSK takes no control at all.

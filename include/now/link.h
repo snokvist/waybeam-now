@@ -90,12 +90,7 @@ class Link {
     out->age_ms = uint32_t(TxQueues::age(now_ms, d->t_ms));
     build_mpdu(up ? peer_ : group_, own_, link_, header(kTypeData, video ? kFlagVideo : 0, c), d->data.data(), d->data.size(),
                &out->mpdu);
-    if (!video) {  // WIRE §4: the tag, little-endian, after the payload
-      const size_t n = out->mpdu.size();
-      const uint64_t tag = control_tag(*c_.psk, peer_nonce_, out->mpdu.data(), n);
-      out->mpdu.resize(n + kTagLen);
-      for (size_t i = 0; i < kTagLen; i++) out->mpdu[n + i] = uint8_t(tag >> (8 * i));
-    }
+    if (!video) append_control_tag(*c_.psk, peer_nonce_, &out->mpdu);  // WIRE §4
     return Next::Frame;
   }
 

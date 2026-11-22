@@ -27,7 +27,6 @@
 #include <atomic>
 #include <deque>
 #include <chrono>
-#include <cctype>
 #include <cinttypes>
 #include <condition_variable>
 #include <cstdio>
@@ -85,13 +84,12 @@ bool load_psk(const std::string& path, Psk* k, std::string* err) {
   size_t len = n;
   while (len && (hex[len - 1] == '\n' || hex[len - 1] == '\r')) len--;
   if (len != 32) return *err = "psk: " + path + " must hold 32 hex digits", false;
-  for (size_t i = 0; i < 16; i++) {
-    unsigned b;
-    if (!std::isxdigit(uint8_t(hex[2 * i])) || !std::isxdigit(uint8_t(hex[2 * i + 1])) ||
-        std::sscanf(hex + 2 * i, "%2x", &b) != 1)
-      return *err = "psk: " + path + " must hold 32 hex digits", false;
-    (*k)[i] = uint8_t(b);
-  }
+  auto nib = [](char c) {
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+  };
+  for (size_t i = 0; i < 32; i++)
+    if (nib(hex[i]) < 0) return *err = "psk: " + path + " must hold 32 hex digits", false;
+  for (size_t i = 0; i < 16; i++) (*k)[i] = uint8_t(nib(hex[2 * i]) << 4 | nib(hex[2 * i + 1]));
   return true;
 }
 
@@ -174,8 +172,6 @@ struct State {
   uint64_t judged_delivered = 0, judged_lost = 0, judged_retried = 0;
   uint64_t rx_delivered[2] = {}, rx_dup = 0, heard = 0;
   uint64_t in_bad = 0;         // empty or oversize datagrams (WIRE §4), not sent
-  uint64_t sec_ctl_bad_tag = 0, sec_ctl_ok = 0;  // this second: tags that failed, and control delivered (D29)
-  uint64_t last_ctl_ok_us = 0;                   // the last control datagram delivered
   int64_t rssi_sum = 0;
   uint64_t rssi_n = 0;
   // Receipts, the beacon (§5.3): own sends that failed; the peer's lost
@@ -406,11 +402,10 @@ int main(int argc, char** argv) {
   const uint64_t t0 = now_us();
   uint64_t next_live = t0 + kLiveIntervalUs;
   std::string verdict = "\"v\":\"down\",\"r\":[]";
-  // D29, for the page: no key / waiting (link down) / peer has no key / key
-  // mismatch (a second of failed tags and none verified) / ok (control
-  // verified in the last 5 s) / idle (none arrived: this end cannot tell
-  // whether the peer accepts what it sends, only the peer's page can).
-  const char* ctl_status = psk ? "waiting" : "no key";
+  // D29: the control status (health.h), judged once a second from the
+  // control delivered and tags failed since the second before.
+  const char* ctl_status = control_status(psk.has_value(), false, false, 0, 0, UINT64_MAX);
+  uint64_t ctl_ok_prev = 0, ctl_bad_prev = 0, ctl_ok_sec = 0;  // ctl_ok_sec: the last second with control delivered
   RxFrame fr;
   // Received video goes through the venc FEC filter (D3): this thread only.
   FecFilter fec([&out](const uint8_t* p, size_t n) { out[1].send(p, n); });
@@ -446,14 +441,8 @@ int main(int argc, char** argv) {
           }
         } else if (v.kind == Verdict::Kind::Deliver) {
           st.rx_delivered[v.video ? 1 : 0]++;
-          if (!v.video) {
-            st.sec_ctl_ok++;
-            st.last_ctl_ok_us = fr.t_us;
-          }
         } else if (v.drop == Drop::Duplicate) {
           st.rx_dup++;
-        } else if (v.drop == Drop::BadTag) {
-          st.sec_ctl_bad_tag++;
         }
       }
       // Outside the lock, never blocking (§5.6); the payload lives in `fr`.
@@ -524,6 +513,14 @@ int main(int argc, char** argv) {
     const QueueStats& qs = l.queues().stats();
     const Statement s = l.statement(now / 1000);  // link_up, queue_ms, capacity: one reading
     const Adapter::Counters rc = ad->counters();
+    {
+      const uint64_t ok = st.rx_delivered[0], bad = l.receiver().drops(Drop::BadTag);
+      if (ok > ctl_ok_prev) ctl_ok_sec = sec_n;
+      ctl_status = control_status(psk.has_value(), s.link_up, l.peer_nonce() != 0, bad - ctl_bad_prev,
+                                  ok - ctl_ok_prev, ctl_ok_sec ? sec_n - ctl_ok_sec : UINT64_MAX);
+      ctl_ok_prev = ok;
+      ctl_bad_prev = bad;
+    }
     std::snprintf(line, sizeof line,
         "{\"ev\":\"sec\",\"t\":%u,\"link_up\":%s,\"mcs\":%u,\"queue_ms\":%u,\"capacity_kbps\":%u,"
         "\"in\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"bad\":%" PRIu64 ",\"expired_video\":%" PRIu64
@@ -549,12 +546,9 @@ int main(int argc, char** argv) {
         out[1].sent, out[0].sent,
         out[0].absent + out[1].absent, out[0].full + out[1].full, out[0].errors + out[1].errors, stmt_sent,
         stmt_missed, fec.recovered, fec.failed_blocks, fec.parity_pkts,
-        (ctl_status = !psk ? "no key" : !s.link_up ? "waiting" : !l.peer_nonce() ? "peer has no key"
-                    : st.sec_ctl_bad_tag && !st.sec_ctl_ok ? "key mismatch"
-                    : st.last_ctl_ok_us && now - st.last_ctl_ok_us < 5000000 ? "ok" : "idle"),
+        ctl_status,
         l.peer_nonce() ? "true" : "false", l.receiver().drops(Drop::NoKey), l.receiver().drops(Drop::BadTag),
         l.receiver().drops(Drop::NewControlEpoch));
-    st.sec_ctl_bad_tag = st.sec_ctl_ok = 0;
     const HealthSample hs = sample(s.link_up, rc);
     st.sec_rcpt_gap_max_us = st.sec_rcpt_tx_gap_max_us = st.sec_video_wait_max_ms = st.sec_video_send_max_us = 0;
     const Health h = assess(hs_prev, hs);

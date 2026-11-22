@@ -62,29 +62,24 @@ class Receiver {
 
   Verdict on_frame(const uint8_t* mpdu, size_t len) {
     Verdict v;
-    auto drop = [&](Drop d) {
-      v.kind = Verdict::Kind::Drop;
-      v.drop = d;
-      drops_[size_t(d)]++;
-      return v;
-    };
     // §7.1 (FCS is the radio layer's: only clean frames reach here).
     auto f = view_mpdu(mpdu, len);
     if (!f || f->fc0 != 0x08 || (f->fc1 & 0x03) != 0 || f->addr3 != link_ || f->addr2 != peer_ ||
         (f->addr1 != own_ && f->addr1 != group_))
-      return drop(Drop::Foreign);
+      return drop(v, Drop::Foreign);
     // §7.2
-    if (f->hdr.magic != kMagic || f->hdr.version != kVersion) return drop(Drop::BadMagic);
+    if (f->hdr.magic != kMagic || f->hdr.version != kVersion) return drop(v, Drop::BadMagic);
     // §7.3
     const LinkHeader& h = f->hdr;
-    if (h.epoch == 0) return drop(Drop::Malformed);
+    const bool video = (h.flags & kFlagVideo) != 0;
+    if (h.epoch == 0) return drop(v, Drop::Malformed);
     if (h.type == kTypeReceipt) {
-      if (f->payload_len != kReceiptLen) return drop(Drop::Malformed);
+      if (f->payload_len != kReceiptLen) return drop(v, Drop::Malformed);
     } else if (h.type == kTypeData) {
-      const size_t min = (h.flags & kFlagVideo) ? 1 : 1 + kTagLen;  // a control frame carries its tag
-      if (f->payload_len < min || f->payload_len > kMaxPayload) return drop(Drop::Malformed);
+      const size_t min = video ? 1 : 1 + kTagLen;  // a control frame carries its tag
+      if (f->payload_len < min || f->payload_len > kMaxPayload) return drop(v, Drop::Malformed);
     } else {
-      return drop(Drop::Malformed);
+      return drop(v, Drop::Malformed);
     }
     v.retry_bit = f->retry();
     // §7.4
@@ -97,31 +92,29 @@ class Receiver {
     }
     // §7.5
     heard_this_interval_ = true;
-    // §7.6
-    if (h.type == kTypeData && !(h.flags & kFlagVideo)) return control(*f, mpdu, len, v);
+    // §7.6: control passes its tag and replay state first (D29); then both
+    // streams count in the receipt statistics, and video is a duplicate unless
+    // its counter is new.
     if (h.type == kTypeData) {
-      if (h.counter > highest_) {
+      if (!video) {
+        const Drop d = control(h, mpdu, len);
+        if (d != Drop::None) return drop(v, d);
+      }
+      const bool fresh = h.counter > highest_;
+      if (fresh) {
         highest_ = h.counter;
         unique_++;
         if (f->retry()) retried_++;
-        v.kind = Verdict::Kind::Deliver;
-        v.video = (h.flags & kFlagVideo) != 0;
-        v.payload = f->payload;
-        v.payload_len = f->payload_len;
-        return v;
       }
-      v.kind = Verdict::Kind::Drop;  // a duplicate still counts as heard (§5)
-      v.drop = Drop::Duplicate;
-      drops_[size_t(Drop::Duplicate)]++;
+      if (!fresh && video) return drop(v, Drop::Duplicate);  // a duplicate still counts as heard (§5)
+      v.kind = Verdict::Kind::Deliver;
+      v.video = video;
+      v.payload = f->payload;
+      v.payload_len = f->payload_len - (video ? 0 : kTagLen);
       return v;
     }
     // §7.7
-    if (h.counter <= last_receipt_seq_) {
-      v.kind = Verdict::Kind::Drop;
-      v.drop = Drop::StaleReceipt;
-      drops_[size_t(Drop::StaleReceipt)]++;
-      return v;
-    }
+    if (h.counter <= last_receipt_seq_) return drop(v, Drop::StaleReceipt);
     last_receipt_seq_ = h.counter;
     v.kind = Verdict::Kind::Receipt;
     v.receipt = *decode_receipt(f->payload, f->payload_len);
@@ -158,45 +151,33 @@ class Receiver {
   uint32_t unique() const { return unique_; }
   uint32_t retried() const { return retried_; }
   uint64_t drops(Drop d) const { return drops_[size_t(d)]; }
-  bool has_psk() const { return psk_.has_value(); }
   uint32_t nonce() const { return nonce_; }
 
  private:
-  // §7.6 for a control frame (D29).
-  Verdict control(const FrameView& f, const uint8_t* mpdu, size_t len, Verdict& v) {
-    auto drop = [&](Drop d) {
-      v.kind = Verdict::Kind::Drop;
-      v.drop = d;
-      drops_[size_t(d)]++;
-      return v;
-    };
-    if (!psk_) return drop(Drop::NoKey);
-    const size_t body = len - kTagLen;
-    uint64_t tag = 0;
-    for (int i = 7; i >= 0; i--) tag = (tag << 8) | mpdu[body + size_t(i)];
-    if (tag != control_tag(*psk_, nonce_, mpdu, body)) return drop(Drop::BadTag);
-    const LinkHeader& h = f.hdr;
+  Verdict drop(Verdict& v, Drop d) {
+    v.kind = Verdict::Kind::Drop;
+    v.drop = d;
+    drops_[size_t(d)]++;
+    return v;
+  }
+
+  // §7.6 for a control frame (D29): the tag and the control replay state.
+  // None: deliver it.
+  Drop control(const LinkHeader& h, const uint8_t* mpdu, size_t len) {
+    if (!psk_) return Drop::NoKey;
+    if (!verify_control_tag(*psk_, nonce_, mpdu, len)) return Drop::BadTag;
     if (ctl_epoch_ && h.epoch != ctl_epoch_) {
       // The peer restarted, or a recording from before it did: either way,
       // nothing tagged under the old nonce may verify again.
       ctl_highest_ = 0;
       nonce_ = next_nonce(*psk_, nonce_, h.epoch);
       ctl_epoch_ = h.epoch;
-      return drop(Drop::NewControlEpoch);
+      return Drop::NewControlEpoch;
     }
     ctl_epoch_ = h.epoch;
-    if (h.counter <= ctl_highest_) return drop(Drop::Duplicate);
+    if (h.counter <= ctl_highest_) return Drop::Duplicate;
     ctl_highest_ = h.counter;
-    if (h.counter > highest_) {  // the receipt statistics count control too
-      highest_ = h.counter;
-      unique_++;
-      if (f.retry()) retried_++;
-    }
-    v.kind = Verdict::Kind::Deliver;
-    v.video = false;
-    v.payload = f.payload;
-    v.payload_len = f.payload_len - kTagLen;
-    return v;
+    return Drop::None;
   }
 
   Mac own_, peer_, group_, link_;

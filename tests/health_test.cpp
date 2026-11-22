@@ -120,5 +120,14 @@ int main() {
     b.rx_unique = 1;
     CHECK(assess(fresh, b).rx_lost == 0 && assess(fresh, b).verdict == Health::Verdict::Good);
   }
+  // D29: the control status, every arm.
+  CHECK(std::string(control_status(false, true, true, 0, 9, 0)) == "no key");
+  CHECK(std::string(control_status(true, false, true, 0, 9, 0)) == "waiting");
+  CHECK(std::string(control_status(true, true, false, 0, 9, 0)) == "peer has no key");
+  CHECK(std::string(control_status(true, true, true, 3, 0, 0)) == "key mismatch");
+  CHECK(std::string(control_status(true, true, true, 3, 1, 0)) == "ok");  // a restart's few bad tags
+  CHECK(std::string(control_status(true, true, true, 0, 0, 4)) == "ok");
+  CHECK(std::string(control_status(true, true, true, 0, 0, 5)) == "idle");
+  CHECK(std::string(control_status(true, true, true, 0, 0, UINT64_MAX)) == "idle");
   return check_done("health");
 }

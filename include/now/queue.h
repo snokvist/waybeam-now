@@ -55,7 +55,7 @@ class TxQueues {
   // The next datagram to hand over, control first, after dropping what has
   // passed its deadline. `control_ok` false: control waits (D29: no peer
   // nonce yet) and only video is handed over.
-  std::optional<Datagram> pop(uint64_t now_ms, bool control_ok = true) {
+  std::optional<Datagram> pop(uint64_t now_ms, bool control_ok) {
     expire(now_ms);
     for (Stream s : {Stream::Control, Stream::Video}) {
       auto& q = q_[idx(s)];

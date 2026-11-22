@@ -168,6 +168,21 @@ inline uint64_t control_tag(const Psk& k, uint32_t nonce, const uint8_t* mpdu, s
   return s.final();
 }
 
+// Appends the tag to a built control MPDU (WIRE §4), little-endian.
+inline void append_control_tag(const Psk& k, uint32_t nonce, std::vector<uint8_t>* f) {
+  const uint64_t t = control_tag(k, nonce, f->data(), f->size());
+  for (size_t i = 0; i < kTagLen; i++) f->push_back(uint8_t(t >> (8 * i)));
+}
+
+// Whether a received control MPDU's last kTagLen bytes are its tag under this
+// key and nonce. `len` includes the tag; the caller has checked the length.
+inline bool verify_control_tag(const Psk& k, uint32_t nonce, const uint8_t* mpdu, size_t len) {
+  const size_t body = len - kTagLen;
+  uint64_t t = 0;
+  for (size_t i = kTagLen; i-- > 0;) t = (t << 8) | mpdu[body + i];
+  return t == control_tag(k, nonce, mpdu, body);
+}
+
 // WIRE §7, step 6: the control nonce after a move, derived under the PSK from
 // the current nonce and the new sender epoch (both LE), never 0.
 inline uint32_t next_nonce(const Psk& k, uint32_t nonce, uint32_t epoch) {
