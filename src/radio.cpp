@@ -474,14 +474,6 @@ bool Adapter::pop_rx(RxFrame* out, int timeout_ms) {
   return true;
 }
 
-uint64_t Adapter::drop_rx_queue() {
-  Impl& im = *impl_;
-  std::lock_guard<std::mutex> lk(im.q_mu);
-  const uint64_t n = im.q.size();
-  im.q.clear();
-  return n;
-}
-
 int Adapter::rx_fd() const { return impl_->evfd; }
 
 void Adapter::set_scan(bool on) { impl_->scan = on; }

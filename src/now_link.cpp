@@ -209,7 +209,6 @@ struct State {
   uint64_t rx_delivered[2] = {}, rx_dup = 0, heard = 0;
   uint64_t in_bad = 0;         // empty or oversize datagrams (WIRE §4), not sent
   uint64_t in_stale = 0;       // queued in the kernel before the reader started, dropped
-  uint64_t rx_stale = 0;       // heard before the main loop started, dropped
   // The tunnel (D32): packets and bytes from wbn0 to the link and from the
   // link to wbn0; drops at the bulk and port-14550 caps; failed writes.
   struct TunCounters {
@@ -760,16 +759,11 @@ int main(int argc, char** argv) {
     else if (owner.load(std::memory_order_relaxed) == kJump) owner = kIdle;
   };
   // What the radio queued before this loop is stale: the RTL8812EU hands up
-  // about 8 frames it buffered during InitWrite within 1.5 ms of the RX
-  // start, about 1.2 s older than the live stream behind them; forwarded,
-  // they lead it with a gap (BENCH 2026-11-22). This loop starts about 36 ms
-  // after the RX start on x86. Dropped once and counted, as the inputs'
-  // stale drain (D5).
-  {
-    const uint64_t stale = ad->drop_rx_queue();
-    std::lock_guard<std::mutex> lk(st.mu);
-    st.rx_stale = stale;
-  }
+  // frames it buffered during InitWrite, about 1.2 s older than the live
+  // stream behind them (BENCH 2026-11-22). Dropped once and counted, as the
+  // inputs' stale drain (D5).
+  uint64_t rx_stale = 0;
+  while (rx_stale < 4096 && ad->pop_rx(&fr, 0)) rx_stale++;
   while (!g_stop) {
     scan_tick();
     const uint64_t t_pass = now_us();
@@ -948,7 +942,7 @@ int main(int argc, char** argv) {
         qs.queued[1], qs.queued[0], st.in_bad, st.in_stale, qs.expired[1], qs.expired[0], qs.overflow[1], qs.overflow[0],
         st.sent[1], st.sent[0], st.blind, st.send_fail, st.judged_delivered, st.judged_lost, st.judged_retried, st.sec_video_wait_max_ms, st.sec_video_send_max_us,
         st.rx_delivered[1], st.rx_delivered[0], st.rx_dup, st.heard,
-        st.rssi_n ? double(st.rssi_sum) / double(st.rssi_n) : 0.0, rc.rx_fcs_host, rc.rx_unverified, rc.rx_stbc, st.rx_stale, rc.rx_dropped_q, st.rcpt_send_fail,
+        st.rssi_n ? double(st.rssi_sum) / double(st.rssi_n) : 0.0, rc.rx_fcs_host, rc.rx_unverified, rc.rx_stbc, rx_stale, rc.rx_dropped_q, st.rcpt_send_fail,
         st.rcpt_heard, st.rcpt_lost, st.rcpt_late, st.rcpt_rejected, double(st.sec_rcpt_gap_max_us) / 1000.0,
         double(st.sec_rcpt_tx_gap_max_us) / 1000.0,
         out[1].sent, out[0].sent,

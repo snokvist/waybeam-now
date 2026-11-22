@@ -1780,7 +1780,8 @@ captured from before the ground starts (`tcpdump` on `lo`). Raw:
 | Ground | Build | First forwarded, then the jump | Audio missing | Video missing |
 |---|---|---|---|---|
 | RTL8812EU (1-1) | `227502f` | 2 audio, 5 video | 62 | 1,119 |
-| RTL8812EU (1-1) | this fix | none | 0 | 0 (`rx.stale` 13) |
+| RTL8812EU (1-1) | this fix, first form | none | 0 | 0 (`rx.stale` 13) |
+| RTL8812EU (1-1) | this fix, final | none | 0 | 0 (`rx.stale` 56; the MT7612U ground also up) |
 | MT7612U (1-3) | `227502f` | none | 0 | 0 |
 
 **Cause, timed with a debug build** (host µs per RX callback, the 802.11
@@ -1790,12 +1791,16 @@ frames, sequence 3065–3072. The next frame is 1,425 sequence numbers later
 during its own initialization and was deaf for the rest of it. The RX queue
 never filled. `now_link`'s main loop starts 36 ms after the RX start.
 
-**Fix:** the main loop drops what is queued when it starts (`rx.stale`), as
-the inputs already do (D5). `rx.queue_full` now reports the RX queue's
+**Fix:** before its main loop, `now_link` drains the RX queue with
+`pop_rx(&fr, 0)` and counts it as `rx.stale`, as the inputs already do (D5). `rx.queue_full` now reports the RX queue's
 overflow, which `now_link` never printed.
 
 **Counterparts:**
-- **One run per arm.**
+- **One run per arm.** In the final arm, the 1-2 packet gaps later in the
+  run match that ground's own `rx_lost` (ch 100 loss, and it was not the
+  camera's acking peer).
+- **`now_bench`** probably has the same backlog: a 1.2 s sample in its
+  latency statistics at start. Not changed.
 - **The fix rests on timing:** the backlog arrived at +1.5 ms, the loop
   started at +36 ms on x86. A slower ground widens that margin, since only
   the loop start moves.
