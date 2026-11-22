@@ -1697,3 +1697,28 @@ differences over the seconds the link was up. Raw logs:
   ch 36 went bad on the same day.
 - **Counterpart:** one run per channel, 49 s each, one ground chip; a busy
   neighbour can come and go.
+
+## 2026-11-22 — D32: the synced jump on air
+
+Camera .232 RTL8812EU (`-48`), keyed (`--psk`), its state in `/tmp/ns-j`;
+grounds RTL8812CU (`0bda:c812@5-1`, `-48`) and MT7612U (`0e8d:7612@1-3`,
+`-80`), keyed, page on :8097. Both start on ch 44, link 5742. Jumps posted to
+`/jump?channel=N`. Raw logs: `bench/logs/2026-11-22-jump/`.
+
+| Trial | Result |
+|---|---|
+| J1, 8812CU, 44 → 52 → 44 in one 90 s run | Both ends logged announce/armed, retune, commit, twice; both state files end on 44. The link was up all 78 s of the ground's report; `/live` showed the new channel committed about 2.5 s after the request. A scan posted during the second jump: 409 "a jump is under way" |
+| J2, MT7612U, 44 → 52, the camera killed (SIGTERM) 1.5 s after the request | The camera had armed and retuned, not committed: its state stays 44 (the power-cut case). The ground heard nothing on 52 and went back to 44 at 10 s, writing nothing |
+
+Health: each jump's seconds read `jump` (4 seconds per jump in J1, one with
+`rx_lost` too); J2's trial seconds read `down,jump`.
+
+Counterparts:
+
+- **One run per ground chip,** both near field; a jump at range, or onto a
+  busy channel (ch 100 here loses 5–17 % of first airings), is not tested.
+- **J2 kills the camera, not the ground.** A ground killed mid-trial boots
+  its stored channel by the same rule (no commit before the 2 s), not run.
+- **A lost JUMP was not forced:** with ten copies 50 ms apart none was lost;
+  the camera-killed case covers what a camera that never moved looks like
+  to the ground.
