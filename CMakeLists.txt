@@ -68,6 +68,10 @@ target_compile_options(lodepng PRIVATE -w)
 # link their SoC's overlay backend instead.
 add_executable(wbn_osd src/osd/wbn_osd.c src/osd/osd_backend_file.c)
 target_link_libraries(wbn_osd PRIVATE wbn_osd_core wbn_sys lodepng)
+# The SoC backends load their SDK at run time, so the host compiles them too
+# (compile only: they are linked by the camera builds, DISTRIBUTION.md).
+add_library(wbn_osd_backends OBJECT src/osd/osd_backend_mirgn.c)
+target_include_directories(wbn_osd_backends PRIVATE src/osd)
 
 enable_testing()
 foreach(t wire receiver sender queue link health tunnel)

@@ -29,6 +29,7 @@
 enum {
   FALLBACK_K = 12,         // 24x36 cells: the window size proven on both SoCs
   REBIND_AFTER_MS = 1000,  // commits failing this long: rebuild the overlay
+  RETRY_MS = 1000,         // a build that failed is tried again this much later
   KEEPALIVE_MS = 3000,     // --canvas-keepalive: resend when DRAWs stall this long
 };
 
@@ -200,7 +201,7 @@ int main(int argc, char** argv) {
   uint16_t* buf = NULL;
   int stride = 0, open = 0, fallback = 0, failed = 0;
   uint64_t renders = 0, commits = 0, rects = 0, commit_err = 0, rebuilds = 0, keepalives = 0;
-  uint64_t fail_since = 0, last_draw_us = 0;
+  uint64_t fail_since = 0, last_draw_us = 0, retry_at = 0;
   uint32_t last_gen = 0;
   const uint64_t t0 = wbn_now_us(), tick_us = 1000000u / hz;
   uint64_t next_tick = t0, next_stats = t0 + (uint64_t)stats_s * 1000000u, next_size = t0;
@@ -243,7 +244,7 @@ int main(int argc, char** argv) {
     }
     // (Re)build when the size changed, or the overlay has been failing.
     const int stale = open && fail_since && now - fail_since >= REBIND_AFTER_MS * 1000u;
-    if (want_w != vw || want_h != vh || stale || (!open && want_w && now >= next_tick)) {
+    if (want_w != vw || want_h != vh || stale || (!open && want_w && now >= retry_at)) {
       if (open) {
         osd_backend_close();
         osd_font_free(&font);
@@ -275,6 +276,7 @@ int main(int argc, char** argv) {
                  used);
         } else {
           osd_font_free(&font);
+          retry_at = now + RETRY_MS * 1000u;
           printf("{\"ev\":\"overlay_failed\",\"video\":\"%dx%d\"}\n", vw, vh);
         }
         fflush(stdout);
