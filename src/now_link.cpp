@@ -627,13 +627,16 @@ int main(int argc, char** argv) {
   // The health reasons for a retune by design (scan, jump): this second's and the last's.
   uint32_t moved_this_sec = 0, moved_last_sec = 0;
   // Busy airtime. The scan's dwells say which engine answered (/scan
-  // busy_src). On the home channel, while nothing else owns the radio,
-  // kBusyWindowUs windows back to back; each second's mean is /live's bp
-  // (-1: no reading) and bt whether this radio sent in them.
+  // busy_src). On the ground's home channel, while nothing else owns the
+  // radio, kBusyWindowUs windows back to back; each second's mean is /live's
+  // bp (-1: no reading) and bt whether this radio sent in them. Not on a
+  // camera: arming and reading take the TX mutex, which lengthened the
+  // longest video send from 2.7 to 10 ms (bench 2026-11-22), and a sender's
+  // CLM reads low anyway.
   std::optional<bool> busy_clm;
   constexpr uint32_t kBusyWindowUs = 200000;
   uint64_t busy_due = 0;  // when the armed window has elapsed; 0: none armed
-  bool busy_ok = true;    // false once the chip arms none
+  bool busy_ok = o.role == 1;  // false on a camera, and once the chip arms none
   uint32_t busy_sum = 0, busy_n = 0;
   bool busy_tx = false;
   int bp = -1, bt = 0;

@@ -369,12 +369,15 @@ status record: nothing acts on it today (no adaptor for waybeam_venc).
     quiet channel. One window is a sample (devourer measured a per-window
     spread of about 36 points on an ambient channel), so rank channels on
     several scans.
-  - **On the home channel** both ends arm 200 ms windows back to back while
+  - **On the home channel** the ground arms 200 ms windows back to back while
     no scan or jump owns the radio. `/live` shows the last second's mean as
-    `bp` (`-1`: no reading), and `bt` is 1 when this radio sent during those
-    windows. A sender's CLM then reads low (deaf while sending) and the
-    MT7612U's high, so a camera's `bp` is indicative only. The per-second
-    line carries the same as `busy.pct` and `busy.own_tx`.
+    `bp` (`-1`: no reading), and `bt` is 1 when the ground sent during those
+    windows (its receipts and control: the MT7612U then counts them too).
+    The figure includes the link's own video. The per-second line carries
+    the same as `busy.pct` and `busy.own_tx`. A camera reports `-1`: arming
+    and reading take the TX mutex, which lengthened its longest video send
+    from 2.7 to 10 ms on .232, and its CLM reads low while it sends (4–7 %
+    beside the ground's 33 %, BENCH 2026-11-22).
 
 ## 8. The adapters, as measured
 
