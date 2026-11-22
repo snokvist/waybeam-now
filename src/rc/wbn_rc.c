@@ -23,6 +23,15 @@
 // termios2 + BOTHER for 420000 baud; <asm/termbits.h> and <termios.h>
 // conflict, so only the former.
 #include <asm/termbits.h>
+#ifndef BOTHER
+#define BOTHER 0010000
+#endif
+#ifndef TCGETS2  // musl's headers leave these out
+#define TCGETS2 _IOR('T', 0x2A, struct termios2)
+#endif
+#ifndef TCSETS2
+#define TCSETS2 _IOW('T', 0x2B, struct termios2)
+#endif
 
 #include "crsf_fwd.h"
 
