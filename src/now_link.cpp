@@ -75,7 +75,7 @@ struct Opts {
   std::vector<std::string> statement_out;
   uint16_t http_port = kHealthHttpPort;  // 0: no health page
   unsigned tx_report = 8;  // a TX report on every Nth frame; 0: none (ARCHITECTURE §8, D25)
-  unsigned retry = 16;     // the chip's retry limit (D21; D33 tests 5-7 against it)
+  unsigned retry = RadioCfg{}.retry_limit;  // the chip's retry limit (D21; D33 tests 5-7 against it)
   bool mute = false;       // bench: no ACKs, no receipts, so the peer stays down and sends blind (D23)
   bool verbose = false;
   std::string psk;         // D29: the PSK file; empty = no control
