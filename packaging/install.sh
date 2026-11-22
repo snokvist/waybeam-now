@@ -17,6 +17,10 @@ MARGIN_KB=256
 
 die() { echo "install: $*" >&2; exit 1; }
 [ -f "$MANIFEST" ] || die "no MANIFEST next to install.sh"
+case "$*" in
+	"" | --remove) ;;
+	*) die "usage: $0 [--remove]" ;;
+esac
 
 # MANIFEST: "VERSION=..." and "PLATFORMS=..." lines, then "<sha256> <size> <path>".
 VERSION=$(sed -n 's/^VERSION=//p' "$MANIFEST")
@@ -55,13 +59,13 @@ need_kb=$(files | while read -r _ size path; do
 	[ "$path" = "$CONF" ] && [ -f "$ROOT$CONF" ] && size=$old
 	echo $(( (size - old) / 1024 + 1 ))
 done | awk '{ s += $1 } END { print s + 0 }')
-free_kb=$(df -k "$ROOT/overlay" | awk 'NR == 2 { print $4 }')
-[ "$free_kb" -ge $((need_kb + MARGIN_KB)) ] ||
-	die "/overlay has ${free_kb} KB free, needs ${need_kb} KB + ${MARGIN_KB} KB margin"
+free_kb() { df -k "$ROOT/overlay" | awk 'NR == 2 { print $4 }'; }
+[ "$(free_kb)" -ge $((need_kb + MARGIN_KB)) ] ||
+	die "/overlay has $(free_kb) KB free, needs ${need_kb} KB + ${MARGIN_KB} KB margin"
 
 echo "waybeam-now $VERSION on $PLATFORM"
 stop_service
-files | while read -r sum _ path; do
+files | while read -r sum size path; do
 	src="$HERE/files$path" dst="$ROOT$path"
 	if [ "$path" = "$CONF" ] && [ -f "$dst" ]; then
 		echo "keep $path (operator config)"
@@ -72,14 +76,20 @@ files | while read -r sum _ path; do
 		continue
 	fi
 	mkdir -p "$(dirname "$dst")"
-	# Truncating frees the old blocks on jffs2, where rm of a running binary may not.
-	[ -f "$dst" ] && : > "$dst"
+	# The old file stays until the rename, unless there is no room for both:
+	# then truncating it frees its blocks on jffs2 (rm of a running binary
+	# may not), and a failed copy leaves it empty until a re-run.
+	if [ -f "$dst" ] && [ "$(free_kb)" -lt $((size / 1024 + MARGIN_KB)) ]; then
+		echo "no room for both copies of $path: replacing in place"
+		: > "$dst"
+	fi
 	cp "$src" "$dst.new" && sha_ok "$sum" "$dst.new" ||
 		{ rm -f "$dst.new"; die "copy failed: $path"; }
 	chmod "$(stat -c %a "$src")" "$dst.new"
-	mv "$dst.new" "$dst" && echo "installed $path"
+	mv "$dst.new" "$dst" || die "rename failed: $path"
+	echo "installed $path"
 done || exit 1
 
 [ -n "$ROOT" ] && exit 0
 # The service refuses to start while the config names no adapter.
-"$INIT" start || echo "installed; set ADAPTER in $CONF, then run $INIT start"
+"$INIT" start || echo "installed; the service did not start (reason above): $INIT start once it can"

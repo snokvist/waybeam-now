@@ -213,7 +213,8 @@ pushes to the camera, not if cameras ever pull.
      when `rm` cannot), copy to `f.new`, check, `mv` over;
   5. never overwrite an operator config;
   6. a sensor driver change says that a reboot is needed.
-  `install.sh --remove` deletes what MANIFEST lists and leaves the configs.
+  `install.sh --remove` deletes what MANIFEST lists and leaves the configs
+  and the state directory (`/etc/waybeam-now/state`).
 - **One radio owner.** waybeam-now, a standalone waybeam-link and the hub with
   its in-process link all claim the same USB adapter. Each init script refuses
   to start while another owner runs (`pidof`, never `ps | grep`), and the

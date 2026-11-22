@@ -28,5 +28,6 @@ install -m 0755 "$PKG/install.sh" "$ROOT/install.sh"
 	done)
 } > "$ROOT/MANIFEST"
 mkdir -p "$OUT"
-tar -C "$STAGE" --owner=0 --group=0 --sort=name -cf "$OUT/$NAME.tar" "$NAME"
+tar -C "$STAGE" --owner=0 --group=0 --sort=name \
+	--mtime="@$(git -C "$PKG" log -1 --format=%ct)" -cf "$OUT/$NAME.tar" "$NAME"
 echo "$OUT/$NAME.tar"
