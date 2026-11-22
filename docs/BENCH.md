@@ -1516,3 +1516,62 @@ echoes every control datagram back (`--control-out` = its own
   `ok` with a mismatched key: an end that receives no control cannot see a
   mismatch, so `ok` now needs a verified control datagram in the last 5 s,
   and `idle` says nothing arrived.
+
+### 2026-11-22 D29 follow-up: restarts, size limit, other grounds, CPU, hash speed
+
+Same setup as the entry above unless noted (camera .232 RTL8812EU, −48 qdB;
+ground MT7612U, −80 qdB; ch100; control echoed by the camera). Builds:
+`feature/control-auth` at `b380877` (the faster hash and the stale-input
+drop). Raw logs: `bench/logs/2026-11-22-v3/t6…t13`.
+
+| Run | What | Sent | Echoed | Nonce moves | Bad tags | Notes |
+|---|---|---|---|---|---|---|
+| t6, 80 s | ground restarted at 35 s | 3,600 | 3,479 | camera 1 | camera 29 | 81 overflowed the new ground's 32-deep queue while it waited for the camera's nonce; 29 were its backlog, tagged for the nonce the camera then left |
+| t7, 80 s | both restarted at 35 s | 3,600 | 3,516 | 0 | 0 | worst round trip **673 ms**: input queued in the kernel during bring-up (below) |
+| t7b, 80 s | t7 again, with the stale-input drop | 3,600 | 3,498 | 0 | 0 | 85 stale datagrams dropped at start; worst round trip 90 ms |
+| t8a, 30 s | 3,793 B control (one over) | 440 | 0 | 0 | 0 | all 440 refused at input (`in.bad`), none on the air |
+| t8b, 30 s | 3,792 B control (the limit) | 440 | 440 | 0 | 0 | 3,836-byte MPDUs through the MT7612U; round trip p99 16 ms |
+| t10, 60 s | ground RTL8812EU (local, −48 qdB) | 2,600 | 2,549 | 0 | 0 | 49 stale at the slower bring-up; p99 11.9 ms |
+| t11, 60 s | ground RTL8812CU (−48 qdB) | 2,600 | 2,524 | 0 | 0 | 75 stale; p99 11.7 ms |
+| t12, 30 s | camera keyed, ground no key | 1,100 | 0 | 0 | 0 | ground `no key`, camera `peer has no key`; video flows |
+| t13, 194 s | soak (planned 300 s, cut to the 3-minute rule) | 9,590 echoed | | 0 | 0 | link up all 194 s; every second from the third on ≥ 45 of 50; 0 FEC failed blocks |
+
+- **Stale input (fixed in `b380877`).** `now_link` binds its sockets before
+  the radio comes up and starts reading after; what an application sent in
+  between waited in the kernel and was stamped when read, so no deadline saw
+  that age. In t6 the nonce move happened to discard it; in t7 it was
+  delivered 673 ms late. The reader now drops what is queued when it starts
+  (`in.stale`). At a camera start that is about 200 venc datagrams (about
+  0.2 s of video), which used to go out late in one burst.
+- **A sender restart costs control already queued**: up to one queue (32
+  datagrams, 200 ms) tagged for a nonce the receiver is about to leave, plus
+  the time the link is down. That follows from D29: an untagged epoch
+  change must not reset the receiver's control state.
+- **Camera CPU, `now_link`, % of one core, 50 s per arm, live video:**
+
+  | Arm | CPU |
+  |---|---|
+  | almost no control (1/s) | 15.7 |
+  | 100/s × 3,792 B each way, new hash | 21.9 · 21.9 |
+  | the same, old (byte-wise) hash | 21.0 · 22.7 |
+
+  Control at that rate (about 3 Mbit/s each way) costs about 6 points of a
+  core; the hash's share of it is below the run-to-run spread (expected
+  0.6 points, spread 1.7). The same load raised the round trip (p50 11–27
+  ms, p99 31–68 ms) and cost video 69 and 197 datagrams of 60,000 in two
+  runs: control goes first (D13) and takes airtime from video at that rate.
+- **Hash speed** (`36134e7`, whole 8-byte words in `update()`), per control
+  tag, old → new, the same digests on 400,000 random inputs:
+
+  | MPDU | x86 dev host | SSC338Q (Cortex-A7, live video running) |
+  |---|---|---|
+  | 45 B | 60 → 25 ns | 974 → 632 ns |
+  | 144 B | 170 → 51 ns | 2,542 → 1,468 ns |
+  | 1,044 B | 1,185 → 289 ns | 16.9 → 9.1 µs |
+  | 3,828 B | 4,090 → 1,064 ns | 61.3 → 32.8 µs |
+
+  The camera build has NEON enabled, but the hash compiles to scalar code:
+  it is one serial chain of 64-bit add, rotate and xor.
+- **Counterpart:** one camera adapter (RTL8812EU), three grounds, near field,
+  short runs; the CPU arms are single runs of 50 s with live video, so only
+  differences above about 2 points mean anything.
