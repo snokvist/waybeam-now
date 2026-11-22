@@ -120,7 +120,7 @@ header. On the air it is 64 bytes with the FCS.
 | 4 | 4 | highest | highest DATA frame counter delivered in that epoch. 0 if none |
 | 8 | 4 | unique | DATA frames delivered in that epoch |
 | 12 | 4 | retried | of those, how many were delivered from a copy with the 802.11 Retry bit set |
-| 16 | 4 | ctl_nonce | this end's control nonce (D29): 0 if it holds no PSK; otherwise random, never 0, drawn at start and moved by one (never to 0) each time it takes control from a new sender epoch (section 7, step 6) |
+| 16 | 4 | ctl_nonce | this end's control nonce (D29): 0 if it holds no PSK; otherwise random, never 0, drawn at start and moved each time it takes control from a new sender epoch (section 7, step 6) |
 | 20 | 1 | heard_ago | receipt intervals since this end last heard the peer. 0 = within the current interval; saturates at 255; 255 whenever no peer epoch is held |
 | 21 | 3 | reserved | sent as 0, ignored on receipt |
 
@@ -175,8 +175,12 @@ For each received frame, in order:
      against this end's current nonce. Count either;
    - if a control sender epoch is held and the frame's epoch differs (the
      peer restarted, or a recording from before it did): drop it, move this
-     end's nonce by one (never to 0), hold the frame's epoch, and set the
-     highest control counter to 0. Nothing tagged under the old nonce
+     end's nonce, hold the frame's epoch, and set the highest control
+     counter to 0. The next nonce is the low 32 bits of SipHash-2-4 under
+     the PSK over (current nonce LE || frame's epoch LE), 1 if that is 0, so
+     it cannot be predicted without the key: receipts are untagged, and a
+     predictable nonce could be announced in a forged receipt to harvest
+     frames for a later replay. Nothing tagged under the old nonce
      verifies again; the peer learns the new nonce from the next receipt.
      The link epoch does not change, so the peer sees no restart;
    - otherwise hold the frame's epoch; drop the frame as a duplicate unless

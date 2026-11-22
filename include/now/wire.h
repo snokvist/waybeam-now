@@ -31,7 +31,7 @@ constexpr size_t kFcsLen = 4;
 constexpr uint8_t kMagic = 0x4E;
 constexpr uint8_t kVersion = 3;
 enum : uint8_t { kTypeData = 0, kTypeReceipt = 1 };
-enum : uint8_t { kFlagVideo = 0x01, kFlagTrial = 0x02 };  // DATA flags byte
+enum : uint8_t { kFlagVideo = 0x01, kFlagTrial = 0x02 };  // DATA flags byte; trial: reserved, sent as 0 (WIRE §3)
 constexpr uint8_t kFcRetry = 0x08;  // frame control byte 1, bit 3
 
 // ---- WIRE §1: addresses, all derived from link_id + role --------------------
@@ -166,6 +166,16 @@ inline uint64_t control_tag(const Psk& k, uint32_t nonce, const uint8_t* mpdu, s
   s.update(mpdu + 4, 18);
   s.update(mpdu + kDot11Len, len - kDot11Len);
   return s.final();
+}
+
+// WIRE §7, step 6: the control nonce after a move, derived under the PSK from
+// the current nonce and the new sender epoch (both LE), never 0.
+inline uint32_t next_nonce(const Psk& k, uint32_t nonce, uint32_t epoch) {
+  uint8_t m[8];
+  put_le32(m, nonce);
+  put_le32(m + 4, epoch);
+  const uint32_t n = uint32_t(siphash24(k, m, sizeof m));
+  return n ? n : 1;
 }
 
 // ---- WIRE §5: RECEIPT payload ------------------------------------------------

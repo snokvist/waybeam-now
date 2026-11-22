@@ -108,7 +108,8 @@ void usage() {
                "  --control-out PATH   send received control datagrams to this socket\n"
                "  (a PATH may be @name: an abstract socket; waybeam_venc unix://name sends to @name;\n"
                "   an output is an absolute path, @name, or udp://A.B.C.D:PORT, e.g. waybeam-hub's RTP input)\n"
-               "  --psk FILE           the pre-shared key, 32 hex digits, mode 600: control works only with\n"
+               "  --psk FILE           the pre-shared key: exactly 32 hex digits (one optional newline),\n"
+               "                       mode 600. Control works only with\n"
                "                       the same key on both ends (D29); without it, video only\n"
                "  --statement-out PATH send the capacity statement here every 100 ms (repeatable)\n"
                "  --http-port N        the link health page and /health JSON (default 8093; 0 = off)\n"
@@ -404,9 +405,9 @@ int main(int argc, char** argv) {
   const uint64_t t0 = now_us();
   uint64_t next_live = t0 + kLiveIntervalUs;
   std::string verdict = "\"v\":\"down\",\"r\":[]";
-  // D29, for the page: no key / peer has no key / key mismatch (a second of
-  // failed tags and none verified while up) / ok.
-  const char* ctl_status = psk ? "ok" : "no key";
+  // D29, for the page: no key / waiting (link down) / peer has no key / key
+  // mismatch (a second of failed tags and none verified) / ok.
+  const char* ctl_status = psk ? "waiting" : "no key";
   RxFrame fr;
   // Received video goes through the venc FEC filter (D3): this thread only.
   FecFilter fec([&out](const uint8_t* p, size_t n) { out[1].send(p, n); });
@@ -542,8 +543,8 @@ int main(int argc, char** argv) {
         out[1].sent, out[0].sent,
         out[0].absent + out[1].absent, out[0].full + out[1].full, out[0].errors + out[1].errors, stmt_sent,
         stmt_missed, fec.recovered, fec.failed_blocks, fec.parity_pkts,
-        (ctl_status = !psk ? "no key" : !l.peer_nonce() && s.link_up ? "peer has no key"
-                    : st.sec_ctl_bad_tag && !st.sec_ctl_ok && s.link_up ? "key mismatch" : "ok"),
+        (ctl_status = !psk ? "no key" : !s.link_up ? "waiting" : !l.peer_nonce() ? "peer has no key"
+                    : st.sec_ctl_bad_tag && !st.sec_ctl_ok ? "key mismatch" : "ok"),
         l.peer_nonce() ? "true" : "false", l.receiver().drops(Drop::NoKey), l.receiver().drops(Drop::BadTag),
         l.receiver().drops(Drop::NewControlEpoch));
     st.sec_ctl_bad_tag = st.sec_ctl_ok = 0;

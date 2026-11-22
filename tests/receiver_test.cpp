@@ -205,18 +205,27 @@ int main() {
     // The peer restarts (epoch 0xBBBB): its first verified control frame is
     // not delivered, and this end moves to the next nonce, so every frame
     // tagged under the old one is dead.
+    const uint32_t n1 = next_nonce(k, nonce, 0xBBBB);
     v = feed(rx, ctl(0xBBBB, 1, nonce, k));
-    CHECK(v.drop == Drop::NewControlEpoch && rx.nonce() == nonce + 1);
-    CHECK(rx.make_receipt().ctl_nonce == nonce + 1);
+    CHECK(v.drop == Drop::NewControlEpoch && rx.nonce() == n1);
+    CHECK(n1 != nonce && n1 != nonce + 1 && n1 != 0);  // derived under the key, not counted
+    CHECK(rx.make_receipt().ctl_nonce == n1);
     CHECK(feed(rx, ctl(0xBBBB, 2, nonce, k)).drop == Drop::BadTag);
     CHECK(feed(rx, ctl(0xAAAA, 9, nonce, k)).drop == Drop::BadTag);  // a recording of the old epoch
     // The restarted peer, once it has the new nonce from a receipt, gets through.
-    CHECK(feed(rx, ctl(0xBBBB, 3, nonce + 1, k)).kind == Verdict::Kind::Deliver);
+    CHECK(feed(rx, ctl(0xBBBB, 3, n1, k)).kind == Verdict::Kind::Deliver);
     CHECK(rx.drops(Drop::NewControlEpoch) == 1);
-    // The nonce never becomes 0.
-    Receiver rz(kId, 1, k, UINT32_MAX);
-    feed(rz, ctl(0xAAAA, 1, UINT32_MAX, k));
-    CHECK(feed(rz, ctl(0xBBBB, 1, UINT32_MAX, k)).drop == Drop::NewControlEpoch && rz.nonce() == 1);
+    // The harvest (review of 5759682): forged receipts announced guessed
+    // nonces to the old sender (epoch 0xAAAA), which tagged live frames under
+    // them. None matches a derived nonce, so after the restart none verifies,
+    // and none can push the receiver back onto the old epoch.
+    for (uint32_t guess : {nonce + 1, nonce + 2, n1 + 1})
+      for (uint32_t c = 20; c < 23; c++) CHECK(feed(rx, ctl(0xAAAA, c, guess, k)).drop == Drop::BadTag);
+    CHECK(rx.nonce() == n1 && feed(rx, ctl(0xBBBB, 4, n1, k)).kind == Verdict::Kind::Deliver);
+    // A different key derives a different next nonce.
+    Psk k3 = k;
+    k3[5] ^= 0x80;
+    CHECK(next_nonce(k3, nonce, 0xBBBB) != n1);
   }
 
   // heard_ago saturates at 255.

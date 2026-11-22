@@ -9,7 +9,10 @@
 // untagged video frame that flips the peer epoch (§7.4) cannot reopen it.
 // A verified frame from a new sender epoch is not delivered and moves this
 // end to a new nonce, so nothing tagged before verifies again. The nonce
-// starts random (the caller's draw) and moves by one, never to 0.
+// starts random (the caller's draw); each move derives the next one under the
+// PSK, so without the key it cannot be predicted (receipts are untagged: a
+// predictable next nonce could be announced in a forged receipt and the
+// sender's frames under it harvested for a later replay).
 //
 // Not thread-safe: the caller serialises on_frame and make_receipt.
 #pragma once
@@ -177,7 +180,7 @@ class Receiver {
       // The peer restarted, or a recording from before it did: either way,
       // nothing tagged under the old nonce may verify again.
       ctl_highest_ = 0;
-      nonce_ = nonce_ == UINT32_MAX ? 1 : nonce_ + 1;
+      nonce_ = next_nonce(*psk_, nonce_, h.epoch);
       ctl_epoch_ = h.epoch;
       return drop(Drop::NewControlEpoch);
     }
