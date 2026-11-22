@@ -3,7 +3,8 @@
 // now_link's tunnel at 10.5.0.1:14550, D32) go to the flight controller's
 // UART verbatim; the FC's CRSF telemetry goes back to the RC sender. No
 // failsafe of its own: when RC stops, nothing is written and the FC's RX-loss
-// failsafe takes over. Logic in crsf_fwd.c; UART setup from waybeam-hub
+// failsafe takes over. stdout is NDJSON and printed with blocking writes:
+// point it at a file or /dev/null, never a pipe that can stall. Logic in crsf_fwd.c; UART setup from waybeam-hub
 // 69f98d6 src/mod_telemetry.c uart_open.
 #include <arpa/inet.h>
 #include <errno.h>
@@ -58,7 +59,8 @@ static int uart_open(const char* dev, unsigned baud) {
     close(fd);
     return -1;
   }
-  tio.c_cflag &= ~(tcflag_t)(CBAUD | CSIZE | CSTOPB | PARENB);
+  // Nothing inherited: hardware flow control would hold RC indefinitely.
+  tio.c_cflag &= ~(tcflag_t)(CBAUD | CIBAUD | CSIZE | CSTOPB | PARENB | PARODD | CMSPAR | CRTSCTS);
   tio.c_cflag |= BOTHER | CS8 | CLOCAL | CREAD;
   tio.c_iflag = tio.c_oflag = tio.c_lflag = 0;
   tio.c_ispeed = tio.c_ospeed = baud;
@@ -170,14 +172,16 @@ int main(int argc, char** argv) {
   memset(&tx, 0, sizeof tx);
   memset(&rx, 0, sizeof rx);
   memset(&uc, 0, sizeof uc);
-  uint64_t dgrams = 0, locked_out = 0, owner_changes = 0, uart_rx_err = 0;
+  uint64_t dgrams = 0, owner_changes = 0, uart_rx_err = 0;
   const uint64_t t0 = now_us();
   uint64_t next_stats = t0 + (uint64_t)stats_s * 1000000u;
 
   while (!g_stop) {
     struct pollfd p[2] = {{tl.sock, POLLIN, 0}, {ufd, (short)(POLLIN | (uart_tx_pending(&tx) ? POLLOUT : 0)), 0}};
     const uint64_t now0 = now_us();
-    const int wait_ms = next_stats > now0 ? (int)((next_stats - now0) / 1000u) + 1 : 0;
+    // At most 200 ms: a signal landing just before poll() is seen that soon.
+    const uint64_t left_ms = next_stats > now0 ? (next_stats - now0) / 1000u + 1 : 0;
+    const int wait_ms = left_ms < 200 ? (int)left_ms : 200;
     if (poll(p, 2, wait_ms) < 0 && errno != EINTR) {
       fprintf(stderr, "wbn_rc: poll: %s\n", strerror(errno));
       break;
@@ -191,22 +195,20 @@ int main(int argc, char** argv) {
         const ssize_t n = recvfrom(tl.sock, b, sizeof b, MSG_DONTWAIT, (struct sockaddr*)&from, &fl);
         if (n <= 0) break;
         dgrams++;
-        const int acc = rc_lock_accept(&lk, from.sin_addr.s_addr, now);
-        if (!acc) {
-          locked_out++;
-          continue;
-        }
-        if (acc == 2) {
+        if (udp_datagram(b, (size_t)n, from.sin_addr.s_addr, now, &lk, &tx, &uc) == 2) {
           owner_changes++;
           char ip[INET_ADDRSTRLEN];
           inet_ntop(AF_INET, &from.sin_addr, ip, sizeof ip);
           printf("{\"ev\":\"owner\",\"ip\":\"%s\"}\n", ip);
           fflush(stdout);
         }
-        udp_datagram(b, (size_t)n, &tx, &uc);
       }
     }
-    if (uart_tx_pending(&tx)) uart_tx_flush(&tx, fd_write, &ufd);  // what is left waits for POLLOUT
+    // What is left waits for POLLOUT; an error ends the run (a restart gives the FC a gap).
+    if (uart_tx_pending(&tx) && uart_tx_flush(&tx, fd_write, &ufd) < 0) {
+      fprintf(stderr, "wbn_rc: %s: write: %s\n", dev, strerror(errno));
+      break;
+    }
     if (p[1].revents & POLLIN) {
       uint8_t b[256];
       const ssize_t n = read(ufd, b, sizeof b);
@@ -231,7 +233,7 @@ int main(int argc, char** argv) {
              ",\"uart_rx\":{\"frames\":%" PRIu64 ",\"skipped\":%" PRIu64 ",\"errors\":%" PRIu64 "}"
              ",\"telem\":{\"sent\":%" PRIu64 ",\"held\":%" PRIu64 ",\"errors\":%" PRIu64 "}}\n",
              (now - t0) / 1000000u, ip, rc_lock_active(&lk, now) ? "true" : "false", owner_changes, dgrams, uc.rc,
-             uc.bad, uc.bad_addr, uc.bad_len, uc.other, locked_out, tx.written, tx.shorts, tx.replaced, tx.errors,
+             uc.bad, uc.bad_addr, uc.bad_len, uc.other, uc.locked_out, tx.written, tx.shorts, tx.replaced, tx.errors,
              rx.frames, rx.skipped, uart_rx_err, tl.sent, tl.held, tl.errors);
       fflush(stdout);
     }

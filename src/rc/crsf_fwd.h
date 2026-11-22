@@ -53,16 +53,22 @@ typedef struct {
 } uart_tx;
 void uart_tx_offer(uart_tx* q, const uint8_t* f, size_t n);
 // Writes until done or the UART would block. 1: more to write (wait for
-// POLLOUT); 0: empty.
+// POLLOUT); 0: empty; -1: the UART failed (a write error other than EAGAIN or
+// EINTR). The caller must stop: a frame cut by an error and followed straight
+// by the next one reads to the FC as a single frame that can pass its CRC.
 int uart_tx_flush(uart_tx* q, uart_write_fn wr, void* ctx);
 static inline int uart_tx_pending(const uart_tx* q) { return q->cur_len != 0; }
 
-// One datagram from the ground: each RC frame for the FC is offered to the
-// queue, verbatim. A frame that does not check ends the datagram.
+// One datagram from `ip`: each RC frame for the FC is offered to the queue,
+// verbatim. A frame that does not check ends the datagram. Only an RC frame
+// takes or refreshes the lock (as the hub): a sender of anything else cannot
+// lock the ground out. Returns rc_lock_accept's result for the datagram's
+// first RC frame (2: the owner changed), or 0 if it held none or was refused.
 typedef struct {
-  uint64_t rc, bad, bad_addr, bad_len, other;
+  uint64_t rc, bad, bad_addr, bad_len, other, locked_out;
 } udp_counts;
-void udp_datagram(const uint8_t* p, size_t n, uart_tx* q, udp_counts* c);
+int udp_datagram(const uint8_t* p, size_t n, uint32_t ip, uint64_t now_us, rc_lock* l, uart_tx* q,
+                 udp_counts* c);
 
 // The UART's byte stream from the FC: whole frames are passed to `emit`; a
 // byte that cannot start a frame (not a CRSF address 0xC8/0xEA/0xEE/0xEC, or

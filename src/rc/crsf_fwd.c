@@ -53,7 +53,8 @@ int uart_tx_flush(uart_tx* q, uart_write_fn wr, void* ctx) {
     if (w < 0) {
       if (errno == EINTR) continue;
       if (errno == EAGAIN || errno == EWOULDBLOCK) return 1;
-      q->errors++;  // the frame is lost; the FC resyncs on the next one
+      q->errors++;
+      return -1;
     } else if ((size_t)w < q->cur_len - q->cur_off) {
       q->shorts++;
       q->cur_off += (size_t)w;
@@ -69,23 +70,30 @@ int uart_tx_flush(uart_tx* q, uart_write_fn wr, void* ctx) {
   return 0;
 }
 
-void udp_datagram(const uint8_t* p, size_t n, uart_tx* q, udp_counts* c) {
+int udp_datagram(const uint8_t* p, size_t n, uint32_t ip, uint64_t now_us, rc_lock* l, uart_tx* q,
+                 udp_counts* c) {
+  int acc = -1;  // -1: no RC frame yet
   while (n) {
     const int t = crsf_frame(p, n);
     if (t <= 0) {  // truncated or broken: the rest of the datagram cannot be trusted
       c->bad++;
-      return;
+      break;
     }
     if (p[0] != CRSF_ADDR_FC) c->bad_addr++;
     else if (p[2] != CRSF_TYPE_RC) c->other++;
     else if (p[1] != CRSF_RC_LEN) c->bad_len++;
     else {
+      if (acc < 0 && !(acc = rc_lock_accept(l, ip, now_us))) {
+        c->locked_out++;
+        return 0;
+      }
       c->rc++;
       uart_tx_offer(q, p, (size_t)t);
     }
     p += t;
     n -= (size_t)t;
   }
+  return acc < 0 ? 0 : acc;
 }
 
 void uart_rx_feed(uart_rx* r, const uint8_t* p, size_t n, frame_fn emit, void* ctx) {

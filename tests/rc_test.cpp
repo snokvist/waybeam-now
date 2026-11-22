@@ -18,7 +18,8 @@ static Bytes frame(uint8_t addr, uint8_t type, size_t payload, uint8_t fill) {
 }
 static Bytes rc(uint8_t fill) { return frame(CRSF_ADDR_FC, CRSF_TYPE_RC, 22, fill); }
 
-// A UART stand-in: accepts up to `room` bytes per call, then EAGAIN.
+// A UART stand-in: accepts up to `room` bytes per call; 0 is EAGAIN, kEio EIO.
+static const size_t kEio = size_t(-1);
 struct Uart {
   Bytes out;
   std::vector<size_t> room;  // per call; empty: take everything
@@ -28,6 +29,10 @@ static ssize_t uart_wr(void* ctx, const uint8_t* p, size_t n) {
   Uart* u = static_cast<Uart*>(ctx);
   size_t r = u->call < u->room.size() ? u->room[u->call] : n;
   u->call++;
+  if (r == kEio) {
+    errno = EIO;
+    return -1;
+  }
   if (r == 0) {
     errno = EAGAIN;
     return -1;
@@ -73,7 +78,8 @@ int main() {
     const Bytes a = rc(1), ee = frame(0xEE, CRSF_TYPE_RC, 22, 2), ping = frame(CRSF_ADDR_FC, 0x28, 2, 3),
                 short_rc = frame(CRSF_ADDR_FC, CRSF_TYPE_RC, 10, 4), b = rc(5);
     for (const Bytes* f : {&a, &ee, &ping, &short_rc, &b}) d.insert(d.end(), f->begin(), f->end());
-    udp_datagram(d.data(), d.size(), &q, &c);
+    rc_lock l{0, 0, 1000000};
+    CHECK(udp_datagram(d.data(), d.size(), 7, 0, &l, &q, &c) == 2);
     CHECK(c.rc == 2 && c.bad_addr == 1 && c.other == 1 && c.bad_len == 1 && c.bad == 0);
     CHECK(uart_tx_flush(&q, uart_wr, &u) == 0);
     CHECK(u.out == b);  // a replaced by b before any byte went out: the newest only
@@ -84,8 +90,22 @@ int main() {
     Bytes d2 = broken;
     d2.insert(d2.end(), a.begin(), a.end());  // after a broken frame: not trusted
     udp_counts c2{};
-    udp_datagram(d2.data(), d2.size(), &q, &c2);
+    CHECK(udp_datagram(d2.data(), d2.size(), 7, 1, &l, &q, &c2) == 0);
     CHECK(c2.bad == 1 && c2.rc == 0 && !uart_tx_pending(&q));
+
+    // Only RC takes the lock: garbage and non-RC frames from B, even first,
+    // leave it free for A; once A owns it, B's RC is refused whole.
+    rc_lock l2{0, 0, 1000000};
+    uart_tx q3{};
+    udp_counts c3{};
+    const Bytes junk{0x01, 0x02, 0x03};
+    CHECK(udp_datagram(junk.data(), junk.size(), 9, 0, &l2, &q3, &c3) == 0);
+    CHECK(udp_datagram(ping.data(), ping.size(), 9, 10, &l2, &q3, &c3) == 0);
+    CHECK(l2.owner == 0 && !uart_tx_pending(&q3));
+    CHECK(udp_datagram(a.data(), a.size(), 7, 20, &l2, &q3, &c3) == 2 && l2.owner == 7);
+    CHECK(udp_datagram(b.data(), b.size(), 9, 30, &l2, &q3, &c3) == 0 && c3.locked_out == 1);
+    Uart u3;
+    CHECK(uart_tx_flush(&q3, uart_wr, &u3) == 0 && u3.out == a);
   }
 
   // The UART write: a frame that has started is finished first, its tail
@@ -114,6 +134,16 @@ int main() {
     uart_tx_offer(&q2, b.data(), b.size());  // nothing written yet: b replaces a
     u2.room.clear();
     CHECK(uart_tx_flush(&q2, uart_wr, &u2) == 0 && u2.out == b && q2.replaced == 1);
+
+    // A write error mid-frame is fatal: nothing more is written after the
+    // cut frame, so the FC never sees half of one glued to the next.
+    uart_tx q4{};
+    Uart u4;
+    u4.room = {10, kEio};
+    uart_tx_offer(&q4, a.data(), a.size());
+    CHECK(uart_tx_flush(&q4, uart_wr, &u4) == 1);
+    uart_tx_offer(&q4, b.data(), b.size());
+    CHECK(uart_tx_flush(&q4, uart_wr, &u4) == -1 && q4.errors == 1 && u4.out.size() == 10);
   }
 
   // The lock: the first sender owns it; another is refused until the owner
