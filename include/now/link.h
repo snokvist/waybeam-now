@@ -12,9 +12,15 @@
 // the chip's lifetime expires what waits too long. While the link is down a
 // frame still goes, group-addressed: once, with no ACK (D23).
 //
+// Control (D29) goes only with a PSK and once the peer's control nonce is
+// known from its receipts; until then it waits in its queue (and expires at
+// its deadline). Each control frame is tagged as it is handed over, so a
+// nonce change never leaves a backlog tagged with the old one.
+//
 // Not thread-safe: the caller serialises every call.
 #pragma once
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include "now/queue.h"
@@ -41,6 +47,8 @@ struct LinkConfig {
   uint8_t role = 0;
   uint32_t epoch = 1;  // WIRE §3: random, never 0
   uint8_t home = 4;    // D6: the video rate, kFloorMcs..kTopMcs
+  std::optional<Psk> psk;  // D29: none = no control either way
+  uint32_t ctl_nonce = 1;  // D29: this end's first control nonce, random, never 0
 };
 
 class Link {
@@ -51,7 +59,7 @@ class Link {
 
   explicit Link(const LinkConfig& c)
       : c_(c), own_(node_addr(c.link_id, c.role)), peer_(node_addr(c.link_id, c.role ? 0 : 1)),
-        group_(group_addr(c.link_id)), link_(link_addr(c.link_id)), rx_(c.link_id, c.role), tx_(c.epoch) {}
+        group_(group_addr(c.link_id)), link_(link_addr(c.link_id)), rx_(c.link_id, c.role, c.psk, c.ctl_nonce), tx_(c.epoch) {}
 
   // The RECEIPT for the interval that ends now, with the next sequence
   // number: group-addressed, at the floor rate (D16).
@@ -70,7 +78,7 @@ class Link {
   // restarted (WIRE §3).
   Next next(uint64_t now_ms, Handover* out) {
     const bool up = tx_.link_up(now_ms);
-    auto d = q_.pop(now_ms);
+    auto d = q_.pop(now_ms, c_.psk && peer_nonce_);
     if (!d) return Next::None;
     const uint32_t c = tx_.take_counter();
     if (!c) return Next::Wrap;
@@ -82,6 +90,7 @@ class Link {
     out->age_ms = uint32_t(TxQueues::age(now_ms, d->t_ms));
     build_mpdu(up ? peer_ : group_, own_, link_, header(kTypeData, video ? kFlagVideo : 0, c), d->data.data(), d->data.size(),
                &out->mpdu);
+    if (!video) append_control_tag(*c_.psk, peer_nonce_, &out->mpdu);  // WIRE §4
     return Next::Frame;
   }
 
@@ -94,8 +103,14 @@ class Link {
   Rx on_frame(const uint8_t* mpdu, size_t len, uint64_t now_ms) {
     Rx r;
     r.v = rx_.on_frame(mpdu, len);
-    if (r.v.peer_restarted) tx_.on_peer_restart();
-    if (r.v.kind == Verdict::Kind::Receipt) r.j = tx_.on_receipt(r.v.receipt, now_ms);
+    if (r.v.peer_restarted) {
+      tx_.on_peer_restart();
+      peer_nonce_ = 0;  // a restarted peer has a new nonce: control waits for its receipt
+    }
+    if (r.v.kind == Verdict::Kind::Receipt) {
+      r.j = tx_.on_receipt(r.v.receipt, now_ms);
+      peer_nonce_ = r.v.receipt.ctl_nonce;
+    }
     return r;
   }
 
@@ -112,6 +127,7 @@ class Link {
   }
 
   uint8_t video_mcs() const { return c_.home; }
+  uint32_t peer_nonce() const { return peer_nonce_; }  // 0: unknown, or the peer holds no PSK
   Sender& sender() { return tx_; }
   const Receiver& receiver() const { return rx_; }
   TxQueues& queues() { return q_; }
@@ -132,6 +148,7 @@ class Link {
   Sender tx_;
   TxQueues q_;
   uint32_t rcpt_seq_ = 0;
+  uint32_t peer_nonce_ = 0;
 };
 
 }  // namespace now

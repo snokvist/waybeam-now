@@ -81,6 +81,19 @@ inline Health assess(const HealthSample& a, const HealthSample& b) {
   return h;
 }
 
+// D29, for the page: no key; waiting (link down); peer has no key (its
+// receipts carry nonce 0); key mismatch (tags failed this second and none
+// verified); ok (control verified within the last 5 s); idle (none arrived:
+// this end cannot tell whether the peer accepts what it sends).
+inline const char* control_status(bool has_psk, bool link_up, bool peer_nonce, uint64_t bad_this_sec,
+                                  uint64_t ok_this_sec, uint64_t secs_since_ok) {
+  if (!has_psk) return "no key";
+  if (!link_up) return "waiting";
+  if (!peer_nonce) return "peer has no key";
+  if (bad_this_sec && !ok_this_sec) return "key mismatch";
+  return secs_since_ok < 5 ? "ok" : "idle";
+}
+
 inline const char* verdict_name(Health::Verdict v) {
   return v == Health::Verdict::Good ? "good" : v == Health::Verdict::Degraded ? "degraded" : "down";
 }

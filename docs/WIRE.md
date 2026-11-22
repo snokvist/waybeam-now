@@ -1,4 +1,4 @@
-# waybeam-now wire format, version 2
+# waybeam-now wire format, version 3
 
 The byte-level companion to `docs/ARCHITECTURE.md`, which says why. This says
 what goes on the air and on the local statement socket, and the state each
@@ -18,6 +18,14 @@ removed (section 8). No byte changed. The trial flag and the receipt's
 Version 2, 2026-11-21 (ARCHITECTURE D27, operator): a DATA payload may be up
 to 3800 bytes (was 1420). That is the only change; the version nibble is 2,
 so a version 1 receiver drops every frame and both ends update together.
+
+Version 3, 2026-11-22 (ARCHITECTURE D28, D29, operator): control DATA
+carries an 8-byte tag under a pre-shared key, keyed to the receiver's
+control nonce, which each end announces in its receipts (the reserved
+`trials` field). Video and receipts are unchanged and untagged. A version 2
+receiver drops every frame. Flag bits 2 and 3 are reserved for the RC slot
+and the link command (proposal #41, D32); their rules are added to this
+version before it is frozen. Until then both ends always run the same build.
 
 ## 1. Addresses
 
@@ -58,8 +66,8 @@ solicits an ACK and a group addr1 never does (devourer
 | Offset | Size | Field | Meaning |
 |---|---|---|---|
 | 0 | 1 | magic | `4E` |
-| 1 | 1 | version and type | high nibble: version, 2. Low nibble: type, 0 = DATA, 1 = RECEIPT |
-| 2 | 1 | flags | bit 0: stream, 0 = control, 1 = video. Bit 1: trial copy (reserved since 2026-11-20: sent as 0). DATA only. Other bits are sent as 0 and ignored on receipt |
+| 1 | 1 | version and type | high nibble: version, 3. Low nibble: type, 0 = DATA, 1 = RECEIPT |
+| 2 | 1 | flags | bit 0: stream, 0 = control, 1 = video. Bit 1: trial copy (reserved since 2026-11-20: sent as 0). Bits 2 and 3: reserved for the RC slot and the link command (see the version 3 note). DATA only. Other bits are sent as 0 and ignored on receipt |
 | 3 | 1 | reserved | sent as 0, ignored on receipt |
 | 4 | 4 | epoch | the sender's epoch: random, never 0, drawn once at process start and never changed |
 | 8 | 4 | counter | DATA: the frame counter. RECEIPT: the receipt's own sequence number |
@@ -74,11 +82,25 @@ solicits an ACK and a group addr1 never does (devourer
 
 ## 4. DATA
 
-The payload is one datagram, opaque, 1 to 3800 bytes. Its length is the MPDU
-length minus the two headers; no length field is carried. An empty datagram
-is not sent.
+A video payload is one datagram, opaque, 1 to 3800 bytes. A control payload
+is one datagram of 1 to 3792 bytes followed by its 8-byte tag. The length
+is the MPDU length minus the two headers; no length field is carried. An
+empty datagram is not sent.
 
-The largest MPDU is 24 + 12 + 3800 + 4 = 3840 bytes. The 3800 is the
+**The control tag** (ARCHITECTURE D29) is SipHash-2-4 under the 128-bit PSK,
+written little-endian after the datagram, over:
+
+```
+receiver's control nonce (4 bytes, LE) || addr1 || addr2 || addr3 || link header || datagram
+```
+
+That is every MPDU byte except frame control, duration and sequence control
+(the chip may set the Retry bit and write the sequence), with the nonce
+in front. The nonce is not carried in the frame: the sender takes it from
+the peer's last receipt (section 5), the receiver supplies its own.
+
+The largest MPDU is 24 + 12 + 3800 + 4 = 3840 bytes, for video and for
+control alike (3792 + 8). The 3800 is the
 operator's ceiling (D27): devourer's MT7612U RX MAC silently drops an MPDU
 over 3836 bytes without the FCS, and 24 + 12 + 3800 = 3836. The Realtek chips
 take about 3992.
@@ -98,7 +120,7 @@ header. On the air it is 64 bytes with the FCS.
 | 4 | 4 | highest | highest DATA frame counter delivered in that epoch. 0 if none |
 | 8 | 4 | unique | DATA frames delivered in that epoch |
 | 12 | 4 | retried | of those, how many were delivered from a copy with the 802.11 Retry bit set |
-| 16 | 4 | trials | trial copies received in that epoch, delivered or not (reserved since 2026-11-20; 0 while no peer sends trials) |
+| 16 | 4 | ctl_nonce | this end's control nonce (D29): 0 if it holds no PSK; otherwise random, never 0, drawn at start and moved each time it takes control from a new sender epoch (section 7, step 6) |
 | 20 | 1 | heard_ago | receipt intervals since this end last heard the peer. 0 = within the current interval; saturates at 255; 255 whenever no peer epoch is held |
 | 21 | 3 | reserved | sent as 0, ignored on receipt |
 
@@ -116,14 +138,16 @@ set at bring-up; STBC when the sender has two TX chains (ARCHITECTURE D26). Powe
 | Frame | Rate |
 |---|---|
 | DATA, video stream | the home rate, set by the operator: MCS2, 3, 4 or 5; MCS2 while the link is down (blind, ARCHITECTURE D23) |
-| DATA, control stream | MCS2 |
+| DATA, control stream | MCS2 (with its tag) |
 | RECEIPT | MCS2 |
 
 ## 7. Receiver rules
 
 State held for the peer: its epoch (none at start), `highest`, `unique`,
-`retried`, `trials`, the last receipt sequence accepted, and the time it was
-last heard.
+`retried`, the last receipt sequence accepted, and the time it was last
+heard. With a PSK, also the control state: this end's control nonce, the
+sender epoch control is taken from (none at start), and the highest control
+counter. Only a control frame whose tag verified changes the control state.
 
 For each received frame, in order:
 
@@ -131,22 +155,39 @@ For each received frame, in order:
    FromDS clear; it is at least 36 bytes without the FCS; addr3 is the link
    address; addr2 is the peer's node address; and addr1 is this node's
    address or the group address.
-2. Drop unless the magic is `4E` and the version is 2. Count the drop.
+2. Drop unless the magic is `4E` and the version is 3. Count the drop.
 3. Drop if the epoch is 0; if the type is neither DATA nor RECEIPT; if a
-   RECEIPT's payload is not exactly 24 bytes; or if a DATA payload is not 1
-   to 3800 bytes.
+   RECEIPT's payload is not exactly 24 bytes; if a video payload is not 1
+   to 3800 bytes; or if a control payload is not 9 to 3800 bytes.
 4. If the epoch differs from the one held for the peer, or none is held:
-   adopt it; set `highest`, `unique`, `retried`, `trials` and the last
-   receipt sequence to 0; and tell the sender side the peer has restarted
-   (section 8).
+   adopt it; set `highest`, `unique`, `retried` and the last receipt
+   sequence to 0; and tell the sender side the peer has restarted
+   (section 8). The control state is not touched.
 5. Note that the peer was heard.
-6. DATA:
-   - if the trial flag is set, add one to `trials`;
+6. Video DATA:
    - if the counter is above `highest`: set `highest` to it, add one to
      `unique`, add one to `retried` if the 802.11 Retry bit (frame control
-     byte 1, bit 3) is set, and deliver the payload to the socket of its
-     stream;
+     byte 1, bit 3) is set, and deliver the payload to the video socket;
    - otherwise drop it. It is a duplicate.
+
+   Control DATA:
+   - drop it if this end holds no PSK, or if the tag does not verify
+     against this end's current nonce. Count either;
+   - if a control sender epoch is held and the frame's epoch differs (the
+     peer restarted, or a recording from before it did): drop it, move this
+     end's nonce, hold the frame's epoch, and set the highest control
+     counter to 0. The next nonce is the low 32 bits of SipHash-2-4 under
+     the PSK over (current nonce LE || frame's epoch LE), 1 if that is 0, so
+     it cannot be predicted without the key: receipts are untagged, and a
+     predictable nonce could be announced in a forged receipt to harvest
+     frames for a later replay. Nothing tagged under the old nonce
+     verifies again; the peer learns the new nonce from the next receipt.
+     The link epoch does not change, so the peer sees no restart;
+   - otherwise hold the frame's epoch; drop the frame as a duplicate unless
+     its counter is above the highest control counter; set that counter to
+     it; update `highest`, `unique` and `retried` as for video, if the
+     counter is above `highest`; and deliver the datagram, without its tag,
+     to the control socket.
 7. RECEIPT: drop unless its sequence number is above the last one accepted;
    otherwise record that sequence and hand the receipt to the sender side.
 
@@ -183,6 +224,13 @@ It still counts for liveness: statistics never cost the link.
 
 Nothing here gates DATA while the link is up. Receipts are always sent.
 
+**Control** (D29) is sent only by an end that holds a PSK, and only while it
+holds a non-zero control nonce for the peer: the `ctl_nonce` of the peer's
+last accepted receipt, forgotten (set to 0) when the peer restarts (§7.4).
+Until then control waits in its queue and expires at its deadline. The tag
+is computed when the frame is handed to the radio, with the nonce held
+then, so a nonce change never leaves a backlog tagged under the old one.
+
 ## 9. The capacity statement
 
 Not on the air: a 16-byte datagram on the local statement socket, every
@@ -206,17 +254,27 @@ payload:
 
 ```
 08 00 00 00  02 57 4E 12 34 01  02 57 4E 12 34 00  02 57 4E 12 34 FF  00 00
-4E 20 01 00  D4 C3 B2 A1  07 00 00 00
+4E 30 01 00  D4 C3 B2 A1  07 00 00 00
 ```
 
 The receipt role 1 sends back, with its own epoch 0x01020304 and receipt
 sequence 3, after delivering 6 of those 7 frames, one of them from a retry
-copy, no trials, peer heard in the current interval:
+copy, control nonce 0x11223344, peer heard in the current interval:
 
 ```
 08 00 00 00  03 57 4E 12 34 FF  02 57 4E 12 34 01  02 57 4E 12 34 FF  00 00
-4E 21 00 00  04 03 02 01  03 00 00 00
-D4 C3 B2 A1  07 00 00 00  06 00 00 00  01 00 00 00  00 00 00 00  00 00 00 00
+4E 31 00 00  04 03 02 01  03 00 00 00
+D4 C3 B2 A1  07 00 00 00  06 00 00 00  01 00 00 00  44 33 22 11  00 00 00 00
+```
+
+A control DATA frame from role 1 to role 0, epoch 0x01020304, counter 9,
+datagram `52 43`, tagged under the PSK `00 01 02 … 0F` for role 0's control
+nonce 0x11223344 (the tag is the last 8 bytes):
+
+```
+08 00 00 00  02 57 4E 12 34 00  02 57 4E 12 34 01  02 57 4E 12 34 FF  00 00
+4E 30 00 00  04 03 02 01  09 00 00 00  52 43
+5B 82 B1 73 57 AB EF F3
 ```
 
 A capacity statement for a link that is up at 8000 kbit/s with a 3 ms queue
@@ -226,8 +284,8 @@ and 12 datagrams expired:
 57 4E 01 01  40 1F 00 00  03 00 00 00  0C 00 00 00
 ```
 
-## 11. Not in version 2
+## 11. Not in version 3
 
-No authentication tag, no encryption, no fragmentation, no capability
-exchange. Any of them is a new version number, not a flag: a receiver drops
-a version it does not know.
+No encryption, no tag on video or receipts (D28), no fragmentation, no
+capability exchange. Any of them is a new version number, not a flag: a
+receiver drops a version it does not know.

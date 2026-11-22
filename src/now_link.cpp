@@ -15,8 +15,12 @@
 //
 // The capacity statement (§6, WIRE §9) goes every 100 ms to each
 // --statement-out socket, from the main thread, never waiting.
+//
+// Control needs --psk on both ends (D29): without it there is no control
+// stream, and the control sockets are refused.
 #include <poll.h>
 #include <signal.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -63,7 +67,31 @@ struct Opts {
   unsigned tx_report = 8;  // a TX report on every Nth frame; 0: none (ARCHITECTURE §8, D25)
   bool mute = false;       // bench: no ACKs, no receipts, so the peer stays down and sends blind (D23)
   bool verbose = false;
+  std::string psk;         // D29: the PSK file; empty = no control
 };
+
+// D29: a PSK file is 32 hex digits (optionally a trailing newline), readable
+// by its owner only.
+bool load_psk(const std::string& path, Psk* k, std::string* err) {
+  struct stat sb;
+  if (stat(path.c_str(), &sb) != 0) return *err = "psk: cannot stat " + path, false;
+  if (sb.st_mode & 077) return *err = "psk: " + path + " is readable by others (chmod 600)", false;
+  FILE* f = std::fopen(path.c_str(), "r");
+  if (!f) return *err = "psk: cannot open " + path, false;
+  char hex[40] = {};
+  const size_t n = std::fread(hex, 1, sizeof hex - 1, f);
+  std::fclose(f);
+  size_t len = n;
+  while (len && (hex[len - 1] == '\n' || hex[len - 1] == '\r')) len--;
+  if (len != 32) return *err = "psk: " + path + " must hold 32 hex digits", false;
+  auto nib = [](char c) {
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+  };
+  for (size_t i = 0; i < 32; i++)
+    if (nib(hex[i]) < 0) return *err = "psk: " + path + " must hold 32 hex digits", false;
+  for (size_t i = 0; i < 16; i++) (*k)[i] = uint8_t(nib(hex[2 * i]) << 4 | nib(hex[2 * i + 1]));
+  return true;
+}
 
 void usage() {
   std::fprintf(stderr,
@@ -78,6 +106,9 @@ void usage() {
                "  --control-out PATH   send received control datagrams to this socket\n"
                "  (a PATH may be @name: an abstract socket; waybeam_venc unix://name sends to @name;\n"
                "   an output is an absolute path, @name, or udp://A.B.C.D:PORT, e.g. waybeam-hub's RTP input)\n"
+               "  --psk FILE           the pre-shared key: exactly 32 hex digits (trailing newlines ok),\n"
+               "                       mode 600. Control works only with\n"
+               "                       the same key on both ends (D29); without it, video only\n"
                "  --statement-out PATH send the capacity statement here every 100 ms (repeatable)\n"
                "  --http-port N        the link health page and /health JSON (default 8093; 0 = off)\n"
                "  --tx-report N        a chip TX report on every Nth frame, the health report's airings\n"
@@ -105,6 +136,7 @@ bool parse(int argc, char** argv, Opts* o) {
     else if (a == "--statement-out" && (v = val())) o->statement_out.push_back(v);
     else if (a == "--http-port" && (v = val())) o->http_port = uint16_t(std::atoi(v));
     else if (a == "--tx-report" && (v = val())) o->tx_report = unsigned(std::atoi(v));
+    else if (a == "--psk" && (v = val())) o->psk = v;
     else if (a == "--mute") o->mute = true;
     else if (a == "-v") o->verbose = true;
     else return false;
@@ -112,6 +144,10 @@ bool parse(int argc, char** argv, Opts* o) {
   if (o->adapter.empty() || o->role > 1) return false;
   if (o->home < kFloorMcs || o->home > kTopMcs) return false;  // D15
   if (o->channel < 36) return false;  // 5 GHz only (§3)
+  if (o->psk.empty() && (!o->control_in.empty() || !o->control_out.empty())) {
+    std::fprintf(stderr, "--control-in/--control-out need --psk (D29)\n");
+    return false;
+  }
   return true;
 }
 
@@ -136,6 +172,7 @@ struct State {
   uint64_t judged_delivered = 0, judged_lost = 0, judged_retried = 0;
   uint64_t rx_delivered[2] = {}, rx_dup = 0, heard = 0;
   uint64_t in_bad = 0;         // empty or oversize datagrams (WIRE §4), not sent
+  uint64_t in_stale = 0;       // queued in the kernel before the reader started, dropped
   int64_t rssi_sum = 0;
   uint64_t rssi_n = 0;
   // Receipts, the beacon (§5.3): own sends that failed; the peer's lost
@@ -166,6 +203,15 @@ int main(int argc, char** argv) {
     return 64;
   }
   auto logger = std::make_shared<Logger>();
+  std::optional<Psk> psk;
+  if (!o.psk.empty()) {
+    std::string err;
+    psk.emplace();
+    if (!load_psk(o.psk, &*psk, &err)) {
+      std::fprintf(stderr, "%s\n", err.c_str());
+      return 64;
+    }
+  }
 
   // Sockets before the radio: a bad path fails fast without claiming USB.
   DgramIn in[2];  // by Stream; each unlinks its own socket file on any exit
@@ -230,6 +276,8 @@ int main(int argc, char** argv) {
   lc.role = o.role;
   lc.epoch = epoch;
   lc.home = o.home;
+  lc.psk = psk;
+  lc.ctl_nonce = draw_epoch();  // random, never 0 (D29)
   State st(lc);
   std::atomic<int> exit_code{0};
 
@@ -245,6 +293,13 @@ int main(int argc, char** argv) {
       if (in[i].fd() < 0) continue;
       p[n] = {in[i].fd(), POLLIN, 0};
       which[n++] = Stream(i);
+      // The sockets were bound before the radio came up: whatever waited in
+      // the kernel meanwhile has an age no deadline saw (D5). Drop it once.
+      // Bounded: the kernel holds at most net.unix.max_dgram_qlen per socket.
+      uint64_t stale = 0;
+      while (stale < 4096 && in[i].recv(buf.data(), buf.size()) >= 0) stale++;
+      std::lock_guard<std::mutex> lk(st.mu);
+      st.in_stale += stale;
     }
     while (!g_stop) {
       if (poll(p, n, 100) <= 0) continue;
@@ -254,7 +309,7 @@ int main(int argc, char** argv) {
         long len;
         while ((len = in[size_t(s)].recv(buf.data(), buf.size())) >= 0) {
           std::lock_guard<std::mutex> lk(st.mu);
-          if (len == 0 || size_t(len) > kMaxPayload) {  // WIRE §4: 1..3800 bytes
+          if (len == 0 || size_t(len) > (s == Stream::Video ? kMaxPayload : kMaxControl)) {  // WIRE §4
             st.in_bad++;
             continue;
           }
@@ -355,6 +410,10 @@ int main(int argc, char** argv) {
   const uint64_t t0 = now_us();
   uint64_t next_live = t0 + kLiveIntervalUs;
   std::string verdict = "\"v\":\"down\",\"r\":[]";
+  // D29: the control status (health.h), judged once a second from the
+  // control delivered and tags failed since the second before.
+  const char* ctl_status = control_status(psk.has_value(), false, false, 0, 0, UINT64_MAX);
+  uint64_t ctl_ok_prev = 0, ctl_bad_prev = 0, ctl_ok_sec = 0;  // ctl_ok_sec: the last second with control delivered
   RxFrame fr;
   // Received video goes through the venc FEC filter (D3): this thread only.
   FecFilter fec([&out](const uint8_t* p, size_t n) { out[1].send(p, n); });
@@ -437,12 +496,12 @@ int main(int argc, char** argv) {
           "{\"t\":%" PRIu64 ",\"up\":%s,%s,\"q\":%u,\"d\":%" PRIu64 ",\"l\":%" PRIu64 ",\"b\":%" PRIu64
           ",\"tn\":%" PRIu64 ",\"ta\":%" PRIu64 ",\"cd\":%" PRIu64 ",\"hd\":%" PRIu64 ",\"rv\":%" PRIu64
           ",\"rh\":%" PRIu64 ",\"ru\":%" PRIu64 ",\"rs\":%" PRId64 ",\"rn\":%" PRIu64 ",\"ra\":%" PRIu64
-          ",\"fr\":%" PRIu64 ",\"ff\":%" PRIu64 ",\"fp\":%" PRIu64 ",\"am\":%.2f,\"gm\":%u}",
+          ",\"fr\":%" PRIu64 ",\"ff\":%" PRIu64 ",\"fp\":%" PRIu64 ",\"am\":%.2f,\"gm\":%u,\"cs\":\"%s\"}",
           (now - t0) / 1000, s.link_up ? "true" : "false", verdict.c_str(), s.queue_ms, hs.delivered, hs.lost, blind,
           hs.txr_n, hs.txr_airings, hs.txr_retry_drops + hs.txr_expired, hs.expired_video + hs.overflow_video,
           hs.rx_video, hs.rx_highest, hs.rx_unique, hs.rssi_sum, hs.rssi_n, rcpt_age_ms, fec.recovered,
           fec.failed_blocks, fec.parity_pkts, kHealthAiringsMax,
-          kHealthReceiptGapMs);
+          kHealthReceiptGapMs, ctl_status);
       http.publish_live(live);
     }
     if (now < next_sec) continue;
@@ -462,9 +521,17 @@ int main(int argc, char** argv) {
     const QueueStats& qs = l.queues().stats();
     const Statement s = l.statement(now / 1000);  // link_up, queue_ms, capacity: one reading
     const Adapter::Counters rc = ad->counters();
+    {
+      const uint64_t ok = st.rx_delivered[0], bad = l.receiver().drops(Drop::BadTag);
+      if (ok > ctl_ok_prev) ctl_ok_sec = sec_n;
+      ctl_status = control_status(psk.has_value(), s.link_up, l.peer_nonce() != 0, bad - ctl_bad_prev,
+                                  ok - ctl_ok_prev, ctl_ok_sec ? sec_n - ctl_ok_sec : UINT64_MAX);
+      ctl_ok_prev = ok;
+      ctl_bad_prev = bad;
+    }
     std::snprintf(line, sizeof line,
         "{\"ev\":\"sec\",\"t\":%u,\"link_up\":%s,\"mcs\":%u,\"queue_ms\":%u,\"capacity_kbps\":%u,"
-        "\"in\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"bad\":%" PRIu64 ",\"expired_video\":%" PRIu64
+        "\"in\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"bad\":%" PRIu64 ",\"stale\":%" PRIu64 ",\"expired_video\":%" PRIu64
         ",\"expired_control\":%" PRIu64 ",\"overflow_video\":%" PRIu64 ",\"overflow_control\":%" PRIu64 "},"
         "\"tx\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"blind\":%" PRIu64 ",\"send_fail\":%" PRIu64
         ",\"delivered\":%" PRIu64 ",\"lost\":%" PRIu64 ",\"retried\":%" PRIu64 ",\"wait_max_ms\":%" PRIu64 ",\"send_max_us\":%" PRIu64 "},"
@@ -474,9 +541,11 @@ int main(int argc, char** argv) {
         ",\"rejected\":%" PRIu64 ",\"gap_max_ms\":%.1f,\"tx_gap_max_ms\":%.1f},"
         "\"out\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"absent\":%" PRIu64 ",\"full\":%" PRIu64
         ",\"errors\":%" PRIu64 ",\"statements\":%" PRIu64 ",\"statements_missed\":%" PRIu64 "},"
-        "\"fec\":{\"recovered\":%" PRIu64 ",\"failed_blocks\":%" PRIu64 ",\"parity\":%" PRIu64 "},",
+        "\"fec\":{\"recovered\":%" PRIu64 ",\"failed_blocks\":%" PRIu64 ",\"parity\":%" PRIu64 "},"
+        "\"ctl\":{\"status\":\"%s\",\"peer_nonce\":%s,\"no_key\":%" PRIu64 ",\"bad_tag\":%" PRIu64
+        ",\"new_epoch\":%" PRIu64 "},",
         sec_n, s.link_up ? "true" : "false", l.video_mcs(), s.queue_ms, s.capacity_kbps,
-        qs.queued[1], qs.queued[0], st.in_bad, qs.expired[1], qs.expired[0], qs.overflow[1], qs.overflow[0],
+        qs.queued[1], qs.queued[0], st.in_bad, st.in_stale, qs.expired[1], qs.expired[0], qs.overflow[1], qs.overflow[0],
         st.sent[1], st.sent[0], st.blind, st.send_fail, st.judged_delivered, st.judged_lost, st.judged_retried, st.sec_video_wait_max_ms, st.sec_video_send_max_us,
         st.rx_delivered[1], st.rx_delivered[0], st.rx_dup, st.heard,
         st.rssi_n ? double(st.rssi_sum) / double(st.rssi_n) : 0.0, rc.rx_fcs_host, rc.rx_unverified, rc.rx_stbc, st.rcpt_send_fail,
@@ -484,7 +553,10 @@ int main(int argc, char** argv) {
         double(st.sec_rcpt_tx_gap_max_us) / 1000.0,
         out[1].sent, out[0].sent,
         out[0].absent + out[1].absent, out[0].full + out[1].full, out[0].errors + out[1].errors, stmt_sent,
-        stmt_missed, fec.recovered, fec.failed_blocks, fec.parity_pkts);
+        stmt_missed, fec.recovered, fec.failed_blocks, fec.parity_pkts,
+        ctl_status,
+        l.peer_nonce() ? "true" : "false", l.receiver().drops(Drop::NoKey), l.receiver().drops(Drop::BadTag),
+        l.receiver().drops(Drop::NewControlEpoch));
     const HealthSample hs = sample(s.link_up, rc);
     st.sec_rcpt_gap_max_us = st.sec_rcpt_tx_gap_max_us = st.sec_video_wait_max_ms = st.sec_video_send_max_us = 0;
     const Health h = assess(hs_prev, hs);

@@ -8,7 +8,7 @@ RTL8812EU" on). The first design is archived in `docs/archive/ARCHITECTURE-v1.md
 BENCH entries before this date cite its section numbers. Rows marked D are
 the operator's rulings. Every other number is a best guess with the
 measurement that would overturn it (section 9). The wire format is in
-`docs/WIRE.md` (version 2 since 2026-11-21: datagrams up to 3800 bytes, D27).
+`docs/WIRE.md` (version 3 since 2026-11-22: the control tag, D29; version 2 since 2026-11-21: datagrams up to 3800 bytes, D27).
 
 ## 1. What it is
 
@@ -60,6 +60,8 @@ batching.
 | D25 | 2026-11-21 (operator): a link health report. Each second `now_link` judges good, degraded or down from the peer's receipts, its own receiver counters and the chip's TX reports (one frame in 8; `--tx-report N`, 0 = off, the airings and chip-drop reasons then never fire), with the reasons, and serves it as JSON (`GET /health`), a 250 ms live snapshot (`GET /live`) and one phone-sized page with graphs (`GET /`) on TCP 8093 (`--http-port`, 0 = off). It only reports: nothing in the link acts on it (D2). Rules and thresholds: `include/now/health.h`. |
 | D26 | 2026-11-21 (operator): STBC on every frame from a sender with two TX chains (RTL8812BU, CU, EU), in both link states. The RTL8733BU has one and sends without, but receives STBC: STBC needs two antennas only at the sender. All four chips verified (BENCH 2026-11-21). `RadioCfg::stbc`; `now_bench --no-stbc` for an A/B. |
 | D27 | 2026-11-21 (operator): WIRE v2. A datagram may be up to 3800 bytes (was 1420). 3800 is the ceiling: devourer's MT7612U RX MAC silently drops an MPDU over 3836 bytes. The producer chooses the size; venc's default stays 1400. Near field, 60 fps, FEC off: 3700-byte datagrams cut datagrams per frame from 15.8 to 6.0 and broken frames from 5.2 % to 2.0 %, with loss per datagram not higher (BENCH 2026-11-21). |
+| D28 | 2026-11-22 (operator): **video is open.** Video DATA and RECEIPTs carry no tag. Any ground configured with a camera's channel and link id receives its video, as with HDZero. A ground that ACKs is still that camera's one peer (D1). |
+| D29 | 2026-11-22 (operator): **control needs the PSK at both ends.** Each end may hold one 128-bit pre-shared key (`--psk FILE`). Every control DATA frame ends in an 8-byte SipHash-2-4 tag keyed to the receiver's control nonce, which each end announces in its receipts (WIRE §4, §5). A receiver delivers control only when the tag verifies and the control replay state passes; only verified frames change that state, and a verified frame from a new sender epoch moves the receiver to a new nonce instead of being delivered, so nothing recorded earlier verifies again (WIRE §7, step 6). An end without a PSK neither sends nor accepts control. No encryption. |
 
 ## 3. Radio mode and rates
 
@@ -381,8 +383,8 @@ vendored commit (`third_party/README.md`).
 **Not shown by any of this:**
 - Every number here is near field.
 - None is real video.
-- The control stream is unauthenticated: pairing and encryption are
-  required before flight (WIRE §11).
+- Control is authenticated (D29) but not encrypted: anyone on the channel
+  can read it, and anyone can watch the video (D28).
 
 ## 10. Guardrails
 
@@ -393,8 +395,9 @@ vendored commit (`third_party/README.md`).
 - One beacon, which never gates DATA while the link is up.
 - Two streams in strict priority and no scheduler beyond that.
 - One kind of local interface.
-- A core of about 1k lines beside the radio glue. If it grows, ask what
-  crept in.
+- A core of at most about 1,500 lines beside the radio glue (operator,
+  2026-11-22; about 1k before the PSK, tunnel and jump work). If it grows,
+  ask what crept in.
 
 ## 11. Checks, in order
 
