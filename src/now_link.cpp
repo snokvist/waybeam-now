@@ -175,6 +175,7 @@ struct State {
   uint64_t rx_delivered[2] = {}, rx_dup = 0, heard = 0;
   uint64_t in_bad = 0;         // empty or oversize datagrams (WIRE §4), not sent
   uint64_t sec_ctl_bad_tag = 0, sec_ctl_ok = 0;  // this second: tags that failed, and control delivered (D29)
+  uint64_t last_ctl_ok_us = 0;                   // the last control datagram delivered
   int64_t rssi_sum = 0;
   uint64_t rssi_n = 0;
   // Receipts, the beacon (§5.3): own sends that failed; the peer's lost
@@ -406,7 +407,9 @@ int main(int argc, char** argv) {
   uint64_t next_live = t0 + kLiveIntervalUs;
   std::string verdict = "\"v\":\"down\",\"r\":[]";
   // D29, for the page: no key / waiting (link down) / peer has no key / key
-  // mismatch (a second of failed tags and none verified) / ok.
+  // mismatch (a second of failed tags and none verified) / ok (control
+  // verified in the last 5 s) / idle (none arrived: this end cannot tell
+  // whether the peer accepts what it sends, only the peer's page can).
   const char* ctl_status = psk ? "waiting" : "no key";
   RxFrame fr;
   // Received video goes through the venc FEC filter (D3): this thread only.
@@ -443,7 +446,10 @@ int main(int argc, char** argv) {
           }
         } else if (v.kind == Verdict::Kind::Deliver) {
           st.rx_delivered[v.video ? 1 : 0]++;
-          st.sec_ctl_ok += !v.video;
+          if (!v.video) {
+            st.sec_ctl_ok++;
+            st.last_ctl_ok_us = fr.t_us;
+          }
         } else if (v.drop == Drop::Duplicate) {
           st.rx_dup++;
         } else if (v.drop == Drop::BadTag) {
@@ -544,7 +550,8 @@ int main(int argc, char** argv) {
         out[0].absent + out[1].absent, out[0].full + out[1].full, out[0].errors + out[1].errors, stmt_sent,
         stmt_missed, fec.recovered, fec.failed_blocks, fec.parity_pkts,
         (ctl_status = !psk ? "no key" : !s.link_up ? "waiting" : !l.peer_nonce() ? "peer has no key"
-                    : st.sec_ctl_bad_tag && !st.sec_ctl_ok ? "key mismatch" : "ok"),
+                    : st.sec_ctl_bad_tag && !st.sec_ctl_ok ? "key mismatch"
+                    : st.last_ctl_ok_us && now - st.last_ctl_ok_us < 5000000 ? "ok" : "idle"),
         l.peer_nonce() ? "true" : "false", l.receiver().drops(Drop::NoKey), l.receiver().drops(Drop::BadTag),
         l.receiver().drops(Drop::NewControlEpoch));
     st.sec_ctl_bad_tag = st.sec_ctl_ok = 0;

@@ -1481,3 +1481,36 @@ RTL8812CU `0bda:c812@1-1` and RTL8812BU `0bda:b812@6-1`. Logs:
 - **Fork review fixes** (snokvist/devourer#7: endpoint map, 32-bit env clamp, one knob helper), smoke on the bench:
   - deaf peer max 69.5 ms;
   - saturated MCS2 11,162 kbit/s, against 11,389 for B in the same session.
+
+### 2026-11-22 D29: WIRE v3 control tag on air (RTL8812EU on .232 → MT7612U)
+
+Camera .232 (SSC338Q, RTL8812EU `0bda:a81a`, −48 qdB, live venc video),
+ground this host (MT7612U `0e8d:7612@1-3`, −80 qdB), channel 100, both on
+`feature/control-auth` (`3733bba` plus the `idle` status). Control: 50
+datagrams/s of 100 B from `tools/dgram_app.py` on the ground; the camera
+echoes every control datagram back (`--control-out` = its own
+`--control-in`), so the ground's receiver sees the round trip. Raw logs:
+`bench/logs/2026-11-22-v3/`.
+
+| Run | Keys | Control sent | Echoed back | Bad tags | Nonce moves | Ground status | Camera status |
+|---|---|---|---|---|---|---|---|
+| t1, 60 s | same | 2,600 | 2,600 | 0 | 0 | ok | ok |
+| t2, 80 s, camera restarted at 35 s | same | 3,600 | 3,501 | ground 6, camera 41 | ground 1 | ok (1 s waiting) | ok |
+| t3b, 40 s | different | 1,600 | 0 | camera 1,600 | 0 | idle | key mismatch (mid-run) |
+| t4, 40 s | camera none | 1,600 (all expired in the queue) | 0 | 0 | 0 | peer has no key | no key |
+
+- t1 round trip, ground → camera → ground: p50 2.8 ms, p99 11.7 ms, max
+  21.8 ms, 0 out of order. Video ran alongside (about 1,000 datagrams/s
+  received) in every run, with any key setting.
+- t2: the link was down about 1 s across the restart. The ground moved its
+  nonce once and dropped 6 frames tagged for its old nonce (one receipt
+  interval); the restarted camera dropped 41 tagged for the dead process's
+  nonce (the second before the ground heard the restart). The 99 datagrams
+  not echoed are that gap. No second move on either side.
+- t4: a keyless camera refuses `--control-in` at start (exit 64).
+- **Counterpart:** one camera and one ground, near field, short runs, one
+  restart (of the camera only; a ground restart is covered by
+  `tests/link_test.cpp` only). The first t3 run showed the ground reading
+  `ok` with a mismatched key: an end that receives no control cannot see a
+  mismatch, so `ok` now needs a verified control datagram in the last 5 s,
+  and `idle` says nothing arrived.
