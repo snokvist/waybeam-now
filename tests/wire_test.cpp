@@ -269,5 +269,16 @@ int main() {
     CHECK(!scan_hit(v2.data(), v2.size()));
     CHECK(is_link_addr(link_addr(id).data()) && !is_link_addr(group_addr(id).data()) && !is_link_addr(node_addr(id, 0).data()));
   }
+  // D32: the JUMP payload.
+  {
+    uint8_t b[kJumpLen];
+    encode_jump(JumpCmd{149, 0x1234}, b);
+    CHECK(b[0] == kCmdJump && b[1] == 149 && b[2] == 0x34 && b[3] == 0x12);
+    const auto j = decode_jump(b, sizeof b);
+    CHECK(j && j->ch == 149 && j->ms_left == 0x1234);
+    CHECK(!decode_jump(b, 3) && !decode_jump(b, 5));
+    b[0] = 0x02;
+    CHECK(!decode_jump(b, sizeof b));
+  }
   return check_done("wire");
 }

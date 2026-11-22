@@ -123,6 +123,11 @@ struct Duo {
   int rc_every = 0;       // the ground (e[1]) offers an RC datagram every this many ms (0: none)
   uint64_t rc_bad = 0;    // RC frames handed over not at kRcMcs or not group-addressed
   uint32_t rng = 1;
+  struct Heard {
+    uint64_t t;
+    JumpCmd j;
+  };
+  std::vector<Heard> jumps[2];  // JUMP commands delivered at each end
   Duo(const LinkConfig& a, const LinkConfig& b) {
     e[0] = std::make_unique<Link>(a);
     e[1] = std::make_unique<Link>(b);
@@ -131,7 +136,12 @@ struct Duo {
     rng = rng * 1103515245u + 12345u;
     if (loss_pct && (rng >> 16) % 100 < loss_pct) return;
     auto r = e[to]->on_frame(f.data(), f.size(), t);
-    if (r.v.kind == Verdict::Kind::Deliver) (r.v.rc ? rc : r.v.video ? video : ctl)[to]++;
+    if (r.v.kind != Verdict::Kind::Deliver) return;
+    if (r.v.cmd) {
+      if (const auto j = decode_jump(r.v.payload, r.v.payload_len)) jumps[to].push_back({t, *j});
+      return;
+    }
+    (r.v.rc ? rc : r.v.video ? video : ctl)[to]++;
   }
   void run(int ms) {
     for (int i = 0; i < ms; i++) {
@@ -398,6 +408,32 @@ int main() {
     l.push(Stream::Control, dg(0, 0, 50), 0);
     const Statement s = l.statement(300);  // control past its 200 ms deadline
     CHECK(l.queues().stats().expired[0] == 1 && s.expired == 0);
+  }
+  // D32: the ground's JUMP, every kJumpRepeatMs until the deadline, ahead of
+  // everything, each with the time left at handover; delivered as a command,
+  // never as control. Without the key, none is sent.
+  {
+    Duo d(cfg(0, 101), cfg(1, 202));
+    d.run(300);
+    const uint64_t ctl0 = d.ctl[0], deadline = d.t + 500;
+    d.e[1]->announce_jump(44, deadline);
+    CHECK(d.e[1]->jump_due_ms(d.t) == d.t);
+    d.run(700);
+    const auto& J = d.jumps[0];
+    CHECK(J.size() == 10 && d.jumps[1].empty());
+    bool ok = true;
+    for (size_t k = 0; k < J.size(); k++)
+      ok = ok && J[k].j.ch == 44 && J[k].t + J[k].j.ms_left == deadline && (k == 0 || J[k].t - J[k - 1].t == Link::kJumpRepeatMs);
+    CHECK(ok && !J.empty() && J.front().j.ms_left == 499);
+    CHECK(d.ctl[0] > ctl0 && d.e[1]->jump_due_ms(d.t) == 0);  // control still flowed; the jump is over
+    LinkConfig a = cfg(0, 303), b = cfg(1, 404);
+    b.psk.reset();
+    Duo n(a, b);
+    n.run(300);
+    n.e[1]->announce_jump(44, n.t + 500);
+    CHECK(n.e[1]->jump_due_ms(n.t) == 0);
+    n.run(700);
+    CHECK(n.jumps[0].empty());
   }
   return check_done("link");
 }

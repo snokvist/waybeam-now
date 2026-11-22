@@ -24,6 +24,7 @@
 //
 // Not thread-safe: the caller serialises every call.
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -87,6 +88,21 @@ class Link {
   }
   uint32_t rc_sent() const { return rc_counter_; }
 
+  // D32, the synced jump (ground): "channel `ch` at `deadline_ms`", sent
+  // every kJumpRepeatMs from now until the deadline, ahead of everything
+  // else, each stamped with the time left when handed over. Needs the key;
+  // a new call replaces the last.
+  static constexpr uint64_t kJumpRepeatMs = 50;
+  void announce_jump(uint8_t ch, uint64_t deadline_ms) {
+    jump_ch_ = ch;
+    jump_deadline_ms_ = deadline_ms;
+    jump_next_ms_ = 0;
+  }
+  // When next() will next have a JUMP to hand over; 0: none pending.
+  uint64_t jump_due_ms(uint64_t now_ms) const {
+    return jump_ch_ && now_ms < jump_deadline_ms_ && keyed() ? std::max(jump_next_ms_, now_ms) : 0;
+  }
+
   // What to hand over now, if anything: RC (paced, kRcMcs, always to the
   // group address, its own counter), then control at the floor, then video
   // at the home rate. Up: to the peer; down: to the group address (D23).
@@ -94,6 +110,22 @@ class Link {
   // (WIRE §3).
   Next next(uint64_t now_ms, Handover* out) {
     const bool up = tx_.link_up(now_ms);
+    if (jump_ch_ && now_ms >= jump_deadline_ms_) jump_ch_ = 0;
+    if (jump_ch_ && keyed() && now_ms >= jump_next_ms_) {
+      const uint32_t c = tx_.take_counter();
+      if (!c) return Next::Wrap;
+      jump_next_ms_ = now_ms + kJumpRepeatMs;
+      uint8_t b[kJumpLen];
+      encode_jump(JumpCmd{jump_ch_, uint16_t(std::min<uint64_t>(jump_deadline_ms_ - now_ms, 0xFFFF))}, b);
+      out->stream = Stream::Control;
+      out->counter = c;
+      out->mcs = kFloorMcs;
+      out->blind = !up;
+      out->age_ms = 0;
+      build_mpdu(up ? peer_ : group_, own_, link_, header(kTypeData, kFlagCommand, c), b, sizeof b, &out->mpdu);
+      append_control_tag(*c_.psk, peer_nonce_, &out->mpdu);
+      return Next::Frame;
+    }
     const unsigned allowed = bit(Stream::Video) | (keyed() ? bit(Stream::Control) : 0) |
                              (keyed() && rc_open(now_ms) ? bit(Stream::Rc) : 0);
     auto d = q_.pop(now_ms, allowed);
@@ -179,6 +211,8 @@ class Link {
   uint32_t peer_nonce_ = 0;
   uint32_t rc_counter_ = 0;  // RC's own counter (WIRE §3); also how many were sent
   uint64_t last_rc_ms_ = 0;
+  uint8_t jump_ch_ = 0;  // 0: no jump announced
+  uint64_t jump_deadline_ms_ = 0, jump_next_ms_ = 0;
 };
 
 }  // namespace now

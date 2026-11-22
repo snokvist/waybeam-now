@@ -35,6 +35,7 @@ std::optional<uint8_t> read_channel(const std::string& dir, bool* bad);
 // channel write puts the old id back (or none), so the two never mix.
 bool write_link_id(const std::string& dir, uint16_t id, std::string* err);
 bool write_pick(const std::string& dir, uint8_t ch, uint16_t id, std::string* err);
+bool write_channel(const std::string& dir, uint8_t ch, std::string* err);  // a committed jump (D32)
 
 uint16_t draw_link_id();  // random, never 0 (D30)
 

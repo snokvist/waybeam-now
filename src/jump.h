@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// The synced jump (ARCHITECTURE D32), without the radio: when both ends
+// retune, and whether the new channel is kept. The ground announces "channel
+// X in kAnnounceMs"; the camera arms on the first authentic JUMP and keeps
+// the earliest deadline any repeat implies. At the deadline both retune; then
+// the same rule on both ends:
+//
+// - Commit (write X to the state directory) once a receipt captured after the
+//   retune says the peer hears this end (heard_ago <= 1) and the link has
+//   stayed up kCommitUs since that receipt.
+// - Otherwise revert to the stored channel kRevertUs after the retune.
+//
+// The caller (now_link's main thread) does the radio and the files. Pure; not
+// thread-safe. Times in host monotonic µs.
+#pragma once
+#include <algorithm>
+#include <cstdint>
+
+namespace now {
+
+class SyncedJump {
+ public:
+  static constexpr uint64_t kAnnounceUs = 500000;  // the ground's countdown
+  static constexpr uint64_t kCommitUs = 2000000;
+  static constexpr uint64_t kRevertUs = 10000000;
+  enum class State : uint8_t { Idle, Armed, Trial };
+  enum class Act : uint8_t { None, Retune, Commit, Revert };
+
+  State state() const { return state_; }
+  uint8_t channel() const { return ch_; }  // the target, while not Idle
+  uint64_t deadline_us() const { return deadline_; }
+
+  // Ground: the user's jump. false unless Idle.
+  bool announce(uint8_t ch, uint64_t now) {
+    if (state_ != State::Idle) return false;
+    arm(ch, now + kAnnounceUs);
+    return true;
+  }
+  // Camera: an authentic JUMP captured at `t`. Arms from Idle; in Armed, a
+  // repeat for the same channel only brings the deadline forward; anything
+  // else is ignored.
+  void heard(uint8_t ch, uint16_t ms_left, uint64_t t) {
+    const uint64_t d = t + uint64_t(ms_left) * 1000;
+    if (state_ == State::Idle) arm(ch, d);
+    else if (state_ == State::Armed && ch == ch_) deadline_ = std::min(deadline_, d);
+  }
+  // A receipt from the peer, captured at `t`.
+  void receipt(uint64_t t, uint8_t heard_ago) {
+    if (state_ != State::Trial || t < retuned_) return;  // queued before the retune: the old channel's
+    if (heard_ago > 1) good_since_ = 0;
+    else if (!good_since_) good_since_ = t;
+  }
+  // Once per main-loop pass. Retune: tune to channel() now, then retuned().
+  // Commit / Revert: back to Idle; the caller keeps the channel, or tunes to
+  // the stored one.
+  Act tick(uint64_t now, bool link_up) {
+    if (state_ == State::Armed) return now >= deadline_ ? Act::Retune : Act::None;
+    if (state_ != State::Trial) return Act::None;
+    if (!link_up) good_since_ = 0;
+    if (good_since_ && now >= good_since_ + kCommitUs) return end(Act::Commit);
+    if (now >= retuned_ + kRevertUs) return end(Act::Revert);
+    return Act::None;
+  }
+  // The retune to channel() returned at `now`; a refused retune reverts.
+  Act retuned(bool ok, uint64_t now) {
+    if (!ok) return end(Act::Revert);
+    state_ = State::Trial;
+    retuned_ = now;
+    good_since_ = 0;
+    return Act::None;
+  }
+  // How long the caller may wait before tick() is due.
+  uint64_t wait_us(uint64_t now, uint64_t cap) const {
+    if (state_ != State::Armed) return cap;
+    return std::min(cap, deadline_ > now ? deadline_ - now : 0);
+  }
+
+ private:
+  void arm(uint8_t ch, uint64_t deadline) {
+    state_ = State::Armed;
+    ch_ = ch;
+    deadline_ = deadline;
+  }
+  Act end(Act a) {
+    state_ = State::Idle;
+    return a;
+  }
+  State state_ = State::Idle;
+  uint8_t ch_ = 0;
+  uint64_t deadline_ = 0, retuned_ = 0, good_since_ = 0;
+};
+
+}  // namespace now

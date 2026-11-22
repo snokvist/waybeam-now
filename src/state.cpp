@@ -130,10 +130,14 @@ bool write_link_id(const std::string& dir, uint16_t id, std::string* err) {
   return write_file(dir, "link_id", id_text(id), err);
 }
 
+bool write_channel(const std::string& dir, uint8_t ch, std::string* err) {
+  return write_file(dir, "channel", std::to_string(ch) + "\n", err);
+}
+
 bool write_pick(const std::string& dir, uint8_t ch, uint16_t id, std::string* err) {
   const auto old_id = read_link_id(dir, nullptr);
   if (!write_link_id(dir, id, err)) return false;
-  if (write_file(dir, "channel", std::to_string(ch) + "\n", err)) return true;
+  if (write_channel(dir, ch, err)) return true;
   // The id first, the channel last: undo the id, so the two never mix.
   std::string e2;
   const bool back = old_id ? write_link_id(dir, *old_id, &e2) : ::unlink((dir + "/link_id").c_str()) == 0;
