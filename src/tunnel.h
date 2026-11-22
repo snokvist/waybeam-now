@@ -17,20 +17,23 @@ enum class TunPath : uint8_t { Bulk, Telemetry, Rc, Multicast };
 
 // An IPv4 packet (IPv6 is off on the interface). Telemetry: UDP from or to
 // port 14550. Rc: on the ground only, UDP to port 14550 whose payload starts
-// with a CRSF RC-channels frame (sync 0xC8, type 0x16), at most 128 bytes.
-// A fragment past the first carries no UDP header: bulk. Multicast (to
-// 224.0.0.0/4): dropped, since the link has one peer; desktop discovery
-// daemons (SSDP, WS-Discovery, mDNS, IGMP) send it out of every interface.
+// with a CRSF RC-channels frame (address byte 0xC8, 0xEE or 0xEA, type 0x16),
+// at most 128 bytes. A fragment past the first carries no UDP header: bulk.
+// Multicast (224.0.0.0/4) and broadcast (255.255.255.255, the /30's
+// 10.5.0.3): dropped, since the link has one peer; desktop discovery daemons
+// (SSDP, WS-Discovery, mDNS, IGMP, NetBIOS) send them out of every interface.
 inline TunPath classify(const uint8_t* p, size_t n, bool ground) {
   if (n < 20 || (p[0] >> 4) != 4) return TunPath::Bulk;
-  if ((p[16] & 0xF0) == 0xE0) return TunPath::Multicast;
+  const bool bcast = (p[16] == 255 && p[17] == 255 && p[18] == 255 && p[19] == 255) ||
+                     (p[16] == 10 && p[17] == 5 && p[18] == 0 && p[19] == 3);
+  if ((p[16] & 0xF0) == 0xE0 || bcast) return TunPath::Multicast;
   const size_t ihl = size_t(p[0] & 0x0F) * 4;
   const bool later_fragment = ((p[6] & 0x1F) | p[7]) != 0;
   if (p[9] != 17 || ihl < 20 || n < ihl + 8 || later_fragment) return TunPath::Bulk;
   const uint16_t src = uint16_t(p[ihl] << 8 | p[ihl + 1]), dst = uint16_t(p[ihl + 2] << 8 | p[ihl + 3]);
   if (src != kTelemetryPort && dst != kTelemetryPort) return TunPath::Bulk;
   const uint8_t* u = p + ihl + 8;
-  const bool crsf_rc = n >= ihl + 8 + 3 && u[0] == 0xC8 && u[2] == 0x16;
+  const bool crsf_rc = n >= ihl + 8 + 3 && (u[0] == 0xC8 || u[0] == 0xEE || u[0] == 0xEA) && u[2] == 0x16;
   return ground && dst == kTelemetryPort && crsf_rc && n <= kRcMaxPacket ? TunPath::Rc : TunPath::Telemetry;
 }
 

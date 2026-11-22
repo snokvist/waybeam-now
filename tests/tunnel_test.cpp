@@ -40,7 +40,11 @@ int main() {
   CHECK(cls(ip(17, 40000, 14550, big)) == TunPath::Rc);
   std::vector<uint8_t> lstats = {0xC8, 0x0C, 0x14};
   CHECK(cls(ip(17, 40000, 14550, lstats)) == TunPath::Telemetry);
-  std::vector<uint8_t> other_sync = {0xEE, 0x18, 0x16};
+  for (uint8_t a : {uint8_t(0xEE), uint8_t(0xEA)}) {  // the other CRSF address bytes
+    std::vector<uint8_t> f = {a, 0x18, 0x16};
+    CHECK(cls(ip(17, 40000, 14550, f)) == TunPath::Rc);
+  }
+  std::vector<uint8_t> other_sync = {0xEC, 0x18, 0x16};
   CHECK(cls(ip(17, 40000, 14550, other_sync)) == TunPath::Telemetry);
   CHECK(cls(ip(17, 40000, 14550, {})) == TunPath::Telemetry);  // empty UDP to 14550
   // Everything else is bulk: other ports, TCP, a later fragment, IPv6, runts.
@@ -60,8 +64,12 @@ int main() {
   mc[16] = 224;
   mc[9] = 2;  // IGMP
   CHECK(cls(mc) == TunPath::Multicast);
-  auto bc = ip(17, 1, 2, {1});
-  bc[16] = 255;  // limited broadcast is not multicast
+  auto bc = ip(17, 137, 137, {1});  // NetBIOS to the limited and the /30 broadcast
+  bc[16] = bc[17] = bc[18] = bc[19] = 255;
+  CHECK(cls(bc) == TunPath::Multicast);
+  bc[16] = 10, bc[17] = 5, bc[18] = 0, bc[19] = 3;
+  CHECK(cls(bc) == TunPath::Multicast);
+  bc[19] = 1;  // the camera itself
   CHECK(cls(bc) == TunPath::Bulk);
   auto opts = ip(17, 40000, 14550, rc);  // IHL 6: the ports move by 4 bytes
   opts[0] = 0x46;

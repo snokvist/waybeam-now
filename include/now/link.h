@@ -137,10 +137,11 @@ class Link {
   Rx on_frame(const uint8_t* mpdu, size_t len, uint64_t now_ms) {
     Rx r;
     r.v = rx_.on_frame(mpdu, len);
-    if (r.v.peer_restarted) {
-      tx_.on_peer_restart();
-      peer_nonce_ = 0;  // a restarted peer has a new nonce: control waits for its receipt
-    }
+    // The peer nonce is kept across a peer restart (§7.4): an untagged frame
+    // can fake one, and clearing the nonce would stop RC and control until
+    // the next receipt. A really restarted peer rejects the old nonce's tags
+    // until its first receipt brings the new one, which costs the same.
+    if (r.v.peer_restarted) tx_.on_peer_restart();
     if (r.v.kind == Verdict::Kind::Receipt) {
       r.j = tx_.on_receipt(r.v.receipt, now_ms);
       peer_nonce_ = r.v.receipt.ctl_nonce;

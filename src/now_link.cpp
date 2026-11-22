@@ -353,6 +353,7 @@ int main(int argc, char** argv) {
             std::lock_guard<std::mutex> lk(st.mu);
             if (size_t(len) > kMaxControl) {
               st.in_bad++;
+              continue;
             } else if (path == TunPath::Multicast) {
               st.tun_drop_mcast++;
               continue;

@@ -242,7 +242,9 @@ Nothing here gates DATA while the link is up. Receipts are always sent.
 
 **Control** (D29) is sent only by an end that holds a PSK, and only while it
 holds a non-zero control nonce for the peer: the `ctl_nonce` of the peer's
-last accepted receipt, forgotten (set to 0) when the peer restarts (§7.4).
+last accepted receipt. It is kept when the peer appears to restart (§7.4),
+since an untagged frame can fake that: a really restarted peer rejects the
+old nonce's tags until its next receipt brings the new one.
 Until then control waits in its queue and expires at its deadline. The tag
 is computed when the frame is handed to the radio, with the nonce held
 then, so a nonce change never leaves a backlog tagged under the old one.
