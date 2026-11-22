@@ -192,7 +192,8 @@ struct State {
     uint64_t tx_pkts = 0, tx_bytes = 0, rx_pkts = 0, rx_bytes = 0;
     uint64_t drop_cap = 0, drop_tel = 0, drop_mcast = 0, write_fail = 0;
   } tun;
-  // The RC slot (D32): frames aired; on the receiving end the last RC
+  // RC (D32): sent is sent[Stream::Rc], frames handed to send() (refusals
+  // included, like the other streams); on the receiving end the last RC
   // arrival and this second's longest gap between two.
   uint64_t last_rc_us = 0, sec_rc_gap_max_us = 0, rc_gap_ms = 0;
   int64_t rssi_sum = 0;

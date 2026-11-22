@@ -250,7 +250,7 @@ is computed when the frame is handed to the radio, with the nonce held
 then, so a nonce change never leaves a backlog tagged under the old one.
 
 **The RC stream** (D32, ground only) holds one datagram: a newer one replaces
-it. It goes ahead of everything, at most every 4 ms, and is dropped after
+it. It goes ahead of control and video (a due receipt still goes first), at most every 4 ms, and is dropped after
 20 ms unsent. Its frame goes to the group address, so it is aired once and
 never retried behind a newer one, at MCS1, with flag bit 3, the RC counter
 and the control tag. It needs the peer's nonce like any control.

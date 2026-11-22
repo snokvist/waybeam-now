@@ -1632,3 +1632,9 @@ on .232). Raw logs: `bench/logs/2026-11-22-tun/`.
   any interface; `drop_multicast` counted 12–19 per minute on the ground.
 - **Counterpart:** one camera adapter, near field, runs of at most 90 s; the
   RC gap is measured at the camera from arrival times, not one-way delay.
+- **After `/simplify` (`dcb13d1`, RC as a third queue stream), smoke r5, 90 s:**
+  bulk both ways (about 470 up, 290 kbit/s down), 100 kbit/s to 14550, RC
+  150 Hz and ping at once: RC 10,029 of 11,098 sent delivered (9.6 % lost),
+  longest gap 33 ms, 2 replaced, 0 expired; 48 and 87 bulk packets dropped at
+  the caps, 0 at 14550; video 0 FEC failed blocks, 0 expired; camera CPU
+  21.7 %; ping 178 ms on average behind the transfers (6 % lost).
