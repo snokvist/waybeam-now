@@ -85,7 +85,7 @@ arm-openipc-linux-gnueabihf-strip -o now_link.stripped build-ssc338q/now_link
   libusb headers are picked up and the cross compiler refuses them.
 - Do not point the toolchain at `builder/openipc/output/host`: `builder.sh`
   deletes it on its next run.
-- The stripped binary is about 2.5 MB.
+- The stripped binary is about 3.2 MB (`e91369e`).
 
 ## 3. Flashing a lean camera
 
@@ -192,7 +192,7 @@ Assets:
 |---|---|
 | `lean-ssc338q-<set>.tar` | `uImage.ssc338q`, `rootfs.squashfs.ssc338q`, md5s |
 | `waybeam-venc-<ver>-ssc338q.tar` | `/usr/bin/waybeam`, `json_cli`, `/etc/waybeam.json` (installed only when absent), the tuned ISP bins, the sensor drivers under their `_mipi.ko` names, `S95waybeam` |
-| `waybeam-now-<ver>-ssc338q.tar` | `/usr/bin/now_link` (stripped), `S96waybeam-now`, `/etc/waybeam-now/now_link.conf` (installed only when absent) |
+| `waybeam-now-<ver>-<platform>.tar` | `/usr/bin/now_link` (stripped), `S96waybeam-now`, `/etc/waybeam-now/now_link.conf` (installed only when absent). Built by `packaging/mkbundle.sh <now_link> <out dir> <BUILD_PLATFORM>...`; installed by its `install.sh` |
 | `install.sh` | the same script in every bundle |
 
 Copies of the files go on the page, not links: builder's and venc's own release
@@ -220,7 +220,7 @@ pushes to the camera, not if cameras ever pull.
   waybeam-now one also refuses while its config names no adapter, so an
   install or reboot never radiates unconfigured.
 - Logs go to `/tmp`, never the overlay.
-- Space: hub 2.3 MB, now_link 2.5 MB, venc 0.3 MB against a 5.7 MiB jffs2
+- Space: hub 2.3 MB, now_link 3.2 MB, venc 0.3 MB against a 5.7 MiB jffs2
   overlay. All three together are not yet shown to fit; check `df /overlay`
   after every install.
 
