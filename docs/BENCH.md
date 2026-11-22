@@ -1586,13 +1586,15 @@ on .232). Raw logs: `bench/logs/2026-11-22-tun/`.
 
 | Run | Ground | Load | RC delivered / sent | RC longest gap per second, p50 / p90 / max | Camera lost, ground's receipts | Video |
 |---|---|---|---|---|---|---|
-| r1, 60 s | MT7612U | ping 5/s | 6,080 / 6,600 (7.9 % lost) | 15 / 21 / 219 ms | 9.6 % | 0 FEC failed blocks |
-| r1, 60 s | RTL8812EU | ping | 5,885 / 6,600 (10.8 %) | 19 / 27 / 33 ms | 9.7 % | 1 failed block |
+| r1, 60 s | MT7612U | ping 5/s | 6,080 / 6,600 (7.9 % lost) | 15 / 20 / 26 ms | 9.6 % | 0 FEC failed blocks |
+| r1, 60 s | RTL8812EU | ping | 5,885 / 6,600 (10.8 %) | 19 / 26 / 33 ms | 9.7 % | 1 failed block |
 | r1, 60 s | RTL8812CU | ping | 5,909 / 6,600 (10.5 %) | 20 / 26 / 27 ms | 12.2 % | 2 failed blocks |
 | r1, 45 s | MT7612U | ping, camera video **off** | 3,836 / 4,349 (11.8 %) | 20 / 26 / 27 ms | 11.9 % | – |
-| r2, 90 s | MT7612U | bulk both ways at the cap, ping | 10,236 / 11,100 (7.8 %) | 19 / 20 / 26 ms | 6.3 % | 0 failed, 0 expired, queue wait max 8 ms |
-| r3, 60 s | MT7612U | bulk ground → camera | 6,057 / 6,600 (8.2 %) | 19 / 25 / 26 ms | – | 0 failed |
+| r2, 90 s | MT7612U | bulk both ways at the cap, ping | 10,236 / 11,100 (7.8 %) | 16 / 20 / 26 ms | 6.3 % | 0 failed, 0 expired, queue wait max 8 ms |
+| r3, 60 s | MT7612U | bulk ground → camera | 6,057 / 6,600 (8.2 %) | 19 / 25 / 27 ms | – | 0 failed |
 | r4, 60 s | MT7612U | 400 kbit/s to 14550 (not RC) | 5,913 / 6,600 (10.4 %) | 19 / 27 / 39 ms | – | – |
+| r3b, 60 s | MT7612U | bulk ground → camera, caps queue then drop | 5,891 / 6,600 (10.7 %) | 20 / 26 / 33 ms | – | 0 failed |
+| r2b, 90 s | MT7612U | bulk both ways, caps queue then drop, ping | 9,836 / 11,100 (11.4 %) | 20 / 27 / 33 ms | – | 0 failed, 0 expired, queue wait max 11 ms |
 
 - **The tunnel works.** Ping over it: 0 % loss in every run; round trip 4.3 ms
   average unloaded, 4.0 ms (max 11.5) with bulk at the cap both ways. SSH to
@@ -1608,13 +1610,20 @@ on .232). Raw logs: `bench/logs/2026-11-22-tun/`.
   loss. The camera reports no failed FCS, tag or duplicate for the missing
   frames: they never reach its host. The cause is open (the camera's RTL8812EU
   or its devourer receive path). **For RC it does not matter:** the longest
-  gap in any second was 39 ms (one second at 219 ms in r1), against CRSF's
-  failsafe of about 100 ms (operator).
-- **Bulk TCP reaches about a third of the cap.** One way: about 170 kbit/s
+  gap in any second with RC flowing was 39 ms, against CRSF's failsafe of
+  about 100 ms (operator). (Gaps are counted over seconds with RC arriving
+  before, during and after; the second the sender stops is not a gap.)
+- **Bulk TCP with the caps dropping reached about a third of the cap**, so the
+  operator ruled that the caps queue, then drop (`3bb059e`). Before: one way
   (r3: 6 MB not done in 44 s; 506 packets dropped at the cap). Both ways at
   once: about 140–150 kbit/s each (r2: 835 and 2,081 dropped). A 4 KiB burst
   is about three 1,400-byte packets, so each TCP burst hits the cap and TCP
-  backs off. UDP is capped exactly: r4 offered 400 kbit/s to 14550 and
+  backs off. After (r3b, r2b): about 470 kbit/s one way; about 420 up and
+  340 down at once; 27–44 packets dropped instead of 506–2,081. **The cost:**
+  anything else in the bulk class waits behind a transfer: ping over the
+  tunnel rose to about 170 ms on average (394 ms at most, 3.5–4.3 % lost)
+  while a transfer ran, against 4 ms before. Telemetry (14550) and RC keep
+  their own paths. UDP is capped exactly: r4 offered 400 kbit/s to 14550 and
   4,794 of 9,636 packets were dropped at its 200 kbit/s cap, RC unaffected.
 - **Video is untouched by the tunnel at its cap:** r2 had 0 FEC failed
   blocks, 0 expired, a queue wait of 8 ms at most, and the camera's
