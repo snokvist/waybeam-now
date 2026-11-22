@@ -326,6 +326,7 @@ int main() {
     g.psk = Psk{};
     for (int i = 0; i < 16; i++) (*g.psk)[i] = uint8_t(i);
     Link l(g);
+    CHECK(l.peer_key() == KeyMatch::Unknown);  // D34: no receipt yet
     LinkHeader rh;  // a receipt from the camera that announces nonce 0x11223344
     rh.type = kTypeReceipt;
     rh.epoch = 0xA1;
@@ -338,6 +339,7 @@ int main() {
     const auto rf = build_mpdu(group_addr(0x1234), node_addr(0x1234, 0), link_addr(0x1234), rh, b, sizeof b);
     l.on_frame(rf.data(), rf.size(), 0);
     CHECK(l.peer_nonce() == 0x11223344);
+    CHECK(l.peer_key() == KeyMatch::Unknown);  // D34: its receipt carries no check (an older build)
     l.push(Stream::Control, std::vector<uint8_t>(30, 0x77), 1);
     l.push(Stream::Rc, {0xC8, 0x18, 0x16, 0x00}, 1);
     Handover h;
@@ -379,16 +381,22 @@ int main() {
     CHECK(d.moves(0) == 0 && d.moves(1) == 0 && d.ctl[0] > 150 && d.ctl[1] > 150);
     CHECK(d.e[0]->peer_key() == KeyMatch::Ours && d.e[1]->peer_key() == KeyMatch::Ours);  // D34, after the nonces moved
   }
-  // Different keys: no control either way, every tag counted as bad; video
-  // flows as before (D28).
+  // Different keys: no control either way; video flows as before (D28).
+  // (A tag under the wrong key is refused: receiver_test.)
   {
     LinkConfig a = cfg(0, 0xA1), b = cfg(1, 0xB1);
     b.psk = Psk{1};
     Duo d(a, b);
     d.run(1000);
     CHECK(d.ctl[0] == 0 && d.ctl[1] == 0 && d.video[0] > 400 && d.video[1] > 400);
-    CHECK(d.e[0]->receiver().drops(Drop::BadTag) > 150 && d.e[1]->receiver().drops(Drop::BadTag) > 150);
-    CHECK(d.e[0]->peer_key() == KeyMatch::Other && d.e[1]->peer_key() == KeyMatch::Other);  // D34: known without control
+    // D34: each end knows from the other's receipts, so neither airs control
+    // the other would only drop: it expires in the queue, as with no key.
+    CHECK(d.e[0]->peer_key() == KeyMatch::Other && d.e[1]->peer_key() == KeyMatch::Other && !d.e[0]->keyed());
+    CHECK(d.e[0]->receiver().drops(Drop::BadTag) == 0 && d.e[1]->receiver().drops(Drop::BadTag) == 0);
+    for (int i = 0; i < 2; i++) {
+      const QueueStats& qs = d.e[i]->queues().stats();
+      CHECK(qs.expired[0] + qs.overflow[0] > 150);
+    }
   }
   // One end without a key: its receipts say nonce 0, so the keyed end's
   // control waits in its queue and expires there; the keyless end sends no

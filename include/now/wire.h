@@ -58,6 +58,7 @@ inline bool is_link_addr(const uint8_t* a) {
 // ---- little-endian helpers ---------------------------------------------------
 
 inline void put_le16(uint8_t* p, uint16_t v) { p[0] = uint8_t(v); p[1] = uint8_t(v >> 8); }
+inline void put_le24(uint8_t* p, uint32_t v) { p[0] = uint8_t(v); p[1] = uint8_t(v >> 8); p[2] = uint8_t(v >> 16); }
 inline void put_le32(uint8_t* p, uint32_t v) {
   for (int i = 0; i < 4; i++) p[i] = uint8_t(v >> (8 * i));
 }
@@ -77,6 +78,7 @@ inline uint32_t fcs32(const uint8_t* p, size_t n) {
   return ~c;
 }
 inline uint16_t get_le16(const uint8_t* p) { return uint16_t(p[0] | (p[1] << 8)); }
+inline uint32_t get_le24(const uint8_t* p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16; }
 inline uint16_t get_be16(const uint8_t* p) { return uint16_t(p[0] << 8 | p[1]); }  // network order (IP, RTP)
 inline uint32_t get_le32(const uint8_t* p) {
   return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
@@ -245,9 +247,7 @@ inline void encode_receipt(const Receipt& r, uint8_t* out) {
   put_le32(out + 12, r.retried);
   put_le32(out + 16, r.ctl_nonce);
   out[20] = r.heard_ago;
-  out[21] = uint8_t(r.key_check);
-  out[22] = uint8_t(r.key_check >> 8);
-  out[23] = uint8_t(r.key_check >> 16);
+  put_le24(out + 21, r.key_check);
 }
 
 inline std::optional<Receipt> decode_receipt(const uint8_t* p, size_t len) {
@@ -259,7 +259,7 @@ inline std::optional<Receipt> decode_receipt(const uint8_t* p, size_t len) {
   r.retried = get_le32(p + 12);
   r.ctl_nonce = get_le32(p + 16);
   r.heard_ago = p[20];
-  r.key_check = uint32_t(p[21]) | uint32_t(p[22]) << 8 | uint32_t(p[23]) << 16;
+  r.key_check = get_le24(p + 21);
   return r;
 }
 
@@ -317,8 +317,8 @@ inline std::optional<JumpCmd> decode_jump(const uint8_t* p, size_t len) {
 struct ScanHit {
   uint16_t link_id = 0;
   uint8_t heard_ago = 255;  // the camera's receipt: 255 = no ground (§5)
-  bool keyed = false;       // its receipt announces a control nonce (D29)
-  uint32_t nonce = 0, key_check = 0;  // D34: whose key, with key_match()
+  uint32_t nonce = 0;       // its control nonce: 0 = it holds no key (D29)
+  uint32_t key_check = 0;   // D34: whose key, with key_match()
 };
 
 // A camera's (role 0) RECEIPT on any link: this version, group-addressed
@@ -332,7 +332,7 @@ inline std::optional<ScanHit> scan_hit(const uint8_t* d, size_t len) {
   if (f->addr1 != group_addr(id) || f->addr2 != node_addr(id, 0)) return std::nullopt;
   const auto r = decode_receipt(f->payload, f->payload_len);
   if (!r) return std::nullopt;
-  return ScanHit{id, r->heard_ago, r->ctl_nonce != 0, r->ctl_nonce, r->key_check};
+  return ScanHit{id, r->heard_ago, r->ctl_nonce, r->key_check};
 }
 
 }  // namespace now

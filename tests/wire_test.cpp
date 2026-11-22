@@ -80,28 +80,19 @@ int main() {
     CHECK(!decode_receipt(f.data() + kHdrsLen, kReceiptLen - 1));
   }
 
-  // D34: the receipt's key check, bytes 21-23, little-endian. Under the PSK
-  // 00 01 02 ... 0F, nonce 0x11223344 checks as 0x4D7A2B (WIRE §10).
+  // D34: whose key (the receipt above carries the check 0x4D7A2B): ours,
+  // another, none (nonce 0), unknown (we hold none, or no check sent).
   {
     Psk k{};
     for (int i = 0; i < 16; i++) k[i] = uint8_t(i);
-    CHECK(key_check(k, 0x11223344) == 0x4D7A2B);
-    Receipt r;
-    r.ctl_nonce = 0x11223344;
-    r.key_check = key_check(k, r.ctl_nonce);
-    uint8_t b[kReceiptLen];
-    encode_receipt(r, b);
-    CHECK(b[21] == 0x2B && b[22] == 0x7A && b[23] == 0x4D);
-    const auto d = decode_receipt(b, sizeof b);
-    CHECK(d && d->key_check == 0x4D7A2B);
-    // Whose key: ours, another, none (nonce 0), unknown (we hold none, or no check sent).
+    const uint32_t n = 0x11223344, c = 0x4D7A2B;
     Psk other = k;
     other[0] ^= 1;
-    CHECK(key_match(k, r.ctl_nonce, r.key_check) == KeyMatch::Ours);
-    CHECK(key_match(other, r.ctl_nonce, r.key_check) == KeyMatch::Other);
+    CHECK(key_match(k, n, c) == KeyMatch::Ours);
+    CHECK(key_match(other, n, c) == KeyMatch::Other);
     CHECK(key_match(k, 0, 0) == KeyMatch::None && key_match(std::nullopt, 0, 0) == KeyMatch::None);
-    CHECK(key_match(std::nullopt, r.ctl_nonce, r.key_check) == KeyMatch::Unknown);
-    CHECK(key_match(k, r.ctl_nonce, 0) == KeyMatch::Unknown);
+    CHECK(key_match(std::nullopt, n, c) == KeyMatch::Unknown);
+    CHECK(key_match(k, n, 0) == KeyMatch::Unknown);
     CHECK(std::strcmp(key_match_name(KeyMatch::Other), "other") == 0);
     // Never 0, which means "not sent": over many nonces, and different per nonce.
     bool zero = false, same = true;
@@ -282,12 +273,12 @@ int main() {
     encode_receipt(r, b);
     auto cam = build_mpdu(group_addr(id), node_addr(id, 0), link_addr(id), rh, b, sizeof b);
     const auto h = scan_hit(cam.data(), cam.size());
-    CHECK(h && h->link_id == id && h->heard_ago == 3 && h->keyed);
+    CHECK(h && h->link_id == id && h->heard_ago == 3 && h->nonce);
     CHECK(h && h->nonce == 0x99 && h->key_check == 0x123456);  // D34
     r.ctl_nonce = 0;
     encode_receipt(r, b);
     cam = build_mpdu(group_addr(id), node_addr(id, 0), link_addr(id), rh, b, sizeof b);
-    CHECK(scan_hit(cam.data(), cam.size()) && !scan_hit(cam.data(), cam.size())->keyed);
+    CHECK(scan_hit(cam.data(), cam.size()) && !scan_hit(cam.data(), cam.size())->nonce);
     // A ground's receipt, another link's addr2, unicast addr1, DATA, short, version 2: none.
     const auto gnd = build_mpdu(group_addr(id), node_addr(id, 1), link_addr(id), rh, b, sizeof b);
     const auto mix = build_mpdu(group_addr(id), node_addr(0x5742, 0), link_addr(id), rh, b, sizeof b);

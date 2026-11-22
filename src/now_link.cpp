@@ -667,7 +667,7 @@ int main(int argc, char** argv) {
       std::string also;
       for (uint8_t c : rows[k].also) also += (also.empty() ? "" : ",") + std::to_string(c);
       std::snprintf(b, sizeof b, "%s{\"ch\":%u,\"id\":\"%04x\",\"rssi\":%d,\"n\":%u,\"ago\":%u,\"key\":%s,\"km\":\"%s\",\"also\":[%s]}",
-                    k ? "," : "", e.ch, e.h.link_id, e.rssi(), e.n, e.h.heard_ago, e.h.keyed ? "true" : "false",
+                    k ? "," : "", e.ch, e.h.link_id, e.rssi(), e.n, e.h.heard_ago, e.h.nonce ? "true" : "false",
                     key_match_name(key_match(psk, e.h.nonce, e.h.key_check)), also.c_str());
       j += b;
     }
@@ -761,7 +761,7 @@ int main(int argc, char** argv) {
     if (req || jump.state() == SyncedJump::State::Trial) {  // the lock only when the jump needs the link's state
       std::lock_guard<std::mutex> lk(st.mu);
       up = st.link.sender().link_up(now / 1000);
-      keyed = psk && st.link.peer_nonce();
+      keyed = st.link.keyed();
     }
     if (req) {  // the page's jump (ground): checked again here, where the link is
       const uint8_t ch = uint8_t(jump_to.load());
@@ -921,8 +921,7 @@ int main(int argc, char** argv) {
         rcpt_age_ms = st.last_rcpt_us && now > st.last_rcpt_us ? (now - st.last_rcpt_us) / 1000 : 0;
         u = tun_rc();
         km = st.link.peer_key();
-        // A camera whose build sends no key check (Unknown) is taken on trust, as before D34.
-        can_jump = o.role == 1 && s.link_up && psk && (km == KeyMatch::Ours || km == KeyMatch::Unknown);
+        can_jump = o.role == 1 && s.link_up && st.link.keyed();
       }
       static const char* const kJumpName[] = {"idle", "armed", "trial"};
       char live[900];
