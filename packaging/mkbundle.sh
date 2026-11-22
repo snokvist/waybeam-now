@@ -19,6 +19,7 @@ ROOT=$STAGE/$NAME
 install -D -m 0755 "$BIN" "$ROOT/files/usr/bin/now_link"
 install -D -m 0755 "$PKG/S96waybeam-now" "$ROOT/files/etc/init.d/S96waybeam-now"
 install -D -m 0644 "$PKG/now_link.conf" "$ROOT/files/etc/waybeam-now/now_link.conf"
+install -D -m 0600 "$PKG/psk" "$ROOT/files/etc/waybeam-now/psk"
 install -m 0755 "$PKG/install.sh" "$ROOT/install.sh"
 {
 	echo "VERSION=$VERSION"

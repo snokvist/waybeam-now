@@ -3,7 +3,7 @@
 # in (docs/DISTRIBUTION.md §5). Unpack it in /tmp and run it from there:
 #   tar xf waybeam-now-<ver>-<platform>.tar -C /tmp && sh /tmp/waybeam-now-*/install.sh
 # Re-runnable: a file whose sha256 already matches is left alone. The
-# operator's config is never overwritten, and --remove keeps it.
+# operator's config and key are never overwritten, and --remove keeps them.
 # ROOT=<dir> installs under that directory instead and leaves the service
 # alone (a test on the host).
 
@@ -13,6 +13,8 @@ MANIFEST="$HERE/MANIFEST"
 ROOT=${ROOT:-}
 INIT=$ROOT/etc/init.d/S96waybeam-now
 CONF=/etc/waybeam-now/now_link.conf
+PSK=/etc/waybeam-now/psk
+kept() { [ "$1" = "$CONF" ] || [ "$1" = "$PSK" ]; }
 MARGIN_KB=256
 
 die() { echo "install: $*" >&2; exit 1; }
@@ -40,7 +42,7 @@ stop_service() { [ -z "$ROOT" ] && [ -x "$INIT" ] && "$INIT" stop; }
 if [ "${1:-}" = --remove ]; then
 	stop_service
 	files | while read -r _ _ path; do
-		[ "$path" = "$CONF" ] && { echo "keep $path"; continue; }
+		kept "$path" && { echo "keep $path"; continue; }
 		rm -f "$ROOT$path" && echo "removed $path"
 	done
 	exit 0
@@ -56,7 +58,7 @@ done || exit 1
 need_kb=$(files | while read -r _ size path; do
 	old=0
 	[ -f "$ROOT$path" ] && old=$(wc -c < "$ROOT$path")
-	[ "$path" = "$CONF" ] && [ -f "$ROOT$CONF" ] && size=$old
+	kept "$path" && [ -f "$ROOT$path" ] && size=$old
 	echo $(( (size - old) / 1024 + 1 ))
 done | awk '{ s += $1 } END { print s + 0 }')
 free_kb() { df -k "$ROOT/overlay" | awk 'NR == 2 { print $4 }'; }
@@ -67,8 +69,8 @@ echo "waybeam-now $VERSION on $PLATFORM"
 stop_service
 files | while read -r sum size path; do
 	src="$HERE/files$path" dst="$ROOT$path"
-	if [ "$path" = "$CONF" ] && [ -f "$dst" ]; then
-		echo "keep $path (operator config)"
+	if kept "$path" && [ -f "$dst" ]; then
+		echo "keep $path (operator file)"
 		continue
 	fi
 	if [ -f "$dst" ] && sha_ok "$sum" "$dst"; then
