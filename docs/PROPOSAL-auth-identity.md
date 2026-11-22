@@ -41,7 +41,7 @@ command-and-control (claim, CSA negotiation, quickconnect, scout).
 | Row | Rule |
 |---|---|
 | D28 | **Video is open.** Video DATA and RECEIPTs carry no tag. Any ground configured with (or that has picked) a camera's channel and link id receives its video, as with HDZero. A ground that ACKs is still that camera's one peer (1:1, D1). |
-| D29 | **Control needs the PSK at both ends.** Each end may hold one 128-bit pre-shared key. Every control DATA frame ends in an 8-byte SipHash-2-4 tag over the epoch the sender holds for its peer, addr1, addr2, addr3, the link header and the payload. A receiver accepts a control frame only when the tag verifies against its own current epoch. Replay rules below. An end without a PSK neither sends nor accepts control, and has no tunnel. A failed tag is dropped and counted (`rx.bad_tag`); the health page shows `control: no key`, or `control: key mismatch` after 1 s of failed tags and none verified while the link is up. Video is unaffected either way. |
+| D29 | **Control needs the PSK at both ends.** Each end may hold one 128-bit pre-shared key. Every control DATA frame ends in an 8-byte SipHash-2-4 tag over the peer's **control nonce** (a 32-bit value each end draws and announces in its receipts), addr1, addr2, addr3, the link header and the payload. A receiver accepts a control frame only when the tag verifies against its own current nonce. Replay rules below. An end without a PSK neither sends nor accepts control, and has no tunnel. A failed tag is dropped and counted (`rx.bad_tag`); the health page shows `control: no key`, or `control: key mismatch` after 1 s of failed tags and none verified while the link is up. Video is unaffected either way. |
 | D30 | **The camera's link id is its own.** On first start the camera draws a random 16-bit id (`getrandom`) and keeps it in its state directory; it is stable from then on and differs between cameras. On a 1-in-65,536 collision the user changes one camera's id. (Random, not from the factory MAC: devourer reads the MAC only after bring-up, after the id is needed, and cheap boards may share one.) |
 | D31 | **Scanning is a user action on the ground, from the health page.** A scan button makes the running `now_link` step through every 5 GHz 20 MHz channel (36–48, 52–64, 100–144, 149–165; 25), listening about 150 ms on each with its own TX muted, and list every camera heard: channel, link id, RSSI and the receipt's `heard_ago` (whether some ground is already linked). It hears the camera's group-addressed receipts, every 25 ms. The user picks one; the ground writes that channel and link id to its state directory and exits, and the service's restart loop starts it on the pick. The ground never scans or changes channel on its own. This amends §1 "not in scope: channel switching" for these user actions only. |
 | D32 | **Control is an IP tunnel inside `now_link`; one link command, the synced jump.** With a PSK and `--tun`, `now_link` opens a TUN interface and every IP packet is one control datagram. RC and telemetry are plain UDP over it to the hub's existing CRSF/telemetry port, 14550. The ground's CRSF RC frames take a newest-wins RC slot aired once (below). `now_link` carries exactly one command of its own, the synced jump: no claim, no CSA negotiation, no other commands. (Amends D8 for the tunnel: it is in-process, not an adaptor.) |
@@ -52,15 +52,19 @@ command-and-control (claim, CSA negotiation, quickconnect, scout).
 - **Version nibble 3.** A version 2 receiver drops every frame, so both ends
   update together.
 - **Control DATA only:** an 8-byte tag, little-endian, after the payload:
-  `SipHash-2-4(PSK, peer_epoch || addr1 || addr2 || addr3 || link header ||
-  payload)`. `peer_epoch` is the 4-byte epoch the sender holds for its peer;
-  it is not carried on the air; the receiver supplies its own.
+  `SipHash-2-4(PSK, peer_nonce || addr1 || addr2 || addr3 || link header ||
+  payload)`. `peer_nonce` is the peer's control nonce, which the sender
+  learned from the peer's receipts; it is not carried in the frame; the
+  receiver supplies its own.
+- **RECEIPT:** the reserved `trials` field (offset 16, WIRE §5) becomes
+  `ctl_nonce`, this end's control nonce (0 without a PSK). Drawn at start
+  from `getrandom`.
 - **Flags:** bit 2 (0x04) = link command (never delivered to the tunnel);
   bit 3 (0x08) = RC slot frame. Both are under the tag.
 - **Counters:** the RC slot has its own counter sequence, so RC never
   leaves gaps in the unicast counter that receipts count (§8).
 - **A control frame waits in the queue (200 ms deadline) until the sender
-  holds a peer epoch,** that is, until it has heard the peer.
+  holds the peer's nonce,** that is, until it has heard a receipt.
 - **Ceilings:** video 3800 bytes, unchanged. Control 3792, so that
   24 + 12 + 3792 + 8 stays within the MT7612U's 3836 (D27); the reader
   enforces it for control, and a tagged payload is at least 9 bytes. The
@@ -81,16 +85,26 @@ untagged (video) frame can never reset it.
 - **No sender epoch held yet:** the first verified frame sets it.
 - **A verified frame from a different sender epoch** (the peer restarted, or
   a recording from before its restart): not delivered. The receiver draws a
-  new epoch of its own and then holds the new sender epoch. Every frame
-  recorded so far was tagged with the receiver's old epoch, so none verifies
-  again. A real restarted peer is back within one receipt (25 ms).
+  **new control nonce** and holds the new sender epoch. Every frame
+  recorded so far was tagged with the old nonce, so none verifies again. A
+  real restarted peer learns the new nonce from the next receipt (25 ms).
+- **Only the nonce changes, never the link epoch,** so the peer sees no
+  restart: no `peer_restarted`, no reset of the receipt statistics, and no
+  redraw on its side. (A redraw of the link epoch would look like a restart
+  to the peer and, with control flowing both ways, set off an endless
+  redraw loop; review 3, B1.)
 - **Same sender epoch:** a control frame is delivered if its counter is
-  above the highest control counter; an RC frame if above the highest RC
-  counter.
+  above the highest control counter; an RC frame (flag bit 3, checked only
+  after the tag verified, and before the shared `highest` test) if above
+  the highest RC counter.
 - **Statistics:** a verified unicast control frame also updates the shared
   counters (`highest`, `unique`) that receipts report, so control is never
   booked as video loss. RC frames are counted on their own (`rx.rc`), not
   in the receipt statistics.
+- **Limit:** a forged receipt can flip the nonce the sender tags with until
+  the next real receipt (25 ms): jamming-equivalent, as for the epoch.
+- **Test:** both ends sending control; restart each end; the nonce redraws
+  stop after one.
 
 ## Synced jump (D32)
 
@@ -100,7 +114,9 @@ ends switch at the same moment.
 
 - **One state per end:** `Idle`, `Scan` (ground only), `Armed`, `Trial`. A
   scan, a pick or a jump starts only from `Idle`; the health page refuses
-  otherwise, and the camera ignores a `JUMP` outside `Idle`. The revert
+  otherwise. On the camera, a `JUMP` arms from `Idle`; in `Armed`, repeats
+  for the same channel only tighten the deadline; anything else is ignored.
+  The revert
   target is always the channel in the state directory, never an uncommitted
   one.
 - **Command.** `JUMP` (flags bit 2) carries channel X and the milliseconds
@@ -109,11 +125,16 @@ ends switch at the same moment.
   The camera arms on the first authentic `JUMP` and keeps the **earliest**
   deadline any repeat implies (a delayed frame only ever implies a later
   one). It does not answer.
+- **Timing:** the main loop's receive wait (up to 20 ms) is clamped to the
+  jump deadline. A retune longer than 2 s would trip the send watchdog
+  (`kSendStuckUs`); retune time is a bench check.
 - **Both ends at zero:** retune with `SetMonitorChannel`, which re-applies
   the TX power offset (to be confirmed in devourer before building;
   `FastRetune` does not).
 - **Commit or revert, the same rule on both ends.** Commit X to the state
-  directory only after a receipt received **after** the retune, with
+  directory only after a receipt captured **after** the retune (its capture
+  time, `fr.t_us`, not when it is processed: up to 128 frames can be
+  queued across the retune), with
   `heard_ago` ≤ 1, and the link up continuously for 2 s since. Otherwise, at
   10 s, go back to the stored channel and write nothing. (The link-up flag
   alone is not enough: it stays true for 1 s on receipts from the old
@@ -143,7 +164,16 @@ ends switch at the same moment.
   air at MCS2. A packet over the cap is dropped and counted; TCP backs off.
   Control has strict priority over video (D13), so an uncapped copy would
   take video's airtime. Enough for SSH, MAVLink and a web UI, not bulk.
-  UDP to port 14550 is exempt, so a transfer never drops RC or telemetry.
+  UDP to port 14550 has **its own bucket, 200 kbit/s**, so a transfer never
+  drops RC or telemetry, and a stream on 14550 cannot take video's airtime
+  either. RC-slot frames are bounded by their own size and interval.
+- **Threads:** the TUN fd joins the reader thread's poll set (the reader
+  then starts whenever `--tun` is given); the buckets and classification
+  run there, before the push under the state lock. The TUN write (non-
+  blocking) is on the main thread, where control output goes today. Tag
+  verification runs on the main thread, never in the RX callback. Retunes
+  run on the main loop under the TX lock; the HTTP thread only posts a
+  request.
 - **RC slot** (ground end only): a packet to UDP port 14550 carrying a CRSF
   RC-channels frame (sync byte, type `0x16`) goes to one slot in `TxQueues`
   instead of the control FIFO. A newer one replaces the waiting one
@@ -175,7 +205,9 @@ ends switch at the same moment.
   `--link-id` are only the defaults when a file is absent. The boot script
   does not change and the shell-sourced `ARGS` line is never edited.
 - **Camera:** `--psk FILE --tun`, optional. Without them, video only.
-- **Ground:** the same, plus the health page's scan, pick and jump.
+- **Ground:** the same, plus the health page's scan, pick and jump. A pick
+  exits `now_link` so a restart applies it: the service script's loop does
+  that; a ground run by hand must be restarted by hand.
 - **PSK file:** 32 hex characters, readable by root only (`now_link` refuses
   a looser mode). Generate with `head -c 16 /dev/urandom | hexdump -e '16/1 "%02x"'`.
 - **Health page actuators** (scan, pick, jump) on the ground only. No login:
@@ -200,8 +232,25 @@ ends switch at the same moment.
 - **SipHash-2-4:** about 100 lines, copied from waybeam-p2p `src/auth.cpp`
   (same author; tested there against the reference vectors). No Monocypher.
 - **CPU:** one hash per control frame; video is not hashed.
-- **Core:** about 1,040 lines today (`include/now` without `radio.h`). The
+- **Core:** 1,038 lines today (`include/now` without `radio.h`). The
   operator allows up to 1,500 (§10 updated in the implementation PR).
+- **Estimate (review 3, new/changed lines):**
+
+  | Part | Core | Glue | Tests | Docs |
+  |---|---|---|---|---|
+  | D29 tag, SipHash, control state, nonce | 185 | 50 | 170 | – |
+  | D30 id + state directory | 0 | 45 | 20 | – |
+  | D31 scan + page UI | 10 | 290 | 40 | – |
+  | D32 synced jump | 90 | 75 | 120 | – |
+  | RC slot | 65 | 25 | 70 | – |
+  | Tunnel in `now_link` | 0 | 170 | 50 | – |
+  | WIRE v3 + ARCHITECTURE/WIRE/DISTRIBUTION | – | – | 30 | 260 |
+  | Packaging | – | 15 | – | 20 |
+  | D33 retry flag, health verdict | 30 | 15 | 25 | 40 |
+  | **Total ≈ 2,005** | **380** | **685** | **525** | **320** |
+
+  Core ≈ 1,420 against the 1,500 limit, if the tunnel, buckets and CRSF
+  classifier stay in glue.
 
 ## Counterparts and limits
 
@@ -228,6 +277,8 @@ ends switch at the same moment.
 4. Tunnel at its cap both ways with video at its home rate: video expiries
    and broken frames, RC delay, per ground chip.
 5. D33 retry A/B, both ends, each adapter.
+6. CPU on the SSC338Q with the tunnel at its cap (SipHash over 1,400 bytes
+   runs under the state lock), and retune time per chip.
 
 ## Operator rulings (2026-11-22)
 
@@ -243,5 +294,5 @@ ends switch at the same moment.
 7. Core up to 1,500 lines.
 8. No authentication on the health page.
 
-Reviews: two independent passes on 2026-11-22 (one agent each), every
-finding folded in above except the health-page authentication (ruled out).
+Reviews: three passes on 2026-11-22 (one agent each), every finding folded
+in above except the health-page authentication (ruled out).
