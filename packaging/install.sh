@@ -1,0 +1,96 @@
+#!/bin/sh
+# Installs (or with --remove, removes) the now_link bundle this script came
+# in (docs/DISTRIBUTION.md §5). Unpack it in /tmp and run it from there:
+#   tar xf waybeam-now-<ver>-<platform>.tar -C /tmp && sh /tmp/waybeam-now-*/install.sh
+# Re-runnable: a file whose sha256 already matches is left alone. The
+# operator's config and key are never overwritten, and --remove keeps them.
+# ROOT=<dir> installs under that directory instead and leaves the service
+# alone (a test on the host).
+
+set -u
+HERE=$(cd "$(dirname "$0")" && pwd)
+MANIFEST="$HERE/MANIFEST"
+ROOT=${ROOT:-}
+INIT=$ROOT/etc/init.d/S96waybeam-now
+CONF=/etc/waybeam-now/now_link.conf
+PSK=/etc/waybeam-now/psk
+kept() { [ "$1" = "$CONF" ] || [ "$1" = "$PSK" ]; }
+MARGIN_KB=256
+
+die() { echo "install: $*" >&2; exit 1; }
+[ -f "$MANIFEST" ] || die "no MANIFEST next to install.sh"
+case "$*" in
+	"" | --remove) ;;
+	*) die "usage: $0 [--remove]" ;;
+esac
+
+# MANIFEST: "VERSION=..." and "PLATFORMS=..." lines, then "<sha256> <size> <path>".
+VERSION=$(sed -n 's/^VERSION=//p' "$MANIFEST")
+PLATFORMS=$(sed -n 's/^PLATFORMS=//p' "$MANIFEST")
+files() { grep -E '^[0-9a-f]{64} [0-9]+ /' "$MANIFEST"; }
+sha_ok() { [ "$(sha256sum < "$2" | cut -d' ' -f1)" = "$1" ]; }
+
+[ -n "$ROOT" ] || [ "$(uname -m)" = armv7l ] || die "not an armv7l camera ($(uname -m))"
+PLATFORM=$(sed -n 's/^BUILD_PLATFORM=//p' "$ROOT/etc/os-release" 2>/dev/null)
+case " $PLATFORMS " in
+	*" $PLATFORM "*) ;;
+	*) die "BUILD_PLATFORM '$PLATFORM' is not one of: $PLATFORMS" ;;
+esac
+
+stop_service() { [ -z "$ROOT" ] && [ -x "$INIT" ] && "$INIT" stop; }
+
+if [ "${1:-}" = --remove ]; then
+	stop_service
+	files | while read -r _ _ path; do
+		kept "$path" && { echo "keep $path"; continue; }
+		rm -f "$ROOT$path" && echo "removed $path"
+	done
+	exit 0
+fi
+
+# Every file in the bundle is checked before anything on the camera changes.
+files | while read -r sum _ path; do
+	sha_ok "$sum" "$HERE/files$path" || die "sha256 mismatch: $path"
+done || exit 1
+
+# Space: what the new files add over the ones they replace, plus a margin.
+# A full overlay once left truncated binaries on a camera.
+need_kb=$(files | while read -r _ size path; do
+	old=0
+	[ -f "$ROOT$path" ] && old=$(wc -c < "$ROOT$path")
+	kept "$path" && [ -f "$ROOT$path" ] && size=$old
+	echo $(( (size - old) / 1024 + 1 ))
+done | awk '{ s += $1 } END { print s + 0 }')
+free_kb() { df -k "$ROOT/overlay" | awk 'NR == 2 { print $4 }'; }
+[ "$(free_kb)" -ge $((need_kb + MARGIN_KB)) ] ||
+	die "/overlay has $(free_kb) KB free, needs ${need_kb} KB + ${MARGIN_KB} KB margin"
+
+echo "waybeam-now $VERSION on $PLATFORM"
+stop_service
+files | while read -r sum size path; do
+	src="$HERE/files$path" dst="$ROOT$path"
+	if kept "$path" && [ -f "$dst" ]; then
+		echo "keep $path (operator file)"
+		continue
+	fi
+	if [ -f "$dst" ] && sha_ok "$sum" "$dst"; then
+		echo "same $path"
+		continue
+	fi
+	mkdir -p "$(dirname "$dst")"
+	# The old file stays until the rename, unless there is no room for both:
+	# then truncating it frees its blocks on jffs2 (rm of a running binary
+	# may not), and a failed copy leaves it empty until a re-run.
+	if [ -f "$dst" ] && [ "$(free_kb)" -lt $((size / 1024 + MARGIN_KB)) ]; then
+		echo "no room for both copies of $path: replacing in place"
+		: > "$dst"
+	fi
+	cp -p "$src" "$dst.new" && sha_ok "$sum" "$dst.new" ||
+		{ rm -f "$dst.new"; die "copy failed: $path"; }
+	mv "$dst.new" "$dst" || die "rename failed: $path"
+	echo "installed $path"
+done || exit 1
+
+[ -n "$ROOT" ] && exit 0
+# The service refuses to start while the config names no adapter.
+"$INIT" start || echo "installed; the service did not start (reason above): $INIT start once it can"

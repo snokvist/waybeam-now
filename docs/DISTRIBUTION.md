@@ -75,7 +75,8 @@ targets and vendored under `sensors/star6e/`; .232 runs
 PKG_CONFIG_LIBDIR=/home/snokvist/dev/waybeam-p2p/pc \
 cmake -S . -B build-ssc338q -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_TOOLCHAIN_FILE=/home/snokvist/dev/waybeam-p2p/cmake/toolchain-ssc338q.cmake \
-  -DP2P_SSC338Q_TOOLCHAIN=/home/snokvist/dev/waybeam-coordination/waybeam_venc/toolchain/toolchain.sigmastar-infinity6e
+  -DP2P_SSC338Q_TOOLCHAIN=/home/snokvist/dev/waybeam-coordination/waybeam_venc/toolchain/toolchain.sigmastar-infinity6e \
+  "-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc"
 cmake --build build-ssc338q --target now_link
 arm-openipc-linux-gnueabihf-strip -o now_link.stripped build-ssc338q/now_link
 ```
@@ -85,7 +86,11 @@ arm-openipc-linux-gnueabihf-strip -o now_link.stripped build-ssc338q/now_link
   libusb headers are picked up and the cross compiler refuses them.
 - Do not point the toolchain at `builder/openipc/output/host`: `builder.sh`
   deletes it on its next run.
-- The stripped binary is about 2.5 MB.
+- libstdc++ and libgcc are linked in too, so the binary needs only libc,
+  libm and the loader: the lean SSC338Q image does not ship libstdc++ (the
+  split-NOR base from 2026-11-21 dropped it, and a dynamic now_link then
+  fails to start).
+- The stripped binary is about 3.6 MB (`e91369e`).
 
 ## 3. Flashing a lean camera
 
@@ -143,7 +148,10 @@ Erase 0x800000 explicitly as above, or `fw_setenv rootsize 0x800000` first.
    in it is only meaningful with venc's driver (§1).
 3. **Socket queue.** `echo 256 > /proc/sys/net/unix/max_dgram_qlen` before
    venc and now_link start (venc warns that the default 10 is too shallow;
-   the kernel copies the value into each socket at creation).
+   the kernel copies the value into each socket at creation). The queue that
+   fills is now_link's receiving socket, so the bundle's `S96waybeam-now`
+   raises it before now_link creates that socket; venc's CV610 init does not
+   raise it.
 4. **venc**: `/usr/bin/waybeam`, started at boot by venc's own
    `init.d/S95waybeam` (it also raises the socket queue of step 3).
 5. **now_link** on the camera: `/usr/bin/now_link`, started at boot by
@@ -192,7 +200,7 @@ Assets:
 |---|---|
 | `lean-ssc338q-<set>.tar` | `uImage.ssc338q`, `rootfs.squashfs.ssc338q`, md5s |
 | `waybeam-venc-<ver>-ssc338q.tar` | `/usr/bin/waybeam`, `json_cli`, `/etc/waybeam.json` (installed only when absent), the tuned ISP bins, the sensor drivers under their `_mipi.ko` names, `S95waybeam` |
-| `waybeam-now-<ver>-ssc338q.tar` | `/usr/bin/now_link` (stripped), `S96waybeam-now`, `/etc/waybeam-now/now_link.conf` (installed only when absent) |
+| `waybeam-now-<ver>-<platform>.tar` | `/usr/bin/now_link` (stripped), `S96waybeam-now`, `/etc/waybeam-now/now_link.conf` (installed only when absent). Built by `packaging/mkbundle.sh <now_link> <out dir> <BUILD_PLATFORM>...`; installed by its `install.sh` |
 | `install.sh` | the same script in every bundle |
 
 Copies of the files go on the page, not links: builder's and venc's own release
@@ -213,14 +221,15 @@ pushes to the camera, not if cameras ever pull.
      when `rm` cannot), copy to `f.new`, check, `mv` over;
   5. never overwrite an operator config;
   6. a sensor driver change says that a reboot is needed.
-  `install.sh --remove` deletes what MANIFEST lists and leaves the configs.
+  `install.sh --remove` deletes what MANIFEST lists and leaves the configs
+  and the state directory (`/etc/waybeam-now/state`).
 - **One radio owner.** waybeam-now, a standalone waybeam-link and the hub with
   its in-process link all claim the same USB adapter. Each init script refuses
   to start while another owner runs (`pidof`, never `ps | grep`), and the
   waybeam-now one also refuses while its config names no adapter, so an
   install or reboot never radiates unconfigured.
 - Logs go to `/tmp`, never the overlay.
-- Space: hub 2.3 MB, now_link 2.5 MB, venc 0.3 MB against a 5.7 MiB jffs2
+- Space: hub 2.3 MB, now_link 3.2 MB, venc 0.3 MB against a 5.7 MiB jffs2
   overlay. All three together are not yet shown to fit; check `df /overlay`
   after every install.
 
