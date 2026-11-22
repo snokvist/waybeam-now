@@ -67,7 +67,7 @@ sudo timeout -k 2 600 build/now_link --adapter 0bda:f72b --role 1 --video-out ud
 ```
 
 `now_link --help` lists the rest: `--channel`, `--home`, `--txpwr-qdb`,
-`--control-in`/`--control-out`, `--psk`, `--statement-out`. A viewer recipe is in
+`--control-in`/`--control-out`, `--psk`, `--tun`, `--statement-out`. A viewer recipe is in
 `docs/DISTRIBUTION.md` §4.
 
 Control needs the same pre-shared key on both ends (`--psk FILE`, 32 hex
@@ -76,6 +76,11 @@ digits, mode 600); video works without one:
 ```bash
 head -c 16 /dev/urandom | hexdump -e '16/1 "%02x"' > /etc/waybeam-now/psk && chmod 600 /etc/waybeam-now/psk
 ```
+
+With the key on both ends, `--tun` makes control an IP tunnel instead of the
+control sockets: interface `wbn0`, camera 10.5.0.1, ground 10.5.0.2, capped at
+500 kbit/s. The ground reaches the camera's hub, SSH and web UI at 10.5.0.1;
+CRSF RC to 10.5.0.1:14550 takes the RC slot (docs/ARCHITECTURE.md D32).
 
 ## Bench
 

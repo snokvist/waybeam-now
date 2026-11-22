@@ -262,6 +262,50 @@ int main() {
     CHECK(cases > 300 && wrong == 0);
   }
 
+  // D32: RC frames are control on their own counter. They replay-check
+  // against it, never touch the receipt statistics, count gaps as lost
+  // (not across a start or a nonce move), and follow the control epoch.
+  {
+    Psk k{};
+    for (int i = 0; i < 16; i++) k[i] = uint8_t(0x55 ^ i);
+    const uint32_t nonce = 0x2468ACE1;
+    auto rcf = [&](uint32_t epoch, uint32_t counter, uint32_t n = 0) {
+      LinkHeader h;
+      h.type = kTypeData;
+      h.flags = kFlagRc;
+      h.epoch = epoch;
+      h.counter = counter;
+      const uint8_t pay[] = {0xC8, 0x18, 0x16, 0x00};
+      auto f = build_mpdu(group_addr(kId), node_addr(kId, 0), link_addr(kId), h, pay, sizeof pay);
+      append_control_tag(k, n ? n : nonce, &f);
+      return f;
+    };
+    auto ctlf = [&](uint32_t epoch, uint32_t counter) {
+      auto f = data(epoch, counter, false, false, 20);
+      append_control_tag(k, nonce, &f);
+      return f;
+    };
+    Receiver rx(kId, 1, k, nonce);
+    CHECK(feed(rx, data(0xAAAA, 10)).kind == Verdict::Kind::Deliver);  // video counter 10
+    auto v = feed(rx, rcf(0xAAAA, 500));  // a long-running sender: no "lost" before the first
+    CHECK(v.kind == Verdict::Kind::Deliver && v.rc && !v.video && v.payload_len == 4 && v.payload[2] == 0x16);
+    CHECK(rx.rc_delivered() == 1 && rx.rc_lost() == 0);
+    CHECK(rx.highest() == 10 && rx.unique() == 1);  // RC is not in the receipt statistics
+    CHECK(feed(rx, rcf(0xAAAA, 500)).drop == Drop::Duplicate);
+    CHECK(feed(rx, rcf(0xAAAA, 499)).drop == Drop::Duplicate);
+    CHECK(feed(rx, rcf(0xAAAA, 503)).kind == Verdict::Kind::Deliver && rx.rc_lost() == 2);
+    // Control and RC counters are separate: control counter 11 after RC 503.
+    CHECK(feed(rx, ctlf(0xAAAA, 11)).kind == Verdict::Kind::Deliver);
+    CHECK(feed(rx, rcf(0xAAAA, 504)).kind == Verdict::Kind::Deliver && rx.rc_lost() == 2);
+    CHECK(feed(rx, rcf(0xAAAA, 505, nonce ^ 1)).drop == Drop::BadTag);
+    // A restarted sender's first RC moves the nonce; its counter restarts and
+    // the next one is not counted as hundreds lost.
+    CHECK(feed(rx, rcf(0xBBBB, 1)).drop == Drop::NewControlEpoch);
+    const uint32_t n1 = rx.nonce();
+    CHECK(feed(rx, rcf(0xBBBB, 2, n1)).kind == Verdict::Kind::Deliver && rx.rc_lost() == 2);
+    CHECK(rx.rc_delivered() == 4);
+  }
+
   // heard_ago saturates at 255.
   {
     Receiver rx(kId, 1);

@@ -17,7 +17,10 @@
 // --statement-out socket, from the main thread, never waiting.
 //
 // Control needs --psk on both ends (D29): without it there is no control
-// stream, and the control sockets are refused.
+// stream, and the control sockets are refused. With --tun (D32) control is
+// an IP tunnel instead of the control sockets: every packet on the TUN
+// interface is one control datagram, under two rate caps, and on the ground
+// CRSF RC frames to port 14550 take the RC slot (src/tunnel.h).
 #include <poll.h>
 #include <signal.h>
 #include <sys/stat.h>
@@ -40,6 +43,7 @@
 #include <vector>
 
 #include "health_http.h"
+#include "tunnel.h"
 #include "now/fec.h"
 #include "now/health.h"
 #include "now/link.h"
@@ -68,6 +72,7 @@ struct Opts {
   bool mute = false;       // bench: no ACKs, no receipts, so the peer stays down and sends blind (D23)
   bool verbose = false;
   std::string psk;         // D29: the PSK file; empty = no control
+  bool tun = false;        // D32: control is the IP tunnel wbn0
 };
 
 // D29: a PSK file is 32 hex digits (optionally a trailing newline), readable
@@ -109,6 +114,9 @@ void usage() {
                "  --psk FILE           the pre-shared key: exactly 32 hex digits (trailing newlines ok),\n"
                "                       mode 600. Control works only with\n"
                "                       the same key on both ends (D29); without it, video only\n"
+               "  --tun                control is an IP tunnel, wbn0: camera 10.5.0.1, ground 10.5.0.2, MTU 1400,\n"
+               "                       capped at 500 kbit/s (port 14550: 200); needs --psk, replaces the\n"
+               "                       control sockets (D32)\n"
                "  --statement-out PATH send the capacity statement here every 100 ms (repeatable)\n"
                "  --http-port N        the link health page and /health JSON (default 8093; 0 = off)\n"
                "  --tx-report N        a chip TX report on every Nth frame, the health report's airings\n"
@@ -137,6 +145,7 @@ bool parse(int argc, char** argv, Opts* o) {
     else if (a == "--http-port" && (v = val())) o->http_port = uint16_t(std::atoi(v));
     else if (a == "--tx-report" && (v = val())) o->tx_report = unsigned(std::atoi(v));
     else if (a == "--psk" && (v = val())) o->psk = v;
+    else if (a == "--tun") o->tun = true;
     else if (a == "--mute") o->mute = true;
     else if (a == "-v") o->verbose = true;
     else return false;
@@ -146,6 +155,10 @@ bool parse(int argc, char** argv, Opts* o) {
   if (o->channel < 36) return false;  // 5 GHz only (§3)
   if (o->psk.empty() && (!o->control_in.empty() || !o->control_out.empty())) {
     std::fprintf(stderr, "--control-in/--control-out need --psk (D29)\n");
+    return false;
+  }
+  if (o->tun && (o->psk.empty() || !o->control_in.empty() || !o->control_out.empty())) {
+    std::fprintf(stderr, "--tun needs --psk and replaces --control-in/--control-out (D32)\n");
     return false;
   }
   return true;
@@ -168,11 +181,21 @@ struct State {
   std::condition_variable cv;  // the reader and a receipt wake the sender
   Link link;
   // Cumulative counters, printed as they stand once a second.
-  uint64_t sent[2] = {}, send_fail = 0, blind = 0;
+  uint64_t sent[kStreams] = {}, send_fail = 0, blind = 0;  // by Stream
   uint64_t judged_delivered = 0, judged_lost = 0, judged_retried = 0;
   uint64_t rx_delivered[2] = {}, rx_dup = 0, heard = 0;
   uint64_t in_bad = 0;         // empty or oversize datagrams (WIRE §4), not sent
   uint64_t in_stale = 0;       // queued in the kernel before the reader started, dropped
+  // The tunnel (D32): packets and bytes from wbn0 to the link and from the
+  // link to wbn0; drops at the bulk and port-14550 caps; failed writes.
+  struct TunCounters {
+    uint64_t tx_pkts = 0, tx_bytes = 0, rx_pkts = 0, rx_bytes = 0;
+    uint64_t drop_cap = 0, drop_tel = 0, drop_mcast = 0, write_fail = 0;
+  } tun;
+  // RC (D32): sent is sent[Stream::Rc], frames handed to send() (refusals
+  // included, like the other streams); on the receiving end the last RC
+  // arrival and this second's longest gap between two.
+  uint64_t last_rc_us = 0, sec_rc_gap_max_us = 0, rc_gap_ms = 0;
   int64_t rssi_sum = 0;
   uint64_t rssi_n = 0;
   // Receipts, the beacon (§5.3): own sends that failed; the peer's lost
@@ -240,6 +263,16 @@ int main(int argc, char** argv) {
   check(out[1], o.video_out);
   for (size_t i = 0; i < stmt_out.size(); i++) check(stmt_out[i], o.statement_out[i]);
   if (bad) return 64;
+  // The tunnel before the radio too (D32): no USB is claimed for a run that
+  // cannot open it.
+  int tun_fd = -1;
+  if (o.tun) {
+    std::string terr;
+    if ((tun_fd = open_tun(o.role, &terr)) < 0) {
+      std::fprintf(stderr, "%s\n", terr.c_str());
+      return 2;
+    }
+  }
 
   RadioCfg cfg;
   cfg.channel = o.channel;
@@ -284,26 +317,74 @@ int main(int argc, char** argv) {
   // Reader: input sockets -> stream queues. Never held: a full stream drops
   // its oldest datagram in the queue (D5), so no age waits in the kernel.
   std::thread reader;
-  if (in[0].fd() >= 0 || in[1].fd() >= 0) reader = std::thread([&] {
+  if (in[0].fd() >= 0 || in[1].fd() >= 0 || tun_fd >= 0) reader = std::thread([&] {
     std::vector<uint8_t> buf(kMaxPayload + 1);
-    pollfd p[2];
+    // The inputs were opened before the radio came up: whatever waited in
+    // the kernel meanwhile has an age no deadline saw (D5). Drop it once,
+    // bounded (the kernel holds a bounded queue per socket and interface).
+    auto drain = [&](auto got_one) {
+      uint64_t stale = 0;
+      while (stale < 4096 && got_one()) stale++;
+      std::lock_guard<std::mutex> lk(st.mu);
+      st.in_stale += stale;
+    };
+    pollfd p[3];
     Stream which[2] = {};
     nfds_t n = 0;
     for (int i = 0; i < 2; i++) {
       if (in[i].fd() < 0) continue;
       p[n] = {in[i].fd(), POLLIN, 0};
       which[n++] = Stream(i);
-      // The sockets were bound before the radio came up: whatever waited in
-      // the kernel meanwhile has an age no deadline saw (D5). Drop it once.
-      // Bounded: the kernel holds at most net.unix.max_dgram_qlen per socket.
-      uint64_t stale = 0;
-      while (stale < 4096 && in[i].recv(buf.data(), buf.size()) >= 0) stale++;
-      std::lock_guard<std::mutex> lk(st.mu);
-      st.in_stale += stale;
+      drain([&] { return in[i].recv(buf.data(), buf.size()) >= 0; });
     }
+    // The tunnel (D32): its own poll entry, last. Its two caps queue, then
+    // drop: [0] bulk, [1] port 14550.
+    const nfds_t tun_i = n;
+    if (tun_fd >= 0) {
+      p[n++] = {tun_fd, POLLIN, 0};
+      drain([&] { return read(tun_fd, buf.data(), buf.size()) > 0; });
+    }
+    Shaper cap[2] = {Shaper(kTunCapBps, kTunBurst), Shaper(kTelemetryCapBps, kTunBurst)};
+    auto to_link = [&](Stream s, std::vector<uint8_t> pk, uint64_t t) {
+      std::lock_guard<std::mutex> lk(st.mu);
+      st.tun.tx_pkts++;
+      st.tun.tx_bytes += pk.size();
+      st.link.push(s, std::move(pk), t / 1000);
+      st.cv.notify_one();
+    };
+    auto release = [&](uint64_t t) {
+      for (Shaper& sh : cap) sh.release(t, [&](std::vector<uint8_t> pk) { to_link(Stream::Control, std::move(pk), t); });
+    };
     while (!g_stop) {
-      if (poll(p, n, 100) <= 0) continue;
-      for (nfds_t i = 0; i < n; i++) {
+      // Wake for the next held packet's turn, or every 100 ms.
+      int wait_ms = 100;
+      const uint64_t t0 = now_us();
+      for (const Shaper& sh : cap)
+        if (const uint64_t due = sh.due_us()) wait_ms = std::min<int>(wait_ms, due > t0 ? int((due - t0 + 999) / 1000) : 0);
+      const int pr = poll(p, n, wait_ms);
+      const uint64_t t = now_us();
+      if (pr > 0 && tun_fd >= 0 && (p[tun_i].revents & POLLIN)) {
+        long len;
+        while ((len = read(tun_fd, buf.data(), buf.size())) > 0) {
+          const TunPath path = classify(buf.data(), size_t(len), o.role == 1);
+          const bool tel = path == TunPath::Telemetry;
+          if (size_t(len) > kMaxControl || path == TunPath::Multicast) {
+            std::lock_guard<std::mutex> lk(st.mu);
+            (size_t(len) > kMaxControl ? st.in_bad : st.tun.drop_mcast)++;
+            continue;
+          }
+          std::vector<uint8_t> pk(buf.begin(), buf.begin() + len);
+          if (path == TunPath::Rc) {  // newest wins; bounded by its size and pace
+            to_link(Stream::Rc, std::move(pk), t);
+          } else if (!cap[tel].push(std::move(pk))) {  // the cap's queue is full
+            std::lock_guard<std::mutex> lk(st.mu);
+            (tel ? st.tun.drop_tel : st.tun.drop_cap)++;
+          }
+        }
+      }
+      if (cap[0].held() || cap[1].held()) release(t);
+      if (pr <= 0) continue;
+      for (nfds_t i = 0; i < tun_i; i++) {
         if (!(p[i].revents & POLLIN)) continue;
         const Stream s = which[i];
         long len;
@@ -356,7 +437,10 @@ int main(int argc, char** argv) {
         if (n == Link::Next::None) {
           // Nothing to send: sleep to the next receipt,
           // or until a push or a receipt wakes us.
-          st.cv.wait_for(lk, std::chrono::microseconds(next_rcpt > now ? next_rcpt - now : 50));
+          uint64_t wait = next_rcpt > now ? next_rcpt - now : 50;
+          if (const uint64_t due = st.link.rc_due_ms(now / 1000))  // the RC slot waits out its interval
+            wait = std::min(wait, due * 1000 > now ? due * 1000 - now : 50);
+          st.cv.wait_for(lk, std::chrono::microseconds(wait));
           continue;
         }
       }
@@ -407,6 +491,16 @@ int main(int argc, char** argv) {
     hs.rcpt_gap_max_ms = uint32_t(st.sec_rcpt_gap_max_us / 1000);
     return hs;
   };
+  // The tunnel and RC counters as they stand; call with st.mu held.
+  struct TunRc : State::TunCounters {
+    uint64_t rc_queued, rc_replaced, rc_expired, rc_sent, rc_delivered, rc_lost, rc_gap_ms;
+  };
+  auto tun_rc = [&]() {
+    const QueueStats& qs = st.link.queues().stats();
+    const Receiver& r = st.link.receiver();
+    return TunRc{st.tun, qs.queued[2], qs.overflow[2], qs.expired[2], st.sent[2], r.rc_delivered(), r.rc_lost(),
+                 st.rc_gap_ms};
+  };
   const uint64_t t0 = now_us();
   uint64_t next_live = t0 + kLiveIntervalUs;
   std::string verdict = "\"v\":\"down\",\"r\":[]";
@@ -447,6 +541,10 @@ int main(int argc, char** argv) {
             st.judged_lost += j.lost;
             st.judged_retried += j.retried;
           }
+        } else if (v.kind == Verdict::Kind::Deliver && v.rc) {
+          if (st.last_rc_us && fr.t_us > st.last_rc_us)
+            st.sec_rc_gap_max_us = std::max(st.sec_rc_gap_max_us, fr.t_us - st.last_rc_us);
+          st.last_rc_us = fr.t_us;
         } else if (v.kind == Verdict::Kind::Deliver) {
           st.rx_delivered[v.video ? 1 : 0]++;
         } else if (v.drop == Drop::Duplicate) {
@@ -456,7 +554,14 @@ int main(int argc, char** argv) {
       // Outside the lock, never blocking (§5.6); the payload lives in `fr`.
       if (v.kind == Verdict::Kind::Deliver) {
         if (v.video) fec.push(v.payload, v.payload_len, fr.t_us);
-        else out[0].send(v.payload, v.payload_len);
+        else if (tun_fd < 0) out[0].send(v.payload, v.payload_len);
+        else {
+          const bool ok = write(tun_fd, v.payload, v.payload_len) == long(v.payload_len);
+          std::lock_guard<std::mutex> lk(st.mu);
+          st.tun.write_fail += !ok;
+          st.tun.rx_pkts += ok;
+          st.tun.rx_bytes += ok ? v.payload_len : 0;
+        }
       }
     }
     const uint64_t now = now_us();
@@ -484,24 +589,29 @@ int main(int argc, char** argv) {
       Statement s;
       HealthSample hs;
       uint64_t blind, rcpt_age_ms;
+      TunRc u;
       {
         std::lock_guard<std::mutex> lk(st.mu);
         s = st.link.statement(now / 1000);
         hs = sample(s.link_up, rc);
         blind = st.blind;
         rcpt_age_ms = st.last_rcpt_us && now > st.last_rcpt_us ? (now - st.last_rcpt_us) / 1000 : 0;
+        u = tun_rc();
       }
-      char live[640];
+      char live[900];
       std::snprintf(live, sizeof live,
           "{\"t\":%" PRIu64 ",\"up\":%s,%s,\"q\":%u,\"d\":%" PRIu64 ",\"l\":%" PRIu64 ",\"b\":%" PRIu64
           ",\"tn\":%" PRIu64 ",\"ta\":%" PRIu64 ",\"cd\":%" PRIu64 ",\"hd\":%" PRIu64 ",\"rv\":%" PRIu64
           ",\"rh\":%" PRIu64 ",\"ru\":%" PRIu64 ",\"rs\":%" PRId64 ",\"rn\":%" PRIu64 ",\"ra\":%" PRIu64
-          ",\"fr\":%" PRIu64 ",\"ff\":%" PRIu64 ",\"fp\":%" PRIu64 ",\"am\":%.2f,\"gm\":%u,\"cs\":\"%s\"}",
+          ",\"fr\":%" PRIu64 ",\"ff\":%" PRIu64 ",\"fp\":%" PRIu64 ",\"am\":%.2f,\"gm\":%u,\"cs\":\"%s\",\"un\":%d,\"ut\":%" PRIu64 ",\"ur\":%" PRIu64
+          ",\"ub\":%" PRIu64 ",\"uc\":%" PRIu64 ",\"ks\":%" PRIu64 ",\"kr\":%" PRIu64 ",\"ke\":%" PRIu64
+          ",\"kd\":%" PRIu64 ",\"kl\":%" PRIu64 ",\"kg\":%" PRIu64 "}",
           (now - t0) / 1000, s.link_up ? "true" : "false", verdict.c_str(), s.queue_ms, hs.delivered, hs.lost, blind,
           hs.txr_n, hs.txr_airings, hs.txr_retry_drops + hs.txr_expired, hs.expired_video + hs.overflow_video,
           hs.rx_video, hs.rx_highest, hs.rx_unique, hs.rssi_sum, hs.rssi_n, rcpt_age_ms, fec.recovered,
           fec.failed_blocks, fec.parity_pkts, kHealthAiringsMax,
-          kHealthReceiptGapMs, ctl_status);
+          kHealthReceiptGapMs, ctl_status, tun_fd >= 0, u.tx_bytes, u.rx_bytes, u.drop_cap, u.drop_tel, u.rc_sent,
+          u.rc_replaced, u.rc_expired, u.rc_delivered, u.rc_lost, u.rc_gap_ms);
       http.publish_live(live);
     }
     if (now < next_sec) continue;
@@ -509,7 +619,7 @@ int main(int argc, char** argv) {
     sec_n++;
     // Formatted under the lock, written after it: a stalled stdout must not
     // stall the reader and sender with it.
-    char line[3072];
+    char line[3584];
     uint64_t stmt_sent = 0, stmt_missed = 0;
     for (const auto& so : stmt_out) {
       stmt_sent += so.sent;
@@ -522,13 +632,20 @@ int main(int argc, char** argv) {
     const Statement s = l.statement(now / 1000);  // link_up, queue_ms, capacity: one reading
     const Adapter::Counters rc = ad->counters();
     {
-      const uint64_t ok = st.rx_delivered[0], bad = l.receiver().drops(Drop::BadTag);
+      // The longest gap between RC frames this second, an open one included,
+      // once RC has been heard (the freshness a pilot feels, D32).
+      if (st.last_rc_us && now > st.last_rc_us)
+        st.sec_rc_gap_max_us = std::max(st.sec_rc_gap_max_us, now - st.last_rc_us);
+      st.rc_gap_ms = st.sec_rc_gap_max_us / 1000;
+      st.sec_rc_gap_max_us = 0;
+      const uint64_t ok = st.rx_delivered[0] + l.receiver().rc_delivered(), bad = l.receiver().drops(Drop::BadTag);
       if (ok > ctl_ok_prev) ctl_ok_sec = sec_n;
       ctl_status = control_status(psk.has_value(), s.link_up, l.peer_nonce() != 0, bad - ctl_bad_prev,
                                   ok - ctl_ok_prev, ctl_ok_sec ? sec_n - ctl_ok_sec : UINT64_MAX);
       ctl_ok_prev = ok;
       ctl_bad_prev = bad;
     }
+    const TunRc u = tun_rc();
     std::snprintf(line, sizeof line,
         "{\"ev\":\"sec\",\"t\":%u,\"link_up\":%s,\"mcs\":%u,\"queue_ms\":%u,\"capacity_kbps\":%u,"
         "\"in\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"bad\":%" PRIu64 ",\"stale\":%" PRIu64 ",\"expired_video\":%" PRIu64
@@ -543,7 +660,11 @@ int main(int argc, char** argv) {
         ",\"errors\":%" PRIu64 ",\"statements\":%" PRIu64 ",\"statements_missed\":%" PRIu64 "},"
         "\"fec\":{\"recovered\":%" PRIu64 ",\"failed_blocks\":%" PRIu64 ",\"parity\":%" PRIu64 "},"
         "\"ctl\":{\"status\":\"%s\",\"peer_nonce\":%s,\"no_key\":%" PRIu64 ",\"bad_tag\":%" PRIu64
-        ",\"new_epoch\":%" PRIu64 "},",
+        ",\"new_epoch\":%" PRIu64 "},"
+        "\"tun\":{\"on\":%s,\"tx_pkts\":%" PRIu64 ",\"tx_bytes\":%" PRIu64 ",\"rx_pkts\":%" PRIu64 ",\"rx_bytes\":%" PRIu64
+        ",\"drop_cap\":%" PRIu64 ",\"drop_14550\":%" PRIu64 ",\"drop_multicast\":%" PRIu64 ",\"write_fail\":%" PRIu64 "},"
+        "\"rc\":{\"queued\":%" PRIu64 ",\"replaced\":%" PRIu64 ",\"expired\":%" PRIu64 ",\"sent\":%" PRIu64
+        ",\"delivered\":%" PRIu64 ",\"lost\":%" PRIu64 ",\"gap_max_ms\":%" PRIu64 "},",
         sec_n, s.link_up ? "true" : "false", l.video_mcs(), s.queue_ms, s.capacity_kbps,
         qs.queued[1], qs.queued[0], st.in_bad, st.in_stale, qs.expired[1], qs.expired[0], qs.overflow[1], qs.overflow[0],
         st.sent[1], st.sent[0], st.blind, st.send_fail, st.judged_delivered, st.judged_lost, st.judged_retried, st.sec_video_wait_max_ms, st.sec_video_send_max_us,
@@ -556,7 +677,9 @@ int main(int argc, char** argv) {
         stmt_missed, fec.recovered, fec.failed_blocks, fec.parity_pkts,
         ctl_status,
         l.peer_nonce() ? "true" : "false", l.receiver().drops(Drop::NoKey), l.receiver().drops(Drop::BadTag),
-        l.receiver().drops(Drop::NewControlEpoch));
+        l.receiver().drops(Drop::NewControlEpoch), tun_fd >= 0 ? "true" : "false", u.tx_pkts, u.tx_bytes, u.rx_pkts,
+        u.rx_bytes, u.drop_cap, u.drop_tel, u.drop_mcast, u.write_fail, u.rc_queued, u.rc_replaced, u.rc_expired, u.rc_sent,
+        u.rc_delivered, u.rc_lost, u.rc_gap_ms);
     const HealthSample hs = sample(s.link_up, rc);
     st.sec_rcpt_gap_max_us = st.sec_rcpt_tx_gap_max_us = st.sec_video_wait_max_ms = st.sec_video_send_max_us = 0;
     const Health h = assess(hs_prev, hs);

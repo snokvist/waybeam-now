@@ -1575,3 +1575,66 @@ drop). Raw logs: `bench/logs/2026-11-22-v3/t6…t13`.
 - **Counterpart:** one camera adapter (RTL8812EU), three grounds, near field,
   short runs; the CPU arms are single runs of 50 s with live video, so only
   differences above about 2 points mean anything.
+
+### 2026-11-22 D32: the tunnel and the RC slot on air (RTL8812EU on .232 → three grounds)
+
+Camera .232 (RTL8812EU, −48 qdB, live venc video unless noted), grounds on
+this host: MT7612U (−80 qdB), RTL8812EU and RTL8812CU (−48 qdB). Channel 100,
+both ends `--psk --tun`, `feature/tunnel-rc` at `6a25cb3`. RC: 150 Hz CRSF
+RC-channels frames from the ground to 10.5.0.1:14550 (nothing listens there
+on .232). Raw logs: `bench/logs/2026-11-22-tun/`.
+
+| Run | Ground | Load | RC delivered / sent | RC longest gap per second, p50 / p90 / max | Camera lost, ground's receipts | Video |
+|---|---|---|---|---|---|---|
+| r1, 60 s | MT7612U | ping 5/s | 6,080 / 6,600 (7.9 % lost) | 15 / 20 / 26 ms | 9.6 % | 0 FEC failed blocks |
+| r1, 60 s | RTL8812EU | ping | 5,885 / 6,600 (10.8 %) | 19 / 26 / 33 ms | 9.7 % | 1 failed block |
+| r1, 60 s | RTL8812CU | ping | 5,909 / 6,600 (10.5 %) | 20 / 26 / 27 ms | 12.2 % | 2 failed blocks |
+| r1, 45 s | MT7612U | ping, camera video **off** | 3,836 / 4,349 (11.8 %) | 20 / 26 / 27 ms | 11.9 % | – |
+| r2, 90 s | MT7612U | bulk both ways at the cap, ping | 10,236 / 11,100 (7.8 %) | 16 / 20 / 26 ms | 6.3 % | 0 failed, 0 expired, queue wait max 8 ms |
+| r3, 60 s | MT7612U | bulk ground → camera | 6,057 / 6,600 (8.2 %) | 19 / 25 / 27 ms | – | 0 failed |
+| r4, 60 s | MT7612U | 400 kbit/s to 14550 (not RC) | 5,913 / 6,600 (10.4 %) | 19 / 27 / 39 ms | – | – |
+| r3b, 60 s | MT7612U | bulk ground → camera, caps queue then drop | 5,891 / 6,600 (10.7 %) | 20 / 26 / 33 ms | – | 0 failed |
+| r2b, 90 s | MT7612U | bulk both ways, caps queue then drop, ping | 9,836 / 11,100 (11.4 %) | 20 / 27 / 33 ms | – | 0 failed, 0 expired, queue wait max 11 ms |
+
+- **The tunnel works.** Ping over it: 0 % loss in every run; round trip 4.3 ms
+  average unloaded, 4.0 ms (max 11.5) with bulk at the cap both ways. SSH to
+  10.5.0.1 works. `wbn0` is created and removed with the process on both ends;
+  no route clashes on .232 (eth0 192.168.2.0/24 only).
+- **RC is aired once, as ruled, and loses 8–12 %** at the camera on all three
+  grounds, the same share as the ground's own receipts, also aired once. It
+  is not the camera being busy: with its video off the loss is the same
+  (11.8 %). It is not the radio margin: the camera heard the RTL8812EU ground
+  at −32 dBm and still lost 9.7 %. It hits group-addressed frames from the
+  ground: unicast control from the ground needed a retry on about 1 % of
+  frames, and the camera's own group frames reach the grounds with 0.2–3.5 %
+  loss. The camera reports no failed FCS, tag or duplicate for the missing
+  frames: they never reach its host. The cause is open (the camera's RTL8812EU
+  or its devourer receive path). **For RC it does not matter:** the longest
+  gap in any second with RC flowing was 39 ms, against CRSF's failsafe of
+  about 100 ms (operator). (Gaps are counted over seconds with RC arriving
+  before, during and after; the second the sender stops is not a gap.)
+- **Bulk TCP with the caps dropping reached about a third of the cap**, so the
+  operator ruled that the caps queue, then drop (`3bb059e`). Before: one way
+  (r3: 6 MB not done in 44 s; 506 packets dropped at the cap). Both ways at
+  once: about 140–150 kbit/s each (r2: 835 and 2,081 dropped). A 4 KiB burst
+  is about three 1,400-byte packets, so each TCP burst hits the cap and TCP
+  backs off. After (r3b, r2b): about 470 kbit/s one way; about 420 up and
+  340 down at once; 27–44 packets dropped instead of 506–2,081. **The cost:**
+  anything else in the bulk class waits behind a transfer: ping over the
+  tunnel rose to about 170 ms on average (394 ms at most, 3.5–4.3 % lost)
+  while a transfer ran, against 4 ms before. Telemetry (14550) and RC keep
+  their own paths. UDP is capped exactly: r4 offered 400 kbit/s to 14550 and
+  4,794 of 9,636 packets were dropped at its 200 kbit/s cap, RC unaffected.
+- **Video is untouched by the tunnel at its cap:** r2 had 0 FEC failed
+  blocks, 0 expired, a queue wait of 8 ms at most, and the camera's
+  `now_link` used 20.0 % of a core (19.0 % with only RC and ping).
+- **Desktop chatter:** the ground host's discovery daemons send multicast into
+  any interface; `drop_multicast` counted 12–19 per minute on the ground.
+- **Counterpart:** one camera adapter, near field, runs of at most 90 s; the
+  RC gap is measured at the camera from arrival times, not one-way delay.
+- **After `/simplify` (`dcb13d1`, RC as a third queue stream), smoke r5, 90 s:**
+  bulk both ways (about 470 up, 290 kbit/s down), 100 kbit/s to 14550, RC
+  150 Hz and ping at once: RC 10,029 of 11,098 sent delivered (9.6 % lost),
+  longest gap 33 ms, 2 replaced, 0 expired; 48 and 87 bulk packets dropped at
+  the caps, 0 at 14550; video 0 FEC failed blocks, 0 expired; camera CPU
+  21.7 %; ping 178 ms on average behind the transfers (6 % lost).

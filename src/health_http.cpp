@@ -65,7 +65,7 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:8px;paddin
 font-size:11px;max-height:45vh;color:var(--fg)}
 </style></head><body>
 <header>
- <div class="row"><span id="pill" class="pill">waiting</span><span id="fec" class="tag">FEC</span><span id="ctl" class="tag">control</span><span id="why" class="why"></span>
+ <div class="row"><span id="pill" class="pill">waiting</span><span id="fec" class="tag">FEC</span><span id="ctl" class="tag">control</span><span id="tun" class="tag">tunnel</span><span id="why" class="why"></span>
   <span id="meta" class="meta"></span></div>
  <div class="row" style="margin-top:6px">
   <div class="seg" id="win"><button data-s="30" class="on">30 s</button><button data-s="120">2 min</button><button data-s="300">5 min</button></div>
@@ -102,7 +102,8 @@ function point(i){
  const fp=r("fp"), src=r("rv")-fp;
  return {t:b.t,up:b.up,v:b.v,d:r("d"),rv:r("rv"),l:r("l"),rl:rxl,cd:r("cd"),hd:r("hd"),
   air:tn>0?(b.ta-a.ta)/tn:null,rssi:rn>0?(b.rs-a.rs)/rn:null,ra:b.ra,b:r("b"),
-  fr:r("fr"),ff:r("ff"),fp:fp,ps:fp>0&&src>0?100*fp/src:null};
+  fr:r("fr"),ff:r("ff"),fp:fp,ps:fp>0&&src>0?100*fp/src:null,
+  uo:r("ut")*8/1000,ui:r("ur")*8/1000,ub:r("ub"),uc:r("uc"),ks:r("ks"),kd:r("kd"),kr:r("kr"),ke:r("ke"),kl:r("kl"),kg:b.kg};
 }
 const CH=[
  {t:"Video",u:"/s",s:[["d","s1","delivered"],["rv","s2","received"],["b","s4","blind"]],min:0},
@@ -110,7 +111,11 @@ const CH=[
  {t:"FEC",u:"/s",s:[["rl","s4","received lost"],["fr","s2","rebuilt"],["ff","s3","failed blocks"]],min:0},
  {t:"Airings per frame",u:"",s:[["air","s1","airings"]],min:1,thr:"am",f:2},
  {t:"Peer RSSI",u:" dBm",s:[["rssi","s2","rssi"]],f:1,span:6},
- {t:"Receipt age",u:" ms",s:[["ra","s4","age"]],min:0,thr:"gm"}];
+ {t:"Receipt age",u:" ms",s:[["ra","s4","age"]],min:0,thr:"gm"},
+ {t:"Tunnel",u:" kbit/s",s:[["uo","s1","out"],["ui","s2","in"]],min:0,opt:"un"},
+ {t:"Tunnel drops",u:"/s",s:[["ub","s3","cap"],["uc","s4","14550 cap"]],min:0,opt:"un"},
+ {t:"RC",u:"/s",s:[["ks","s1","sent"],["kd","s2","received"],["kr","s4","replaced"],["ke","s3","expired"],["kl","s3","lost"]],min:0,opt:"un"},
+ {t:"RC gap",u:" ms",s:[["kg","s4","longest gap"]],min:0,opt:"un"}];
 const box=document.getElementById("charts");
 CH.forEach((c,i)=>{const d=document.createElement("div");d.className="ch";
  d.innerHTML=`<div class="hd"><span class="t">${c.t}</span><span class="lg" id="lg${i}"></span></div><canvas id="cv${i}"></canvas>`;
@@ -169,6 +174,8 @@ function head(s){
  const stale=Date.now()-lastOk>2000;
  pill.textContent=stale?"no report":s.v;pill.className="pill "+(stale?"":s.v);
  const c=document.getElementById("ctl");c.textContent="control: "+(s.cs||"?");c.className="tag"+(s.cs==="ok"?" on":"");
+ const u=document.getElementById("tun");u.textContent=s.un?"tunnel on":"tunnel off";u.className="tag"+(s.un?" on":"");
+ CH.forEach((ch,i)=>{if(ch.opt)document.getElementById("cv"+i).parentElement.style.display=s[ch.opt]?"":"none";});
  document.getElementById("why").textContent=stale?"":(s.r.length?s.r.join(", "):(s.up?"link up":"link down"));
  document.getElementById("meta").textContent=`up ${Math.floor(s.t/1000)} s · rcpt ${s.ra} ms · q ${s.q} ms`;
 }

@@ -11,7 +11,6 @@
 namespace now {
 namespace {
 
-uint16_t be16(const uint8_t* p) { return uint16_t(p[0] << 8 | p[1]); }
 uint32_t be32(const uint8_t* p) { return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3]; }
 
 // venc-fec.md "Detection": PT 100, a type-63 NAL header, version 0, k >= 1, k + idx <= 255.
@@ -34,17 +33,17 @@ void FecFilter::push(const uint8_t* d, size_t n, uint64_t now_us) {
       since_parity_ = kFecArmFrames;
       have_ssrc_ = true;
       ssrc_ = ssrc ^ kFecSsrcXor;
-      next_ = 1u << 20 | be16(d + 16);  // extended seqs start at this block
+      next_ = 1u << 20 | get_be16(d + 16);  // extended seqs start at this block
       last_us_ = now_us;
     }
-    resync(be16(d + 16), now_us);
+    resync(get_be16(d + 16), now_us);
     return parity(d, n, now_us);
   }
   if (!have_ssrc_ || ssrc != ssrc_) return emit_(d, n);
-  resync(be16(d + 2), now_us);
+  resync(get_be16(d + 2), now_us);
   pt_ = d[1] & 0x7F;
   new_frame(be32(d + 4));
-  const uint32_t e = ext(be16(d + 2));
+  const uint32_t e = ext(get_be16(d + 2));
   if (!armed() || e < next_) {
     next_ = std::max(next_, e + 1);
     return emit_(d, n);
@@ -73,7 +72,7 @@ void FecFilter::new_frame(uint32_t ts) {
 void FecFilter::parity(const uint8_t* d, size_t n, uint64_t now_us) {
   new_frame(be32(d + 4));
   frame_parity_ = true;
-  const uint32_t base = ext(be16(d + 16));
+  const uint32_t base = ext(get_be16(d + 16));
   if (!armed()) {  // passed through; the next frame starts right after this block
     next_ = std::max(next_, base + d[14]);
     return;
@@ -117,7 +116,7 @@ void FecFilter::try_decode() {
   if (!dec.decode(out.data())) return;
   for (unsigned i : missing) {
     const uint8_t* src = &out[i * s];
-    const size_t len = be16(src);
+    const size_t len = get_be16(src);
     const uint32_t e = blk_.base + i;
     if (len + 2 > s || e < next_) continue;
     const uint16_t seq = uint16_t(e);

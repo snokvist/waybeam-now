@@ -26,13 +26,16 @@ Design history before this repo: waybeam-p2p PR #23.
   - `siphash.h`: SipHash-2-4, the tag's MAC
   - `receiver.h`: WIRE §7
   - `sender.h`: WIRE §8 + link up/down
-  - `queue.h`: the two stream queues (drop-oldest bounds, deadlines, priority)
+  - `queue.h`: the stream queues, control, video and RC (drop-oldest bounds, deadlines, priority)
   - `link.h`: one end of the link without the radio (all of the above wired
     together; `now_link` and `now_bench` drive it)
 - `include/now/radio.h` and `src/radio.cpp` are the devourer glue, forked from
   waybeam-p2p. `include/now/sockets.h` and `src/sockets.cpp` are the Unix
   datagram socket glue (§7).
 - `src/now_link.cpp` is the link itself: sockets in and out, both streams.
+  `src/tunnel.h` and `src/tunnel.cpp` are the IP tunnel's glue (D32): the
+  TUN interface, the packet classifier (RC slot, port 14550, bulk) and the
+  rate caps.
   `include/now/health.h` is its health verdict (D25); `src/health_http.cpp`
   serves it and the page on :8093.
 - `include/now/fec.h` and `src/fec.cpp` are the ground's venc FEC filter

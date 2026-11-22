@@ -14,6 +14,11 @@
 // predictable next nonce could be announced in a forged receipt and the
 // sender's frames under it harvested for a later replay).
 //
+// RC (D32): a control frame with the RC flag is replay-checked against its
+// own counter, delivered like control, and kept out of the receipt
+// statistics (it is never acknowledged, and its counter is not the frame
+// counter); gaps in that counter are counted as RC lost.
+//
 // Not thread-safe: the caller serialises on_frame and make_receipt.
 #pragma once
 #include <cstdint>
@@ -44,6 +49,7 @@ struct Verdict {
   bool retry_bit = false;       // the 802.11 Retry bit of THIS copy (any copy, for cell 1)
   // Deliver: the datagram and its stream.
   bool video = false;
+  bool rc = false;  // from the peer's RC slot (D32)
   const uint8_t* payload = nullptr;
   size_t payload_len = 0;
   // Receipt: the decoded receipt and its sequence number, for the sender side.
@@ -96,19 +102,23 @@ class Receiver {
     // streams count in the receipt statistics, and video is a duplicate unless
     // its counter is new.
     if (h.type == kTypeData) {
+      const bool rc = !video && (h.flags & kFlagRc);
       if (!video) {
-        const Drop d = control(h, mpdu, len);
+        const Drop d = control(h, mpdu, len, rc);
         if (d != Drop::None) return drop(v, d);
       }
-      const bool fresh = h.counter > highest_;
-      if (fresh) {
-        highest_ = h.counter;
-        unique_++;
-        if (f->retry()) retried_++;
+      if (!rc) {  // RC is on its own counter, outside the receipt statistics
+        const bool fresh = h.counter > highest_;
+        if (fresh) {
+          highest_ = h.counter;
+          unique_++;
+          if (f->retry()) retried_++;
+        }
+        if (!fresh && video) return drop(v, Drop::Duplicate);  // a duplicate still counts as heard (§5)
       }
-      if (!fresh && video) return drop(v, Drop::Duplicate);  // a duplicate still counts as heard (§5)
       v.kind = Verdict::Kind::Deliver;
       v.video = video;
+      v.rc = rc;
       v.payload = f->payload;
       v.payload_len = f->payload_len - (video ? 0 : kTagLen);
       return v;
@@ -152,6 +162,8 @@ class Receiver {
   uint32_t retried() const { return retried_; }
   uint64_t drops(Drop d) const { return drops_[size_t(d)]; }
   uint32_t nonce() const { return nonce_; }
+  uint64_t rc_delivered() const { return rc_delivered_; }
+  uint64_t rc_lost() const { return rc_lost_; }  // gaps in the RC counter, within one sender epoch
 
  private:
   Verdict drop(Verdict& v, Drop d) {
@@ -163,20 +175,25 @@ class Receiver {
 
   // §7.6 for a control frame (D29): the tag and the control replay state.
   // None: deliver it.
-  Drop control(const LinkHeader& h, const uint8_t* mpdu, size_t len) {
+  Drop control(const LinkHeader& h, const uint8_t* mpdu, size_t len, bool rc) {
     if (!psk_) return Drop::NoKey;
     if (!verify_control_tag(*psk_, nonce_, mpdu, len)) return Drop::BadTag;
     if (ctl_epoch_ && h.epoch != ctl_epoch_) {
       // The peer restarted, or a recording from before it did: either way,
       // nothing tagged under the old nonce may verify again.
-      ctl_highest_ = 0;
+      ctl_highest_ = rc_highest_ = 0;
       nonce_ = next_nonce(*psk_, nonce_, h.epoch);
       ctl_epoch_ = h.epoch;
       return Drop::NewControlEpoch;
     }
     ctl_epoch_ = h.epoch;
-    if (h.counter <= ctl_highest_) return Drop::Duplicate;
-    ctl_highest_ = h.counter;
+    uint32_t& top = rc ? rc_highest_ : ctl_highest_;
+    if (h.counter <= top) return Drop::Duplicate;
+    if (rc) {
+      if (rc_highest_) rc_lost_ += h.counter - rc_highest_ - 1;  // not across a start or a move
+      rc_delivered_++;
+    }
+    top = h.counter;
     return Drop::None;
   }
 
@@ -187,7 +204,8 @@ class Receiver {
   uint32_t last_receipt_seq_ = 0;
   std::optional<Psk> psk_;
   uint32_t nonce_;
-  uint32_t ctl_epoch_ = 0, ctl_highest_ = 0;  // the control replay state: verified frames only
+  uint32_t ctl_epoch_ = 0, ctl_highest_ = 0, rc_highest_ = 0;  // the control replay state: verified frames only
+  uint64_t rc_delivered_ = 0, rc_lost_ = 0;
   bool heard_this_interval_ = false;
   uint32_t since_heard_ = 1;
   uint64_t drops_[size_t(Drop::kCount)] = {};

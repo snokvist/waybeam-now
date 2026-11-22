@@ -11,6 +11,9 @@
 // - Deadlines (D21): a video datagram older than 20 ms, a control one older
 //   than 200 ms, is dropped at the next push, pop or age read, counted in
 //   `expired`.
+// - The RC stream (D32): a queue of one, so a newer datagram replaces the
+//   waiting one (counted in `overflow`), with a 20 ms deadline. It goes ahead
+//   of both others; the Link paces it.
 //
 // Not thread-safe: the caller serialises every call.
 #pragma once
@@ -21,7 +24,9 @@
 
 namespace now {
 
-enum class Stream : uint8_t { Control = 0, Video = 1 };
+enum class Stream : uint8_t { Control = 0, Video = 1, Rc = 2 };
+constexpr size_t kStreams = 3;
+constexpr unsigned bit(Stream s) { return 1u << unsigned(s); }
 
 struct Datagram {
   Stream stream = Stream::Video;
@@ -30,15 +35,16 @@ struct Datagram {
 };
 
 struct QueueStats {
-  uint64_t queued[2] = {};    // by Stream
-  uint64_t expired[2] = {};   // dropped unsent at the deadline
-  uint64_t overflow[2] = {};  // dropped unsent: the oldest, by a push to a full stream
+  uint64_t queued[kStreams] = {};    // by Stream
+  uint64_t expired[kStreams] = {};   // dropped unsent at the deadline
+  uint64_t overflow[kStreams] = {};  // dropped unsent: the oldest, by a push to a full stream (RC: replaced)
 };
 
 class TxQueues {
  public:
-  static constexpr size_t kCap[2] = {32, 128};          // control, video
-  static constexpr uint64_t kDeadlineMs[2] = {200, 20};  // control, video
+  static constexpr size_t kCap[kStreams] = {32, 128, 1};          // control, video, RC
+  static constexpr uint64_t kDeadlineMs[kStreams] = {200, 20, 20};  // control, video, RC
+  static constexpr unsigned kAll = bit(Stream::Control) | bit(Stream::Video) | bit(Stream::Rc);
 
   // Queues the datagram, after expiry; a full stream drops its oldest first.
   void push(Stream s, std::vector<uint8_t> data, uint64_t now_ms) {
@@ -52,14 +58,15 @@ class TxQueues {
     st_.queued[idx(s)]++;
   }
 
-  // The next datagram to hand over, control first, after dropping what has
-  // passed its deadline. `control_ok` false: control waits (D29: no peer
-  // nonce yet) and only video is handed over.
-  std::optional<Datagram> pop(uint64_t now_ms, bool control_ok) {
+  // The next datagram to hand over, after dropping what has passed its
+  // deadline: RC, then control, then video, among the streams in `allowed`
+  // (bit(Stream)); the others wait (D29: control needs the peer's nonce; D32:
+  // RC its interval too).
+  std::optional<Datagram> pop(uint64_t now_ms, unsigned allowed) {
     expire(now_ms);
-    for (Stream s : {Stream::Control, Stream::Video}) {
+    for (Stream s : {Stream::Rc, Stream::Control, Stream::Video}) {
       auto& q = q_[idx(s)];
-      if (q.empty() || (s == Stream::Control && !control_ok)) continue;
+      if (q.empty() || !(allowed & bit(s))) continue;
       Datagram d = std::move(q.front());
       q.pop_front();
       return d;
@@ -67,7 +74,11 @@ class TxQueues {
     return std::nullopt;
   }
 
-  bool empty() const { return q_[0].empty() && q_[1].empty(); }
+  bool waiting(Stream s, uint64_t now_ms) {
+    expire(now_ms);
+    return !q_[idx(s)].empty();
+  }
+  bool empty() const { return q_[0].empty() && q_[1].empty() && q_[2].empty(); }
   bool video_empty() const { return q_[1].empty(); }
 
   // §6 queue_ms: the age of the oldest video datagram, after expiry.
@@ -85,7 +96,7 @@ class TxQueues {
   static size_t idx(Stream s) { return size_t(s); }
 
   void expire(uint64_t now_ms) {
-    for (size_t i = 0; i < 2; i++) {
+    for (size_t i = 0; i < kStreams; i++) {
       auto& q = q_[i];
       while (!q.empty() && age(now_ms, q.front().t_ms) > kDeadlineMs[i]) {
         q.pop_front();
@@ -94,7 +105,7 @@ class TxQueues {
     }
   }
 
-  std::deque<Datagram> q_[2];
+  std::deque<Datagram> q_[kStreams];
   QueueStats st_;
 };
 
