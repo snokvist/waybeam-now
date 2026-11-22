@@ -5,7 +5,9 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <string>
+#include <vector>
 
 namespace now {
 
@@ -53,6 +55,11 @@ class TokenBucket {
     tokens_ -= double(bytes);
     return true;
   }
+  // Microseconds from the last take() until `bytes` would fit (0: now).
+  uint64_t wait_us(size_t bytes) const {
+    return tokens_ >= double(bytes) ? 0 : uint64_t((double(bytes) - tokens_) * 8e6 / rate_) + 1;
+  }
+  uint64_t last_us() const { return t_us_; }
 
  private:
   double rate_, burst_, tokens_;
@@ -62,6 +69,37 @@ class TokenBucket {
 
 // D32: the caps. Bulk 500 kbit/s; port 14550 its own 200 kbit/s; 4 KiB each.
 constexpr uint32_t kTunCapBps = 500000, kTelemetryCapBps = 200000, kTunBurst = 4096;
+constexpr size_t kTunHeld = 16;  // packets a cap holds before it drops (operator, 2026-11-22)
+
+// A cap that queues, then drops (operator, 2026-11-22): a packet over the
+// rate waits, oldest first, and leaves as the bucket refills; only a packet
+// that finds kTunHeld waiting is dropped. A pure drop at a 4 KiB burst held
+// TCP to about a third of the cap (BENCH 2026-11-22 D32).
+class Shaper {
+ public:
+  Shaper(uint32_t rate_bps, uint32_t burst) : b_(rate_bps, burst) {}
+  // False: the queue was full and the packet is dropped.
+  bool push(std::vector<uint8_t> p) {
+    if (q_.size() >= kTunHeld) return false;
+    q_.push_back(std::move(p));
+    return true;
+  }
+  // Hands `out` every held packet the bucket allows now, oldest first.
+  template <class F>
+  void release(uint64_t now_us, F&& out) {
+    while (!q_.empty() && b_.take(q_.front().size(), now_us)) {
+      out(std::move(q_.front()));
+      q_.pop_front();
+    }
+  }
+  // When the oldest held packet will fit; 0: nothing held.
+  uint64_t due_us() const { return q_.empty() ? 0 : b_.last_us() + b_.wait_us(q_.front().size()); }
+  size_t held() const { return q_.size(); }
+
+ private:
+  TokenBucket b_;
+  std::deque<std::vector<uint8_t>> q_;
+};
 
 // Creates and configures the TUN interface `wbn0`: camera (role 0) 10.5.0.1,
 // ground (role 1) 10.5.0.2, /30, MTU 1400, IPv6 and multicast off, up. A non-blocking fd,

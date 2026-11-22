@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The tunnel's glue (D32): which path a packet from wbn0 takes, and the caps.
+#include <cstring>
 #include <vector>
 
 #include "check.h"
@@ -92,6 +93,42 @@ int main() {
     // A clock that goes back (two threads) adds nothing.
     TokenBucket d(kTelemetryCapBps, 100);
     CHECK(d.take(100, 5000) && !d.take(100, 4000) && !d.take(1, 5000));
+  }
+  // The shaper (queue, then drop): 1000-byte packets offered at 8 Mbit/s
+  // for 10 s pass at the cap, in order; the rest is dropped only when 16
+  // wait. Offered just under the cap, nothing is dropped.
+  {
+    Shaper s(kTunCapBps, kTunBurst);
+    uint64_t pass = 0, drop = 0;
+    uint32_t seq = 0, last = 0;
+    bool order = true;
+    for (uint64_t t = 0; t < 10000; t++) {
+      std::vector<uint8_t> pk(1000);
+      std::memcpy(pk.data(), &++seq, 4);
+      drop += !s.push(std::move(pk));
+      s.release(t * 1000, [&](std::vector<uint8_t> q) {
+        uint32_t v;
+        std::memcpy(&v, q.data(), 4);
+        order &= v > last;
+        last = v;
+        pass += q.size();
+      });
+      CHECK(s.held() <= kTunHeld);
+    }
+    CHECK(order && pass >= 625000 && pass <= 625000 + kTunBurst + 1000 && drop > 9000);
+    Shaper u(kTunCapBps, kTunBurst);
+    uint64_t udrop = 0, upass = 0;
+    for (uint64_t t = 0; t < 10000; t += 20) {  // 1000 B every 20 ms = 400 kbit/s
+      udrop += !u.push(std::vector<uint8_t>(1000));
+      u.release(t * 1000, [&](std::vector<uint8_t> q) { upass += q.size(); });
+    }
+    CHECK(udrop == 0 && upass >= 499000);
+    // due_us: when the next held packet fits.
+    Shaper w(8000, 100);  // 1 byte per ms
+    CHECK(w.due_us() == 0 && w.push(std::vector<uint8_t>(100)) && w.push(std::vector<uint8_t>(50)));
+    int got = 0;
+    w.release(1000, [&](std::vector<uint8_t>) { got++; });
+    CHECK(got == 1 && w.held() == 1 && w.due_us() >= 1000 + 50000 && w.due_us() <= 1000 + 50002);
   }
   return check_done("tunnel");
 }

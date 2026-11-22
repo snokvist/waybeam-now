@@ -333,7 +333,18 @@ int main(int argc, char** argv) {
     }
     // The tunnel: the same stale drop, then its own poll entry, last.
     const nfds_t tun_i = n;
-    TokenBucket cap(kTunCapBps, kTunBurst), tel_cap(kTelemetryCapBps, kTunBurst);
+    Shaper cap(kTunCapBps, kTunBurst), tel_cap(kTelemetryCapBps, kTunBurst);
+    // Held packets that the caps now allow go to the control queue.
+    auto release = [&](uint64_t t) {
+      for (Shaper* sh : {&tel_cap, &cap})
+        sh->release(t, [&](std::vector<uint8_t> pk) {
+          std::lock_guard<std::mutex> lk(st.mu);
+          st.tun_tx_pkts++;
+          st.tun_tx_bytes += pk.size();
+          st.link.push(Stream::Control, std::move(pk), t / 1000);
+          st.cv.notify_one();
+        });
+    };
     if (tun_fd >= 0) {
       uint64_t stale = 0;
       while (stale < 4096 && read(tun_fd, buf.data(), buf.size()) > 0) stale++;
@@ -342,7 +353,16 @@ int main(int argc, char** argv) {
       st.in_stale += stale;
     }
     while (!g_stop) {
-      if (poll(p, n, 100) <= 0) continue;
+      // Wake for the next held packet's turn, or every 100 ms.
+      int wait_ms = 100;
+      for (const Shaper* sh : {&cap, &tel_cap})
+        if (const uint64_t due = sh->due_us()) {
+          const uint64_t t = now_us();
+          wait_ms = std::min<int>(wait_ms, due > t ? int((due - t + 999) / 1000) : 0);
+        }
+      const int pr = poll(p, n, wait_ms);
+      if (tun_fd >= 0) release(now_us());
+      if (pr <= 0) continue;
       for (nfds_t i = 0; i < n; i++) {
         if (!(p[i].revents & POLLIN)) continue;
         if (tun_fd >= 0 && i == tun_i) {
@@ -359,16 +379,14 @@ int main(int argc, char** argv) {
               continue;
             } else if (path == TunPath::Rc) {  // newest wins; bounded by its size and interval
               st.link.push_rc(std::vector<uint8_t>(buf.begin(), buf.begin() + len), t / 1000);
-            } else if (!(path == TunPath::Telemetry ? tel_cap : cap).take(size_t(len), t)) {
-              (path == TunPath::Telemetry ? st.tun_drop_tel : st.tun_drop_cap)++;
-              continue;
-            } else {
-              st.link.push(Stream::Control, std::vector<uint8_t>(buf.begin(), buf.begin() + len), t / 1000);
+              st.tun_tx_pkts++;
+              st.tun_tx_bytes += uint64_t(len);
+              st.cv.notify_one();
+            } else if (!(path == TunPath::Telemetry ? tel_cap : cap).push(std::vector<uint8_t>(buf.begin(), buf.begin() + len))) {
+              (path == TunPath::Telemetry ? st.tun_drop_tel : st.tun_drop_cap)++;  // the cap's queue is full
             }
-            st.tun_tx_pkts++;
-            st.tun_tx_bytes += uint64_t(len);
-            st.cv.notify_one();
           }
+          release(now_us());
           continue;
         }
         const Stream s = which[i];
