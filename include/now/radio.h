@@ -129,7 +129,7 @@ class Adapter {
 
   // Busy airtime (devourer ArmChannelBusy / GetChannelBusy), under the TX
   // mutex. arm_busy returns the window armed in µs (the hardware clamps it);
-  // 0: none, this chip cannot. read_busy: nullopt when there is no reading
+  // 0: none armed (this chip cannot, or the arm failed). read_busy: nullopt when there is no reading
   // (not elapsed, spoiled by a retune, or none), never a quiet 0.
   struct Busy {
     uint8_t pct = 0;

@@ -361,12 +361,16 @@ status record: nothing acts on it today (no adaptor for waybeam_venc).
     unicast, so it counts only beacons and group frames (`occ_rx` `group`).
     The MT7612U's filters are inert (`all`). The counts compare between
     scans of one ground, not between chips.
-  - `busy_pct` is devourer's armed busy window over the dwell
-    (`ArmChannelBusy`). Realtek uses CLM, which counts receive-side
-    deferral, non-Wi-Fi energy included (`busy_src` `clm`); the MT7612U uses
-    its MAC channel timers, which count its own TX as busy too (`chtime`).
-    The ground sends nothing while it scans. `null` means no reading, never a
-    quiet channel. One window is a sample (devourer measured a per-window
+  - `busy_pct` is devourer's busy window (`ArmChannelBusy`), armed when the
+    tune returns; `busy_ms` is its length. On Realtek it is the hardware's
+    140 ms from there (the settle included); on the MT7612U, arm to read,
+    about 150 ms. Realtek uses CLM, which counts receive-side deferral,
+    non-Wi-Fi energy included (`busy_src` `clm`); the MT7612U uses its MAC
+    channel timers, which count its own TX as busy too (`chtime`). The ground
+    sends nothing while it scans, and a scan starts once the home channel's
+    window has finished (a Jaguar1/2 trigger mid-window does not restart it).
+    `null` means no reading (the arm failed or the window was spoiled), never
+    a quiet channel. One window is a sample (devourer measured a per-window
     spread of about 36 points on an ambient channel), so rank channels on
     several scans.
   - **On the home channel** the ground arms 200 ms windows back to back while
