@@ -1,7 +1,9 @@
 #!/bin/sh
-# waybeam-now's now_link at boot (docs/DISTRIBUTION.md §4-5). After
-# S95waybeam, which raises net.unix.max_dgram_qlen before any socket exists.
+# waybeam-now's now_link at boot (docs/DISTRIBUTION.md §4-5), after S95waybeam.
 #
+# - Raises net.unix.max_dgram_qlen to 256 before now_link makes its sockets:
+#   the queue for venc's datagrams takes the value then. venc's Star6E init
+#   raises it too; its CV610 init does not.
 # - Refuses while /etc/waybeam-now/now_link.conf names no adapter, and while
 #   another radio owner runs (waybeam_hub with its in-process link).
 # - Restarts now_link 2 s after it exits (an adapter that drops off USB ends
@@ -28,6 +30,8 @@ start() {
 		echo "now_link already running"
 		return 0
 	fi
+	QLEN=/proc/sys/net/unix/max_dgram_qlen
+	[ "$(cat "$QLEN")" -ge 256 ] || echo 256 > "$QLEN"
 	echo -n "Starting now_link: "
 	rm -f "$STOPFLAG"
 	(

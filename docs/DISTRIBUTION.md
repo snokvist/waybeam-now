@@ -143,7 +143,9 @@ Erase 0x800000 explicitly as above, or `fw_setenv rootsize 0x800000` first.
    in it is only meaningful with venc's driver (§1).
 3. **Socket queue.** `echo 256 > /proc/sys/net/unix/max_dgram_qlen` before
    venc and now_link start (venc warns that the default 10 is too shallow;
-   the kernel copies the value into each socket at creation).
+   the kernel copies the value into each socket at creation). The bundle's
+   `S96waybeam-now` raises it before now_link starts, since venc's CV610 init
+   does not.
 4. **venc**: `/usr/bin/waybeam`, started at boot by venc's own
    `init.d/S95waybeam` (it also raises the socket queue of step 3).
 5. **now_link** on the camera: `/usr/bin/now_link`, started at boot by
