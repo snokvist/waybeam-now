@@ -334,7 +334,10 @@ status record: nothing acts on it today (no adaptor for waybeam_venc).
   with the key on both ends; `/live` shows `jp` (0 idle, 1 armed, 2 on
   trial), `jc` its channel, and `cj` whether one may start now. A failed jump
   costs at most about 10 s of video. A split (one end committed, the other
-  reverted) is found by a scan.
+  reverted) is found by a scan. A JUMP the camera never received stays
+  fresh under the replay rule until the next control frame; replayed, it
+  moves the camera alone, which reverts in 10 s: the same cost as jamming.
+  A camera ignores a JUMP with more than 500 ms left.
 - **The ground's scan and pick** (D31) are `POST /scan` and
   `POST /pick?channel=N&link_id=HHHH` on the health page, ground only; the
   list is `GET /scan`. While the scan runs the ground transmits nothing:

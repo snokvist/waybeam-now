@@ -613,6 +613,7 @@ int main(int argc, char** argv) {
   FecFilter fec([&out](const uint8_t* p, size_t n) { out[1].send(p, n); });
   // D31: the scan (src/scan.h) runs on this thread; the radio calls are here.
   Scan scan;
+  SyncedJump jump;  // D32, below
   // The health reasons for a retune by design (scan, jump): this second's and the last's.
   uint32_t moved_this_sec = 0, moved_last_sec = 0;
   auto scan_json = [&](bool done) {  // without the closing brace: the log line adds fields
@@ -643,6 +644,10 @@ int main(int argc, char** argv) {
     return ok;
   };
   auto scan_tick = [&] {
+    if (scan_phase.load(std::memory_order_relaxed) == kScanRequested && jump.state() != SyncedJump::State::Idle) {
+      scan_phase = kScanIdle;  // a jump got there first: the page's 409 window
+      return;
+    }
     if (scan_phase.load(std::memory_order_relaxed) == kScanRequested) {
       const Scan::Tune first = scan.start(now_us(), o.channel);
       scan_phase = kScanRunning;
@@ -682,7 +687,6 @@ int main(int argc, char** argv) {
   };
   // D32: the synced jump, on this thread too (src/jump.h); the files and the
   // radio calls are here. The revert target is always o.channel, the stored one.
-  SyncedJump jump;
   auto jump_log = [&](const char* what, uint8_t ch) {
     std::printf("{\"ev\":\"jump\",\"what\":\"%s\",\"ch\":%u,\"home\":%u}\n", what, ch, o.channel);
     std::fflush(stdout);
@@ -722,7 +726,12 @@ int main(int argc, char** argv) {
       }
       case SyncedJump::Act::Commit: {
         std::string e;
-        if (!write_channel(o.state, jump.channel(), &e)) logger->error("jump: channel {} not kept ({})", jump.channel(), e);
+        if (!write_channel(o.state, jump.channel(), &e)) {  // not kept: never run on a channel a restart forgets
+          logger->error("jump: channel {} cannot be kept ({}); going back", jump.channel(), e);
+          go_home();
+          jump_log("revert", jump.channel());
+          break;
+        }
         o.channel = jump.channel();  // the new home, also for a scan
         jump_log("commit", o.channel);
         break;
@@ -777,7 +786,9 @@ int main(int argc, char** argv) {
           }
         } else if (v.kind == Verdict::Kind::Deliver && v.cmd) {
           // D32: a JUMP from the ground, authentic (the tag verified); the camera arms.
-          if (const auto c = decode_jump(v.payload, v.payload_len); c && o.role == 0 && valid_channel(c->ch)) {
+          // A deadline further out than the ground's countdown is not one it sends.
+          if (const auto c = decode_jump(v.payload, v.payload_len);
+              c && o.role == 0 && valid_channel(c->ch) && c->ms_left <= SyncedJump::kAnnounceUs / 1000) {
             const bool idle = jump.state() == SyncedJump::State::Idle;
             jump.heard(c->ch, c->ms_left, fr.t_us);
             if (idle && jump.state() == SyncedJump::State::Armed) jump_log("armed", c->ch);
@@ -853,7 +864,7 @@ int main(int argc, char** argv) {
           fec.failed_blocks, fec.parity_pkts, kHealthAiringsMax,
           kHealthReceiptGapMs, ctl_status, tun_fd >= 0, u.tx_bytes, u.rx_bytes, u.drop_cap, u.drop_tel, u.rc_sent,
           u.rc_replaced, u.rc_expired, u.rc_delivered, u.rc_lost, u.rc_gap_ms, o.role, o.link_id, o.channel,
-          scan.running() ? 1 : 0, int(jump.state()), jump.channel(), can_jump ? 1 : 0);
+          scan.running() ? 1 : 0, int(jump.state()), unsigned(jump.channel()), can_jump ? 1 : 0);
       http.publish_live(live);
     }
     if (now < next_sec) continue;
