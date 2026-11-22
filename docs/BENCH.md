@@ -1667,3 +1667,65 @@ Counterparts:
   muted for the scan, so the camera drops it; the page marks that row current.
 - Seen along the way, fixed in this branch: devourer's `tx.report` lines could
   land between a per-second line and its newline (8812CU ground).
+
+## 2026-11-22 — first-airing loss depends on the channel: 100 bad, 44 and 52 clean
+
+Follows the step-2 note that the camera loses 8–12 % of the ground's
+aired-once frames. A read-only review then found it is not specific to group
+frames: the camera misses about 10 % of every first airing, and the chip's
+retries hide it for unicast. Its best-fit cause was a receiver pinned at
+maximum sensitivity on DFS channels.
+
+Camera .232 RTL8812EU (`-48`), ground RTL8812CU (`0bda:c812@5-1`, `-48`), no
+key, venc video, link id `4c4c`, 60 s per channel, back to back; counts are
+differences over the seconds the link was up. Raw logs:
+`bench/logs/2026-11-22-loss/`.
+
+| Channel | Ground receipts lost at the camera | Camera receipts lost at the ground | Video duplicates at the ground (ACKs the camera missed) | RSSI camera / ground |
+|---|---|---|---|---|
+| 100 (DFS) | 16.8 % (321 of 1,909) | 5.7 % | 5.7 % | −50 / −29 dBm |
+| 44 | 3.3 % | 0.1 % | 0.8 % | −43 / −21 dBm |
+| 52 (DFS) | 1.8 % | 0.2 % | 0.05 % | −43 / −22 dBm |
+
+- **Not DFS:** ch 52 is DFS and as clean as ch 44, so the "receiver pinned
+  on DFS channels" hypothesis is refuted.
+- **Not signal:** −50 dBm is far above what MCS2 needs, and both directions
+  lose on ch 100, the ground too (5.7 % against 0.1–0.2 %).
+- **Open:** what occupies ch 100 here. A foreign network on 100–112 is the
+  likeliest; the per-second line does not carry the radio's foreign or CRC
+  counters, so these runs cannot show it. The camera is set to ch 100 since
+  ch 36 went bad on the same day.
+- **Counterpart:** one run per channel, 49 s each, one ground chip; a busy
+  neighbour can come and go.
+
+## 2026-11-22 — D32: the synced jump on air
+
+Camera .232 RTL8812EU (`-48`), keyed (`--psk`), its state in `/tmp/ns-j`;
+grounds RTL8812CU (`0bda:c812@5-1`, `-48`) and MT7612U (`0e8d:7612@1-3`,
+`-80`), keyed, page on :8097. Both start on ch 44, link 5742. Jumps posted to
+`/jump?channel=N`. Raw logs: `bench/logs/2026-11-22-jump/`.
+
+| Trial | Result |
+|---|---|
+| J1, 8812CU, 44 → 52 → 44 in one 90 s run | Both ends logged announce/armed, retune, commit, twice; both state files end on 44. The link was up all 78 s of the ground's report; `/live` showed the new channel committed about 2.5 s after the request. A scan posted during the second jump: 409 "a jump is under way" |
+| J2, MT7612U, 44 → 52, the camera killed (SIGTERM) 1.5 s after the request | The camera had armed and retuned, not committed: its state stays 44 (the power-cut case). The ground heard nothing on 52 and went back to 44 at 10 s, writing nothing |
+
+Health: each jump's seconds read `jump` (4 seconds per jump in J1, one with
+`rx_lost` too); J2's trial seconds read `down,jump`.
+
+Counterparts:
+
+- **One run per ground chip,** both near field; a jump at range, or onto a
+  busy channel (ch 100 here loses 5–17 % of first airings), is not tested.
+- **J2 kills the camera, not the ground.** A ground killed mid-trial boots
+  its stored channel by the same rule (no commit before the 2 s), not run.
+- **A lost JUMP was not forced:** with ten copies 50 ms apart none was lost;
+  the camera-killed case covers what a camera that never moved looks like
+  to the ground.
+
+J3, the final code (after `/simplify`), 8812CU ground, 90 s: 44 → 52 from the
+page's Move control (two taps; the pill read "moving to 52", then good on 52
+with video flowing), back to 44 by `POST /jump`. A scan and a pick posted
+during the second jump: 409 "a scan or a jump is under way"; a jump to the
+current channel: 409 "already on that channel". Both ends committed both
+times and end on 44; the link was up all 78 s.

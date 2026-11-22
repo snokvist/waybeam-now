@@ -65,6 +65,11 @@ set_tests_properties(sockets PROPERTIES LABELS now)
 add_executable(state_test tests/state_test.cpp src/state.cpp)
 add_test(NAME state COMMAND state_test)
 set_tests_properties(state PROPERTIES LABELS now)
+# The synced jump's state machine (D32), without the radio.
+add_executable(jump_test tests/jump_test.cpp)
+target_include_directories(jump_test PRIVATE include)
+add_test(NAME jump COMMAND jump_test)
+set_tests_properties(jump PROPERTIES LABELS now)
 # The scan's schedule and list (D31), without the radio.
 add_executable(scan_test tests/scan_test.cpp src/state.cpp)
 target_link_libraries(scan_test PRIVATE now_core)

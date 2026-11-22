@@ -83,7 +83,9 @@ font-size:11px;max-height:45vh;color:var(--fg)}
 </div>
 <div id="scan" class="ch" style="display:none"><div class="hd"><span class="t">Cameras</span><span class="lg" id="scst"></span></div>
  <div class="row"><button class="btn" id="scbtn">Scan channels</button><span class="meta">no video while it runs: about 4 s (25 s on an MT7612U)</span></div>
- <table id="sctab"></table></div>
+ <table id="sctab"></table>
+ <div class="row" id="mv" style="display:none;margin-top:6px"><span class="meta">Move the link (both ends) to</span>
+  <select id="mvch"></select><button class="btn" id="mvbtn">Move</button><span class="meta" id="mvst"></span></div></div>
 <div class="sh"><span class="t">Health</span><span class="key"><i class="good"></i>good <i class="degraded"></i>degraded <i class="down"></i>down</span></div>
 <canvas id="strip"></canvas>
 <div id="charts"></div>
@@ -184,6 +186,10 @@ function head(s){
  document.getElementById("why").textContent=stale?"":(s.r.length?s.r.join(", "):(s.up?"link up":"link down"));
  document.getElementById("meta").textContent=`ch ${s.ch} · id ${s.id} · up ${Math.floor(s.t/1000)} s · rcpt ${s.ra} ms · q ${s.q} ms`;
  if(s.sc){pill.textContent="scanning";pill.className="pill";if(!scanLoop)scanShow();}
+ if(s.jp!=="idle"){pill.textContent=`moving to ${s.jc}`;pill.className="pill";}
+ if(s.ro===1){document.getElementById("mv").style.display="";
+  document.getElementById("mvbtn").disabled=!s.cj;
+  document.getElementById("mvst").textContent=s.jp==="armed"?`announced: ${s.jc}`:s.jp==="trial"?`on ${s.jc}, keeping it once the link holds 2 s`:s.cj?"":"needs the link up with the key on both ends";}
  const sp=document.getElementById("scan");if(s.ro===1&&sp.style.display){sp.style.display="";scanShow();}
  cur={ch:s.ch,id:s.id};
 }
@@ -235,6 +241,13 @@ document.getElementById("sctab").onclick=async e=>{const b=e.target.closest("but
  b.disabled=true;
  try{const r=await fetch(`/pick?channel=${b.dataset.ch}&link_id=${b.dataset.id}`,{method:"POST"});
   b.textContent=r.ok?"restarting…":await r.text();}catch(x){b.textContent="no reply";}};
+document.getElementById("mvbtn").onclick=async e=>{const b=e.target,ch=document.getElementById("mvch").value;
+ if(b.textContent==="Move"){b.textContent=`Move to ${ch}?`;return;}   // a second tap confirms
+ b.textContent="Move";
+ try{const r=await fetch(`/jump?channel=${encodeURIComponent(ch)}`,{method:"POST"});
+  document.getElementById("mvst").textContent=await r.text();}catch(x){}};
+fetch("/scan",{cache:"no-store"}).then(r=>r.json()).then(r=>{   // the channels, from the link (kChannels)
+ document.getElementById("mvch").innerHTML=(r.chs||[]).map(c=>`<option>${+c}</option>`).join("");}).catch(()=>{});
 window.addEventListener("resize",draw);
 poll();
 </script></body></html>

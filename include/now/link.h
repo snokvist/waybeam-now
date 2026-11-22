@@ -24,6 +24,7 @@
 //
 // Not thread-safe: the caller serialises every call.
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -87,18 +88,40 @@ class Link {
   }
   uint32_t rc_sent() const { return rc_counter_; }
 
-  // What to hand over now, if anything: RC (paced, kRcMcs, always to the
-  // group address, its own counter), then control at the floor, then video
-  // at the home rate. Up: to the peer; down: to the group address (D23).
-  // Wrap: a counter would wrap; the process must exit and be restarted
-  // (WIRE §3).
+  // D32, the synced jump (ground): "channel `ch` at `deadline_ms`", sent
+  // every kJumpRepeatMs from now until the deadline, ahead of everything
+  // else, each stamped with the time left when handed over. Needs the key;
+  // a new call replaces the last.
+  static constexpr uint64_t kJumpRepeatMs = 50;
+  void announce_jump(uint8_t ch, uint64_t deadline_ms) {
+    jump_ch_ = ch;
+    jump_deadline_ms_ = deadline_ms;
+    jump_next_ms_ = 0;
+  }
+  // When next() will next have a JUMP to hand over; 0: none pending.
+  uint64_t jump_due_ms(uint64_t now_ms) const { return jump_pending(now_ms) ? std::max(jump_next_ms_, now_ms) : 0; }
+
+  // What to hand over now, if anything: a due JUMP (D32), then RC (paced,
+  // kRcMcs, always to the group address, its own counter), then control at
+  // the floor, then video at the home rate. Up: to the peer; down: to the
+  // group address (D23). Wrap: a counter would wrap; the process must exit
+  // and be restarted (WIRE §3).
   Next next(uint64_t now_ms, Handover* out) {
     const bool up = tx_.link_up(now_ms);
-    const unsigned allowed = bit(Stream::Video) | (keyed() ? bit(Stream::Control) : 0) |
-                             (keyed() && rc_open(now_ms) ? bit(Stream::Rc) : 0);
-    auto d = q_.pop(now_ms, allowed);
-    if (!d) return Next::None;
-    const bool video = d->stream == Stream::Video, rc = d->stream == Stream::Rc;
+    // The JUMP is built here, not queued: ms_left is the time left at handover.
+    const bool jump = jump_pending(now_ms) && now_ms >= jump_next_ms_;
+    uint8_t jb[kJumpLen];
+    std::optional<Datagram> d;
+    if (jump) {
+      jump_next_ms_ = now_ms + kJumpRepeatMs;
+      encode_jump(JumpCmd{jump_ch_, uint16_t(std::min<uint64_t>(jump_deadline_ms_ - now_ms, 0xFFFF))}, jb);
+    } else {
+      const unsigned allowed = bit(Stream::Video) | (keyed() ? bit(Stream::Control) : 0) |
+                               (keyed() && rc_open(now_ms) ? bit(Stream::Rc) : 0);
+      if (!(d = q_.pop(now_ms, allowed))) return Next::None;
+    }
+    const Stream s = jump ? Stream::Control : d->stream;
+    const bool video = s == Stream::Video, rc = s == Stream::Rc;
     uint32_t c;
     if (rc) {
       if (rc_counter_ == UINT32_MAX) return Next::Wrap;
@@ -107,13 +130,14 @@ class Link {
     } else if (!(c = tx_.take_counter())) {
       return Next::Wrap;
     }
-    out->stream = d->stream;
+    out->stream = s;
     out->counter = c;
     out->mcs = rc ? kRcMcs : video && up ? c_.home : kFloorMcs;  // blind video at the floor rate (D23)
     out->blind = !up && !rc;
-    out->age_ms = uint32_t(TxQueues::age(now_ms, d->t_ms));
-    build_mpdu(up && !rc ? peer_ : group_, own_, link_, header(kTypeData, rc ? kFlagRc : video ? kFlagVideo : 0, c),
-               d->data.data(), d->data.size(), &out->mpdu);
+    out->age_ms = jump ? 0 : uint32_t(TxQueues::age(now_ms, d->t_ms));
+    const uint8_t flags = jump ? kFlagCommand : rc ? kFlagRc : video ? kFlagVideo : 0;
+    build_mpdu(up && !rc ? peer_ : group_, own_, link_, header(kTypeData, flags, c), jump ? jb : d->data.data(),
+               jump ? sizeof jb : d->data.size(), &out->mpdu);
     if (!video) append_control_tag(*c_.psk, peer_nonce_, &out->mpdu);  // WIRE §4
     return Next::Frame;
   }
@@ -173,12 +197,15 @@ class Link {
   Sender tx_;
   TxQueues q_;
   bool keyed() const { return c_.psk && peer_nonce_; }
+  bool jump_pending(uint64_t now_ms) const { return jump_ch_ && now_ms < jump_deadline_ms_ && keyed(); }
   bool rc_open(uint64_t now_ms) const { return !rc_counter_ || now_ms - last_rc_ms_ >= kRcIntervalMs; }
 
   uint32_t rcpt_seq_ = 0;
   uint32_t peer_nonce_ = 0;
   uint32_t rc_counter_ = 0;  // RC's own counter (WIRE §3); also how many were sent
   uint64_t last_rc_ms_ = 0;
+  uint8_t jump_ch_ = 0;  // 0: no jump announced
+  uint64_t jump_deadline_ms_ = 0, jump_next_ms_ = 0;
 };
 
 }  // namespace now

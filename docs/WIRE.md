@@ -27,9 +27,9 @@ receiver drops every frame.
 
 Same version, 2026-11-22 (D32): flag bit 3 marks a control frame from the
 ground's RC slot, on its own counter, aired once to the group address at
-one MCS below the floor (sections 3, 6, 7, 8). Flag bit 2 stays reserved
-for the link command; its rules are added before this version is frozen.
-Until then both ends always run the same build.
+one MCS below the floor (sections 3, 6, 7, 8). Flag bit 2 marks the link's
+one command, the synced jump (section 4). Until this version is frozen both
+ends always run the same build.
 
 ## 1. Addresses
 
@@ -73,7 +73,7 @@ solicits an ACK and a group addr1 never does (devourer
 |---|---|---|---|
 | 0 | 1 | magic | `4E` |
 | 1 | 1 | version and type | high nibble: version, 3. Low nibble: type, 0 = DATA, 1 = RECEIPT |
-| 2 | 1 | flags | bit 0: stream, 0 = control, 1 = video. Bit 1: trial copy (reserved since 2026-11-20: sent as 0). Bit 2: reserved for the link command (sent as 0). Bit 3: RC slot, on a control frame only (section 8). DATA only. Other bits are sent as 0 and ignored on receipt |
+| 2 | 1 | flags | bit 0: stream, 0 = control, 1 = video. Bit 1: trial copy (reserved since 2026-11-20: sent as 0). Bit 2: the link command (section 4), on a control frame only. Bit 3: RC slot, on a control frame only (section 8). DATA only. Other bits are sent as 0 and ignored on receipt |
 | 3 | 1 | reserved | sent as 0, ignored on receipt |
 | 4 | 4 | epoch | the sender's epoch: random, never 0, drawn once at process start and never changed |
 | 8 | 4 | counter | DATA: the frame counter. RECEIPT: the receipt's own sequence number |
@@ -114,6 +114,23 @@ control alike (3792 + 8). The 3800 is the
 operator's ceiling (D27): devourer's MT7612U RX MAC silently drops an MPDU
 over 3836 bytes without the FCS, and 24 + 12 + 3800 = 3836. The Realtek chips
 take about 3992.
+
+**The link command** (ARCHITECTURE D32) is a control frame, tagged and
+replay-checked like any other, with flag bit 2 set. Its payload is never
+delivered to the control output. There is one command, `JUMP`:
+
+| Offset | Size | Field | Meaning |
+|---|---|---|---|
+| 0 | 1 | command | 0x01 = JUMP |
+| 1 | 1 | channel | the 5 GHz 20 MHz channel both ends move to |
+| 2 | 2 | ms_left | milliseconds until both ends retune, LE; stamped when the frame is handed to the radio, not when queued |
+
+The ground sends it on the control counter, at the floor rate, every 50 ms
+from the user's request until 500 ms later, counting down, ahead of all other
+traffic; the camera does not answer. A receiver keeps the earliest deadline
+any copy implies (capture time plus `ms_left`), since a delayed copy only
+ever implies a later one. Any other command value, or a length other than 4,
+is ignored.
 
 A trial copy is a DATA frame with the trial flag set and addr1 = the group
 address. It is handed to the radio directly after the frame it copies, so it

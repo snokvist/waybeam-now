@@ -42,7 +42,8 @@ enum class Drop : uint8_t {
 };
 
 struct Verdict {
-  enum class Kind : uint8_t { Drop, Deliver, Receipt, Heard };
+  // Command: the link command (D32), for the link itself, never an output.
+  enum class Kind : uint8_t { Drop, Deliver, Command, Receipt, Heard };
   Kind kind = Kind::Drop;
   Drop drop = Drop::None;
   bool peer_restarted = false;  // §7.4: tell the sender side (Sender::on_peer_restart)
@@ -116,7 +117,7 @@ class Receiver {
         }
         if (!fresh && video) return drop(v, Drop::Duplicate);  // a duplicate still counts as heard (§5)
       }
-      v.kind = Verdict::Kind::Deliver;
+      v.kind = !video && (h.flags & kFlagCommand) ? Verdict::Kind::Command : Verdict::Kind::Deliver;
       v.video = video;
       v.rc = rc;
       v.payload = f->payload;

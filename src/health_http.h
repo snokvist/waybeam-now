@@ -6,7 +6,7 @@
 //                per-second verdict (keys in src/now_link.cpp); the page
 //                takes the differences
 //   GET /scan    the last scan (D31), as JSON
-//   POST ...     handed to the on_post() handler (the ground's scan and pick)
+//   POST ...     handed to the on_post() handler (the ground's scan, pick and jump)
 //   GET /        one page that polls /live and graphs it
 // No authentication (operator ruling: the page is on the ground's own LAN).
 // It runs on its own thread, one connection at a time with short timeouts,

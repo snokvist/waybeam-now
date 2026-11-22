@@ -43,6 +43,7 @@
 #include <vector>
 
 #include "health_http.h"
+#include "jump.h"
 #include "scan.h"
 #include "state.h"
 #include "tunnel.h"
@@ -342,24 +343,40 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "bring_up: %s\n", err.c_str());
     return 2;
   }
-  // D31: the scan runs on the main thread; the page asks for it, and the
-  // sender stays quiet while it runs.
-  enum : int { kScanIdle, kScanRequested, kScanRunning };
-  std::atomic<int> scan_phase{kScanIdle};  // the HTTP thread requests; the main thread runs it
+  // D31, D32: who has the radio's channel. Only the HTTP thread (one request
+  // at a time) leaves Idle, for a scan or a jump the page asks for; the main
+  // thread runs it and returns to Idle. The sender is quiet during a scan.
+  enum : int { kIdle, kScanReq, kScan, kJumpReq, kJump };
+  std::atomic<int> owner{kIdle};
+  std::atomic<int> jump_to{0}, home_ch{o.channel};  // the channel a jump asks for; the stored one
+  std::atomic<bool> can_jump{false};  // link up, the key on both ends: published four times a second
   HealthHttp http;
+  // The channels a scan steps through and a jump may go to, for the page (kChannels).
+  std::string chs = "\"chs\":[";
+  for (size_t k = 0; k < kNumChannels; k++) chs += (k ? "," : "") + std::to_string(kChannels[k]);
+  chs += "]";
+  http.publish_scan("{\"state\":\"idle\",\"hits\":[],\"fail\":[]," + chs + "}");
   if (o.role == 1) http.on_post([&](const std::string& t) -> HttpReply {
-    if (t != "/scan" && t.rfind("/pick?", 0) != 0) return {};
-    int idle = kScanIdle;
-    if (t == "/scan")
-      return scan_phase.compare_exchange_strong(idle, kScanRequested) ? HttpReply{"202 Accepted", "scanning\n"}
-                                                                      : HttpReply{"409 Conflict", "scanning\n"};
-    if (scan_phase != kScanIdle) return {"409 Conflict", "scanning\n"};
+    if (t != "/scan" && t.rfind("/pick?", 0) != 0 && t.rfind("/jump?", 0) != 0) return {};
+    if (owner != kIdle) return {"409 Conflict", "a scan or a jump is under way\n"};
+    if (t == "/scan") {
+      owner = kScanReq;
+      return {"202 Accepted", "scanning\n"};
+    }
     // A pick: keep it, then exit so the service loop restarts on it.
     auto arg = [&t](const char* k) {
       const size_t p = t.find(k);
       return p == std::string::npos ? std::string() : t.substr(p + std::strlen(k), t.find('&', p) - p - std::strlen(k));
     };
     const auto ch = parse_channel(arg("channel="));
+    if (t.rfind("/jump?", 0) == 0) {  // both ends move; nothing is written until it holds
+      if (!ch) return {"400 Bad Request", "need channel=N, a 5 GHz 20 MHz channel\n"};
+      if (*ch == home_ch) return {"409 Conflict", "already on that channel\n"};
+      if (!can_jump) return {"409 Conflict", "needs the link up with the key on both ends\n"};
+      jump_to = *ch;
+      owner = kJumpReq;
+      return {"202 Accepted", "jumping\n"};
+    }
     const auto id = parse_link_id(arg("link_id="));
     if (!ch || !id) return {"400 Bad Request", "need channel=N&link_id=HHHH\n"};
     std::string werr;
@@ -487,7 +504,7 @@ int main(int argc, char** argv) {
     uint64_t last_rcpt_tx = 0;
     while (!g_stop) {
       const uint64_t now = now_us();
-      if (scan_phase.load(std::memory_order_relaxed) != kScanIdle) {  // D31: TX muted while the scan listens
+      if (const int w = owner.load(std::memory_order_relaxed); w == kScanReq || w == kScan) {  // D31: TX muted
         next_rcpt = now + kReceiptIntervalUs;
         std::unique_lock<std::mutex> lk(st.mu);
         st.cv.wait_for(lk, std::chrono::milliseconds(5));
@@ -522,8 +539,9 @@ int main(int argc, char** argv) {
           // Nothing to send: sleep to the next receipt,
           // or until a push or a receipt wakes us.
           uint64_t wait = next_rcpt > now ? next_rcpt - now : 50;
-          if (const uint64_t due = st.link.rc_due_ms(now / 1000))  // the RC slot waits out its interval
-            wait = std::min(wait, due * 1000 > now ? due * 1000 - now : 50);
+          // RC waits out its interval; the next JUMP repeat (D32).
+          for (const uint64_t due : {st.link.rc_due_ms(now / 1000), st.link.jump_due_ms(now / 1000)})
+            if (due) wait = std::min(wait, due * 1000 > now ? due * 1000 - now : 50);
           st.cv.wait_for(lk, std::chrono::microseconds(wait));
           continue;
         }
@@ -596,12 +614,14 @@ int main(int argc, char** argv) {
   // Received video goes through the venc FEC filter (D3): this thread only.
   FecFilter fec([&out](const uint8_t* p, size_t n) { out[1].send(p, n); });
   // D31: the scan (src/scan.h) runs on this thread; the radio calls are here.
-  Scan scan(o.channel);
-  bool scanned_this_sec = false, scanned_last_sec = false;
+  Scan scan;
+  SyncedJump jump;  // D32, below
+  // The health reasons for a retune by design (scan, jump): this second's and the last's.
+  uint32_t moved_this_sec = 0, moved_last_sec = 0;
   auto scan_json = [&](bool done) {  // without the closing brace: the log line adds fields
     std::string j = std::string("{\"state\":\"") + (done ? "done\"" : "scanning\"");
     if (!done) j += ",\"ch\":" + std::to_string(scan.channel()) + ",\"i\":" + std::to_string(scan.index());
-    j += ",\"n\":" + std::to_string(kNumChannels) + ",\"retune_max_us\":" + std::to_string(scan.retune_max_us()) + ",\"hits\":[";
+    j += "," + chs + ",\"n\":" + std::to_string(kNumChannels) + ",\"retune_max_us\":" + std::to_string(scan.retune_max_us()) + ",\"hits\":[";
     char b[200];
     const auto rows = scan.rows();
     for (size_t k = 0; k < rows.size(); k++) {
@@ -625,31 +645,33 @@ int main(int argc, char** argv) {
     scan.tuned(ok, t1, t1 - t0);
     return ok;
   };
+  // Home is the one channel that must work: without it, exit for a restart.
+  auto home_failed = [&](const std::string& why) {
+    logger->error("cannot return to channel {} ({}); exiting for a restart", o.channel, why);
+    exit_code = 2;
+    g_stop = true;
+  };
   auto scan_tick = [&] {
-    if (scan_phase.load(std::memory_order_relaxed) == kScanRequested) {
-      const Scan::Tune first = scan.start(now_us());
-      scan_phase = kScanRunning;
+    if (owner.load(std::memory_order_relaxed) == kScanReq) {
+      const Scan::Tune first = scan.start(now_us(), o.channel);
+      owner = kScan;
       ad->set_scan(true);
       http.publish_scan(scan_json(false) + "}");  // before the first tune: up to 0.85 s on an MT7612U
       tune(first);
-      scanned_this_sec = true;
+      moved_this_sec |= kHealthScan;
       return;
     }
     const auto t = scan.next(now_us());
     if (!t) return;
-    scanned_this_sec = true;
+    moved_this_sec |= kHealthScan;
     if (scan.running()) {
       tune(*t);
       http.publish_scan(scan_json(false) + "}");
       return;
     }
-    if (!tune(*t)) {  // home is the one channel that must work
-      logger->error("cannot return to channel {}; exiting for a restart", o.channel);
-      exit_code = 2;
-      g_stop = true;
-    }
+    if (!tune(*t)) home_failed("the scan's way home");
     ad->set_scan(false);
-    scan_phase = kScanIdle;
+    owner = kIdle;
     const std::string j = scan_json(true);
     http.publish_scan(j + "}");
     std::string raw;  // every channel's own figures, for the one-row rule's evidence
@@ -663,13 +685,81 @@ int main(int argc, char** argv) {
                 raw.c_str());
     std::fflush(stdout);
   };
+  // D32: the synced jump, on this thread too (src/jump.h); the files and the
+  // radio calls are here. The revert target is always o.channel, the stored one.
+  auto jump_log = [&](const char* what, uint8_t ch) {
+    std::printf("{\"ev\":\"jump\",\"what\":\"%s\",\"ch\":%u,\"home\":%u}\n", what, ch, o.channel);
+    std::fflush(stdout);
+  };
+  auto go_home = [&] {
+    std::string e;
+    if (!ad->retune(o.channel, true, &e)) home_failed(e);
+  };
+  auto jump_tick = [&](uint64_t now) {
+    const bool req = owner.load(std::memory_order_relaxed) == kJumpReq;
+    bool up = false, keyed = false;
+    if (req || jump.state() == SyncedJump::State::Trial) {  // the lock only when the jump needs the link's state
+      std::lock_guard<std::mutex> lk(st.mu);
+      up = st.link.sender().link_up(now / 1000);
+      keyed = psk && st.link.peer_nonce();
+    }
+    if (req) {  // the page's jump (ground): checked again here, where the link is
+      const uint8_t ch = uint8_t(jump_to.load());
+      if (up && keyed && ch != o.channel && jump.announce(ch, now)) {
+        owner = kJump;
+        {
+          std::lock_guard<std::mutex> lk(st.mu);
+          st.link.announce_jump(ch, jump.deadline_us() / 1000);
+          st.cv.notify_one();
+        }
+        jump_log("announce", ch);  // after the lock: a stalled stdout must not stall the sender
+      } else {
+        owner = kIdle;
+        jump_log("refused", ch);
+      }
+    }
+    switch (jump.tick(now, up)) {
+      case SyncedJump::Act::Retune: {
+        std::string e;
+        const bool ok = ad->retune(jump.channel(), true, &e);
+        if (!ok) logger->warn("jump: channel {} refused: {}", jump.channel(), e);
+        jump_log(ok ? "retune" : "refused", jump.channel());
+        jump.retuned(ok, now_us());
+        if (!ok) go_home();
+        break;
+      }
+      case SyncedJump::Act::Commit: {
+        std::string e;
+        if (write_channel(o.state, jump.channel(), &e)) {
+          o.channel = jump.channel();  // the new home, also for a scan
+          home_ch = o.channel;
+          jump_log("commit", o.channel);
+          break;
+        }
+        // Not kept: never run on a channel a restart forgets.
+        logger->error("jump: channel {} cannot be kept ({}); going back", jump.channel(), e);
+        [[fallthrough]];
+      }
+      case SyncedJump::Act::Revert:
+        go_home();
+        jump_log("revert", jump.channel());
+        break;
+      case SyncedJump::Act::None:
+        break;
+    }
+    if (jump.state() != SyncedJump::State::Idle) moved_this_sec |= kHealthJump;
+    else if (owner.load(std::memory_order_relaxed) == kJump) owner = kIdle;
+  };
   while (!g_stop) {
     scan_tick();
-    const uint64_t wait_us = scan.wait_us(now_us(), std::min<uint64_t>(20000, fec.due_us(now_us())));
+    const uint64_t t_pass = now_us();
+    jump_tick(t_pass);
+    const uint64_t wait_us = jump.wait_us(t_pass, scan.wait_us(t_pass, std::min<uint64_t>(20000, fec.due_us(t_pass))));
     bool got = ad->pop_rx(&fr, int((wait_us + 999) / 1000));
     if (got && scan.take(fr.t_us, fr.mpdu.data(), fr.mpdu.size(), fr.rssi_dbm)) got = false;  // the scan's, not the Link's
     if (got) {
       Verdict v;
+      uint8_t armed = 0;  // D32: the channel a JUMP armed, logged after the lock
       {
         std::lock_guard<std::mutex> lk(st.mu);
         const Link::Rx r = st.link.on_frame(fr.mpdu.data(), fr.mpdu.size(), fr.t_us / 1000);
@@ -682,6 +772,7 @@ int main(int argc, char** argv) {
         }
         if (v.kind == Verdict::Kind::Receipt) {
           st.cv.notify_one();  // it may have raised the link
+          jump.receipt(fr.t_us, v.receipt.heard_ago);
           if (st.rcpt_heard && v.receipt_seq > st.last_rcpt_seq) {  // not across a peer restart
             st.rcpt_lost += v.receipt_seq - st.last_rcpt_seq - 1;
             const uint64_t gap = fr.t_us - st.last_rcpt_us;
@@ -697,6 +788,13 @@ int main(int argc, char** argv) {
             st.judged_lost += j.lost;
             st.judged_retried += j.retried;
           }
+        } else if (v.kind == Verdict::Kind::Command) {
+          // D32: a JUMP from the ground, authentic (the tag verified); the camera arms.
+          // A deadline further out than the ground's countdown is not one it sends.
+          if (const auto c = decode_jump(v.payload, v.payload_len);
+              c && o.role == 0 && valid_channel(c->ch) && c->ms_left <= SyncedJump::kAnnounceUs / 1000 &&
+              jump.heard(c->ch, c->ms_left, fr.t_us))
+            armed = c->ch;
         } else if (v.kind == Verdict::Kind::Deliver && v.rc) {
           if (st.last_rc_us && fr.t_us > st.last_rc_us)
             st.sec_rc_gap_max_us = std::max(st.sec_rc_gap_max_us, fr.t_us - st.last_rc_us);
@@ -707,6 +805,7 @@ int main(int argc, char** argv) {
           st.rx_dup++;
         }
       }
+      if (armed) jump_log("armed", armed);
       // Outside the lock, never blocking (§5.6); the payload lives in `fr`.
       if (v.kind == Verdict::Kind::Deliver) {
         if (v.video) fec.push(v.payload, v.payload_len, fr.t_us);
@@ -753,7 +852,9 @@ int main(int argc, char** argv) {
         blind = st.blind;
         rcpt_age_ms = st.last_rcpt_us && now > st.last_rcpt_us ? (now - st.last_rcpt_us) / 1000 : 0;
         u = tun_rc();
+        can_jump = o.role == 1 && s.link_up && psk && st.link.peer_nonce();
       }
+      static const char* const kJumpName[] = {"idle", "armed", "trial"};
       char live[900];
       std::snprintf(live, sizeof live,
           "{\"t\":%" PRIu64 ",\"up\":%s,%s,\"q\":%u,\"d\":%" PRIu64 ",\"l\":%" PRIu64 ",\"b\":%" PRIu64
@@ -761,14 +862,14 @@ int main(int argc, char** argv) {
           ",\"rh\":%" PRIu64 ",\"ru\":%" PRIu64 ",\"rs\":%" PRId64 ",\"rn\":%" PRIu64 ",\"ra\":%" PRIu64
           ",\"fr\":%" PRIu64 ",\"ff\":%" PRIu64 ",\"fp\":%" PRIu64 ",\"am\":%.2f,\"gm\":%u,\"cs\":\"%s\",\"un\":%d,\"ut\":%" PRIu64 ",\"ur\":%" PRIu64
           ",\"ub\":%" PRIu64 ",\"uc\":%" PRIu64 ",\"ks\":%" PRIu64 ",\"kr\":%" PRIu64 ",\"ke\":%" PRIu64
-          ",\"kd\":%" PRIu64 ",\"kl\":%" PRIu64 ",\"kg\":%" PRIu64 ",\"ro\":%u,\"id\":\"%04x\",\"ch\":%u,\"sc\":%d}",
+          ",\"kd\":%" PRIu64 ",\"kl\":%" PRIu64 ",\"kg\":%" PRIu64 ",\"ro\":%u,\"id\":\"%04x\",\"ch\":%u,\"sc\":%d,\"jp\":\"%s\",\"jc\":%u,\"cj\":%d}",
           (now - t0) / 1000, s.link_up ? "true" : "false", verdict.c_str(), s.queue_ms, hs.delivered, hs.lost, blind,
           hs.txr_n, hs.txr_airings, hs.txr_retry_drops + hs.txr_expired, hs.expired_video + hs.overflow_video,
           hs.rx_video, hs.rx_highest, hs.rx_unique, hs.rssi_sum, hs.rssi_n, rcpt_age_ms, fec.recovered,
           fec.failed_blocks, fec.parity_pkts, kHealthAiringsMax,
           kHealthReceiptGapMs, ctl_status, tun_fd >= 0, u.tx_bytes, u.rx_bytes, u.drop_cap, u.drop_tel, u.rc_sent,
           u.rc_replaced, u.rc_expired, u.rc_delivered, u.rc_lost, u.rc_gap_ms, o.role, o.link_id, o.channel,
-          scan.running() ? 1 : 0);
+          scan.running() ? 1 : 0, kJumpName[int(jump.state())], unsigned(jump.channel()), can_jump ? 1 : 0);
       http.publish_live(live);
     }
     if (now < next_sec) continue;
@@ -842,9 +943,10 @@ int main(int argc, char** argv) {
     Health h = assess(hs_prev, hs);
     // Down by design, not an outage; also the second after, which books the
     // scan's counter gap when frames resume.
-    if (scanned_this_sec || scanned_last_sec) h.reasons |= kHealthScan;
-    scanned_last_sec = scanned_this_sec;
-    scanned_this_sec = scan.running();
+    h.reasons |= moved_this_sec | moved_last_sec;
+    moved_last_sec = moved_this_sec;
+    moved_this_sec = (scan.running() ? uint32_t(kHealthScan) : 0u) |
+                     (jump.state() != SyncedJump::State::Idle ? uint32_t(kHealthJump) : 0u);
     hs_prev = hs;
     const std::string reasons = reasons_json(h.reasons);
     verdict = std::string("\"v\":\"") + verdict_name(h.verdict) + "\",\"r\":" + reasons;

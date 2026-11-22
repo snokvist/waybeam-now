@@ -45,15 +45,15 @@ class Scan {
     bool full;  // the way home: the whole channel set
   };
 
-  explicit Scan(uint8_t home) : home_(home) {}
 
   bool running() const { return running_; }
   // While running: the channel being listened to, and its index.
   uint8_t channel() const { return kChannels[i_]; }
   size_t index() const { return i_; }
 
-  // Starts a scan at `now`: the first tune.
-  Tune start(uint64_t now) {
+  // Starts a scan at `now`, to end on `home`: the first tune.
+  Tune start(uint64_t now, uint8_t home) {
+    home_ = home;
     heard_.clear();
     refused_.clear();
     i_ = 0;
@@ -120,7 +120,7 @@ class Scan {
   uint64_t started_us() const { return t0_; }
 
  private:
-  uint8_t home_;
+  uint8_t home_ = 0;
   bool running_ = false;
   size_t i_ = 0;
   uint64_t dwell_end_ = 0, settle_until_ = 0, t0_ = 0, retune_max_us_ = 0;

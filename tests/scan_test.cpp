@@ -29,10 +29,10 @@ int main() {
   // The schedule: 25 dwells of kDwellUs, then home with a full set; nothing
   // is due before a dwell ends.
   {
-    Scan s(100);
+    Scan s;
     CHECK(!s.running() && !s.next(0));
     uint64_t t = 1000;
-    Scan::Tune tu = s.start(t);
+    Scan::Tune tu = s.start(t, 100);
     CHECK(s.running() && tu.ch == 36 && !tu.full);
     std::vector<uint8_t> chans{tu.ch};
     for (int guard = 0; guard < 100; guard++) {
@@ -56,8 +56,8 @@ int main() {
   // Settle: frames stamped within kSettleUs of a tune are the scan's (dropped),
   // also after the way home; then frames go to the Link again.
   {
-    Scan s(100);
-    s.start(0);
+    Scan s;
+    s.start(0, 100);
     s.tuned(true, 1000, 1000);
     CHECK(s.take(1000 + Scan::kSettleUs - 1, cam.data(), cam.size(), -30) && s.heard().empty());
     CHECK(s.take(1000 + Scan::kSettleUs, cam.data(), cam.size(), -30) && s.heard().size() == 1);
@@ -72,8 +72,8 @@ int main() {
 
   // A refused channel is listed and skipped at once; its frames are not credited.
   {
-    Scan s(100);
-    s.start(0);
+    Scan s;
+    s.start(0, 100);
     s.tuned(false, 100, 50);
     CHECK(s.refused().size() == 1 && s.refused()[0] == 36);
     const auto n = s.next(100);  // due at once
@@ -82,8 +82,8 @@ int main() {
 
   // One row per camera, on its strongest channel; the others are `also`.
   {
-    Scan s(100);
-    s.start(0);
+    Scan s;
+    s.start(0, 100);
     auto dwell_on = [&](uint8_t ch) {
       while (s.channel() != ch) {
         s.tuned(true, 0, 1);
