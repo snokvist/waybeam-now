@@ -4,6 +4,7 @@
 # - Raises net.unix.max_dgram_qlen to 256 before now_link makes its sockets:
 #   the queue for venc's datagrams takes the value then. venc's Star6E init
 #   raises it too; its CV610 init does not.
+# - Loads tun for --tun (a module on CV610).
 # - Refuses while /etc/waybeam-now/now_link.conf names no adapter, and while
 #   another radio owner runs (waybeam_hub with its in-process link).
 # - Restarts now_link 2 s after it exits (an adapter that drops off USB ends
@@ -32,6 +33,7 @@ start() {
 	fi
 	QLEN=/proc/sys/net/unix/max_dgram_qlen
 	[ "$(cat "$QLEN")" -ge 256 ] || echo 256 > "$QLEN"
+	modprobe tun 2>/dev/null
 	echo -n "Starting now_link: "
 	rm -f "$STOPFLAG"
 	(

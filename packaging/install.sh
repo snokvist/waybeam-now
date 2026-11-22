@@ -30,7 +30,7 @@ PLATFORMS=$(sed -n 's/^PLATFORMS=//p' "$MANIFEST")
 files() { grep -E '^[0-9a-f]{64} [0-9]+ /' "$MANIFEST"; }
 sha_ok() { [ "$(sha256sum < "$2" | cut -d' ' -f1)" = "$1" ]; }
 
-[ "$(uname -m)" = armv7l ] || die "not an armv7l camera ($(uname -m))"
+[ -n "$ROOT" ] || [ "$(uname -m)" = armv7l ] || die "not an armv7l camera ($(uname -m))"
 PLATFORM=$(sed -n 's/^BUILD_PLATFORM=//p' "$ROOT/etc/os-release" 2>/dev/null)
 case " $PLATFORMS " in
 	*" $PLATFORM "*) ;;
@@ -85,9 +85,8 @@ files | while read -r sum size path; do
 		echo "no room for both copies of $path: replacing in place"
 		: > "$dst"
 	fi
-	cp "$src" "$dst.new" && sha_ok "$sum" "$dst.new" ||
+	cp -p "$src" "$dst.new" && sha_ok "$sum" "$dst.new" ||
 		{ rm -f "$dst.new"; die "copy failed: $path"; }
-	chmod "$(stat -c %a "$src")" "$dst.new"
 	mv "$dst.new" "$dst" || die "rename failed: $path"
 	echo "installed $path"
 done || exit 1
