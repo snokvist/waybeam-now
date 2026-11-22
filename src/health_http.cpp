@@ -82,7 +82,7 @@ font-size:11px;max-height:45vh;color:var(--fg)}
  <div class="k"><b id="k4">&ndash;</b><span>parity %</span></div>
 </div>
 <div id="scan" class="ch" style="display:none"><div class="hd"><span class="t">Cameras</span><span class="lg" id="scst"></span></div>
- <div class="row"><button class="btn" id="scbtn">Scan channels</button><span class="meta">video stops for about 5 s</span></div>
+ <div class="row"><button class="btn" id="scbtn">Scan channels</button><span class="meta">no video while it runs: about 4 s (25 s on an MT7612U)</span></div>
  <table id="sctab"></table></div>
 <div class="sh"><span class="t">Health</span><span class="key"><i class="good"></i>good <i class="degraded"></i>degraded <i class="down"></i>down</span></div>
 <canvas id="strip"></canvas>
@@ -224,8 +224,8 @@ async function scanShow(){
  b.disabled=r.state==="scanning";
  st.textContent=r.state==="scanning"?`listening on ${r.ch} (${r.i+1}/${r.n})`:r.state==="done"?`${r.hits.length} heard`+(r.fail.length?`, ${r.fail.length} channels refused`:""):"";
  const g=h=>h.ago===255?"none":h.ago*25<1000?"linked":`${Math.round(h.ago*25/1000)} s ago`;
- document.getElementById("sctab").innerHTML=r.hits.length?"<tr><th>Channel</th><th>Link id</th><th>RSSI</th><th>Ground</th><th>Key</th><th></th></tr>"+
-  r.hits.map(h=>`<tr><td>${esc(h.ch)}</td><td>${esc(h.id)}</td><td>${esc(h.rssi)}</td><td>${g(h)}</td><td>${h.key?"yes":"no"}</td><td>`+
+ document.getElementById("sctab").innerHTML=r.hits.length?"<tr><th>Channel</th><th>Link id</th><th>RSSI</th><th>Ground</th><th>Key</th><th>Also heard on</th><th></th></tr>"+
+  r.hits.map(h=>`<tr><td>${esc(h.ch)}</td><td>${esc(h.id)}</td><td>${esc(h.rssi)}</td><td>${g(h)}</td><td>${h.key?"yes":"no"}</td><td>${(h.also||[]).map(esc).join(", ")}</td><td>`+
    (h.ch===cur.ch&&h.id===cur.id?"current":`<button class="btn" data-ch="${esc(h.ch)}" data-id="${esc(h.id)}">Pick</button>`)+"</td></tr>").join(""):"";
  if(r.state==="scanning")setTimeout(scanShow,300);
 }

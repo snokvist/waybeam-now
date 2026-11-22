@@ -615,12 +615,26 @@ int main(int argc, char** argv) {
     std::string j = std::string("{\"state\":\"") + state + "\",\"ch\":" + std::to_string(kChannels[scan_i]) +
                     ",\"i\":" + std::to_string(scan_i) + ",\"n\":" + std::to_string(kNumChannels) +
                     ",\"retune_max_us\":" + std::to_string(retune_max_us) + ",\"hits\":[";
-    char b[128];
-    for (size_t k = 0; k < heard.size(); k++) {
-      const Heard& e = heard[k];
-      std::snprintf(b, sizeof b, "%s{\"ch\":%u,\"id\":\"%04x\",\"rssi\":%d,\"n\":%u,\"ago\":%u,\"key\":%s}", k ? "," : "",
-                    e.ch, e.h.link_id, int(e.rssi_sum / e.n), e.n, e.h.heard_ago, e.h.keyed ? "true" : "false");
+    // One row per camera, on the channel it was strongest on: a camera near
+    // the ground is also heard weaker on another channel (bench 2026-11-22:
+    // 25-30 dB down at +60 MHz, on two ground chips). The others are `also`.
+    auto mean = [](const Heard& e) { return e.rssi_sum / int64_t(e.n); };
+    char b[160];
+    bool first = true;
+    for (const Heard& e : heard) {
+      std::string also;
+      bool best = true;
+      for (const Heard& x : heard) {
+        if (&x == &e || x.h.link_id != e.h.link_id) continue;
+        if (mean(x) > mean(e) || (mean(x) == mean(e) && x.ch < e.ch)) best = false;
+        else also += (also.empty() ? "" : ",") + std::to_string(x.ch);
+      }
+      if (!best) continue;
+      std::snprintf(b, sizeof b, "%s{\"ch\":%u,\"id\":\"%04x\",\"rssi\":%d,\"n\":%u,\"ago\":%u,\"key\":%s,\"also\":[%s]}",
+                    first ? "" : ",", e.ch, e.h.link_id, int(mean(e)), e.n, e.h.heard_ago, e.h.keyed ? "true" : "false",
+                    also.c_str());
       j += b;
+      first = false;
     }
     j += "],\"fail\":[";
     for (size_t k = 0; k < refused.size(); k++) j += (k ? "," : "") + std::to_string(refused[k]);
