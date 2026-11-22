@@ -78,30 +78,48 @@ static int font_load(const fonts* fs, int cell_w, int cell_h, osd_font* out, con
   return r;
 }
 
-// venc's encoded size: GET /api/v1/config, "video0":{..."size":"WxH"...}.
-static int venc_size(const struct sockaddr_in* venc, int* w, int* h) {
-  const int s = socket(AF_INET, SOCK_STREAM, 0);
-  if (s < 0) return -1;
-  const struct timeval tv = {0, 300000};
-  setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-  setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
-  char b[16384];
+// GET path from venc into b (NUL-terminated, possibly truncated): the whole
+// answer within 500 ms. The length read, 0 when venc did not answer.
+static size_t venc_get(const struct sockaddr_in* venc, const char* path, char* b, size_t cap) {
   size_t n = 0;
-  if (!connect(s, (const struct sockaddr*)venc, sizeof *venc)) {
-    static const char req[] = "GET /api/v1/config HTTP/1.0\r\nHost: localhost\r\n\r\n";
-    if (send(s, req, sizeof req - 1, MSG_NOSIGNAL) == (ssize_t)(sizeof req - 1)) {
+  const int s = socket(AF_INET, SOCK_STREAM, 0);
+  if (s >= 0) {
+    const struct timeval tv = {0, 300000};
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+    char req[128];
+    const int rl = snprintf(req, sizeof req, "GET %s HTTP/1.0\r\nHost: localhost\r\n\r\n", path);
+    if (!connect(s, (const struct sockaddr*)venc, sizeof *venc) && send(s, req, (size_t)rl, MSG_NOSIGNAL) == rl) {
       ssize_t k;
-      const uint64_t until = wbn_now_us() + 500000u;  // the whole answer, not each read
-      while (n < sizeof b - 1 && wbn_now_us() < until && (k = recv(s, b + n, sizeof b - 1 - n, 0)) > 0) n += (size_t)k;
+      const uint64_t until = wbn_now_us() + 500000u;
+      while (n < cap - 1 && wbn_now_us() < until && (k = recv(s, b + n, cap - 1 - n, 0)) > 0) n += (size_t)k;
     }
+    close(s);
   }
-  close(s);
   b[n] = 0;
+  return n;
+}
+
+static int size_ok(int w, int h) { return w > 0 && h > 0 && w <= VIDEO_MAX && h <= VIDEO_MAX; }
+
+// The size venc encodes: /api/v1/modes encode_width/encode_height (what the
+// encoder channel was created at, after the clamp to the sensor mode, zoom
+// and framing). An older venc, or one whose channel is not up yet, has no
+// such size: then video0.size from /api/v1/config, which is what was
+// REQUESTED and can be larger than what is encoded.
+static int venc_size(const struct sockaddr_in* venc, int* w, int* h) {
+  char b[16384];
+  if (venc_get(venc, "/api/v1/modes", b, sizeof b)) {
+    const char* ew = strstr(b, "\"encode_width\":");
+    const char* eh = strstr(b, "\"encode_height\":");
+    if (ew && eh && sscanf(ew + 15, "%5d", w) == 1 && sscanf(eh + 16, "%5d", h) == 1 && size_ok(*w, *h)) return 0;
+  }
+  if (!venc_get(venc, "/api/v1/config", b, sizeof b)) return -1;
   const char* v = strstr(b, "\"video0\"");
   const char* z = v ? strstr(v, "\"size\"") : NULL;
   if (!z || !(z = strchr(z + 6, '"'))) return -1;
   // "auto" (venc's default when width/height are 0) does not parse: unknown.
-  return sscanf(z + 1, "%5dx%5d", w, h) == 2 && *w > 0 && *h > 0 && *w <= VIDEO_MAX && *h <= VIDEO_MAX ? 0 : -1;
+  return sscanf(z + 1, "%5dx%5d", w, h) == 2 && size_ok(*w, *h) ? 0 : -1;
 }
 
 static void usage(void) {
@@ -112,8 +130,8 @@ static void usage(void) {
           "  --msp-udp PORT     MSP DisplayPort as UDP datagrams (14653 by convention)\n"
           "  --msp-uart DEV     MSP DisplayPort from the FC's UART (--msp-baud, default 115200)\n"
           "  --font PNG         msposd font sheet (24x36 glyphs for 720p); --font-1080: 36x54\n"
-          "  --video WxH        the encoded size; default: venc's video0.size (--venc, 127.0.0.1:80).\n"
-          "                     Needed when venc's size is \"auto\": no overlay until it is known\n"
+          "  --video WxH        the encoded size; default: asked of venc (--venc, 127.0.0.1:80):\n"
+          "                     /api/v1/modes encode_width/height, else video0.size\n"
           "  --grid CxR         the FC's canvas (default 53x20, at most 60x22)\n"
           "  --max-k N          cell at most 2N x 3N (default: fill the video)\n"
           "  --hz N             overlay commits per second at most (default 5, 4..50: blink is 2 Hz)\n"
