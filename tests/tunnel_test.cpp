@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// The tunnel's glue (D32): which path a packet from wbn0 takes, and the caps.
+#include <vector>
+
+#include "check.h"
+#include "../src/tunnel.h"
+
+using namespace now;
+
+// An IPv4 packet: protocol, ports (UDP/TCP), payload.
+static std::vector<uint8_t> ip(uint8_t proto, uint16_t sport, uint16_t dport, std::vector<uint8_t> pay,
+                               uint16_t frag = 0) {
+  std::vector<uint8_t> p(20 + 8);
+  p[0] = 0x45;
+  p[6] = uint8_t(frag >> 8);
+  p[7] = uint8_t(frag);
+  p[9] = proto;
+  p[20] = uint8_t(sport >> 8);
+  p[21] = uint8_t(sport);
+  p[22] = uint8_t(dport >> 8);
+  p[23] = uint8_t(dport);
+  p.insert(p.end(), pay.begin(), pay.end());
+  return p;
+}
+static TunPath cls(const std::vector<uint8_t>& p, bool ground = true) { return classify(p.data(), p.size(), ground); }
+
+int main() {
+  std::vector<uint8_t> rc = {0xC8, 0x18, 0x16};
+  rc.resize(26);  // a CRSF RC-channels frame: 26 bytes
+  // The ground's RC to the camera's port 14550: the RC slot.
+  CHECK(cls(ip(17, 40000, 14550, rc)) == TunPath::Rc);
+  // ...but not on the camera, nor from the port, nor over 128 bytes, nor
+  // another CRSF type or sync byte: those are telemetry.
+  CHECK(cls(ip(17, 40000, 14550, rc), false) == TunPath::Telemetry);
+  CHECK(cls(ip(17, 14550, 40000, rc)) == TunPath::Telemetry);
+  std::vector<uint8_t> big = rc;
+  big.resize(128 - 28 + 1);
+  CHECK(cls(ip(17, 40000, 14550, big)) == TunPath::Telemetry);
+  big.resize(128 - 28);
+  CHECK(cls(ip(17, 40000, 14550, big)) == TunPath::Rc);
+  std::vector<uint8_t> lstats = {0xC8, 0x0C, 0x14};
+  CHECK(cls(ip(17, 40000, 14550, lstats)) == TunPath::Telemetry);
+  std::vector<uint8_t> other_sync = {0xEE, 0x18, 0x16};
+  CHECK(cls(ip(17, 40000, 14550, other_sync)) == TunPath::Telemetry);
+  CHECK(cls(ip(17, 40000, 14550, {})) == TunPath::Telemetry);  // empty UDP to 14550
+  // Everything else is bulk: other ports, TCP, a later fragment, IPv6, runts.
+  CHECK(cls(ip(17, 40000, 5600, rc)) == TunPath::Bulk);
+  CHECK(cls(ip(6, 40000, 14550, rc)) == TunPath::Bulk);
+  CHECK(cls(ip(17, 40000, 14550, rc, 0x0010)) == TunPath::Bulk);   // offset 16: no UDP header
+  CHECK(cls(ip(17, 40000, 14550, rc, 0x2000)) == TunPath::Rc);     // first fragment (MF): has it
+  auto v6 = ip(17, 40000, 14550, rc);
+  v6[0] = 0x60;
+  CHECK(cls(v6) == TunPath::Bulk);
+  auto runt = ip(17, 40000, 14550, rc);
+  CHECK(classify(runt.data(), 27, true) == TunPath::Bulk && classify(runt.data(), 19, true) == TunPath::Bulk);
+  // Multicast to any port is dropped: SSDP, mDNS, IGMP.
+  auto mc = ip(17, 32854, 1900, {1, 2, 3});
+  mc[16] = 239;
+  CHECK(cls(mc) == TunPath::Multicast);
+  mc[16] = 224;
+  mc[9] = 2;  // IGMP
+  CHECK(cls(mc) == TunPath::Multicast);
+  auto bc = ip(17, 1, 2, {1});
+  bc[16] = 255;  // limited broadcast is not multicast
+  CHECK(cls(bc) == TunPath::Bulk);
+  auto opts = ip(17, 40000, 14550, rc);  // IHL 6: the ports move by 4 bytes
+  opts[0] = 0x46;
+  opts.insert(opts.begin() + 20, 4, 0);
+  CHECK(cls(opts) == TunPath::Rc);
+
+  // The bucket: 4096 bytes at once, then the rate (500 kbit/s = 62.5 B/ms).
+  {
+    TokenBucket b(kTunCapBps, kTunBurst);
+    int ok = 0;
+    for (int i = 0; i < 10; i++) ok += b.take(1000, 0);
+    CHECK(ok == 4);
+    CHECK(!b.take(1000, 10000));  // 10 ms: 625 + 96 bytes
+    CHECK(b.take(1000, 20000));   // 20 ms: about 1346
+    // Over 10 s at 1000-byte packets every 1 ms (8 Mbit/s offered): about 500 kbit/s passes.
+    TokenBucket c(kTunCapBps, kTunBurst);
+    uint64_t pass = 0;
+    for (uint64_t t = 0; t < 10000; t++) pass += c.take(1000, t * 1000) ? 1000 : 0;
+    CHECK(pass >= 625000 && pass <= 625000 + kTunBurst + 1000);
+    // A clock that goes back (two threads) adds nothing.
+    TokenBucket d(kTelemetryCapBps, 100);
+    CHECK(d.take(100, 5000) && !d.take(100, 4000) && !d.take(1, 5000));
+  }
+  return check_done("tunnel");
+}

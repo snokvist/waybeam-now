@@ -65,5 +65,21 @@ int main() {
     q.push(Stream::Video, dg(1), 100);
     CHECK(q.video_age_ms(99) == 0 && q.pop(99, true));
   }
+  // The RC slot (D32): newest wins, the replaced one counted; 20 ms deadline;
+  // independent of the two streams.
+  {
+    TxQueues q;
+    q.push(Stream::Control, dg(9), 0);
+    q.push_rc(dg(1), 0);
+    q.push_rc(dg(2), 1);
+    CHECK(q.stats().rc_queued == 2 && q.stats().rc_replaced == 1 && q.rc_waiting(1));
+    auto r = q.pop_rc(1);
+    CHECK(r && r->data[0] == 2 && !q.rc_waiting(1) && !q.pop_rc(1));
+    auto c = q.pop(1, true);
+    CHECK(c && c->stream == Stream::Control && c->data[0] == 9);  // the control FIFO untouched
+    q.push_rc(dg(3), 10);
+    CHECK(q.rc_waiting(30) && !q.rc_waiting(31) && q.stats().rc_expired == 1);
+    CHECK(!q.pop_rc(31));
+  }
   return check_done("queue");
 }

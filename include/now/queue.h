@@ -11,6 +11,9 @@
 // - Deadlines (D21): a video datagram older than 20 ms, a control one older
 //   than 200 ms, is dropped at the next push, pop or age read, counted in
 //   `expired`.
+// - The RC slot (D32): one datagram, newest wins (the one it replaces is
+//   counted), dropped after 20 ms. It goes ahead of both streams; the Link
+//   paces it.
 //
 // Not thread-safe: the caller serialises every call.
 #pragma once
@@ -33,12 +36,35 @@ struct QueueStats {
   uint64_t queued[2] = {};    // by Stream
   uint64_t expired[2] = {};   // dropped unsent at the deadline
   uint64_t overflow[2] = {};  // dropped unsent: the oldest, by a push to a full stream
+  uint64_t rc_queued = 0, rc_replaced = 0, rc_expired = 0;  // the RC slot
 };
 
 class TxQueues {
  public:
   static constexpr size_t kCap[2] = {32, 128};          // control, video
   static constexpr uint64_t kDeadlineMs[2] = {200, 20};  // control, video
+  static constexpr uint64_t kRcDeadlineMs = 20;
+
+  // Into the RC slot: replaces a datagram still waiting there.
+  void push_rc(std::vector<uint8_t> data, uint64_t now_ms) {
+    expire(now_ms);
+    st_.rc_replaced += rc_full_;
+    rc_.data = std::move(data);
+    rc_.t_ms = now_ms;
+    rc_full_ = true;
+    st_.rc_queued++;
+  }
+  // The RC slot's datagram, if one is waiting and in time.
+  std::optional<Datagram> pop_rc(uint64_t now_ms) {
+    expire(now_ms);
+    if (!rc_full_) return std::nullopt;
+    rc_full_ = false;
+    return Datagram{Stream::Control, std::move(rc_.data), rc_.t_ms};
+  }
+  bool rc_waiting(uint64_t now_ms) {
+    expire(now_ms);
+    return rc_full_;
+  }
 
   // Queues the datagram, after expiry; a full stream drops its oldest first.
   void push(Stream s, std::vector<uint8_t> data, uint64_t now_ms) {
@@ -92,9 +118,15 @@ class TxQueues {
         st_.expired[i]++;
       }
     }
+    if (rc_full_ && age(now_ms, rc_.t_ms) > kRcDeadlineMs) {
+      rc_full_ = false;
+      st_.rc_expired++;
+    }
   }
 
   std::deque<Datagram> q_[2];
+  Datagram rc_;  // the RC slot, while rc_full_
+  bool rc_full_ = false;
   QueueStats st_;
 };
 

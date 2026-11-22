@@ -17,6 +17,11 @@
 // its deadline). Each control frame is tagged as it is handed over, so a
 // nonce change never leaves a backlog tagged with the old one.
 //
+// The RC slot (D32) goes first of all, at most every 4 ms, to the group
+// address (aired once, no ACK, so a lost one is never retried behind a newer
+// one) at one MCS below the floor, tagged, on its own counter so receipts'
+// loss figures never see it.
+//
 // Not thread-safe: the caller serialises every call.
 #pragma once
 #include <cstdint>
@@ -32,6 +37,7 @@ namespace now {
 
 inline constexpr uint8_t kFloorMcs = 2;  // D16: receipts and control
 inline constexpr uint8_t kTopMcs = 5;    // D15: the home rate is kFloorMcs..kTopMcs
+inline constexpr uint8_t kRcMcs = kFloorMcs - 1;  // D32: the RC slot, one below the floor
 
 struct Handover {
   Stream stream = Stream::Video;
@@ -39,6 +45,7 @@ struct Handover {
   uint8_t mcs = kFloorMcs;
   std::vector<uint8_t> mpdu;  // without FCS
   bool blind = false;         // sent while down, to the group address (D23)
+  bool rc = false;            // from the RC slot: group-addressed, kRcMcs (D32)
   uint32_t age_ms = 0;        // how long the datagram waited in the queue
 };
 
@@ -55,6 +62,7 @@ class Link {
  public:
   static constexpr uint32_t kCapKbps = 8000;      // D14
   static constexpr uint64_t kReceiptIntervalMs = 25;  // WIRE §7: receipt_frame() this often
+  static constexpr uint64_t kRcIntervalMs = 4;        // D32: the RC slot at most this often
   enum class Next : uint8_t { None, Frame, Wrap };
 
   explicit Link(const LinkConfig& c)
@@ -71,6 +79,14 @@ class Link {
   }
 
   void push(Stream s, std::vector<uint8_t> data, uint64_t now_ms) { q_.push(s, std::move(data), now_ms); }
+  void push_rc(std::vector<uint8_t> data, uint64_t now_ms) { q_.push_rc(std::move(data), now_ms); }
+
+  // When next() will have the RC slot to hand over although it has nothing
+  // now (the slot waits out kRcIntervalMs); 0: not waiting on that.
+  uint64_t rc_due_ms(uint64_t now_ms) {
+    if (!keyed() || !q_.rc_waiting(now_ms) || !rc_sent_ || now_ms - last_rc_ms_ >= kRcIntervalMs) return 0;
+    return last_rc_ms_ + kRcIntervalMs;
+  }
 
   // What to hand over now, if anything. Control goes first, at the floor;
   // video at the home rate. Up: to the peer; down: to the group address
@@ -78,7 +94,24 @@ class Link {
   // restarted (WIRE §3).
   Next next(uint64_t now_ms, Handover* out) {
     const bool up = tx_.link_up(now_ms);
-    auto d = q_.pop(now_ms, c_.psk && peer_nonce_);
+    if (keyed() && (!rc_sent_ || now_ms - last_rc_ms_ >= kRcIntervalMs)) {
+      if (auto r = q_.pop_rc(now_ms)) {
+        if (rc_counter_ == UINT32_MAX) return Next::Wrap;
+        rc_sent_ = true;
+        last_rc_ms_ = now_ms;
+        out->stream = Stream::Control;
+        out->counter = ++rc_counter_;
+        out->mcs = kRcMcs;
+        out->blind = false;
+        out->rc = true;
+        out->age_ms = uint32_t(TxQueues::age(now_ms, r->t_ms));
+        build_mpdu(group_, own_, link_, header(kTypeData, kFlagRc, rc_counter_), r->data.data(), r->data.size(),
+                   &out->mpdu);
+        append_control_tag(*c_.psk, peer_nonce_, &out->mpdu);
+        return Next::Frame;
+      }
+    }
+    auto d = q_.pop(now_ms, keyed());
     if (!d) return Next::None;
     const uint32_t c = tx_.take_counter();
     if (!c) return Next::Wrap;
@@ -87,6 +120,7 @@ class Link {
     out->counter = c;
     out->mcs = video && up ? c_.home : kFloorMcs;  // blind video at the floor rate (D23)
     out->blind = !up;
+    out->rc = false;
     out->age_ms = uint32_t(TxQueues::age(now_ms, d->t_ms));
     build_mpdu(up ? peer_ : group_, own_, link_, header(kTypeData, video ? kFlagVideo : 0, c), d->data.data(), d->data.size(),
                &out->mpdu);
@@ -147,8 +181,13 @@ class Link {
   Receiver rx_;
   Sender tx_;
   TxQueues q_;
+  bool keyed() const { return c_.psk && peer_nonce_; }
+
   uint32_t rcpt_seq_ = 0;
   uint32_t peer_nonce_ = 0;
+  uint32_t rc_counter_ = 0;  // the RC slot's own counter (WIRE §3)
+  bool rc_sent_ = false;
+  uint64_t last_rc_ms_ = 0;
 };
 
 }  // namespace now

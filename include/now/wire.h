@@ -31,7 +31,10 @@ constexpr size_t kFcsLen = 4;
 constexpr uint8_t kMagic = 0x4E;
 constexpr uint8_t kVersion = 3;
 enum : uint8_t { kTypeData = 0, kTypeReceipt = 1 };
-enum : uint8_t { kFlagVideo = 0x01, kFlagTrial = 0x02 };  // DATA flags byte; trial: reserved, sent as 0 (WIRE §3)
+// DATA flags byte (WIRE §3). Trial: reserved, sent as 0. Command: reserved
+// for the link command (D32). Rc: a control frame from the RC slot, on its
+// own counter (D32).
+enum : uint8_t { kFlagVideo = 0x01, kFlagTrial = 0x02, kFlagCommand = 0x04, kFlagRc = 0x08 };
 constexpr uint8_t kFcRetry = 0x08;  // frame control byte 1, bit 3
 
 // ---- WIRE §1: addresses, all derived from link_id + role --------------------

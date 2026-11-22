@@ -298,6 +298,82 @@ int main() {
     d.run(5000);
     CHECK(d.moves(0) == 1 && d.moves(1) == 0 && d.ctl[0] - c0 > 600);
   }
+  // D32, the RC slot: the frame is exactly WIRE §10's RC vector (group
+  // address, flag 0x08, its own counter from 1, tagged for the peer's nonce),
+  // handed over at kRcMcs, ahead of waiting control.
+  {
+    LinkConfig g;
+    g.link_id = 0x1234;
+    g.role = 1;
+    g.epoch = 0x01020304;
+    g.psk = Psk{};
+    for (int i = 0; i < 16; i++) (*g.psk)[i] = uint8_t(i);
+    Link l(g);
+    LinkHeader rh;  // a receipt from the camera that announces nonce 0x11223344
+    rh.type = kTypeReceipt;
+    rh.epoch = 0xA1;
+    rh.counter = 1;
+    Receipt r;
+    r.ctl_nonce = 0x11223344;
+    r.heard_ago = 0;
+    uint8_t b[kReceiptLen];
+    encode_receipt(r, b);
+    const auto rf = build_mpdu(group_addr(0x1234), node_addr(0x1234, 0), link_addr(0x1234), rh, b, sizeof b);
+    l.on_frame(rf.data(), rf.size(), 0);
+    CHECK(l.peer_nonce() == 0x11223344);
+    l.push(Stream::Control, std::vector<uint8_t>(30, 0x77), 1);
+    l.push_rc({0xC8, 0x18, 0x16, 0x00}, 1);
+    Handover h;
+    CHECK(l.next(1, &h) == Link::Next::Frame && h.rc && h.mcs == kRcMcs && h.counter == 1);
+    const std::vector<uint8_t> want = {
+        0x08, 0x00, 0x00, 0x00, 0x03, 0x57, 0x4E, 0x12, 0x34, 0xFF, 0x02, 0x57, 0x4E, 0x12, 0x34, 0x01,
+        0x02, 0x57, 0x4E, 0x12, 0x34, 0xFF, 0x00, 0x00, 0x4E, 0x30, 0x08, 0x00, 0x04, 0x03, 0x02, 0x01,
+        0x01, 0x00, 0x00, 0x00, 0xC8, 0x18, 0x16, 0x00, 0xCC, 0x1C, 0x59, 0xF7, 0xEA, 0x0B, 0xC8, 0x9A};
+    CHECK(h.mpdu == want);
+    CHECK(l.next(1, &h) == Link::Next::Frame && !h.rc && h.mcs == kFloorMcs && h.counter == 1);  // then control
+    // Pacing: a new RC 2 ms later waits for the 4 ms interval; rc_due_ms says when.
+    l.push_rc({0xC8, 0x18, 0x16, 0x01}, 3);
+    CHECK(l.next(3, &h) == Link::Next::None && l.rc_due_ms(3) == 5);
+    l.push_rc({0xC8, 0x18, 0x16, 0x02}, 4);  // newer replaces it
+    CHECK(l.next(5, &h) == Link::Next::Frame && h.rc && h.counter == 2 && h.mpdu[kHdrsLen + 3] == 0x02);
+    CHECK(l.queues().stats().rc_replaced == 1 && l.rc_due_ms(5) == 0);
+  }
+  // RC end to end: the ground offers RC every 2 ms (faster than the slot's
+  // 4 ms) with control and video both ways. RC arrives at about 250/s, never
+  // through the receipt statistics (the camera's frame counter shows no loss),
+  // and no RC goes before the peer's nonce is known.
+  {
+    Duo d(cfg(0, 0xA1), cfg(1, 0xB1));
+    uint64_t rc_at_cam = 0;
+    for (int i = 0; i < 2000; i++) {
+      d.t++;
+      if (d.t % 2 == 0) d.e[1]->push_rc({0xC8, 0x18, 0x16, uint8_t(d.t)}, d.t);
+      if (d.t % 5 == 0) d.e[1]->push(Stream::Control, dg(d.t, 0, 40), d.t);
+      if (d.t % 2 == 0) d.e[0]->push(Stream::Video, dg(d.t, 0, 200), d.t);
+      if (d.t % Link::kReceiptIntervalMs == 0)
+        for (int s = 0; s < 2; s++) {
+          const auto f = d.e[s]->receipt_frame();
+          d.deliver(1 - s, f);
+        }
+      Handover h;
+      for (int s = 0; s < 2; s++)
+        while (d.e[s]->next(d.t, &h) == Link::Next::Frame) {
+          if (h.rc) {
+            CHECK(s == 1 && h.mcs == kRcMcs && view_mpdu(h.mpdu.data(), h.mpdu.size())->addr1 == group_addr(0x5742));
+            auto r = d.e[0]->on_frame(h.mpdu.data(), h.mpdu.size(), d.t);
+            rc_at_cam += r.v.kind == Verdict::Kind::Deliver && r.v.rc;
+          } else {
+            d.deliver(1 - s, h.mpdu);
+          }
+        }
+    }
+    CHECK(rc_at_cam > 450 && rc_at_cam <= 501);  // 2 s at one per 4 ms at most
+    CHECK(d.e[0]->receiver().rc_lost() == 0 && d.e[0]->receiver().rc_delivered() == rc_at_cam);
+    CHECK(d.e[1]->queues().stats().rc_replaced > 400);
+    // The ground's own unicast counter has no RC in it: the camera's receipts say nothing was lost.
+    CHECK(d.e[0]->receiver().unique() > 350 && d.e[0]->receiver().highest() == d.e[0]->receiver().unique());
+    CHECK(d.ctl[0] > 350);  // and control went alongside
+  }
   // Both restart at once: nothing to move on either side.
   {
     Duo d(cfg(0, 0xA1), cfg(1, 0xB1));

@@ -46,11 +46,11 @@ target_link_libraries(now_bench PRIVATE now_io)
 add_library(now_fec STATIC src/fec.cpp src/rlc.cpp)
 target_include_directories(now_fec PUBLIC include)
 
-add_executable(now_link src/now_link.cpp src/health_http.cpp)
+add_executable(now_link src/now_link.cpp src/health_http.cpp src/tunnel.cpp)
 target_link_libraries(now_link PRIVATE now_io now_fec)
 
 enable_testing()
-foreach(t wire receiver sender queue link health)
+foreach(t wire receiver sender queue link health tunnel)
   add_executable(${t}_test tests/${t}_test.cpp)
   target_link_libraries(${t}_test PRIVATE now_core)
   add_test(NAME ${t} COMMAND ${t}_test)
