@@ -1667,3 +1667,33 @@ Counterparts:
   muted for the scan, so the camera drops it; the page marks that row current.
 - Seen along the way, fixed in this branch: devourer's `tx.report` lines could
   land between a per-second line and its newline (8812CU ground).
+
+## 2026-11-22 — first-airing loss depends on the channel: 100 bad, 44 and 52 clean
+
+Follows the step-2 note that the camera loses 8–12 % of the ground's
+aired-once frames. A read-only review then found it is not specific to group
+frames: the camera misses about 10 % of every first airing, and the chip's
+retries hide it for unicast. Its best-fit cause was a receiver pinned at
+maximum sensitivity on DFS channels.
+
+Camera .232 RTL8812EU (`-48`), ground RTL8812CU (`0bda:c812@5-1`, `-48`), no
+key, venc video, link id `4c4c`, 60 s per channel, back to back; counts are
+differences over the seconds the link was up. Raw logs:
+`bench/logs/2026-11-22-loss/`.
+
+| Channel | Ground receipts lost at the camera | Camera receipts lost at the ground | Video duplicates at the ground (ACKs the camera missed) | RSSI camera / ground |
+|---|---|---|---|---|
+| 100 (DFS) | 16.8 % (321 of 1,909) | 5.7 % | 5.7 % | −50 / −29 dBm |
+| 44 | 3.3 % | 0.1 % | 0.8 % | −43 / −21 dBm |
+| 52 (DFS) | 1.8 % | 0.2 % | 0.05 % | −43 / −22 dBm |
+
+- **Not DFS:** ch 52 is DFS and as clean as ch 44, so the "receiver pinned
+  on DFS channels" hypothesis is refuted.
+- **Not signal:** −50 dBm is far above what MCS2 needs, and both directions
+  lose on ch 100, the ground too (5.7 % against 0.1–0.2 %).
+- **Open:** what occupies ch 100 here. A foreign network on 100–112 is the
+  likeliest; the per-second line does not carry the radio's foreign or CRC
+  counters, so these runs cannot show it. The camera is set to ch 100 since
+  ch 36 went bad on the same day.
+- **Counterpart:** one run per channel, 49 s each, one ground chip; a busy
+  neighbour can come and go.
