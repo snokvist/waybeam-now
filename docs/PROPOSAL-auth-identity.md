@@ -202,6 +202,19 @@ ends switch at the same moment.
   and with a lower retry limit raw loss is expected.
 - Degraded on: link down, a receipt gap, host drops, any FEC failed block
   (ground), or raw loss above a share set from the D33 A/B.
+- **The page shows control, tunnel and RC traffic** (operator, 2026-11-22),
+  on both ends, in `/live` and `/health` and as two new charts beside
+  Video, Loss and FEC:
+  - **Status line:** `control: ok`, `no key`, `peer has no key` (peer nonce
+    0) or `key mismatch`; tunnel up or down; failed tags per second.
+  - **Tunnel chart:** kbit/s out and in, and packets dropped by each cap
+    (bulk and port 14550) per second.
+  - **RC chart:** on the ground, RC frames sent, replaced in the slot, and
+    expired per second; on the camera, RC frames received, RC lost (gaps in
+    the RC counter) and the longest gap between RC frames in the second, in
+    ms. The gap is the RC freshness a pilot feels; one-way delay itself
+    needs synced clocks and stays a bench measurement.
+  - About 40 lines of glue; the counters exist anyway.
 
 ## Configuration and interface
 
