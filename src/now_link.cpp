@@ -75,7 +75,7 @@ struct Opts {
   std::vector<std::string> statement_out;
   uint16_t http_port = kHealthHttpPort;  // 0: no health page
   unsigned tx_report = 8;  // a TX report on every Nth frame; 0: none (ARCHITECTURE §8, D25)
-  unsigned retry = RadioCfg{}.retry_limit;  // the chip's retry limit (D21; D33 tests 5-7 against it)
+  unsigned retry = RadioCfg{}.retry_limit;  // the chip's retry limit (D33)
   bool mute = false;       // bench: no ACKs, no receipts, so the peer stays down and sends blind (D23)
   bool verbose = false;
   std::string psk;         // D29: the PSK file; empty = no control
@@ -128,7 +128,7 @@ void usage() {
                "                       control sockets (D32)\n"
                "  --statement-out PATH send the capacity statement here every 100 ms (repeatable)\n"
                "  --http-port N        the link health page and /health JSON (default 8093; 0 = off)\n"
-               "  --retry N            the chip's retry limit, 1..16 (default 16, D21); D33's A/B tests 5-7\n"
+               "  --retry N            the chip's retry limit, 1..16 (default 7, D33)\n"
                "  --tx-report N        a chip TX report on every Nth frame, the health report's airings\n"
                "                       and chip-drop sensor (default 8; 0 = off)\n"
                "  --mute               bench only: answer no ACKs and send no receipts, so the peer's\n"

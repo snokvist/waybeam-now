@@ -55,7 +55,7 @@ struct RadioCfg {
   std::optional<int> txpwr_offset_qdb;  // SetTxPowerOffsetQdb after InitWrite (D19)
   bool stbc = true;                // STBC on every frame when the chip has two TX chains (D26)
   unsigned tx_report = 0;          // DeviceConfig tx.report: 0 off, N = a CCX report on every Nth frame
-  uint8_t retry_limit = 16;        // D21
+  uint8_t retry_limit = 7;         // D33 (D21 was 16)
   // D22: how long the MAC waits for an ACK before it retries (64..255 µs).
   // Every failed attempt waits all of it; below 64 the chip saves nothing.
   unsigned ack_timeout_us = 64;

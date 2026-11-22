@@ -5,7 +5,7 @@ A strictly 1:1 802.11 link layer on the
 ESP-NOW. It is built for low-to-medium-range links that are robust and
 low-latency, and it doesn't care which application is sending.
 
-- **Delivery** is the chip's hardware ACK and retry (limit 16), pinned at the
+- **Delivery** is the chip's hardware ACK and retry (limit 7, D33), pinned at the
   frame's own rate. **The chip expires stale frames** (a 68 ms AC-queue
   lifetime and fast retry). The host never throttles on feedback.
 - **One fixed video rate**, MCS2–5 set by the operator (default MCS4): one
