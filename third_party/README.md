@@ -8,6 +8,7 @@ below in the same commit.
 | Tree | Upstream | Vendored commit | Local delta |
 |---|---|---|---|
 | `devourer/` | https://github.com/snokvist/devourer, branch `feature/j1-ac-queue-rx-filter` (snokvist/devourer#6, onto `vendor/waybeam-now-c15672a`; a fork of https://github.com/OpenIPC/devourer) | `661170f` (2026-11-21) = upstream `c15672a` + 4 commits | The fork's AC-queue knobs (`1987c10`, `551df91`), plus Jaguar1 (`fd844b9`, `661170f`): `data_on_be` and `ac_lifetime_us` on the RTL8812AU (no `be_fast_retry` there), descriptor BMC from addr1, and the `drop_ctrl` / `own_addr_only` RX filters (RCR_ACF/ADF cleared). Copied without `reference/` and `.gitmodules`. |
+| `lodepng/` | https://github.com/lvandeve/lodepng | `7b2893e` (2026-11-02, version 20261102) | None. `lodepng.cpp` renamed `lodepng.c`, as its header says for C; only `lodepng.c`, `lodepng.h` and `LICENSE` copied. Built decode-only (`LODEPNG_NO_COMPILE_ENCODER`) for wbn_osd's font sheet. zlib licence. |
 
 **Why the fork (operator, 2026-11-20).** The redesign (`docs/ARCHITECTURE.md`
 D20) bounds stale video in the chip with those three knobs, measured on all
