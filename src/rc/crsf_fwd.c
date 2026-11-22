@@ -55,13 +55,13 @@ int uart_tx_flush(uart_tx* q, uart_write_fn wr, void* ctx) {
       if (errno == EAGAIN || errno == EWOULDBLOCK) return 1;
       q->errors++;
       return -1;
-    } else if ((size_t)w < q->cur_len - q->cur_off) {
+    }
+    if ((size_t)w < q->cur_len - q->cur_off) {
       q->shorts++;
       q->cur_off += (size_t)w;
       return 1;
-    } else {
-      q->written++;
     }
+    q->written++;
     q->cur_len = q->next_len;
     q->cur_off = 0;
     if (q->next_len) memcpy(q->cur, q->next, q->next_len);
@@ -106,10 +106,9 @@ void uart_rx_feed(uart_rx* r, const uint8_t* p, size_t n, frame_fn emit, void* c
     size_t at = 0;
     for (;;) {
       if (at == r->len) break;
-      // A frame starts with a CRSF device address: fewer false starts to
-      // wait on than a length byte alone gives.
       const uint8_t a = r->buf[at];
-      const int t = a == 0xC8 || a == 0xEA || a == 0xEE || a == 0xEC ? crsf_frame(r->buf + at, r->len - at) : -1;
+      const int addr_ok = a == CRSF_ADDR_FC || a == CRSF_ADDR_RADIO || a == CRSF_ADDR_RX || a == CRSF_ADDR_TX;
+      const int t = addr_ok ? crsf_frame(r->buf + at, r->len - at) : -1;
       if (t == 0) break;
       if (t < 0) {
         r->skipped++;

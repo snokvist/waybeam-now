@@ -4,8 +4,9 @@
 // UART verbatim; the FC's CRSF telemetry goes back to the RC sender. No
 // failsafe of its own: when RC stops, nothing is written and the FC's RX-loss
 // failsafe takes over. stdout is NDJSON and printed with blocking writes:
-// point it at a file or /dev/null, never a pipe that can stall. Logic in crsf_fwd.c; UART setup from waybeam-hub
-// 69f98d6 src/mod_telemetry.c uart_open.
+// point it at a file or /dev/null, never a pipe that can stall. Logic in
+// crsf_fwd.c; UART setup from waybeam-hub 69f98d6 src/mod_telemetry.c uart_open.
+#define _GNU_SOURCE  // ppoll
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -59,9 +60,9 @@ static int uart_open(const char* dev, unsigned baud) {
     close(fd);
     return -1;
   }
-  // Nothing inherited: hardware flow control would hold RC indefinitely.
-  tio.c_cflag &= ~(tcflag_t)(CBAUD | CIBAUD | CSIZE | CSTOPB | PARENB | PARODD | CMSPAR | CRTSCTS);
-  tio.c_cflag |= BOTHER | CS8 | CLOCAL | CREAD;
+  // Every mode word set whole: nothing inherited (flow control would hold RC
+  // indefinitely). TCGETS2 above keeps c_line and checks it is a tty.
+  tio.c_cflag = BOTHER | CS8 | CLOCAL | CREAD;
   tio.c_iflag = tio.c_oflag = tio.c_lflag = 0;
   tio.c_ispeed = tio.c_ospeed = baud;
   tio.c_cc[VMIN] = tio.c_cc[VTIME] = 0;
@@ -77,12 +78,15 @@ static ssize_t fd_write(void* ctx, const uint8_t* p, size_t n) { return write(*(
 
 typedef struct {
   int sock;
-  struct sockaddr_in to;  // the RC owner's address, telemetry port
+  struct sockaddr_in to;  // port only; the address is the live RC owner's
+  const rc_lock* lk;
+  uint64_t now;
   uint64_t sent, held, errors;
 } telem;
 
 static void telem_frame(void* ctx, const uint8_t* f, size_t n) {
   telem* t = (telem*)ctx;
+  t->to.sin_addr.s_addr = rc_lock_active(t->lk, t->now);
   if (!t->to.sin_addr.s_addr) {
     t->held++;  // no RC sender heard lately: nowhere to send it
     return;
@@ -136,7 +140,7 @@ int main(int argc, char** argv) {
 
   struct sigaction sa;
   memset(&sa, 0, sizeof sa);
-  sa.sa_handler = on_stop;  // no SA_RESTART: poll() returns at once
+  sa.sa_handler = on_stop;
   sigaction(SIGTERM, &sa, NULL);
   sigaction(SIGINT, &sa, NULL);
   sigaction(SIGHUP, &sa, NULL);
@@ -144,6 +148,16 @@ int main(int argc, char** argv) {
   sa.sa_handler = on_usr1;
   sigaction(SIGUSR1, &sa, NULL);
   signal(SIGPIPE, SIG_IGN);
+  // Blocked except inside ppoll(): a signal can only land there, so none is
+  // missed between the g_stop check and the wait.
+  sigset_t block, wait_mask;
+  sigemptyset(&block);
+  sigaddset(&block, SIGTERM);
+  sigaddset(&block, SIGINT);
+  sigaddset(&block, SIGHUP);
+  sigaddset(&block, SIGQUIT);
+  sigaddset(&block, SIGUSR1);
+  sigprocmask(SIG_BLOCK, &block, &wait_mask);
 
   int ufd = uart_open(dev, baud);
   if (ufd < 0) return 1;
@@ -166,6 +180,7 @@ int main(int argc, char** argv) {
   fflush(stdout);
 
   rc_lock lk = {0, 0, (uint64_t)lock_ms * 1000u};
+  tl.lk = &lk;
   uart_tx tx;
   uart_rx rx;
   udp_counts uc;
@@ -179,11 +194,10 @@ int main(int argc, char** argv) {
   while (!g_stop) {
     struct pollfd p[2] = {{tl.sock, POLLIN, 0}, {ufd, (short)(POLLIN | (uart_tx_pending(&tx) ? POLLOUT : 0)), 0}};
     const uint64_t now0 = now_us();
-    // At most 200 ms: a signal landing just before poll() is seen that soon.
-    const uint64_t left_ms = next_stats > now0 ? (next_stats - now0) / 1000u + 1 : 0;
-    const int wait_ms = left_ms < 200 ? (int)left_ms : 200;
-    if (poll(p, 2, wait_ms) < 0 && errno != EINTR) {
-      fprintf(stderr, "wbn_rc: poll: %s\n", strerror(errno));
+    const uint64_t left_us = next_stats > now0 ? next_stats - now0 : 0;
+    const struct timespec wait = {(time_t)(left_us / 1000000u), (long)(left_us % 1000000u) * 1000};
+    if (ppoll(p, 2, &wait, &wait_mask) < 0 && errno != EINTR) {
+      fprintf(stderr, "wbn_rc: ppoll: %s\n", strerror(errno));
       break;
     }
     const uint64_t now = now_us();
@@ -212,7 +226,7 @@ int main(int argc, char** argv) {
     if (p[1].revents & POLLIN) {
       uint8_t b[256];
       const ssize_t n = read(ufd, b, sizeof b);
-      tl.to.sin_addr.s_addr = rc_lock_active(&lk, now);  // telemetry stops while the owner is silent
+      tl.now = now;  // telemetry stops while the owner is silent
       if (n > 0) uart_rx_feed(&rx, b, (size_t)n, telem_frame, &tl);
       else if (n < 0 && errno != EAGAIN && errno != EINTR) uart_rx_err++;
     }

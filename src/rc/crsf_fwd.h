@@ -17,6 +17,9 @@ extern "C" {
 
 enum {
   CRSF_ADDR_FC = 0xC8,   // the flight controller: the only RC address Betaflight takes
+  CRSF_ADDR_RADIO = 0xEA,
+  CRSF_ADDR_RX = 0xEC,
+  CRSF_ADDR_TX = 0xEE,
   CRSF_TYPE_RC = 0x16,   // RC channels packed, 22-byte payload
   CRSF_RC_LEN = 24,      // its len field: type + payload + CRC
   CRSF_MAX_FRAME = 64,   // addr + len + up to 62
@@ -71,8 +74,9 @@ int udp_datagram(const uint8_t* p, size_t n, uint32_t ip, uint64_t now_us, rc_lo
                  udp_counts* c);
 
 // The UART's byte stream from the FC: whole frames are passed to `emit`; a
-// byte that cannot start a frame (not a CRSF address 0xC8/0xEA/0xEE/0xEC, or
-// no frame there) is skipped (resync).
+// byte that cannot start a frame (not one of the four CRSF_ADDR_*, or no frame
+// there) is skipped (resync). The address check keeps a stray length byte from
+// stalling the stream for up to 62 bytes; frames from other addresses are dropped.
 typedef void (*frame_fn)(void* ctx, const uint8_t* f, size_t n);
 typedef struct {
   uint8_t buf[256];
