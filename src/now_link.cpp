@@ -707,10 +707,12 @@ int main(int argc, char** argv) {
       const uint8_t ch = uint8_t(jump_to.load());
       if (up && keyed && ch != o.channel && jump.announce(ch, now)) {
         owner = kJump;
-        std::lock_guard<std::mutex> lk(st.mu);
-        st.link.announce_jump(ch, jump.deadline_us() / 1000);
-        st.cv.notify_one();
-        jump_log("announce", ch);
+        {
+          std::lock_guard<std::mutex> lk(st.mu);
+          st.link.announce_jump(ch, jump.deadline_us() / 1000);
+          st.cv.notify_one();
+        }
+        jump_log("announce", ch);  // after the lock: a stalled stdout must not stall the sender
       } else {
         owner = kIdle;
         jump_log("refused", ch);
@@ -757,6 +759,7 @@ int main(int argc, char** argv) {
     if (got && scan.take(fr.t_us, fr.mpdu.data(), fr.mpdu.size(), fr.rssi_dbm)) got = false;  // the scan's, not the Link's
     if (got) {
       Verdict v;
+      uint8_t armed = 0;  // D32: the channel a JUMP armed, logged after the lock
       {
         std::lock_guard<std::mutex> lk(st.mu);
         const Link::Rx r = st.link.on_frame(fr.mpdu.data(), fr.mpdu.size(), fr.t_us / 1000);
@@ -791,7 +794,7 @@ int main(int argc, char** argv) {
           if (const auto c = decode_jump(v.payload, v.payload_len);
               c && o.role == 0 && valid_channel(c->ch) && c->ms_left <= SyncedJump::kAnnounceUs / 1000 &&
               jump.heard(c->ch, c->ms_left, fr.t_us))
-            jump_log("armed", c->ch);
+            armed = c->ch;
         } else if (v.kind == Verdict::Kind::Deliver && v.rc) {
           if (st.last_rc_us && fr.t_us > st.last_rc_us)
             st.sec_rc_gap_max_us = std::max(st.sec_rc_gap_max_us, fr.t_us - st.last_rc_us);
@@ -802,6 +805,7 @@ int main(int argc, char** argv) {
           st.rx_dup++;
         }
       }
+      if (armed) jump_log("armed", armed);
       // Outside the lock, never blocking (§5.6); the payload lives in `fr`.
       if (v.kind == Verdict::Kind::Deliver) {
         if (v.video) fec.push(v.payload, v.payload_len, fr.t_us);

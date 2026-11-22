@@ -1722,3 +1722,10 @@ Counterparts:
 - **A lost JUMP was not forced:** with ten copies 50 ms apart none was lost;
   the camera-killed case covers what a camera that never moved looks like
   to the ground.
+
+J3, the final code (after `/simplify`), 8812CU ground, 90 s: 44 → 52 from the
+page's Move control (two taps; the pill read "moving to 52", then good on 52
+with video flowing), back to 44 by `POST /jump`. A scan and a pick posted
+during the second jump: 409 "a scan or a jump is under way"; a jump to the
+current channel: 409 "already on that channel". Both ends committed both
+times and end on 44; the link was up all 78 s.
