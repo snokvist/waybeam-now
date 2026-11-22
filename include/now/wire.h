@@ -49,6 +49,10 @@ inline Mac link_addr(uint16_t link_id) {
   return {0x02, 0x57, 0x4E, uint8_t(link_id >> 8), uint8_t(link_id), 0xFF};
 }
 inline bool is_group(const Mac& m) { return (m[0] & 0x01) != 0; }
+// Any link's address, `02 57 4E ?? ?? FF`, as addr3 (the scan's RX filter, D31).
+inline bool is_link_addr(const uint8_t* a) {
+  return a[0] == 0x02 && a[1] == 0x57 && a[2] == 0x4E && a[5] == 0xFF;
+}
 
 // ---- little-endian helpers ---------------------------------------------------
 
@@ -257,6 +261,28 @@ inline std::optional<Statement> decode_statement(const uint8_t* p, size_t len) {
   s.queue_ms = get_le32(p + 8);
   s.expired = get_le32(p + 12);
   return s;
+}
+
+// ---- D31: a camera heard by the scan ---------------------------------------
+
+struct ScanHit {
+  uint16_t link_id = 0;
+  uint8_t heard_ago = 255;  // the camera's receipt: 255 = no ground (§5)
+  bool keyed = false;       // its receipt announces a control nonce (D29)
+};
+
+// A camera's (role 0) RECEIPT on any link: this version, group-addressed
+// from the camera's node address to that link's address. Anything else,
+// a ground's receipts included, is nullopt.
+inline std::optional<ScanHit> scan_hit(const uint8_t* d, size_t len) {
+  const auto f = view_mpdu(d, len);
+  if (!f || f->hdr.magic != kMagic || f->hdr.version != kVersion || f->hdr.type != kTypeReceipt) return std::nullopt;
+  if (!is_link_addr(f->addr3.data())) return std::nullopt;
+  const uint16_t id = uint16_t(f->addr3[3] << 8 | f->addr3[4]);
+  if (f->addr1 != group_addr(id) || f->addr2 != node_addr(id, 0)) return std::nullopt;
+  const auto r = decode_receipt(f->payload, f->payload_len);
+  if (!r) return std::nullopt;
+  return ScanHit{id, r->heard_ago, r->ctl_nonce != 0};
 }
 
 }  // namespace now

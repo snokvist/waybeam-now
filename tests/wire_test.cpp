@@ -233,5 +233,38 @@ int main() {
     f[20] ^= 0x01;
     CHECK(fcs32(f.data(), 56) != get_le32(f.data() + 56));
   }
+  // D31: scan_hit takes a camera's receipt on any link, and nothing else.
+  {
+    const uint16_t id = 0x1A2B;
+    uint8_t b[kReceiptLen];
+    Receipt r;
+    r.heard_ago = 3;
+    r.ctl_nonce = 0x99;
+    encode_receipt(r, b);
+    LinkHeader rh;
+    rh.type = kTypeReceipt;
+    rh.epoch = 1;
+    rh.counter = 7;
+    LinkHeader dh = rh;
+    dh.type = kTypeData;
+    auto cam = build_mpdu(group_addr(id), node_addr(id, 0), link_addr(id), rh, b, sizeof b);
+    const auto h = scan_hit(cam.data(), cam.size());
+    CHECK(h && h->link_id == id && h->heard_ago == 3 && h->keyed);
+    r.ctl_nonce = 0;
+    encode_receipt(r, b);
+    cam = build_mpdu(group_addr(id), node_addr(id, 0), link_addr(id), rh, b, sizeof b);
+    CHECK(scan_hit(cam.data(), cam.size()) && !scan_hit(cam.data(), cam.size())->keyed);
+    // A ground's receipt, another link's addr2, unicast addr1, DATA, short, version 2: none.
+    const auto gnd = build_mpdu(group_addr(id), node_addr(id, 1), link_addr(id), rh, b, sizeof b);
+    const auto mix = build_mpdu(group_addr(id), node_addr(0x5742, 0), link_addr(id), rh, b, sizeof b);
+    const auto uni = build_mpdu(node_addr(id, 1), node_addr(id, 0), link_addr(id), rh, b, sizeof b);
+    const auto dat = build_mpdu(group_addr(id), node_addr(id, 0), link_addr(id), dh, b, sizeof b);
+    CHECK(!scan_hit(gnd.data(), gnd.size()) && !scan_hit(mix.data(), mix.size()) && !scan_hit(uni.data(), uni.size()));
+    CHECK(!scan_hit(dat.data(), dat.size()) && !scan_hit(cam.data(), cam.size() - 1) && !scan_hit(cam.data(), 10));
+    auto v2 = cam;
+    v2[kDot11Len + 1] = uint8_t(2 << 4 | kTypeReceipt);
+    CHECK(!scan_hit(v2.data(), v2.size()));
+    CHECK(is_link_addr(link_addr(id).data()) && !is_link_addr(group_addr(id).data()) && !is_link_addr(node_addr(id, 0).data()));
+  }
   return check_done("wire");
 }

@@ -156,7 +156,12 @@ Erase 0x800000 explicitly as above, or `fw_setenv rootsize 0x800000` first.
    `waybeam_hub` runs, restarts `now_link` 2 s after it exits, logs only
    warnings (`/tmp/now_link.log`, capped) and leaves the per-second report
    to the health page. Stop it (`/etc/init.d/S96waybeam-now stop`) before a
-   bench run by hand.
+   bench run by hand. The link id and channel live in
+   `/etc/waybeam-now/state` (D30): a camera on this build draws its id at
+   its first start, so a ground still on the old shared `5742` must scan and
+   pick it, unless `--link-id 5742` is added to `ARGS` before that first
+   start. A bench run by hand should pass its own `--state` (a directory in
+   `/tmp`), so it neither reads nor writes the service's values.
    and on the ground (8733BU on the dev host):
    ```
    sudo timeout -k 2 <s> now_link --adapter 0bda:f72b@1-1.2 --role 1 --txpwr-qdb -96 --video-out udp://127.0.0.1:5600

@@ -68,7 +68,8 @@ struct RadioCfg {
   Logger::Level log_level = Logger::Level::Warn;
 };
 
-// One FCS-clean received MPDU (FCS stripped) whose addr3 is this link's.
+// One FCS-clean received MPDU (FCS stripped) whose addr3 is this link's
+// (during a scan: any link's).
 struct RxFrame {
   uint64_t t_us = 0;       // host monotonic µs at the callback
   int8_t rssi_dbm = -127;  // RxAtrib.rssi[0] - 110
@@ -102,6 +103,15 @@ class Adapter {
   // backend's C2H thread, and the valid unicast ones are counted
   // (Counters::txr_*). Set it before bring_up().
   void set_tx_report_sink(std::function<void(const devourer::TxReport&)> sink);
+
+  // D31, the scan: with `on`, frames of every link (addr3 `02 57 4E ?? ?? FF`)
+  // are passed up too (the caller tells them apart), and send() refuses: TX
+  // is muted, also for a send that was already waiting for the TX mutex.
+  void set_scan(bool on);
+  // To another channel, RX and TX, under the TX mutex: `full` is the whole
+  // SetMonitorChannel (TX power per rate included: the way home), else
+  // FastRetune (an RX dwell). false + err when the chip refuses.
+  bool retune(uint8_t channel, bool full, std::string* err);
 
   const char* chip_name() const;
   bool stbc() const;  // RadioCfg::stbc and the chip can (TxCaps::stbc_ok)

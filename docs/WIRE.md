@@ -35,7 +35,9 @@ Until then both ends always run the same build.
 
 Both ends are configured with the same 16-bit `link_id` and with different
 roles, 0 and 1. Every address is derived from those; the adapter's factory
-MAC is never used.
+MAC is never used. The camera draws its `link_id` once and keeps it; a ground
+learns it by scanning, from the camera's receipts: group-addressed from node
+address role 0, with addr3 the link address (ARCHITECTURE D30, D31).
 
 | Address | Bytes | Used as |
 |---|---|---|

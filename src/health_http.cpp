@@ -61,6 +61,8 @@ main{max-width:720px;margin:0 auto;padding:8px 12px 24px}
 .sh{display:flex;justify-content:space-between;font-size:12px}.sh .t{font-weight:600}
 .key{color:var(--mute)}.key i{display:inline-block;width:8px;height:8px;border-radius:2px;margin:0 3px 0 6px}
 details{margin-top:6px;color:var(--mute);font-size:12px}
+table{width:100%;border-collapse:collapse;margin-top:6px;font-size:12px;font-variant-numeric:tabular-nums}
+td,th{text-align:left;padding:3px 4px;border-top:1px solid var(--line)}th{color:var(--mute);font-weight:normal}
 pre{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px;overflow:auto;
 font-size:11px;max-height:45vh;color:var(--fg)}
 </style></head><body>
@@ -79,6 +81,9 @@ font-size:11px;max-height:45vh;color:var(--fg)}
  <div class="k"><b id="k3">&ndash;</b><span>RSSI dBm</span></div>
  <div class="k"><b id="k4">&ndash;</b><span>parity %</span></div>
 </div>
+<div id="scan" class="ch" style="display:none"><div class="hd"><span class="t">Cameras</span><span class="lg" id="scst"></span></div>
+ <div class="row"><button class="btn" id="scbtn">Scan channels</button><span class="meta">video stops for about 5 s</span></div>
+ <table id="sctab"></table></div>
 <div class="sh"><span class="t">Health</span><span class="key"><i class="good"></i>good <i class="degraded"></i>degraded <i class="down"></i>down</span></div>
 <canvas id="strip"></canvas>
 <div id="charts"></div>
@@ -177,7 +182,10 @@ function head(s){
  const u=document.getElementById("tun");u.textContent=s.un?"tunnel on":"tunnel off";u.className="tag"+(s.un?" on":"");
  CH.forEach((ch,i)=>{if(ch.opt)document.getElementById("cv"+i).parentElement.style.display=s[ch.opt]?"":"none";});
  document.getElementById("why").textContent=stale?"":(s.r.length?s.r.join(", "):(s.up?"link up":"link down"));
- document.getElementById("meta").textContent=`up ${Math.floor(s.t/1000)} s · rcpt ${s.ra} ms · q ${s.q} ms`;
+ document.getElementById("meta").textContent=`ch ${s.ch} · id ${s.id} · up ${Math.floor(s.t/1000)} s · rcpt ${s.ra} ms · q ${s.q} ms`;
+ if(s.sc){pill.textContent="scanning";pill.className="pill";}
+ const sp=document.getElementById("scan");if(s.ro===1&&sp.style.display){sp.style.display="";scanShow();}
+ cur={ch:s.ch,id:s.id};
 }
 async function poll(){
  const started=Date.now();
@@ -207,6 +215,26 @@ CH.forEach((c,i)=>{const cv=document.getElementById("cv"+i);
  cv.addEventListener("click",ev=>{if(hoverT!=null&&ev.pointerType!=="mouse"){hoverT=null;draw();}else pick(ev);});});
 document.getElementById("raw").addEventListener("toggle",async e=>{if(!e.target.open)return;
  try{document.getElementById("rawpre").textContent=JSON.stringify(await (await fetch("/health",{cache:"no-store"})).json(),null,1);}catch(x){}});
+// D31: the scan and pick (ground only). A pick restarts now_link on it.
+let cur={};
+const esc=v=>String(v).replace(/[^0-9a-zA-Z .-]/g,"");
+async function scanShow(){
+ let r;try{r=await (await fetch("/scan",{cache:"no-store"})).json();}catch(e){setTimeout(scanShow,1000);return;}
+ const st=document.getElementById("scst"), b=document.getElementById("scbtn");
+ b.disabled=r.state==="scanning";
+ st.textContent=r.state==="scanning"?`listening on ${r.ch} (${r.i+1}/${r.n})`:r.state==="done"?`${r.hits.length} heard`+(r.fail.length?`, ${r.fail.length} channels refused`:""):"";
+ const g=h=>h.ago===255?"none":h.ago*25<1000?"linked":`${Math.round(h.ago*25/1000)} s ago`;
+ document.getElementById("sctab").innerHTML=r.hits.length?"<tr><th>Channel</th><th>Link id</th><th>RSSI</th><th>Ground</th><th>Key</th><th></th></tr>"+
+  r.hits.map(h=>`<tr><td>${esc(h.ch)}</td><td>${esc(h.id)}</td><td>${esc(h.rssi)}</td><td>${g(h)}</td><td>${h.key?"yes":"no"}</td><td>`+
+   (h.ch===cur.ch&&h.id===cur.id?"current":`<button class="btn" data-ch="${esc(h.ch)}" data-id="${esc(h.id)}">Pick</button>`)+"</td></tr>").join(""):"";
+ if(r.state==="scanning")setTimeout(scanShow,300);
+}
+document.getElementById("scbtn").onclick=async()=>{try{await fetch("/scan",{method:"POST"});}catch(e){}setTimeout(scanShow,200);};
+document.getElementById("sctab").onclick=async e=>{const b=e.target.closest("button");if(!b)return;
+ if(b.textContent==="Pick"){b.textContent="Restart on it?";return;}   // a second tap confirms
+ b.disabled=true;
+ try{const r=await fetch(`/pick?channel=${b.dataset.ch}&link_id=${b.dataset.id}`,{method:"POST"});
+  b.textContent=r.ok?"restarting…":await r.text();}catch(x){b.textContent="no reply";}};
 window.addEventListener("resize",draw);
 poll();
 </script></body></html>
@@ -259,6 +287,11 @@ void HealthHttp::publish_live(std::string json) {
   live_ = std::move(json);
 }
 
+void HealthHttp::publish_scan(std::string json) {
+  std::lock_guard<std::mutex> lk(mu_);
+  scan_ = std::move(json);
+}
+
 void HealthHttp::stop() {
   stop_ = true;
   if (th_.joinable()) th_.join();
@@ -279,14 +312,18 @@ void HealthHttp::serve() {
     const ssize_t n = ::recv(c, req, sizeof req - 1, 0);
     if (n > 0) {
       req[n] = 0;
-      const bool health = std::strncmp(req, "GET /health", 11) == 0;
-      if (health || std::strncmp(req, "GET /live", 9) == 0) {
+      const bool health = std::strncmp(req, "GET /health", 11) == 0, scan = std::strncmp(req, "GET /scan", 9) == 0;
+      if (health || scan || std::strncmp(req, "GET /live", 9) == 0) {
         std::string body;
         {
           std::lock_guard<std::mutex> lk(mu_);
-          body = health ? json_ : live_;
+          body = health ? json_ : scan ? scan_ : live_;
         }
         reply(c, "200 OK", "application/json", body);
+      } else if (std::strncmp(req, "POST /", 6) == 0) {
+        const char* t = req + 5;
+        const HttpReply r = post_ ? post_(std::string(t, std::strcspn(t, " \r\n"))) : HttpReply{};
+        reply(c, r.status, "text/plain", r.body);
       } else if (std::strncmp(req, "GET / ", 6) == 0) {
         reply(c, "200 OK", "text/html; charset=utf-8", kPage);
       } else {
