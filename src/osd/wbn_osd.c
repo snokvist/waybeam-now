@@ -261,7 +261,7 @@ int main(int argc, char** argv) {
     }
     // (Re)build when the size changed, or the overlay has been failing.
     const int stale = open && fail_since && now - fail_since >= REBIND_AFTER_MS * 1000u;
-    if (want_w != vw || want_h != vh || stale || (!open && want_w && now >= retry_at)) {
+    if (!wbn_stop && (want_w != vw || want_h != vh || stale || (!open && want_w && now >= retry_at))) {
       if (open) {
         osd_backend_close();
         osd_font_free(&font);

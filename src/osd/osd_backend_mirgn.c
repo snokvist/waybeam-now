@@ -43,7 +43,7 @@ static struct {
 
 static rgn_chnport g_port = {RGN_MOD_VPE, 0, 0, 0};
 static uint16_t* g_shadow;
-static int g_w, g_inited, g_created, g_attached;
+static int g_w, g_h, g_inited, g_created, g_attached;
 
 // libmi_rgn needs libmi_sys's symbols, and libmi_sys the OS wrapper's: load
 // them first with RTLD_GLOBAL (step 0, measured on the lean image).
@@ -74,11 +74,18 @@ static int load(void) {
   return 0;
 }
 
-static void clear_canvas(void) {
-  rgn_canvas c;
-  if (g_sdk.canvas(HANDLE, &c) || !c.virt) return;
-  for (uint32_t y = 0; y < c.size.h; y++) memset((uint8_t*)(uintptr_t)c.virt + (size_t)y * c.stride, 0, c.stride);
+// One GetCanvasInfo per UpdateCanvas, as the hub pairs them: the caller
+// fetched c.
+static void clear_canvas(const rgn_canvas* c) {
+  for (uint32_t y = 0; y < c->size.h; y++) memset((uint8_t*)(uintptr_t)c->virt + (size_t)y * c->stride, 0, c->stride);
   g_sdk.update(HANDLE);
+}
+
+// The canvas the window fits in: checked on every fetch, since the SDK may
+// hand back another buffer; a changed one fails the commit (and the overlay
+// is rebuilt) instead of being written past.
+static int canvas_ok(const rgn_canvas* c, int w, int h) {
+  return c->virt && c->size.w >= (uint32_t)w && c->size.h >= (uint32_t)h && c->stride >= (uint32_t)w * 2u;
 }
 
 int osd_backend_open(const osd_layout* l, int vw, int vh, uint16_t** buf, int* stride) {
@@ -95,8 +102,10 @@ int osd_backend_open(const osd_layout* l, int vw, int vh, uint16_t** buf, int* s
     return -1;
   }
   g_inited = 1;
-  // Our handle left by a run that did not exit cleanly: take it back.
-  g_sdk.detach(HANDLE, &g_port);
+  // Our handle left by a run that did not exit cleanly: take it back, with
+  // the same settle as close (freeing a region VPE still reads faults the
+  // MMU). Nothing to detach: both calls just fail.
+  if (!g_sdk.detach(HANDLE, &g_port)) usleep(100000);
   g_sdk.destroy(HANDLE);
 
   rgn_attr a = {RGN_TYPE_OSD, RGN_FMT_ARGB4444, {(uint32_t)l->w, (uint32_t)l->h}};
@@ -120,18 +129,20 @@ int osd_backend_open(const osd_layout* l, int vw, int vh, uint16_t** buf, int* s
   }
   g_attached = 1;
   rgn_canvas c;
-  if ((r = g_sdk.canvas(HANDLE, &c)) || !c.virt || c.size.w < (uint32_t)l->w || c.size.h < (uint32_t)l->h) {
-    fprintf(stderr, "wbn_osd: MI_RGN_GetCanvasInfo: %d\n", r);
+  if ((r = g_sdk.canvas(HANDLE, &c)) || !canvas_ok(&c, l->w, l->h)) {
+    fprintf(stderr, "wbn_osd: MI_RGN_GetCanvasInfo: %d, canvas %ux%u stride %u for %dx%d\n", r, c.size.w,
+            c.size.h, c.stride, l->w, l->h);
     osd_backend_close();
     return -1;
   }
-  clear_canvas();
+  clear_canvas(&c);
   g_shadow = (uint16_t*)calloc((size_t)l->w * (size_t)l->h, sizeof *g_shadow);
   if (!g_shadow) {
     osd_backend_close();
     return -1;
   }
   g_w = l->w;
+  g_h = l->h;
   *buf = g_shadow;
   *stride = l->w;
   return 0;
@@ -139,7 +150,7 @@ int osd_backend_open(const osd_layout* l, int vw, int vh, uint16_t** buf, int* s
 
 int osd_backend_commit(const osd_rect* r, int n) {
   rgn_canvas c;
-  if (!g_shadow || g_sdk.canvas(HANDLE, &c) || !c.virt) return -1;
+  if (!g_shadow || g_sdk.canvas(HANDLE, &c) || !canvas_ok(&c, g_w, g_h)) return -1;
   for (int i = 0; i < n; i++)
     for (int y = r[i].y; y < r[i].y + r[i].h; y++)
       memcpy((uint8_t*)(uintptr_t)c.virt + (size_t)y * c.stride + (size_t)r[i].x * 2u,
@@ -148,8 +159,9 @@ int osd_backend_commit(const osd_rect* r, int n) {
 }
 
 void osd_backend_close(void) {
+  rgn_canvas c;
   if (g_attached) {
-    clear_canvas();
+    if (!g_sdk.canvas(HANDLE, &c) && c.virt) clear_canvas(&c);
     g_sdk.detach(HANDLE, &g_port);
     usleep(100000);  // VPE drains its reference before the region is freed
   }
@@ -158,5 +170,5 @@ void osd_backend_close(void) {
   g_attached = g_created = g_inited = 0;
   free(g_shadow);
   g_shadow = NULL;
-  g_w = 0;
+  g_w = g_h = 0;
 }
