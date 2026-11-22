@@ -46,7 +46,7 @@ struct Opts {
   size_t len = 1400;
   std::optional<int> txpwr_qdb;
   uint32_t duration_s = 10;
-  uint8_t retry = RadioCfg{}.retry_limit;               // D21, for the attenuator sweep
+  uint8_t retry = RadioCfg{}.retry_limit;               // D33, for the attenuator sweep
   unsigned lifetime_us = RadioCfg{}.lifetime_us;        // D21; 0: stock queue and EDCA
   unsigned ack_timeout_us = RadioCfg{}.ack_timeout_us;  // D22
   bool ack = true;      // arm the ACK responder on our node address
@@ -67,7 +67,7 @@ void usage() {
                "  --len N            DATA payload bytes, %zu..%zu (default 1400)\n"
                "  --txpwr-qdb N      TX power offset, quarter dB, relative to the chip default\n"
                "  --duration S       seconds (default 10)\n"
-               "  --retry N          retry limit (default 16, D21)\n"
+               "  --retry N          retry limit (default 7, D33)\n"
                "  --lifetime-us N    chip AC lifetime (default 68000, D21); 0 = stock queue and EDCA\n"
                "  --ack-timeout-us N ACK wait before a retry, 64..255 (default 64, D22)\n"
                "  --no-ack           do not arm the ACK responder (forces the peer's retries)\n"

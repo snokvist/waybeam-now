@@ -1729,3 +1729,40 @@ with video flowing), back to 44 by `POST /jump`. A scan and a pick posted
 during the second jump: 409 "a scan or a jump is under way"; a jump to the
 current channel: 409 "already on that channel". Both ends committed both
 times and end on 44; the link was up all 78 s.
+## 2026-11-22 — D33: retry limit 16 against 6, with venc FEC
+
+Both ends at the same `--retry` (the camera's video, the ground's control and
+tunnel; RC is aired once either way). Camera .232 RTL8812EU (`-48`), keyed,
+`--tun`, venc with its RS parity on; grounds RTL8812CU (`-48`) and MT7612U
+(`-80`). 90 s per arm under one load: 3 MB up and 2 MB down over the tunnel
+(SSH), 150 Hz CRSF RC and 50 kbit/s telemetry to 10.5.0.1:14550, 5/s ping.
+Raw logs: `bench/logs/2026-11-22-retry/` (`r<ch>-<ground>-<retry>`).
+
+| Arm | Video judged lost | FEC rebuilt | FEC failed blocks | Seconds good / degraded / down | RC lost, longest gap | Ping avg, lost |
+|---|---|---|---|---|---|---|
+| ch 100, 8812CU, 16 | 2 | 1 | 2 | 73 / 13 / 4 | 11.2 %, 34 ms | 177 ms, 3.3 % |
+| ch 100, 8812CU, 6 | 38 | 34 | 3 | 43 / 42 / 5 | 10.4 %, 27 ms | 194 ms, 4.3 % |
+| ch 100, MT7612U, 16 | 0 | 0 | 0 | 89 / 0 / 5 | 8.8 %, 27 ms | 188 ms, 6.0 % |
+| ch 100, MT7612U, 6 | 0 | 0 | 0 | 89 / 0 / 5 | 8.8 %, 33 ms | 187 ms, 5.3 % |
+| ch 44, 8812CU, 16 | 0 | 0 | 3 | 83 / 2 / 5 | 3.9 %, 26 ms | 151 ms, 5.3 % |
+| ch 44, 8812CU, 6 | 4 | 4 | 3 | 79 / 6 / 5 | 3.4 %, 20 ms | 175 ms, 6.0 % |
+
+- **Retry 6 only shows where first airings are lost often:** ch 100 with the
+  8812CU ground, the worst pairing of the day (see the channel entry above).
+  There it lost 38 frames to the limit; FEC rebuilt 34, one block more failed.
+  With the MT7612U ground, or on ch 44, the difference is within a handful.
+- **The verdict reads the raw loss:** 42 degraded seconds against 13 on
+  ch 100, though the decoder got all but one more block. D25's raw-loss share
+  is one of the things D33 sets.
+- **Nothing else moved:** no video expired or overflowed in any arm (queue
+  wait max 7–19 ms); the bulk transfers, RC and ping are alike at 16 and 6.
+- **The failed blocks with no loss** (ch 44, 16: 3 failed, 0 lost) come from
+  the link's first and last seconds, when video goes blind.
+
+Counterparts:
+
+- **One run per arm, back to back,** on two ground chips; the RTL8812AU and
+  RTL8733BU were not plugged in, and the camera is only the RTL8812EU.
+- **Near field,** −20 to −50 dBm: at range the retry limit matters more, in
+  the direction of the ch 100 rows.
+- The operator rules on D33; `--retry` stays at 16 until then.
