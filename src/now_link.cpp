@@ -160,8 +160,9 @@ bool parse(int argc, char** argv, Opts* o) {
     else if (a == "--http-port" && (v = val())) o->http_port = uint16_t(std::atoi(v));
     else if (a == "--tx-report" && (v = val())) o->tx_report = unsigned(std::atoi(v));
     else if (a == "--retry" && (v = val())) {
-      o->retry = unsigned(std::atoi(v));
-      if (o->retry < 1 || o->retry > 16) return false;
+      char* end = nullptr;
+      o->retry = unsigned(std::strtoul(v, &end, 10));
+      if (end == v || *end || o->retry < 1 || o->retry > 16) return false;  // digits only, 1..16
     }
     else if (a == "--psk" && (v = val())) o->psk = v;
     else if (a == "--tun") o->tun = true;
