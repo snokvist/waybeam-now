@@ -158,6 +158,8 @@ int main(int argc, char** argv) {
   sigaddset(&block, SIGQUIT);
   sigaddset(&block, SIGUSR1);
   sigprocmask(SIG_BLOCK, &block, &wait_mask);
+  for (int s = 1; s < 32; s++)  // open in ppoll even if the parent blocked them
+    if (sigismember(&block, s)) sigdelset(&wait_mask, s);
 
   int ufd = uart_open(dev, baud);
   if (ufd < 0) return 1;
@@ -191,15 +193,22 @@ int main(int argc, char** argv) {
   const uint64_t t0 = now_us();
   uint64_t next_stats = t0 + (uint64_t)stats_s * 1000000u;
 
-  while (!g_stop) {
+  int failed = 0;
+  while (!g_stop && !failed) {
     struct pollfd p[2] = {{tl.sock, POLLIN, 0}, {ufd, (short)(POLLIN | (uart_tx_pending(&tx) ? POLLOUT : 0)), 0}};
     const uint64_t now0 = now_us();
     const uint64_t left_us = next_stats > now0 ? next_stats - now0 : 0;
     const struct timespec wait = {(time_t)(left_us / 1000000u), (long)(left_us % 1000000u) * 1000};
     if (ppoll(p, 2, &wait, &wait_mask) < 0 && errno != EINTR) {
       fprintf(stderr, "wbn_rc: ppoll: %s\n", strerror(errno));
-      break;
+      failed = 1;  // revents stay 0: the rest of the pass only prints stats
     }
+    // ppoll delivers a signal only when it sleeps; under a constant stream of
+    // ready fds a stop request would wait, so look for one here too.
+    sigset_t pend;
+    if (!sigpending(&pend) && (sigismember(&pend, SIGTERM) || sigismember(&pend, SIGINT) ||
+                               sigismember(&pend, SIGHUP) || sigismember(&pend, SIGQUIT)))
+      g_stop = 1;
     const uint64_t now = now_us();
     if (p[0].revents & POLLIN) {
       for (int k = 0; k < 16; k++) {  // drain, bounded
@@ -221,7 +230,7 @@ int main(int argc, char** argv) {
     // What is left waits for POLLOUT; an error ends the run (a restart gives the FC a gap).
     if (uart_tx_pending(&tx) && uart_tx_flush(&tx, fd_write, &ufd) < 0) {
       fprintf(stderr, "wbn_rc: %s: write: %s\n", dev, strerror(errno));
-      break;
+      failed = 1;
     }
     if (p[1].revents & POLLIN) {
       uint8_t b[256];
@@ -232,9 +241,9 @@ int main(int argc, char** argv) {
     }
     if (p[1].revents & (POLLERR | POLLHUP | POLLNVAL)) {
       fprintf(stderr, "wbn_rc: %s: the UART failed\n", dev);
-      break;
+      failed = 1;
     }
-    if (now >= next_stats || g_stats || g_stop) {
+    if (now >= next_stats || g_stats || g_stop || failed) {  // a last line on the way out
       g_stats = 0;
       next_stats = now + (uint64_t)stats_s * 1000000u;
       char ip[INET_ADDRSTRLEN] = "";
@@ -254,5 +263,5 @@ int main(int argc, char** argv) {
   }
   close(ufd);
   close(tl.sock);
-  return g_stop ? 0 : 1;
+  return failed;
 }

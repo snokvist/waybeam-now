@@ -67,6 +67,8 @@ static inline int uart_tx_pending(const uart_tx* q) { return q->cur_len != 0; }
 // takes or refreshes the lock (as the hub): a sender of anything else cannot
 // lock the ground out. Returns rc_lock_accept's result for the datagram's
 // first RC frame (2: the owner changed), or 0 if it held none or was refused.
+// A refused datagram is dropped whole: frames before its first RC frame are
+// still counted (bad_addr, other, ...), the rest only as locked_out.
 typedef struct {
   uint64_t rc, bad, bad_addr, bad_len, other, locked_out;
 } udp_counts;
