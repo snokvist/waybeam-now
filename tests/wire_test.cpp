@@ -187,6 +187,19 @@ int main() {
     int bad = 0;
     for (size_t len = 0; len < 64; len++) bad += siphash24(k, m, len) != kVec[len];
     CHECK(bad == 0);
+    // The same digest however the input is split across update() calls
+    // (control_tag hashes 4 + 18 + the rest): every two- and three-way split.
+    int split_bad = 0;
+    for (size_t len = 0; len < 64; len++)
+      for (size_t a = 0; a <= len; a++)
+        for (size_t b = a; b <= len; b++) {
+          SipHash24 h(k);
+          h.update(m, a);
+          h.update(m + a, b - a);
+          h.update(m + b, len - b);
+          split_bad += h.final() != kVec[len];
+        }
+    CHECK(split_bad == 0);
   }
 
   // Statement: up, 8000 kbit/s, 3 ms queue, 12 expired.

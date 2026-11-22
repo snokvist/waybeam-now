@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // SipHash-2-4 (Aumasson & Bernstein), the control tag's MAC (ARCHITECTURE
-// D29, WIRE §4). Copied from waybeam-p2p src/auth.cpp (same author) and
-// pinned by the 64 reference vectors in tests/wire_test.cpp. Pure.
+// D29, WIRE §4). From waybeam-p2p src/auth.cpp (same author), with update()
+// taking whole 8-byte words straight from the input instead of byte by byte.
+// Pinned by the 64 reference vectors and a split-input check in
+// tests/wire_test.cpp. Pure.
 #pragma once
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 namespace now {
 
@@ -22,13 +25,19 @@ class SipHash24 {
   }
   void update(const uint8_t* p, size_t n) {
     total_ += n;
-    for (; n; n--) {
-      buf_[blen_++] = *p++;
-      if (blen_ == 8) {
-        compress(le64(buf_));
-        blen_ = 0;
-      }
+    if (blen_) {  // complete a word left over from the last call
+      const size_t take = n < 8 - blen_ ? n : 8 - blen_;
+      std::memcpy(buf_ + blen_, p, take);
+      blen_ += take;
+      p += take;
+      n -= take;
+      if (blen_ < 8) return;
+      compress(le64(buf_));
+      blen_ = 0;
     }
+    for (; n >= 8; p += 8, n -= 8) compress(le64(p));
+    std::memcpy(buf_, p, n);
+    blen_ = n;
   }
   uint64_t final() {
     uint64_t b = (total_ & 0xff) << 56;
@@ -42,9 +51,15 @@ class SipHash24 {
  private:
   static uint64_t rotl(uint64_t x, int b) { return (x << b) | (x >> (64 - b)); }
   static uint64_t le64(const uint8_t* p) {
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    uint64_t v;
+    std::memcpy(&v, p, 8);  // one unaligned load on the targets (x86, ARM)
+    return v;
+#else
     uint64_t v = 0;
     for (int i = 7; i >= 0; i--) v = (v << 8) | p[i];
     return v;
+#endif
   }
   void round() {
     v0_ += v1_; v1_ = rotl(v1_, 13); v1_ ^= v0_; v0_ = rotl(v0_, 32);
