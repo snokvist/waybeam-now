@@ -124,14 +124,16 @@ remaining time, and both ends switch at the same moment.
     address, as blind video does while down (D23), so the chip sends it once
     and waits for no ACK. The next packet supersedes it anyway. The receiver
     already accepts group-addressed DATA (WIRE §7). It is still tagged (D29).
-  - **MCS0 (proposed; amends D16 for this lane only):** about 165 µs per
-    ~100-byte frame, against about 80 µs at MCS2: 2.5 % of the air at
-    150 Hz, and several dB more range than video. The tunnel and other
-    control stay at MCS2: a 1400-byte frame at MCS0 is about 1.75 ms per
-    airing.
+  - **One step below the floor (operator, 2026-11-22; amends D16 for this
+    lane only):** RC goes at `kFloorMcs - 1`, today MCS1: about 100 µs per
+    ~100-byte frame, under 2 % of the air at 150 Hz, and more range than
+    video. If a future mode raises the floor, RC follows. The tunnel and
+    other control stay at the floor: a 1400-byte frame one step lower costs
+    about twice the airtime.
   - **Limit:** devourer has no per-frame queue select, so an RC frame can
     still wait in the chip behind one video frame's retry chain (about
-    10–30 ms worst case, ARCHITECTURE §5.2). To be measured.
+    10–30 ms worst case, ARCHITECTURE §5.2). To be measured, with the
+    session retry limit at 16 and at 7 (D21), FEC on.
   - On the far end it leaves through `--control-out` like any control
     frame; the wire is unchanged.
 
