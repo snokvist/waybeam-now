@@ -49,11 +49,25 @@ target_include_directories(now_fec PUBLIC include)
 add_executable(now_link src/now_link.cpp src/health_http.cpp src/tunnel.cpp src/state.cpp)
 target_link_libraries(now_link PRIVATE now_io now_fec)
 
-# The camera's CRSF RC relay (src/rc/): C, no devourer, no SDK.
+# The camera's CRSF RC relay (src/rc/) and MSP OSD (src/osd/): C, no
+# devourer, no SDK. src/common/ is what both share.
+add_library(wbn_sys STATIC src/common/wbn_sys.c)
+target_include_directories(wbn_sys PUBLIC src/common)
 add_library(wbn_crsf STATIC src/rc/crsf_fwd.c)
 target_include_directories(wbn_crsf PUBLIC src/rc)
 add_executable(wbn_rc src/rc/wbn_rc.c)
-target_link_libraries(wbn_rc PRIVATE wbn_crsf)
+target_link_libraries(wbn_rc PRIVATE wbn_crsf wbn_sys)
+add_library(wbn_osd_core STATIC src/osd/msp_dp.c src/osd/osd_render.c)
+target_include_directories(wbn_osd_core PUBLIC src/osd)
+# The font sheet's PNG decoder, decode-only (third_party/README.md).
+add_library(lodepng STATIC third_party/lodepng/lodepng.c)
+target_include_directories(lodepng PUBLIC third_party/lodepng)
+target_compile_definitions(lodepng PUBLIC LODEPNG_NO_COMPILE_ENCODER LODEPNG_NO_COMPILE_CPP)
+target_compile_options(lodepng PRIVATE -w)
+# The host build draws into a PPM (osd_backend_file.c); the camera builds
+# link their SoC's overlay backend instead.
+add_executable(wbn_osd src/osd/wbn_osd.c src/osd/osd_backend_file.c)
+target_link_libraries(wbn_osd PRIVATE wbn_osd_core wbn_sys lodepng)
 
 enable_testing()
 foreach(t wire receiver sender queue link health tunnel)
@@ -91,4 +105,10 @@ add_executable(rc_test tests/rc_test.cpp)
 target_link_libraries(rc_test PRIVATE wbn_crsf)
 add_test(NAME rc COMMAND rc_test)
 set_tests_properties(rc PROPERTIES LABELS now)
+
+# wbn_osd's parser, layout, atlas and blit, without an overlay.
+add_executable(osd_test tests/osd_test.cpp)
+target_link_libraries(osd_test PRIVATE wbn_osd_core)
+add_test(NAME osd COMMAND osd_test)
+set_tests_properties(osd PROPERTIES LABELS now)
 # `ctest -L now`: devourer's own selftests are registered but never built here.

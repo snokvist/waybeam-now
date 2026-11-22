@@ -5,11 +5,10 @@
 // failsafe of its own: when RC stops, nothing is written and the FC's RX-loss
 // failsafe takes over. stdout is NDJSON and printed with blocking writes:
 // point it at a file or /dev/null, never a pipe that can stall. Logic in
-// crsf_fwd.c; UART setup from waybeam-hub 69f98d6 src/mod_telemetry.c uart_open.
+// crsf_fwd.c; the UART, clock and signals in src/common/wbn_sys.c.
 #define _GNU_SOURCE  // ppoll
 #include <arpa/inet.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <inttypes.h>
 #include <netinet/in.h>
 #include <poll.h>
@@ -17,62 +16,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
 
-// termios2 + BOTHER for 420000 baud; <asm/termbits.h> and <termios.h>
-// conflict, so only the former.
-#include <asm/termbits.h>
-#ifndef BOTHER
-#define BOTHER 0010000
-#endif
-#ifndef TCGETS2  // musl's headers leave these out
-#define TCGETS2 _IOR('T', 0x2A, struct termios2)
-#endif
-#ifndef TCSETS2
-#define TCSETS2 _IOW('T', 0x2B, struct termios2)
-#endif
-
 #include "crsf_fwd.h"
-
-static volatile sig_atomic_t g_stop, g_stats;
-static void on_stop(int s) { (void)s; g_stop = 1; }
-static void on_usr1(int s) { (void)s; g_stats = 1; }
-
-static uint64_t now_us(void) {
-  struct timespec t;
-  clock_gettime(CLOCK_MONOTONIC, &t);
-  return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
-}
-
-static int uart_open(const char* dev, unsigned baud) {
-  const int fd = open(dev, O_RDWR | O_NOCTTY | O_NONBLOCK);
-  if (fd < 0) {
-    fprintf(stderr, "wbn_rc: %s: %s\n", dev, strerror(errno));
-    return -1;
-  }
-  struct termios2 tio;
-  memset(&tio, 0, sizeof tio);
-  if (ioctl(fd, TCGETS2, &tio) < 0) {
-    fprintf(stderr, "wbn_rc: %s: TCGETS2: %s\n", dev, strerror(errno));
-    close(fd);
-    return -1;
-  }
-  // Every mode word set whole: nothing inherited (flow control would hold RC
-  // indefinitely). TCGETS2 above keeps c_line and checks it is a tty.
-  tio.c_cflag = BOTHER | CS8 | CLOCAL | CREAD;
-  tio.c_iflag = tio.c_oflag = tio.c_lflag = 0;
-  tio.c_ispeed = tio.c_ospeed = baud;
-  tio.c_cc[VMIN] = tio.c_cc[VTIME] = 0;
-  if (ioctl(fd, TCSETS2, &tio) < 0) {
-    fprintf(stderr, "wbn_rc: %s: TCSETS2 %u baud: %s\n", dev, baud, strerror(errno));
-    close(fd);
-    return -1;
-  }
-  return fd;
-}
+#include "wbn_sys.h"
 
 static ssize_t fd_write(void* ctx, const uint8_t* p, size_t n) { return write(*(int*)ctx, p, n); }
 
@@ -138,30 +87,10 @@ int main(int argc, char** argv) {
     return 2;
   }
 
-  struct sigaction sa;
-  memset(&sa, 0, sizeof sa);
-  sa.sa_handler = on_stop;
-  sigaction(SIGTERM, &sa, NULL);
-  sigaction(SIGINT, &sa, NULL);
-  sigaction(SIGHUP, &sa, NULL);
-  sigaction(SIGQUIT, &sa, NULL);
-  sa.sa_handler = on_usr1;
-  sigaction(SIGUSR1, &sa, NULL);
-  signal(SIGPIPE, SIG_IGN);
-  // Blocked except inside ppoll(): a signal can only land there, so none is
-  // missed between the g_stop check and the wait.
-  sigset_t block, wait_mask;
-  sigemptyset(&block);
-  sigaddset(&block, SIGTERM);
-  sigaddset(&block, SIGINT);
-  sigaddset(&block, SIGHUP);
-  sigaddset(&block, SIGQUIT);
-  sigaddset(&block, SIGUSR1);
-  sigprocmask(SIG_BLOCK, &block, &wait_mask);
-  for (int s = 1; s < 32; s++)  // open in ppoll even if the parent blocked them
-    if (sigismember(&block, s)) sigdelset(&wait_mask, s);
+  sigset_t wait_mask;
+  wbn_signals(&wait_mask);
 
-  int ufd = uart_open(dev, baud);
+  int ufd = wbn_uart_open("wbn_rc", dev, baud);
   if (ufd < 0) return 1;
   telem tl;
   memset(&tl, 0, sizeof tl);
@@ -190,26 +119,21 @@ int main(int argc, char** argv) {
   memset(&rx, 0, sizeof rx);
   memset(&uc, 0, sizeof uc);
   uint64_t dgrams = 0, owner_changes = 0, uart_rx_err = 0;
-  const uint64_t t0 = now_us();
+  const uint64_t t0 = wbn_now_us();
   uint64_t next_stats = t0 + (uint64_t)stats_s * 1000000u;
 
   int failed = 0;
-  while (!g_stop && !failed) {
+  while (!wbn_stop && !failed) {
     struct pollfd p[2] = {{tl.sock, POLLIN, 0}, {ufd, (short)(POLLIN | (uart_tx_pending(&tx) ? POLLOUT : 0)), 0}};
-    const uint64_t now0 = now_us();
+    const uint64_t now0 = wbn_now_us();
     const uint64_t left_us = next_stats > now0 ? next_stats - now0 : 0;
     const struct timespec wait = {(time_t)(left_us / 1000000u), (long)(left_us % 1000000u) * 1000};
     if (ppoll(p, 2, &wait, &wait_mask) < 0 && errno != EINTR) {
       fprintf(stderr, "wbn_rc: ppoll: %s\n", strerror(errno));
       failed = 1;  // revents stay 0: the rest of the pass only prints stats
     }
-    // ppoll delivers a signal only when it sleeps; under a constant stream of
-    // ready fds a stop request would wait, so look for one here too.
-    sigset_t pend;
-    if (!sigpending(&pend) && (sigismember(&pend, SIGTERM) || sigismember(&pend, SIGINT) ||
-                               sigismember(&pend, SIGHUP) || sigismember(&pend, SIGQUIT)))
-      g_stop = 1;
-    const uint64_t now = now_us();
+    wbn_stop_pending();
+    const uint64_t now = wbn_now_us();
     if (p[0].revents & POLLIN) {
       for (int k = 0; k < 16; k++) {  // drain, bounded
         uint8_t b[512];
@@ -243,8 +167,8 @@ int main(int argc, char** argv) {
       fprintf(stderr, "wbn_rc: %s: the UART failed\n", dev);
       failed = 1;
     }
-    if (now >= next_stats || g_stats || g_stop || failed) {  // a last line on the way out
-      g_stats = 0;
+    if (now >= next_stats || wbn_stats || wbn_stop || failed) {  // a last line on the way out
+      wbn_stats = 0;
       next_stats = now + (uint64_t)stats_s * 1000000u;
       char ip[INET_ADDRSTRLEN] = "";
       struct in_addr o = {lk.owner};

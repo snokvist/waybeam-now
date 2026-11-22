@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// The overlay wbn_osd draws into. Exactly one implementation is linked per
+// build: osd_backend_file.c (host: a PPM picture), the Star6E MI_RGN one and
+// the CV610 ss_mpi_rgn one.
+#pragma once
+#include <stdint.h>
+
+#include "osd_render.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+extern const char* const osd_backend_name;
+// The overlay for window l on a vw x vh video. *buf is the window's ARGB4444
+// pixels (stride in pixels), cleared; it stays valid until close. 0 or -1.
+int osd_backend_open(const osd_layout* l, int vw, int vh, uint16_t** buf, int* stride);
+// Shows the rects of *buf that changed since the last commit. 0 or -1.
+int osd_backend_commit(const osd_rect* r, int n);
+// Clears and removes the overlay. Safe to call when not open.
+void osd_backend_close(void);
+
+#ifdef __cplusplus
+}
+#endif
