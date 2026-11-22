@@ -349,6 +349,32 @@ status record: nothing acts on it today (no adaptor for waybeam_venc).
   The ACK responder stays armed; it answers only this ground's own node
   address, so only a camera with the same link id on a scanned channel would
   get an ACK. A channel the chip refuses is listed and skipped.
+- **Occupancy.** Each dwell is also measured, so the user can pick a quiet
+  channel. `/scan` carries `seq` (the scan's number since start), `dwell_ms`
+  (the window `frames` counts over, after the settle), `occ_rx`, `busy_src`
+  and `occ`: one entry per dwelt channel, as
+  `{"ch","frames","rssi_max","busy_pct","busy_ms"}`.
+  - `frames` counts the dwell's frames from no link: not control frames, and
+    only with a good FCS where the chip passes it. `rssi_max` is the
+    strongest of them, `null` when there were none. What a chip hands up
+    differs: a Realtek end with `own_addr_only` (D24) drops other stations'
+    unicast, so it counts only beacons and group frames (`occ_rx` `group`).
+    The MT7612U's filters are inert (`all`). The counts compare between
+    scans of one ground, not between chips.
+  - `busy_pct` is devourer's armed busy window over the dwell
+    (`ArmChannelBusy`). Realtek uses CLM, which counts receive-side
+    deferral, non-Wi-Fi energy included (`busy_src` `clm`); the MT7612U uses
+    its MAC channel timers, which count its own TX as busy too (`chtime`).
+    The ground sends nothing while it scans. `null` means no reading, never a
+    quiet channel. One window is a sample (devourer measured a per-window
+    spread of about 36 points on an ambient channel), so rank channels on
+    several scans.
+  - **On the home channel** both ends arm 200 ms windows back to back while
+    no scan or jump owns the radio. `/live` shows the last second's mean as
+    `bp` (`-1`: no reading), and `bt` is 1 when this radio sent during those
+    windows. A sender's CLM then reads low (deaf while sending) and the
+    MT7612U's high, so a camera's `bp` is indicative only. The per-second
+    line carries the same as `busy.pct` and `busy.own_tx`.
 
 ## 8. The adapters, as measured
 

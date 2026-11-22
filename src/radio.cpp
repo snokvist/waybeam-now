@@ -197,6 +197,13 @@ struct Adapter::Impl {
   AdapterSpec spec;
   Mac link{};
   std::string chip;
+  bool rx_all = true;  // false: the chip drops other stations' unicast (D24)
+
+  // Occupancy, while the scan is on (occ_reset / occ).
+  std::atomic<uint64_t> occ_from_us{UINT64_MAX};
+  std::atomic<uint32_t> occ_n{0};
+  std::atomic<int> occ_rssi_max{-128};
+  void note_occ(const rx_pkt_attrib& at, const uint8_t* d, size_t len);
 
   std::mutex q_mu;
   std::condition_variable q_cv;
@@ -333,7 +340,10 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   // video (devourer apply_ac_tx_queue; the 8812A from the fork's Jaguar1
   // change). Any other chip is ground only.
   static constexpr const char* kSendsVideo[] = {"RTL8733B", "RTL8812A", "RTL8822B", "RTL8822C", "RTL8822E"};
-  if (std::none_of(std::begin(kSendsVideo), std::end(kSendsVideo), [&](const char* c) { return im.chip == c; })) {
+  const bool realtek =
+      std::any_of(std::begin(kSendsVideo), std::end(kSendsVideo), [&](const char* c) { return im.chip == c; });
+  im.rx_all = !(realtek && dc.rx.own_addr_only);  // the filters are inert on the others
+  if (!realtek) {
     if (cfg.sends_video)
       return fail(im.chip + " has no chip lifetime, so stale video would not expire (D20): ground only (--role 1)");
     logger->warn("now: {} is ground only (D10); its chip RX filters are inert (D24)", im.chip);
@@ -370,9 +380,10 @@ void Adapter::Impl::on_packet(const Packet& p) {
     len -= kFcsLen;
   }
   const uint8_t* d = p.Data.data();
-  if (len < kHdrsLen || (std::memcmp(d + 16, link.data(), 6) != 0 &&
-                         !(scan.load(std::memory_order_relaxed) && is_link_addr(d + 16)))) {
+  const bool scanning = scan.load(std::memory_order_relaxed);
+  if (len < kHdrsLen || (std::memcmp(d + 16, link.data(), 6) != 0 && !(scanning && is_link_addr(d + 16)))) {
     c_foreign.fetch_add(1, std::memory_order_relaxed);
+    if (scanning && len >= kDot11Len && !is_link_addr(d + 16)) note_occ(at, d, len);
     return;
   }
   RxFrame f;
@@ -395,6 +406,19 @@ void Adapter::Impl::on_packet(const Packet& p) {
     f.mpdu.resize(len);
   }
   push(std::move(f));
+}
+
+// A frame from no link, while the scan listens: counted once the settle is
+// over. Control frames (type 1) are not: their addresses cannot tell ours
+// from anyone's, and the Realtek chips drop them anyway (D24).
+void Adapter::Impl::note_occ(const rx_pkt_attrib& at, const uint8_t* d, size_t len) {
+  if (((d[0] >> 2) & 3) == 1 || now_us() < occ_from_us.load(std::memory_order_relaxed)) return;
+  if (at.fcs_present && fcs32(d, len) != get_le32(d + len)) return;
+  const int rssi = std::max(-127, std::min(127, int(at.rssi[0]) - kRssiBiasDb));
+  occ_n.fetch_add(1, std::memory_order_relaxed);
+  int m = occ_rssi_max.load(std::memory_order_relaxed);
+  while (rssi > m && !occ_rssi_max.compare_exchange_weak(m, rssi, std::memory_order_relaxed)) {
+  }
 }
 
 void Adapter::Impl::note_rx_exit(const char* what) {
@@ -489,6 +513,43 @@ bool Adapter::retune(uint8_t channel, bool full, std::string* err) {
     if (err) *err = e.what();
     return false;
   }
+}
+
+void Adapter::occ_reset(uint64_t from_us) {
+  Impl& im = *impl_;
+  im.occ_from_us = UINT64_MAX;  // nothing counts while the figures are cleared
+  im.occ_n = 0;
+  im.occ_rssi_max = -128;
+  im.occ_from_us = from_us;
+}
+
+Adapter::Occ Adapter::occ() const { return {impl_->occ_n.load(), impl_->occ_rssi_max.load()}; }
+
+bool Adapter::rx_sees_all() const { return impl_->rx_all; }
+
+uint32_t Adapter::arm_busy(uint32_t window_us) {
+  Impl& im = *impl_;
+  try {
+    std::lock_guard<std::mutex> lk(im.tx_mu);
+    return im.dev->ArmChannelBusy(window_us);
+  } catch (const std::exception& e) {
+    im.logger->warn("now: busy window not armed: {}", e.what());
+    return 0;
+  }
+}
+
+std::optional<Adapter::Busy> Adapter::read_busy() {
+  Impl& im = *impl_;
+  devourer::ChannelBusy b;
+  try {
+    std::lock_guard<std::mutex> lk(im.tx_mu);
+    b = im.dev->GetChannelBusy();
+  } catch (const std::exception& e) {
+    im.logger->warn("now: busy window not read: {}", e.what());
+    return std::nullopt;
+  }
+  if (!b.valid || !b.valid_busy) return std::nullopt;
+  return Busy{b.busy_pct, b.window_us, b.own_tx_in_window, b.source == devourer::BusySource::Clm};
 }
 
 bool Adapter::send(const devourer::TxMode& mode, const uint8_t* mpdu, size_t len) {

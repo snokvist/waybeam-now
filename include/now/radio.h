@@ -113,6 +113,33 @@ class Adapter {
   // FastRetune (an RX dwell). false + err when the chip refuses.
   bool retune(uint8_t channel, bool full, std::string* err);
 
+  // Occupancy, the scan's: while the scan is on, frames that are from no link
+  // (not control frames, FCS good where the chip passes it) are counted from
+  // `from_us` on, the settle's end. occ() reads the count and the strongest
+  // RSSI since the reset.
+  struct Occ {
+    uint32_t frames = 0;
+    int rssi_max = -128;
+  };
+  void occ_reset(uint64_t from_us);
+  Occ occ() const;
+  // false on a Realtek end with own_addr_only (D24): its chip drops other
+  // stations' unicast, so occupancy counts only their beacons and group frames.
+  bool rx_sees_all() const;
+
+  // Busy airtime (devourer ArmChannelBusy / GetChannelBusy), under the TX
+  // mutex. arm_busy returns the window armed in µs (the hardware clamps it);
+  // 0: none, this chip cannot. read_busy: nullopt when there is no reading
+  // (not elapsed, spoiled by a retune, or none), never a quiet 0.
+  struct Busy {
+    uint8_t pct = 0;
+    uint32_t window_us = 0;
+    bool own_tx = false;  // this radio sent in the window: CLM reads low, the MT7612U's timers high
+    bool clm = false;     // Realtek CLM (receive-side deferral), else the MT7612U's channel timers
+  };
+  uint32_t arm_busy(uint32_t window_us);
+  std::optional<Busy> read_busy();
+
   const char* chip_name() const;
   bool stbc() const;  // RadioCfg::stbc and the chip can (TxCaps::stbc_ok)
   // How long the send in progress has been running; 0 when none is. One
