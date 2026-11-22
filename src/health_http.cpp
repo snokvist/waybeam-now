@@ -65,7 +65,7 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:8px;paddin
 font-size:11px;max-height:45vh;color:var(--fg)}
 </style></head><body>
 <header>
- <div class="row"><span id="pill" class="pill">waiting</span><span id="fec" class="tag">FEC</span><span id="why" class="why"></span>
+ <div class="row"><span id="pill" class="pill">waiting</span><span id="fec" class="tag">FEC</span><span id="ctl" class="tag">control</span><span id="why" class="why"></span>
   <span id="meta" class="meta"></span></div>
  <div class="row" style="margin-top:6px">
   <div class="seg" id="win"><button data-s="30" class="on">30 s</button><button data-s="120">2 min</button><button data-s="300">5 min</button></div>
@@ -168,6 +168,7 @@ function head(s){
  const pill=document.getElementById("pill");
  const stale=Date.now()-lastOk>2000;
  pill.textContent=stale?"no report":s.v;pill.className="pill "+(stale?"":s.v);
+ const c=document.getElementById("ctl");c.textContent="control: "+(s.cs||"?");c.className="tag"+(s.cs==="ok"?" on":"");
  document.getElementById("why").textContent=stale?"":(s.r.length?s.r.join(", "):(s.up?"link up":"link down"));
  document.getElementById("meta").textContent=`up ${Math.floor(s.t/1000)} s · rcpt ${s.ra} ms · q ${s.q} ms`;
 }

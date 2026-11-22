@@ -3,7 +3,8 @@
 // receipts every 25 ms. Covers what the sender thread decides (ARCHITECTURE
 // §5.2–§5.5, WIRE §6–§8): priority and rates, link-up, no flow control on a
 // lost receipt (D20), an outage and blind sending while down (D23), a slow air and the
-// host deadline, a peer restart, and the statement.
+// host deadline, a peer restart, the statement, and control under the PSK
+// (D29) flowing both ways across restarts.
 #include <algorithm>
 #include <cstring>
 #include <cstdio>
@@ -23,6 +24,8 @@ LinkConfig cfg(uint8_t role, uint32_t epoch, uint8_t home = 4) {
   c.role = role;
   c.epoch = epoch;
   c.home = home;
+  c.psk = Psk{};  // the same key on both ends (D29); tests that need otherwise reset it
+  c.ctl_nonce = epoch ^ 0x5A5A5A5A;
   return c;
 }
 
@@ -109,6 +112,36 @@ struct Air {
 
  private:
   uint8_t home_;
+};
+
+// Both ends push control every 5 ms and video every 2 ms; every frame and
+// receipt reaches the other end. Counts control delivered at each end.
+struct Duo {
+  std::unique_ptr<Link> e[2];
+  uint64_t t = 0, ctl[2] = {}, video[2] = {};
+  Duo(const LinkConfig& a, const LinkConfig& b) {
+    e[0] = std::make_unique<Link>(a);
+    e[1] = std::make_unique<Link>(b);
+  }
+  void deliver(int to, const std::vector<uint8_t>& f) {
+    auto r = e[to]->on_frame(f.data(), f.size(), t);
+    if (r.v.kind == Verdict::Kind::Deliver) (r.v.video ? video : ctl)[to]++;
+  }
+  void run(int ms) {
+    for (int i = 0; i < ms; i++) {
+      t++;
+      for (int s = 0; s < 2; s++) {
+        if (t % 5 == 0) e[s]->push(Stream::Control, dg(t, 0, 40), t);
+        if (t % 2 == 0) e[s]->push(Stream::Video, dg(t, 0, 200), t);
+      }
+      if (t % Link::kReceiptIntervalMs == 0)
+        for (int s = 0; s < 2; s++) deliver(1 - s, e[s]->receipt_frame());
+      Handover h;
+      for (int s = 0; s < 2; s++)
+        while (e[s]->next(t, &h) == Link::Next::Frame) deliver(1 - s, h.mpdu);
+    }
+  }
+  uint64_t moves(int s) const { return e[s]->receiver().drops(Drop::NewControlEpoch); }
 };
 
 }  // namespace
@@ -224,6 +257,60 @@ int main() {
     const uint64_t v0 = air.video;
     air.run(2000);
     CHECK(air.video - v0 > 900 && air.a->sender().link_up(air.t));
+  }
+  // D29: control both ways, then each end restarts in turn. A restart costs
+  // the other end exactly one nonce move, never a loop, and control resumes
+  // within a few receipts; video is never touched.
+  {
+    Duo d(cfg(0, 0xA1), cfg(1, 0xB1));
+    d.run(1000);
+    CHECK(d.ctl[0] > 150 && d.ctl[1] > 150 && d.moves(0) == 0 && d.moves(1) == 0);
+    d.e[1] = std::make_unique<Link>(cfg(1, 0xB2));  // the ground restarts
+    uint64_t c0 = d.ctl[0], c1 = d.ctl[1];
+    d.run(1000);
+    CHECK(d.moves(0) == 1 && d.moves(1) == 0);
+    CHECK(d.ctl[0] - c0 > 150 && d.ctl[1] - c1 > 150);
+    d.e[0] = std::make_unique<Link>(cfg(0, 0xA2));  // then the camera
+    c0 = d.ctl[0];
+    c1 = d.ctl[1];
+    d.run(1000);
+    CHECK(d.moves(0) == 0 && d.moves(1) == 1);
+    CHECK(d.ctl[0] - c0 > 150 && d.ctl[1] - c1 > 150);
+    d.run(2000);  // and it stays settled
+    CHECK(d.moves(0) == 0 && d.moves(1) == 1);
+  }
+  // Both restart at once: nothing to move on either side.
+  {
+    Duo d(cfg(0, 0xA1), cfg(1, 0xB1));
+    d.run(500);
+    d.e[0] = std::make_unique<Link>(cfg(0, 0xA3));
+    d.e[1] = std::make_unique<Link>(cfg(1, 0xB3));
+    d.run(1000);
+    CHECK(d.moves(0) == 0 && d.moves(1) == 0 && d.ctl[0] > 150 && d.ctl[1] > 150);
+  }
+  // Different keys: no control either way, every tag counted as bad; video
+  // flows as before (D28).
+  {
+    LinkConfig a = cfg(0, 0xA1), b = cfg(1, 0xB1);
+    b.psk = Psk{1};
+    Duo d(a, b);
+    d.run(1000);
+    CHECK(d.ctl[0] == 0 && d.ctl[1] == 0 && d.video[0] > 400 && d.video[1] > 400);
+    CHECK(d.e[0]->receiver().drops(Drop::BadTag) > 150 && d.e[1]->receiver().drops(Drop::BadTag) > 150);
+  }
+  // One end without a key: its receipts say nonce 0, so the keyed end's
+  // control waits in its queue and expires there; the keyless end sends no
+  // control at all. Video flows. (At 200/s the 32-deep queue overflows before
+  // the 200 ms deadline, so most go as overflow.)
+  {
+    LinkConfig a = cfg(0, 0xA1), b = cfg(1, 0xB1);
+    b.psk.reset();
+    Duo d(a, b);
+    d.run(1000);
+    CHECK(d.ctl[0] == 0 && d.ctl[1] == 0 && d.video[0] > 400 && d.video[1] > 400);
+    CHECK(d.e[0]->peer_nonce() == 0 && d.e[1]->peer_nonce() != 0);
+    const QueueStats& qs = d.e[0]->queues().stats();
+    CHECK(qs.expired[0] + qs.overflow[0] > 150 && d.e[1]->receiver().drops(Drop::NoKey) == 0);
   }
   // The statement's `expired` is video only, like `queue_ms`.
   {

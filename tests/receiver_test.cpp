@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // docs/WIRE.md §7: every drop rule, epoch adoption, duplicates, the Retry bit,
-// and the receipt's heard_ago.
+// the receipt's heard_ago, and the control tag and replay rules (D29).
 #include <vector>
 
 #include "check.h"
@@ -45,10 +45,10 @@ int main() {
 
     auto v = feed(rx, data(0xAAAA, 1));
     CHECK(v.kind == Verdict::Kind::Deliver && v.peer_restarted && v.video && v.payload_len == 100);
-    v = feed(rx, data(0xAAAA, 3, false));
-    CHECK(v.kind == Verdict::Kind::Deliver && !v.peer_restarted && !v.video);
+    v = feed(rx, data(0xAAAA, 3));
+    CHECK(v.kind == Verdict::Kind::Deliver && !v.peer_restarted && v.video);
     // A duplicate (hardware-ARQ copy of an ACK that was lost) is dropped.
-    v = feed(rx, data(0xAAAA, 3, false, true));
+    v = feed(rx, data(0xAAAA, 3, true, true));
     CHECK(v.kind == Verdict::Kind::Drop && v.drop == Drop::Duplicate && v.retry_bit);
     // An older counter too.
     v = feed(rx, data(0xAAAA, 2));
@@ -71,7 +71,7 @@ int main() {
     v = feed(rx, data(0xAAAA, 5, true, false, 100, true));
     CHECK(v.kind == Verdict::Kind::Drop && v.drop == Drop::Duplicate);
     r = rx.make_receipt();
-    CHECK(r.heard_ago == 0 && r.trials == 0 && r.unique == 4);
+    CHECK(r.heard_ago == 0 && r.ctl_nonce == 0 && r.unique == 4);  // no PSK: nonce 0
 
     // Epoch change: the peer restarted. Counters reset; counter 1 is new again.
     v = feed(rx, data(0xBBBB, 1));
@@ -116,16 +116,18 @@ int main() {
     bad = f;
     bad[25] = 0x10;  // version 1: a v1 sender is dropped
     CHECK(feed(rx, bad).drop == Drop::BadMagic);
+    bad[25] = 0x20;  // and a v2 one
+    CHECK(feed(rx, bad).drop == Drop::BadMagic);
     CHECK(feed(rx, data(0, 1)).drop == Drop::Malformed);                         // epoch 0
     CHECK(rx.on_frame(f.data(), kHdrsLen).drop == Drop::Malformed);              // empty DATA
     CHECK(feed(rx, data(0xAAAA, 1, true, false, kMaxPayload + 1)).drop == Drop::Malformed);
     bad = f;
-    bad[25] = 0x22;  // type 2
+    bad[25] = 0x32;  // type 2
     CHECK(feed(rx, bad).drop == Drop::Malformed);
     auto rc = receipt(0xAAAA, 1, Receipt{});
     rc.push_back(0);
     CHECK(feed(rx, rc).drop == Drop::Malformed);  // receipt not exactly 24
-    CHECK(rx.drops(Drop::Foreign) == 6 && rx.drops(Drop::BadMagic) == 2 && rx.drops(Drop::Malformed) == 5);
+    CHECK(rx.drops(Drop::Foreign) == 6 && rx.drops(Drop::BadMagic) == 3 && rx.drops(Drop::Malformed) == 5);
     // None of those adopted an epoch or counted as heard.
     CHECK(!rx.has_peer() && rx.make_receipt().heard_ago == 255);
     CHECK(feed(rx, data(0xAAAA, 1, true, false, kMaxPayload)).kind == Verdict::Kind::Deliver);
@@ -154,6 +156,67 @@ int main() {
     bad[24] = 0;
     feed(rx, bad);
     CHECK(rx.make_receipt().heard_ago == 1);
+  }
+
+  // D29: control needs the PSK, a tag that verifies against this end's
+  // nonce, and the control replay state, which only verified frames move.
+  {
+    Psk k{};
+    for (int i = 0; i < 16; i++) k[i] = uint8_t(0xA0 + i);
+    const uint32_t nonce = 0x0BADF00D;
+    auto ctl = [&](uint32_t epoch, uint32_t counter, uint32_t tag_nonce, const Psk& key, size_t len = 20) {
+      auto f = data(epoch, counter, false, false, len);
+      const uint64_t t = control_tag(key, tag_nonce, f.data(), f.size());
+      for (size_t i = 0; i < kTagLen; i++) f.push_back(uint8_t(t >> (8 * i)));
+      return f;
+    };
+    // An end without a PSK takes no control at all.
+    {
+      Receiver rx(kId, 1);
+      CHECK(feed(rx, ctl(0xAAAA, 1, nonce, k)).drop == Drop::NoKey);
+      CHECK(rx.make_receipt().ctl_nonce == 0);
+    }
+    Receiver rx(kId, 1, k, nonce);
+    CHECK(rx.make_receipt().ctl_nonce == nonce);
+    auto v = feed(rx, ctl(0xAAAA, 1, nonce, k));
+    CHECK(v.kind == Verdict::Kind::Deliver && !v.video && v.payload_len == 20);  // the tag is not delivered
+    CHECK(rx.highest() == 1 && rx.unique() == 1);  // control counts in the receipt statistics
+    // Wrong key, wrong nonce, a flipped payload byte: dropped, counted.
+    Psk k2 = k;
+    k2[0] ^= 1;
+    CHECK(feed(rx, ctl(0xAAAA, 2, nonce, k2)).drop == Drop::BadTag);
+    CHECK(feed(rx, ctl(0xAAAA, 2, nonce + 1, k)).drop == Drop::BadTag);
+    auto f = ctl(0xAAAA, 2, nonce, k);
+    f[kHdrsLen + 3] ^= 0x01;
+    CHECK(feed(rx, f).drop == Drop::BadTag);
+    CHECK(rx.drops(Drop::BadTag) == 3);
+    // Too short to hold a tag and a byte.
+    CHECK(feed(rx, data(0xAAAA, 2, false, false, kTagLen)).drop == Drop::Malformed);
+    // A recorded frame replayed in the same epoch is a duplicate.
+    const auto rec = ctl(0xAAAA, 2, nonce, k);
+    CHECK(feed(rx, rec).kind == Verdict::Kind::Deliver);
+    CHECK(feed(rx, rec).drop == Drop::Duplicate);
+    // A forged untagged video frame flips the peer epoch and clears the shared
+    // counters (§7.4)...
+    CHECK(feed(rx, data(0xEEEE, 0x7FFFFFFF)).peer_restarted);
+    // ...but not the control replay state: the recording still does not pass.
+    v = feed(rx, rec);
+    CHECK(v.peer_restarted && v.drop == Drop::Duplicate);
+    // The peer restarts (epoch 0xBBBB): its first verified control frame is
+    // not delivered, and this end moves to the next nonce, so every frame
+    // tagged under the old one is dead.
+    v = feed(rx, ctl(0xBBBB, 1, nonce, k));
+    CHECK(v.drop == Drop::NewControlEpoch && rx.nonce() == nonce + 1);
+    CHECK(rx.make_receipt().ctl_nonce == nonce + 1);
+    CHECK(feed(rx, ctl(0xBBBB, 2, nonce, k)).drop == Drop::BadTag);
+    CHECK(feed(rx, ctl(0xAAAA, 9, nonce, k)).drop == Drop::BadTag);  // a recording of the old epoch
+    // The restarted peer, once it has the new nonce from a receipt, gets through.
+    CHECK(feed(rx, ctl(0xBBBB, 3, nonce + 1, k)).kind == Verdict::Kind::Deliver);
+    CHECK(rx.drops(Drop::NewControlEpoch) == 1);
+    // The nonce never becomes 0.
+    Receiver rz(kId, 1, k, UINT32_MAX);
+    feed(rz, ctl(0xAAAA, 1, UINT32_MAX, k));
+    CHECK(feed(rz, ctl(0xBBBB, 1, UINT32_MAX, k)).drop == Drop::NewControlEpoch && rz.nonce() == 1);
   }
 
   // heard_ago saturates at 255.

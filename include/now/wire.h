@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// waybeam-now wire format v2: docs/WIRE.md is the contract, this header is its
+// waybeam-now wire format v3: docs/WIRE.md is the contract, this header is its
 // codec. Pure: no devourer, no I/O. All multi-byte fields little-endian.
 //
 // An MPDU here is the 802.11 frame WITHOUT the FCS (the chip appends it on
@@ -12,6 +12,8 @@
 #include <optional>
 #include <vector>
 
+#include "now/siphash.h"
+
 namespace now {
 
 using Mac = std::array<uint8_t, 6>;
@@ -19,13 +21,15 @@ using Mac = std::array<uint8_t, 6>;
 constexpr size_t kDot11Len = 24;     // WIRE §2
 constexpr size_t kLinkHdrLen = 12;   // WIRE §3
 constexpr size_t kHdrsLen = kDot11Len + kLinkHdrLen;
-constexpr size_t kMaxPayload = 3800; // WIRE §4 (v2; D27: the MT7612U RX MAC ceiling)
+constexpr size_t kMaxPayload = 3800; // WIRE §4 (D27: the MT7612U RX MAC ceiling)
+constexpr size_t kTagLen = 8;        // WIRE §4: the control tag (D29)
+constexpr size_t kMaxControl = kMaxPayload - kTagLen;  // a control datagram, so the MPDU stays within 3836
 constexpr size_t kReceiptLen = 24;   // WIRE §5
 constexpr size_t kStatementLen = 16; // WIRE §9
 constexpr size_t kFcsLen = 4;
 
 constexpr uint8_t kMagic = 0x4E;
-constexpr uint8_t kVersion = 2;
+constexpr uint8_t kVersion = 3;
 enum : uint8_t { kTypeData = 0, kTypeReceipt = 1 };
 enum : uint8_t { kFlagVideo = 0x01, kFlagTrial = 0x02 };  // DATA flags byte
 constexpr uint8_t kFcRetry = 0x08;  // frame control byte 1, bit 3
@@ -147,6 +151,23 @@ inline std::optional<FrameView> view_mpdu(const uint8_t* d, size_t len) {
   return v;
 }
 
+// ---- WIRE §4: the control tag (D29) ------------------------------------------
+
+// The 8-byte tag a control DATA frame ends in: SipHash-2-4 under the PSK over
+// the receiver's control nonce (LE), addr1..addr3 and the link header plus
+// payload, i.e. the MPDU without frame control, duration, sequence control
+// (the chip may set Retry and the sequence) and the tag itself. `len` is the
+// MPDU length WITHOUT the tag.
+inline uint64_t control_tag(const Psk& k, uint32_t nonce, const uint8_t* mpdu, size_t len) {
+  uint8_t n[4];
+  put_le32(n, nonce);
+  SipHash24 s(k);
+  s.update(n, 4);
+  s.update(mpdu + 4, 18);
+  s.update(mpdu + kDot11Len, len - kDot11Len);
+  return s.final();
+}
+
 // ---- WIRE §5: RECEIPT payload ------------------------------------------------
 
 struct Receipt {
@@ -154,7 +175,7 @@ struct Receipt {
   uint32_t highest = 0;
   uint32_t unique = 0;
   uint32_t retried = 0;
-  uint32_t trials = 0;
+  uint32_t ctl_nonce = 0;  // D29: this end's control nonce; 0 = it holds no PSK
   uint8_t heard_ago = 255;
 };
 
@@ -163,7 +184,7 @@ inline void encode_receipt(const Receipt& r, uint8_t* out) {
   put_le32(out + 4, r.highest);
   put_le32(out + 8, r.unique);
   put_le32(out + 12, r.retried);
-  put_le32(out + 16, r.trials);
+  put_le32(out + 16, r.ctl_nonce);
   out[20] = r.heard_ago;
   out[21] = out[22] = out[23] = 0;
 }
@@ -175,7 +196,7 @@ inline std::optional<Receipt> decode_receipt(const uint8_t* p, size_t len) {
   r.highest = get_le32(p + 4);
   r.unique = get_le32(p + 8);
   r.retried = get_le32(p + 12);
-  r.trials = get_le32(p + 16);
+  r.ctl_nonce = get_le32(p + 16);
   r.heard_ago = p[20];
   return r;
 }

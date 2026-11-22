@@ -15,14 +15,19 @@
 //
 // The capacity statement (§6, WIRE §9) goes every 100 ms to each
 // --statement-out socket, from the main thread, never waiting.
+//
+// Control needs --psk on both ends (D29): without it there is no control
+// stream, and the control sockets are refused.
 #include <poll.h>
 #include <signal.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
 #include <deque>
 #include <chrono>
+#include <cctype>
 #include <cinttypes>
 #include <condition_variable>
 #include <cstdio>
@@ -63,7 +68,32 @@ struct Opts {
   unsigned tx_report = 8;  // a TX report on every Nth frame; 0: none (ARCHITECTURE §8, D25)
   bool mute = false;       // bench: no ACKs, no receipts, so the peer stays down and sends blind (D23)
   bool verbose = false;
+  std::string psk;         // D29: the PSK file; empty = no control
 };
+
+// D29: a PSK file is 32 hex digits (optionally a trailing newline), readable
+// by its owner only.
+bool load_psk(const std::string& path, Psk* k, std::string* err) {
+  struct stat sb;
+  if (stat(path.c_str(), &sb) != 0) return *err = "psk: cannot stat " + path, false;
+  if (sb.st_mode & 077) return *err = "psk: " + path + " is readable by others (chmod 600)", false;
+  FILE* f = std::fopen(path.c_str(), "r");
+  if (!f) return *err = "psk: cannot open " + path, false;
+  char hex[40] = {};
+  const size_t n = std::fread(hex, 1, sizeof hex - 1, f);
+  std::fclose(f);
+  size_t len = n;
+  while (len && (hex[len - 1] == '\n' || hex[len - 1] == '\r')) len--;
+  if (len != 32) return *err = "psk: " + path + " must hold 32 hex digits", false;
+  for (size_t i = 0; i < 16; i++) {
+    unsigned b;
+    if (!std::isxdigit(uint8_t(hex[2 * i])) || !std::isxdigit(uint8_t(hex[2 * i + 1])) ||
+        std::sscanf(hex + 2 * i, "%2x", &b) != 1)
+      return *err = "psk: " + path + " must hold 32 hex digits", false;
+    (*k)[i] = uint8_t(b);
+  }
+  return true;
+}
 
 void usage() {
   std::fprintf(stderr,
@@ -78,6 +108,8 @@ void usage() {
                "  --control-out PATH   send received control datagrams to this socket\n"
                "  (a PATH may be @name: an abstract socket; waybeam_venc unix://name sends to @name;\n"
                "   an output is an absolute path, @name, or udp://A.B.C.D:PORT, e.g. waybeam-hub's RTP input)\n"
+               "  --psk FILE           the pre-shared key, 32 hex digits, mode 600: control works only with\n"
+               "                       the same key on both ends (D29); without it, video only\n"
                "  --statement-out PATH send the capacity statement here every 100 ms (repeatable)\n"
                "  --http-port N        the link health page and /health JSON (default 8093; 0 = off)\n"
                "  --tx-report N        a chip TX report on every Nth frame, the health report's airings\n"
@@ -105,6 +137,7 @@ bool parse(int argc, char** argv, Opts* o) {
     else if (a == "--statement-out" && (v = val())) o->statement_out.push_back(v);
     else if (a == "--http-port" && (v = val())) o->http_port = uint16_t(std::atoi(v));
     else if (a == "--tx-report" && (v = val())) o->tx_report = unsigned(std::atoi(v));
+    else if (a == "--psk" && (v = val())) o->psk = v;
     else if (a == "--mute") o->mute = true;
     else if (a == "-v") o->verbose = true;
     else return false;
@@ -112,6 +145,10 @@ bool parse(int argc, char** argv, Opts* o) {
   if (o->adapter.empty() || o->role > 1) return false;
   if (o->home < kFloorMcs || o->home > kTopMcs) return false;  // D15
   if (o->channel < 36) return false;  // 5 GHz only (§3)
+  if (o->psk.empty() && (!o->control_in.empty() || !o->control_out.empty())) {
+    std::fprintf(stderr, "--control-in/--control-out need --psk (D29)\n");
+    return false;
+  }
   return true;
 }
 
@@ -136,6 +173,7 @@ struct State {
   uint64_t judged_delivered = 0, judged_lost = 0, judged_retried = 0;
   uint64_t rx_delivered[2] = {}, rx_dup = 0, heard = 0;
   uint64_t in_bad = 0;         // empty or oversize datagrams (WIRE §4), not sent
+  uint64_t sec_ctl_bad_tag = 0, sec_ctl_ok = 0;  // this second: tags that failed, and control delivered (D29)
   int64_t rssi_sum = 0;
   uint64_t rssi_n = 0;
   // Receipts, the beacon (§5.3): own sends that failed; the peer's lost
@@ -166,6 +204,15 @@ int main(int argc, char** argv) {
     return 64;
   }
   auto logger = std::make_shared<Logger>();
+  std::optional<Psk> psk;
+  if (!o.psk.empty()) {
+    std::string err;
+    psk.emplace();
+    if (!load_psk(o.psk, &*psk, &err)) {
+      std::fprintf(stderr, "%s\n", err.c_str());
+      return 64;
+    }
+  }
 
   // Sockets before the radio: a bad path fails fast without claiming USB.
   DgramIn in[2];  // by Stream; each unlinks its own socket file on any exit
@@ -230,6 +277,8 @@ int main(int argc, char** argv) {
   lc.role = o.role;
   lc.epoch = epoch;
   lc.home = o.home;
+  lc.psk = psk;
+  lc.ctl_nonce = draw_epoch();  // random, never 0 (D29)
   State st(lc);
   std::atomic<int> exit_code{0};
 
@@ -254,7 +303,7 @@ int main(int argc, char** argv) {
         long len;
         while ((len = in[size_t(s)].recv(buf.data(), buf.size())) >= 0) {
           std::lock_guard<std::mutex> lk(st.mu);
-          if (len == 0 || size_t(len) > kMaxPayload) {  // WIRE §4: 1..3800 bytes
+          if (len == 0 || size_t(len) > (s == Stream::Video ? kMaxPayload : kMaxControl)) {  // WIRE §4
             st.in_bad++;
             continue;
           }
@@ -355,6 +404,9 @@ int main(int argc, char** argv) {
   const uint64_t t0 = now_us();
   uint64_t next_live = t0 + kLiveIntervalUs;
   std::string verdict = "\"v\":\"down\",\"r\":[]";
+  // D29, for the page: no key / peer has no key / key mismatch (a second of
+  // failed tags and none verified while up) / ok.
+  const char* ctl_status = psk ? "ok" : "no key";
   RxFrame fr;
   // Received video goes through the venc FEC filter (D3): this thread only.
   FecFilter fec([&out](const uint8_t* p, size_t n) { out[1].send(p, n); });
@@ -390,8 +442,11 @@ int main(int argc, char** argv) {
           }
         } else if (v.kind == Verdict::Kind::Deliver) {
           st.rx_delivered[v.video ? 1 : 0]++;
+          st.sec_ctl_ok += !v.video;
         } else if (v.drop == Drop::Duplicate) {
           st.rx_dup++;
+        } else if (v.drop == Drop::BadTag) {
+          st.sec_ctl_bad_tag++;
         }
       }
       // Outside the lock, never blocking (§5.6); the payload lives in `fr`.
@@ -437,12 +492,12 @@ int main(int argc, char** argv) {
           "{\"t\":%" PRIu64 ",\"up\":%s,%s,\"q\":%u,\"d\":%" PRIu64 ",\"l\":%" PRIu64 ",\"b\":%" PRIu64
           ",\"tn\":%" PRIu64 ",\"ta\":%" PRIu64 ",\"cd\":%" PRIu64 ",\"hd\":%" PRIu64 ",\"rv\":%" PRIu64
           ",\"rh\":%" PRIu64 ",\"ru\":%" PRIu64 ",\"rs\":%" PRId64 ",\"rn\":%" PRIu64 ",\"ra\":%" PRIu64
-          ",\"fr\":%" PRIu64 ",\"ff\":%" PRIu64 ",\"fp\":%" PRIu64 ",\"am\":%.2f,\"gm\":%u}",
+          ",\"fr\":%" PRIu64 ",\"ff\":%" PRIu64 ",\"fp\":%" PRIu64 ",\"am\":%.2f,\"gm\":%u,\"cs\":\"%s\"}",
           (now - t0) / 1000, s.link_up ? "true" : "false", verdict.c_str(), s.queue_ms, hs.delivered, hs.lost, blind,
           hs.txr_n, hs.txr_airings, hs.txr_retry_drops + hs.txr_expired, hs.expired_video + hs.overflow_video,
           hs.rx_video, hs.rx_highest, hs.rx_unique, hs.rssi_sum, hs.rssi_n, rcpt_age_ms, fec.recovered,
           fec.failed_blocks, fec.parity_pkts, kHealthAiringsMax,
-          kHealthReceiptGapMs);
+          kHealthReceiptGapMs, ctl_status);
       http.publish_live(live);
     }
     if (now < next_sec) continue;
@@ -474,7 +529,9 @@ int main(int argc, char** argv) {
         ",\"rejected\":%" PRIu64 ",\"gap_max_ms\":%.1f,\"tx_gap_max_ms\":%.1f},"
         "\"out\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"absent\":%" PRIu64 ",\"full\":%" PRIu64
         ",\"errors\":%" PRIu64 ",\"statements\":%" PRIu64 ",\"statements_missed\":%" PRIu64 "},"
-        "\"fec\":{\"recovered\":%" PRIu64 ",\"failed_blocks\":%" PRIu64 ",\"parity\":%" PRIu64 "},",
+        "\"fec\":{\"recovered\":%" PRIu64 ",\"failed_blocks\":%" PRIu64 ",\"parity\":%" PRIu64 "},"
+        "\"ctl\":{\"status\":\"%s\",\"peer_nonce\":%s,\"no_key\":%" PRIu64 ",\"bad_tag\":%" PRIu64
+        ",\"new_epoch\":%" PRIu64 "},",
         sec_n, s.link_up ? "true" : "false", l.video_mcs(), s.queue_ms, s.capacity_kbps,
         qs.queued[1], qs.queued[0], st.in_bad, qs.expired[1], qs.expired[0], qs.overflow[1], qs.overflow[0],
         st.sent[1], st.sent[0], st.blind, st.send_fail, st.judged_delivered, st.judged_lost, st.judged_retried, st.sec_video_wait_max_ms, st.sec_video_send_max_us,
@@ -484,7 +541,12 @@ int main(int argc, char** argv) {
         double(st.sec_rcpt_tx_gap_max_us) / 1000.0,
         out[1].sent, out[0].sent,
         out[0].absent + out[1].absent, out[0].full + out[1].full, out[0].errors + out[1].errors, stmt_sent,
-        stmt_missed, fec.recovered, fec.failed_blocks, fec.parity_pkts);
+        stmt_missed, fec.recovered, fec.failed_blocks, fec.parity_pkts,
+        (ctl_status = !psk ? "no key" : !l.peer_nonce() && s.link_up ? "peer has no key"
+                    : st.sec_ctl_bad_tag && !st.sec_ctl_ok && s.link_up ? "key mismatch" : "ok"),
+        l.peer_nonce() ? "true" : "false", l.receiver().drops(Drop::NoKey), l.receiver().drops(Drop::BadTag),
+        l.receiver().drops(Drop::NewControlEpoch));
+    st.sec_ctl_bad_tag = st.sec_ctl_ok = 0;
     const HealthSample hs = sample(s.link_up, rc);
     st.sec_rcpt_gap_max_us = st.sec_rcpt_tx_gap_max_us = st.sec_video_wait_max_ms = st.sec_video_send_max_us = 0;
     const Health h = assess(hs_prev, hs);

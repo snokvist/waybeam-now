@@ -12,7 +12,7 @@ replace them.
 | Doc | What it is |
 |---|---|
 | `docs/ARCHITECTURE.md` | The design: the operator's rulings (D1–D19), every best-guess number with the cell that overturns it (§9), guardrails (§10), the kill cells (§11) |
-| `docs/WIRE.md` | Wire format v2, byte level, with the receiver rules (§7) and sender arithmetic (§8). **v2 is law** |
+| `docs/WIRE.md` | Wire format v3, byte level, with the receiver rules (§7) and sender arithmetic (§8). **v3 is law** once frozen (see its version note) |
 | `docs/BENCH.md` | The bench cells and `## Results`, the record |
 | `docs/DISTRIBUTION.md` | The lean camera image, installing venc and waybeam-now by hand, the planned releases, and upstream follow-ups |
 
@@ -22,7 +22,8 @@ Design history before this repo: waybeam-p2p PR #23.
 
 - `include/now/` is the pure core: no devourer, no I/O, header comments are
   the contracts.
-  - `wire.h`: codec
+  - `wire.h`: codec, including the control tag (D29)
+  - `siphash.h`: SipHash-2-4, the tag's MAC
   - `receiver.h`: WIRE §7
   - `sender.h`: WIRE §8 + link up/down
   - `queue.h`: the two stream queues (drop-oldest bounds, deadlines, priority)
@@ -63,7 +64,9 @@ Or use the `/build-test` skill.
 - The D rows in ARCHITECTURE §2 are the operator's rulings. Never add,
   change or drop one without the operator. Everything else is a best guess,
   and the bench may overturn it.
-- WIRE v2 does not change. A change is a new version number, never a flag.
+- WIRE does not change within a version. A change is a new version number, never a flag. v3 is
+  being completed (proposal #41: RC slot and link command); until it is frozen both ends run the
+  same build.
 - If a bench result contradicts a doc, change the doc in the same commit
   (the §9 row and the BENCH.md entry). Then stop and report before any
   design change.

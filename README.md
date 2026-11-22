@@ -67,8 +67,15 @@ sudo timeout -k 2 600 build/now_link --adapter 0bda:f72b --role 1 --video-out ud
 ```
 
 `now_link --help` lists the rest: `--channel`, `--home`, `--txpwr-qdb`,
-`--control-in`/`--control-out`, `--statement-out`. A viewer recipe is in
+`--control-in`/`--control-out`, `--psk`, `--statement-out`. A viewer recipe is in
 `docs/DISTRIBUTION.md` §4.
+
+Control needs the same pre-shared key on both ends (`--psk FILE`, 32 hex
+digits, mode 600); video works without one:
+
+```bash
+head -c 16 /dev/urandom | hexdump -e '16/1 "%02x"' > /etc/waybeam-now/psk && chmod 600 /etc/waybeam-now/psk
+```
 
 ## Bench
 
@@ -84,7 +91,7 @@ sudo timeout -k 2 30 build/now_bench --adapter <B> --role 1 --pps sat --mcs 4 --
 ## Docs
 
 - `docs/ARCHITECTURE.md`: the design and the operator's rulings.
-- `docs/WIRE.md`: the wire format, version 2.
+- `docs/WIRE.md`: the wire format, version 3.
 - `docs/BENCH.md`: the bench cells and results.
 - `docs/DISTRIBUTION.md`: the lean camera image, installing the userspace,
   the planned releases, and upstream follow-ups.
