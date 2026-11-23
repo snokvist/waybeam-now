@@ -19,6 +19,7 @@ case "$1" in
 start)
 	[ -n "$(pid)" ] && { echo "wbn-settings already running"; exit 0; }
 	printf "Starting wbn-settings: "
+	rm -f "$PIDFILE"  # not ours (pid above): start-stop-daemon would trust it
 	start-stop-daemon -S -b -m -p "$PIDFILE" -x /bin/busybox -- httpd -f -c /dev/null -p "$PORT" -h "$WWW"
 	sleep 0.5
 	[ -n "$(pid)" ] || { echo "FAILED (port $PORT taken?)"; exit 1; }

@@ -73,13 +73,12 @@ $("health").href = `http://${location.hostname}:8093/`;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"})[c]);
 class Busy extends Error {}  // venc is restarting (503) or not answering: worth a retry
-async function api(path) {
+// restarting: during an apply, where a 404 also means "still starting" (a
+// restarted venc answers "no matching route" before its API routes are up).
+async function api(path, restarting = false) {
   let r;
   try { r = await fetch(path, {cache: "no-store"}); } catch (e) { throw new Busy("venc not answering"); }
-  // 503: venc is pausing to restart. 404: a restarted venc answers before its
-  // API routes are registered ("no matching route"); every path used here
-  // exists on a running venc, so a 404 means "still starting" too.
-  if (r.status === 503 || r.status === 404) throw new Busy("venc restarting");
+  if (r.status === 503 || restarting && r.status === 404) throw new Busy("venc restarting");
   const j = await r.json();
   if (!r.ok || j.ok === false) throw new Error(j.error?.message || j.error || `${path}: HTTP ${r.status}`);
   return j.data;
@@ -136,12 +135,13 @@ function steps(p) {
 async function waitVenc() {
   for (let i = 0; i < 60; i++) {
     await sleep(500);
-    try { await api("/api/v1/version"); return; } catch (e) { if (!(e instanceof Busy)) throw e; }
+    try { await api("/api/v1/version", true); return; } catch (e) { if (!(e instanceof Busy)) throw e; }
   }
   throw new Error("venc did not come back within 30 s");
 }
 async function applyPreset() {
   const p = chosen;
+  let err = "";
   busy = true;
   renderVideo();
   try {
@@ -149,18 +149,17 @@ async function applyPreset() {
       $("vnote").textContent = `setting ${k} = ${v} …`;
       let d;
       for (let t = 0; ; t++) {  // only while venc is restarting from the step before
-        try { d = await api(`/api/v1/set?${k}=${encodeURIComponent(v)}`); break; }
+        try { d = await api(`/api/v1/set?${k}=${encodeURIComponent(v)}`, true); break; }
         catch (e) { if (!(e instanceof Busy) || t >= 20) throw e; await sleep(1000); }
       }
       if (d.reinit_pending) { await sleep(1000); await waitVenc(); }
     }
     chosen = null;
-  } catch (e) {
-    $("vnote").innerHTML = `<span class="bad">${esc(e.message)}</span>`;
-  }
+  } catch (e) { err = e.message; }
   busy = false;
-  try { await loadVideo(); } catch (e) { /* the note above already says why */ }
-  if (!isCurrent(p)) $("vnote").innerHTML += ` <span class="bad">— ${p.id} only partly applied</span>`;
+  try { await loadVideo(); } catch (e) { err = err || e.message; }
+  if (err || !isCurrent(p))  // after loadVideo, which rewrites the note
+    $("vnote").innerHTML = `<span class="bad">${esc(p.id)} ${isCurrent(p) ? "applied" : "only partly applied"}${err ? `: ${esc(err)}` : ""}</span>`;
 }
 $("apply").onclick = applyPreset;
 

@@ -292,7 +292,8 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
   - The key and the services go through `S99wbn-settings`: busybox `httpd` on
     **:8096** running one CGI (`/usr/share/wbn/www/cgi-bin/settings`). There
     is no login, as with venc's API: the tunnel key is the boundary. A change
-    is accepted only from the camera's own page (Origin or Referer), every
+    is accepted only from the camera's own page (Origin or Referer), opened by
+    its IP address or a `.local` name (a rebound DNS name is refused), every
     value is checked against a fixed pattern, and only the `UART=` / `ARGS=`
     lines of the two confs and the key file are written.
 - **Before a bench run by hand,** stop the service

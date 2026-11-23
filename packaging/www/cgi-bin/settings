@@ -11,7 +11,9 @@
 # No login (operator ruling, as venc's API): the tunnel key is the boundary.
 # A POST must come from the camera's own page (Origin, else Referer, names
 # this host on port 80), so another web page a LAN user opens cannot change
-# the key or the services. Every value is checked against a fixed pattern
+# the key or the services. The host must be an IPv4 address or a .local
+# name: a page cannot rebind either to the camera (DNS rebinding would make
+# its own name pass the Origin check). Every value is checked against a fixed pattern
 # before any file changes, and only the UART= / ARGS= lines of the confs it
 # owns are edited. The init scripts source those confs, so nothing outside
 # [A-Za-z0-9 ._:/=-] is ever written there. ROOT=<dir> works under that
@@ -41,7 +43,7 @@ conf_get() { sed -n "s/^$2=\"\{0,1\}\([^\"]*\)\"\{0,1\}\$/\1/p" "$ETC/wbn_$1.con
 # Whether every such line is in that plain form (an operator's edit may not be).
 conf_plain() {
 	! grep "^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}$2=" "$ETC/wbn_$1.conf" 2>/dev/null |
-		grep -qv "^$2=\"\{0,1\}[^\"]*\"\{0,1\}\$"
+		grep -qvE "^$2=(\"[^\"]*\"|[^\"]*)\$"
 }
 svc() { case $1 in rc) echo S97wbn-rc ;; osd) echo S98wbn-osd ;; esac; }
 
@@ -66,6 +68,9 @@ state() {
 
 [ "${REQUEST_METHOD:-GET}" = GET ] && { state; exit 0; }
 [ "$REQUEST_METHOD" = POST ] || reply false "GET or POST only"
+case ${HTTP_HOST%:*} in
+"" | *[!0-9.]*) case ${HTTP_HOST%:*} in *?.local) ;; *) reply false "open the page by the camera's IP address" ;; esac ;;
+esac
 if [ -n "${HTTP_ORIGIN:-}" ]; then
 	[ "$HTTP_ORIGIN" = "$PAGE" ] || reply false "only the camera's own page may change settings"
 else
@@ -80,7 +85,7 @@ body=$(head -c "$CONTENT_LENGTH")
 field() { printf '%s\n' "$body" | tr '&' '\n' | sed -n "s/^$1=//p" | head -n 1 | sed 's/%2[Ff]/\//g'; }
 
 # A conf line set to a value already checked by safe() (checked again here).
-set_line() { safe "$3" && sed -i "s|^$2=.*|$2=\"$3\"|" "$ETC/wbn_$1.conf"; }
+set_line() { grep -q "^$2=" "$ETC/wbn_$1.conf" && safe "$3" && sed -i "s|^$2=.*|$2=\"$3\"|" "$ETC/wbn_$1.conf"; }
 restart() {
 	[ -n "$ROOT" ] && return 0
 	"/etc/init.d/$(svc "$1")" stop > /dev/null 2>&1

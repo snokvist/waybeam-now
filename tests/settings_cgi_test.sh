@@ -18,9 +18,9 @@ KEY=0123456789abcdef0123456789ABCDEF
 echo "$KEY" > "$R/etc/waybeam-now/psk"
 fail=0
 get() { ROOT=$R REQUEST_METHOD=GET $SH "$CGI" | sed '1,/^\r*$/d'; }
-# A POST from the camera's own page: Origin http://cam (venc, port 80).
-post() { printf '%s' "$1" | ROOT=$R REQUEST_METHOD=POST CONTENT_LENGTH=${2:-${#1}} HTTP_HOST=cam:8096 \
-	HTTP_ORIGIN=${ORIGIN-http://cam} HTTP_REFERER=${REFERER:-} $SH "$CGI" | sed '1,/^\r*$/d'; }
+# A POST from the camera's own page: Origin http://192.168.2.50 (venc, :80).
+post() { printf '%s' "$1" | ROOT=$R REQUEST_METHOD=POST CONTENT_LENGTH=${2:-${#1}} HTTP_HOST=${HOST:-192.168.2.50}:8096 \
+	HTTP_ORIGIN=${ORIGIN-http://${HOST:-192.168.2.50}} HTTP_REFERER=${REFERER:-} $SH "$CGI" | sed '1,/^\r*$/d'; }
 okis() { [ "$(printf %s "$1" | js "d[\"ok\"]")" = "$2" ]; }
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 js() { python3 -I -c "import json,sys; d=json.loads(sys.stdin.read()); print($1)"; }
@@ -70,8 +70,10 @@ r=$(ORIGIN= REFERER=http://evil.example/x post 'action=key&key=0123456789abcdef0
 check "refused: another site's Referer (text/plain form)" 'okis "$r" False'
 r=$(ORIGIN= post 'action=key&key=0123456789abcdef0123456789abcdef')
 check "refused: neither Origin nor Referer" 'okis "$r" False'
-r=$(ORIGIN=http://cam:8096 post 'action=key&key=0123456789abcdef0123456789abcdef')
+r=$(ORIGIN=http://192.168.2.50:8096 post 'action=key&key=0123456789abcdef0123456789abcdef')
 check "refused: the CGI's own port as Origin" 'okis "$r" False'
+r=$(HOST=evil.example post 'action=key&key=0123456789abcdef0123456789abcdef')
+check "refused: a rebound name (Host and Origin agree)" 'okis "$r" False'
 check "refusals changed no file" '[ "$(sums)" = "$before" ] && [ ! -e x ] && [ ! -e "$R/x" ]'
 
 sed -i 's/^ARGS=.*/ARGS="--bind 10.5.0.10 --stats-s 5"/' "$R/etc/waybeam-now/wbn_rc.conf"
@@ -81,11 +83,19 @@ sed -i 's/^ARGS=.*/ARGS="--grid 60x22" # INAV/' "$R/etc/waybeam-now/wbn_osd.conf
 before=$(sums)
 r=$(post 'action=service&name=osd&enabled=0')
 check "refused: an operator ARGS line not in plain form, no file changed" 'okis "$r" False && [ "$(sums)" = "$before" ]'
+printf 'ARGS="--x\n--y"\n' >> "$R/etc/waybeam-now/wbn_osd.conf"
+before=$(sums)
+r=$(post 'action=service&name=osd&enabled=0')
+check "refused: a multi-line ARGS value, no file changed" 'okis "$r" False && [ "$(sums)" = "$before" ]'
+sed -i '/^ARGS="--x$/d; /^--y"$/d' "$R/etc/waybeam-now/wbn_osd.conf"
 sed -i 's/^ARGS=.*/ARGS="--grid 60x22;reboot"/' "$R/etc/waybeam-now/wbn_osd.conf"
 before=$(sums)
 r=$(post 'action=service&name=osd&enabled=0')
 check "refused: unsafe ARGS kept, UART untouched" 'okis "$r" False && [ "$(sums)" = "$before" ]'
 sed -i 's/^ARGS=.*/ARGS=""/' "$R/etc/waybeam-now/wbn_osd.conf"
+
+r=$(HOST=waybeam.local post 'action=service&name=rc&enabled=0')
+check "a .local name may save" 'okis "$r" True'
 
 NEW=fedcba9876543210fedcba9876543210
 : > "$R/etc/waybeam-now/psk.new"; chmod 644 "$R/etc/waybeam-now/psk.new"
