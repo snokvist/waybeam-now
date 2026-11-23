@@ -1,0 +1,27 @@
+#!/bin/sh
+# The settings endpoint (docs/DISTRIBUTION.md §4): busybox httpd on :8096
+# running packaging/www/cgi-bin/settings. On by default: it is the way in to
+# the other settings, and opens no UART. Stop is SIGTERM only.
+
+PIDFILE=/tmp/wbn-settings.pid
+WWW=/usr/share/wbn/www
+PORT=8096
+
+running() { p=$(cat "$PIDFILE" 2>/dev/null) && [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
+
+case "$1" in
+start)
+	running && { echo "wbn-settings already running"; exit 0; }
+	printf "Starting wbn-settings: "
+	start-stop-daemon -S -b -m -p "$PIDFILE" -x /bin/busybox -- httpd -f -p "$PORT" -h "$WWW"
+	echo "OK"
+	;;
+stop)
+	printf "Stopping wbn-settings: "
+	running && kill "$(cat "$PIDFILE")"
+	rm -f "$PIDFILE"
+	echo "OK"
+	;;
+restart) "$0" stop; "$0" start ;;
+*) echo "Usage: $0 {start|stop|restart}"; exit 1 ;;
+esac

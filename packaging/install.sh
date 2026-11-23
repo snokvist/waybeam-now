@@ -12,11 +12,11 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 MANIFEST="$HERE/MANIFEST"
 ROOT=${ROOT:-}
-SERVICES="S96waybeam-now S97wbn-rc S98wbn-osd"  # started in this order
+SERVICES="S96waybeam-now S97wbn-rc S98wbn-osd S99wbn-settings"  # started in this order
 # Stopped in reverse: the OSD (overlay teardown) is the likeliest to fail, and
 # an install that aborts then has not yet stopped now_link, the link the
 # camera may only be reachable through.
-STOP_ORDER="S98wbn-osd S97wbn-rc S96waybeam-now"
+STOP_ORDER="S99wbn-settings S98wbn-osd S97wbn-rc S96waybeam-now"
 kept() { case $1 in /etc/waybeam-now/*.conf | /etc/waybeam-now/psk) ;; *) return 1 ;; esac; }
 MARGIN_KB=256
 

@@ -1,0 +1,205 @@
+<!doctype html>
+<!-- The lean camera's settings page (docs/DISTRIBUTION.md §4). venc serves it
+     in place of its own page (/usr/share/www/dashboard.html), so the video
+     goes through venc's API on this origin; the link key and the RC / OSD
+     services go through waybeam-now's CGI on :8096 (S99wbn-settings). One
+     file, no external resources: venc serves nothing else. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Camera settings</title>
+<style>
+:root{--bg:#f4f5f7;--fg:#1b1f27;--mute:#667085;--card:#fff;--line:#e2e5ea;--acc:#2563eb;--ok:#15803d;--bad:#b42318}
+@media (prefers-color-scheme:dark){:root{--bg:#111318;--fg:#e6e8ec;--mute:#98a2b3;--card:#1a1d24;--line:#2a2f3a;--acc:#60a5fa;--ok:#4ade80;--bad:#f87171}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,sans-serif}
+main{max-width:640px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:4px 0 2px}
+.sub{color:var(--mute);font-size:13px;margin-bottom:12px}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin:12px 0}
+h2{font-size:16px;margin:0 0 10px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+button{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer}
+button.on{border-color:var(--acc);color:var(--acc);font-weight:600}
+button.go{background:var(--acc);border-color:var(--acc);color:#fff}
+button:disabled{opacity:.45;cursor:default}
+select,input[type=text]{font:inherit;padding:7px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
+input[type=text]{flex:1;min-width:0;font-family:ui-monospace,monospace}
+.mute{color:var(--mute);font-size:13px}
+.ok{color:var(--ok)}.bad{color:var(--bad)}
+.key{font-family:ui-monospace,monospace;word-break:break-all;padding:8px;border:1px dashed var(--acc);border-radius:8px}
+a{color:var(--acc)}
+</style>
+</head>
+<body>
+<main>
+<h1>Camera settings</h1>
+<div class="sub" id="who">…</div>
+
+<section>
+<h2>Video</h2>
+<div class="row" id="presets"></div>
+<div class="row"><button class="go" id="apply" disabled>Apply</button><span class="mute" id="vnote"></span></div>
+<div class="mute">The video stops for a few seconds while the encoder restarts.</div>
+</section>
+
+<section id="keycard">
+<h2>Link key</h2>
+<div class="row"><span id="keystate" class="mute">…</span></div>
+<div class="row"><input type="text" id="keyin" placeholder="32 hex digits" maxlength="32" autocomplete="off" spellcheck="false"><button id="keysave">Save key</button></div>
+<div class="row"><button id="keygen">Generate a new key</button></div>
+<div class="row" id="keyout" hidden></div>
+<div class="mute">The link (and this page) drops until the ground holds the same key.</div>
+</section>
+
+<section id="svc-rc"></section>
+<section id="svc-osd"></section>
+
+<div class="mute">Link channel and scan: <a id="health" href="#">link health page</a>.</div>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const CGI = `http://${location.hostname}:8096/cgi-bin/settings`;
+const PRESETS = [
+  {id: "1080p60", w: 1920, h: 1080, fps: 60},
+  {id: "1080p90", w: 1920, h: 1080, fps: 90},
+  {id: "720p100", w: 1280, h: 720, fps: 100},
+];
+let venc = {}, chosen = null, st = null;
+$("health").href = `http://${location.hostname}:8093/`;
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function api(path) {
+  const r = await fetch(path, {cache: "no-store"});
+  const j = await r.json();
+  if (!r.ok || j.ok === false) throw new Error(j.error?.message || j.error || `${path}: HTTP ${r.status}`);
+  return j.data;
+}
+
+// The sensor mode for a preset: 16:9, at least the preset's size, the fps in
+// range; the smallest such mode, then the slowest (venc's auto pick takes a
+// 2952x1656 crop for 1080p60 on the imx415, so the page sets it itself).
+function pickMode(modes, p) {
+  const ok = modes.filter(m => Math.abs(m.width / m.height - 16 / 9) < 0.02 && m.width >= p.w &&
+    m.height >= p.h && m.max_fps >= p.fps && m.min_fps <= p.fps);
+  ok.sort((a, b) => a.width * a.height - b.width * b.height || a.max_fps - b.max_fps);
+  return ok.length ? ok[0].index : null;
+}
+
+async function loadVideo() {
+  const [ver, cfg, modes] = await Promise.all([api("/api/v1/version"), api("/api/v1/config"), api("/api/v1/modes")]);
+  const c = cfg.config;
+  const list = modes.pads?.[0]?.modes || [];
+  venc = {backend: ver.backend, version: ver.app_version, size: c.video0.size, fps: c.video0.fps,
+          mode: c.sensor?.mode ?? -1, modes: list};
+  $("who").textContent = `${ver.backend} · venc ${ver.app_version} · ${c.video0.size} @ ${c.video0.fps} fps`;
+  const cur = PRESETS.find(p => c.video0.size === `${p.w}x${p.h}` && c.video0.fps === p.fps);
+  $("presets").replaceChildren(...PRESETS.map(p => {
+    const b = document.createElement("button");
+    p.mode = pickMode(list, p);
+    b.textContent = p.id;
+    b.disabled = p.mode === null;
+    b.title = p.mode === null ? "this sensor has no mode for it" : `sensor mode ${p.mode}`;
+    b.className = p === (chosen || cur) ? "on" : "";
+    b.onclick = () => { chosen = p; loadVideo(); };
+    return b;
+  }));
+  $("vnote").textContent = cur ? `now ${cur.id}` : "now custom";
+  $("apply").disabled = !chosen || chosen === cur && venc.mode === chosen.mode;
+}
+
+// One field at a time: venc refuses several restart-class fields in one set,
+// and each one restarts it. After every set, wait for venc to answer again.
+async function waitVenc() {
+  await sleep(1500);
+  for (let i = 0; i < 60; i++) {
+    try { await api("/api/v1/version"); return; } catch (e) { await sleep(500); }
+  }
+  throw new Error("venc did not come back within 30 s");
+}
+async function applyPreset() {
+  const p = chosen, steps = [];
+  if (venc.fps !== p.fps) steps.push(["video0.fps", p.fps]);
+  if (venc.mode !== p.mode) steps.push(["sensor.mode", p.mode]);
+  if (venc.size !== `${p.w}x${p.h}`) steps.push(["video0.size", `${p.w}x${p.h}`]);
+  $("apply").disabled = true;
+  try {
+    for (const [k, v] of steps) {
+      $("vnote").textContent = `setting ${k} = ${v} …`;
+      for (let t = 0; ; t++) {  // venc may still be restarting from the step before
+        try { await api(`/api/v1/set?${k}=${encodeURIComponent(v)}`); break; }
+        catch (e) { if (t >= 10) throw e; await sleep(1000); }
+      }
+      await waitVenc();
+    }
+    chosen = null;
+    await loadVideo();
+  } catch (e) {
+    $("vnote").innerHTML = `<span class="bad">${esc(e.message)}</span>`;
+    $("apply").disabled = false;
+  }
+}
+$("apply").onclick = applyPreset;
+
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"})[c]);
+
+async function cgi(form) {
+  const r = await fetch(CGI, form ? {method: "POST", body: new URLSearchParams(form)} : {cache: "no-store"});
+  return r.json();
+}
+
+function serviceCard(n, title, what) {
+  const s = st[n], el = $(`svc-${n}`);
+  if (!s) { el.hidden = true; return; }
+  const opts = [`<option value="">off</option>`].concat(st.uarts.map(u =>
+    `<option value="${esc(u)}"${u === s.uart ? " selected" : ""}>${esc(u)}</option>`));
+  const state = s.running ? `<span class="ok">running</span>` : s.uart ? `<span class="bad">not running</span>` : "off";
+  el.innerHTML = `<h2>${title}</h2><div class="mute">${what}</div>
+    <div class="row">UART <select id="${n}-uart">${opts.join("")}</select>
+    ${n === "rc" ? `<label><input type="checkbox" id="rc-tun"${s.tunnel ? " checked" : ""}> only through the tunnel</label>` : ""}
+    <button id="${n}-save">Save</button></div>
+    <div class="row mute">${state}${n === "osd" ? (s.font ? "" : ` · <span class="bad">no font in /usr/share/osd/</span>`) : ""}</div>
+    ${s.note ? `<div class="row mute">${esc(s.note)}</div>` : ""}
+    ${st.uarts.length ? "" : `<div class="mute">This camera has no free UART.</div>`}`;
+  $(`${n}-save`).onclick = async () => {
+    const uart = $(`${n}-uart`).value, form = {action: "service", name: n, enabled: uart ? 1 : 0, uart};
+    if (n === "rc") form.tunnel = $("rc-tun").checked ? 1 : 0;
+    $(`${n}-save`).disabled = true;
+    const r = await cgi(form);
+    if (!r.ok) alert(r.msg);
+    await loadSettings();
+  };
+}
+
+async function loadSettings() {
+  try { st = await cgi(); } catch (e) {
+    for (const id of ["keycard", "svc-rc", "svc-osd"]) $(id).innerHTML = `<div class="bad">Settings service on :8096 not reachable.</div>`;
+    return;
+  }
+  $("keystate").innerHTML = st.key ? `<span class="ok">A key is set.</span>` : `<span class="bad">No key: control and the tunnel are off.</span>`;
+  serviceCard("rc", "RC relay", "CRSF RC from the ground (UDP 14550) to the flight controller.");
+  serviceCard("osd", "OSD", "The flight controller's MSP DisplayPort OSD, drawn into the video.");
+}
+
+async function saveKey(form) {
+  if (!confirm("Change the link key? The link drops until the ground has the same key.")) return;
+  const r = await cgi(form);
+  if (!r.ok) { alert(r.msg); return; }
+  $("keyout").hidden = false;
+  $("keyout").innerHTML = r.key ? `<div>New key, shown once — copy it to the ground:</div><div class="key">${esc(r.key)}</div>` : esc(r.msg);
+  $("keyin").value = "";
+}
+$("keysave").onclick = () => {
+  const k = $("keyin").value.trim();
+  if (!/^[0-9a-fA-F]{32}$/.test(k)) { alert("The key is 32 hex digits."); return; }
+  saveKey({action: "key", key: k});
+};
+$("keygen").onclick = () => saveKey({action: "key", generate: 1});
+
+loadVideo().catch(e => { $("who").innerHTML = `<span class="bad">venc: ${esc(e.message)}</span>`; });
+loadSettings();
+</script>
+</body>
+</html>
