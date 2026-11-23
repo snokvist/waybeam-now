@@ -124,4 +124,7 @@ set_tests_properties(osd PROPERTIES LABELS now)
 # The settings page's CGI against a scratch root (needs python3 for JSON).
 add_test(NAME settings_cgi COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/settings_cgi_test.sh)
 set_tests_properties(settings_cgi PROPERTIES LABELS now)
+# The page's passphrase -> key derivation against sha256sum (skipped without node).
+add_test(NAME settings_page COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/settings_page_test.sh)
+set_tests_properties(settings_page PROPERTIES LABELS now SKIP_RETURN_CODE 77)
 # `ctest -L now`: devourer's own selftests are registered but never built here.

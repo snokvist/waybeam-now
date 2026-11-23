@@ -48,6 +48,7 @@ a{color:var(--acc)}
 <h2>Link key</h2>
 <div class="row"><span id="keystate" class="mute">…</span></div>
 <div class="row"><input type="text" id="keyin" placeholder="32 hex digits" maxlength="32" autocomplete="off" spellcheck="false"><button id="keysave">Save key</button></div>
+<div class="row"><input type="text" id="phrase" placeholder="passphrase, 8-63 characters" maxlength="63" autocomplete="off" spellcheck="false"><button id="phrasesave">Use passphrase</button></div>
 <div class="row"><button id="keygen">Generate a new key</button></div>
 <div class="row" id="keyout" hidden></div>
 <div class="mute">The link (and this page) drops until the ground holds the same key.</div>
@@ -204,26 +205,68 @@ async function loadSettings() {
   serviceCard("osd", "OSD", "The flight controller's MSP DisplayPort OSD, drawn into the video.");
 }
 
+// SHA-256 (FIPS 180-4) of bytes, as hex. crypto.subtle needs HTTPS and the
+// page is plain http, so it is computed here.
+function sha256hex(bytes) {
+  const K = [], H = [];
+  for (let n = 2, c = 0; c < 64; n++) {  // fractions of the primes' roots
+    let prime = true;
+    for (let d = 2; d * d <= n; d++) if (n % d === 0) prime = false;
+    if (!prime) continue;
+    if (c < 8) H[c] = n ** (1 / 2) * 2 ** 32 | 0;
+    K[c++] = n ** (1 / 3) * 2 ** 32 | 0;
+  }
+  const m = [...bytes, 0x80], bits = bytes.length * 8;
+  while (m.length % 64 !== 56) m.push(0);
+  for (let i = 7; i >= 0; i--) m.push(i >= 4 ? 0 : bits >>> 8 * i & 255);
+  const rotr = (x, r) => x >>> r | x << 32 - r;
+  for (let o = 0; o < m.length; o += 64) {
+    const w = [];
+    for (let i = 0; i < 64; i++) {
+      if (i < 16) { w[i] = m[o + 4 * i] << 24 | m[o + 4 * i + 1] << 16 | m[o + 4 * i + 2] << 8 | m[o + 4 * i + 3]; continue; }
+      const x = w[i - 15], y = w[i - 2];
+      w[i] = w[i - 16] + (rotr(x, 7) ^ rotr(x, 18) ^ x >>> 3) + w[i - 7] + (rotr(y, 17) ^ rotr(y, 19) ^ y >>> 10) | 0;
+    }
+    let [a, b, c, d, e, f, g, h] = H;
+    for (let i = 0; i < 64; i++) {
+      const t1 = h + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + (e & f ^ ~e & g) + K[i] + w[i] | 0;
+      const t2 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + (a & b ^ a & c ^ b & c) | 0;
+      h = g; g = f; f = e; e = d + t1 | 0; d = c; c = b; b = a; a = t1 + t2 | 0;
+    }
+    [a, b, c, d, e, f, g, h].forEach((v, i) => { H[i] = H[i] + v | 0; });
+  }
+  return H.map(v => (v >>> 0).toString(16).padStart(8, "0")).join("");
+}
+// The key from a passphrase, recreatable anywhere (docs/DISTRIBUTION.md §4):
+//   printf 'waybeam-now:%s' "$PHRASE" | sha256sum | cut -c1-32
+const phraseKey = p => sha256hex(new TextEncoder().encode(`waybeam-now:${p}`)).slice(0, 32);
+
 // The key is made here and shown before it is sent, so it is never lost to
 // a reply that does not arrive, and the camera never sends a key back.
-async function saveKey(k, fresh) {
-  const note = fresh ? `New key:\n\n${k}\n\nCopy it to the ground first. ` : "";
+async function saveKey(k, note) {
   if (!confirm(`${note}Change the link key? The link drops until the ground has the same key.`)) return;
   try {
     const r = await cgi({action: "key", key: k});
     $("keyout").hidden = false;
-    $("keyout").innerHTML = r.ok && fresh ? `<div>${esc(r.msg)}. The key you copied:</div><div class="key">${esc(k)}</div>` : esc(r.msg);
+    $("keyout").innerHTML = r.ok && note ? `<div>${esc(r.msg)}. The key:</div><div class="key">${esc(k)}</div>` : esc(r.msg);
   } catch (e) { alert(`Settings service not reachable: ${e.message}`); }
-  $("keyin").value = "";
+  $("keyin").value = $("phrase").value = "";
 }
 $("keysave").onclick = () => {
   const k = $("keyin").value.trim();
   if (!/^[0-9a-fA-F]{32}$/.test(k)) { alert("The key is 32 hex digits."); return; }
-  saveKey(k, false);
+  saveKey(k, "");
+};
+$("phrasesave").onclick = () => {
+  const p = $("phrase").value;
+  if (!/^[\x20-\x7e]{8,63}$/.test(p)) { alert("The passphrase is 8 to 63 plain ASCII characters."); return; }
+  const k = phraseKey(p);
+  saveKey(k, `Key from the passphrase:\n\n${k}\n\nSet the same passphrase (or this key) on the ground first. `);
 };
 $("keygen").onclick = () => {
   const b = crypto.getRandomValues(new Uint8Array(16));
-  saveKey(Array.from(b, x => x.toString(16).padStart(2, "0")).join(""), true);
+  const k = Array.from(b, x => x.toString(16).padStart(2, "0")).join("");
+  saveKey(k, `New key:\n\n${k}\n\nCopy it to the ground first. `);
 };
 
 loadVideo().catch(e => { $("who").innerHTML = `<span class="bad">venc: ${esc(e.message)}</span>`; });

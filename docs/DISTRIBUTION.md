@@ -283,8 +283,14 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     field per request and restarts for each: about 3 s per field on CV610,
     14.5 s on SSC338Q; fps alone is live on SSC338Q. A preset the sensor
     cannot do is greyed out.
-  - **Link key:** paste a key, or generate one in the browser. The page shows
-    it before sending; the camera never sends a key back. The link drops 2 s
+  - **Link key:** paste a key, type a passphrase, or generate one in the
+    browser. A passphrase (8 to 63 printable ASCII characters, as WPA2) makes
+    the key recreatable anywhere, like an ELRS binding phrase:
+    `printf 'waybeam-now:%s' "$PHRASE" | sha256sum | cut -c1-32`. The phrase
+    is the link's whole secret (it authenticates control, D29, and can be
+    tried offline against one recorded control frame), so make it long or
+    use several random words. The page shows the key before sending; the
+    camera never sends a key back. The link drops 2 s
     later until the ground holds the same key.
   - **RC relay** and **OSD:** the UART (the kernel console is not offered),
     RC's "only through the tunnel" (`--bind 10.5.0.1`), and each service's
