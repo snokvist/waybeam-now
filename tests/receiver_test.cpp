@@ -330,7 +330,7 @@ int main() {
     for (int i = 0; i < 300; i++) r = rx.make_receipt();
     CHECK(r.heard_ago == 255);
   }
-  // An ear (proposed D35): its frames deliver and count, but never mark the
+  // An ear (D35): its frames deliver and count, but never mark the
   // peer heard; the ACKing adapter's do.
   {
     Receiver rx(kId, 1);

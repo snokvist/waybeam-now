@@ -57,7 +57,7 @@ class FecFilter {
   void push(const uint8_t* d, size_t n, uint64_t now_us, uint32_t counter);
   void tick(uint64_t now_us);             // the stall backstop
   uint64_t due_us(uint64_t now_us) const;  // until tick() is needed; UINT64_MAX when nothing waits
-  // With an ear (proposed D35), L closes only once the ACKing adapter's
+  // With an ear (D35), L closes only once the ACKing adapter's
   // highest counter has reached L's: its retries may still fill a gap.
   bool hold_l = false;
   void reach(uint32_t acker_top);

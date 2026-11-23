@@ -1844,7 +1844,7 @@ No IDRs, and audio had 0 gaps.
   `expired_video` counts since now_link's start, which includes about 8 min
   with no ground.
 
-## 2026-11-23 — the ear (proposed D35), near field: P0 two grounds, P1 one ground with an ear
+## 2026-11-23 — the ear (D35), near field: P0 two grounds, P1 one ground with an ear
 
 **Setup.**
 - Camera: .232 (SSC338Q, RTL8812EU, link 5742, ch 124, now_link 948d796, venc 0.90.1 with FEC).

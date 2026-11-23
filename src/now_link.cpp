@@ -80,7 +80,7 @@ struct Opts {
   bool verbose = false;
   std::string psk;         // D29: the PSK file; empty = no control
   bool tun = false;        // D32: control is the IP tunnel wbn0
-  std::string ear;         // proposed D35: a second adapter that only receives (ground)
+  std::string ear;         // D35: a second adapter that only receives (ground)
 };
 
 // D29: a PSK file is 32 hex digits (optionally a trailing newline), readable
@@ -136,7 +136,7 @@ void usage() {
                "                       link stays down and its video arrives blind (D23); still delivers\n"
                "  --ear VID:PID[@BUS-PORT]  ground: a second adapter that only receives (no ACK, never\n"
                "                       sends), on the link's channel; its frames join the link's\n"
-               "                       (proposed D35)\n"
+               "                       (D35)\n"
                "  -v                   devourer log at info\n");
 }
 
@@ -362,7 +362,7 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "bring_up: %s\n", err.c_str());
     return 2;
   }
-  // The ear (proposed D35): no ACK responder (one ACKer), so no own_addr_only;
+  // The ear (D35): no ACK responder (one ACKer), so no own_addr_only;
   // it never sends. If it cannot open, the link runs without it.
   std::unique_ptr<Adapter> ear;
   if (!o.ear.empty()) {

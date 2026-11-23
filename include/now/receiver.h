@@ -68,7 +68,7 @@ class Receiver {
       : own_(node_addr(link_id, role)), peer_(node_addr(link_id, role ? 0 : 1)),
         group_(group_addr(link_id)), link_(link_addr(link_id)), psk_(psk), nonce_(nonce ? nonce : 1) {}
 
-  // `acker` false: from a ground's ear (proposed D35), a receive-only second
+  // `acker` false: from a ground's ear (D35), a receive-only second
   // adapter. Delivered and counted like any frame, but never marks the peer
   // heard (§7.5): heard_ago tells the peer its unicast will be ACKed.
   Verdict on_frame(const uint8_t* mpdu, size_t len, bool acker = true) {
