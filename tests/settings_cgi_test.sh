@@ -113,6 +113,11 @@ check "refusals changed no file" '[ "$(sums)" = "$before" ] && [ ! -e x ] && [ !
 sed -i 's/^ARGS=.*/ARGS="--bind 10.5.0.10 --stats-s 5"/' "$RCC"
 post 'action=mode&mode=wbnow&tunnel=0' > /dev/null
 check "tunnel off keeps --bind 10.5.0.10 and other options" 'grep -qx "ARGS=\"--bind 10.5.0.10 --stats-s 5\"" "$RCC"'
+post 'action=mode&mode=wbnow&tunnel=1&sticks=0' > /dev/null
+check "sticks off: --no-sticks beside the tunnel bind and the rest" 'grep -qx "ARGS=\"--bind 10.5.0.10 --stats-s 5 --bind 10.5.0.1 --no-sticks\"" "$RCC"'
+check "GET shows sticks off, tunnel on" '[ "$(get | js "d[\"rc\"][\"sticks\"], d[\"rc\"][\"tunnel\"]")" = "False True" ]'
+post 'action=mode&mode=wbnow&tunnel=1&sticks=1' > /dev/null
+check "sticks on removes only --no-sticks" 'grep -qx "ARGS=\"--bind 10.5.0.10 --stats-s 5 --bind 10.5.0.1\"" "$RCC" && [ "$(get | js "d[\"rc\"][\"sticks\"]")" = True ]'
 sed -i 's/^ARGS=.*/ARGS="--stats-s 5" # hand/' "$RCC"
 before=$(sums)
 r=$(post 'action=mode&mode=off')

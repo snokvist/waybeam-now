@@ -6,7 +6,7 @@
 # the RC / OSD services.
 #
 #   GET                          the state, as JSON (never the key)
-#   POST action=mode&mode=off|wbnow|fc|mixed[&uart=/dev/ttyS2][&tunnel=0|1]
+#   POST action=mode&mode=off|wbnow|fc|mixed[&uart=/dev/ttyS2][&tunnel=0|1][&sticks=0|1]
 #        the camera control mode (wbn_mode.conf); uart for fc and mixed
 #   POST action=key&key=<32 hex>   (the page generates a new key itself)
 #   POST action=txpwr&qdb=<-127..0>  the link's TX power (TXPWR_QDB, D19)
@@ -66,14 +66,15 @@ state() {
 	printf ',"txpwr_qdb":%s' "$q"
 	m=$(conf_get mode MODE)
 	printf ',"mode":"%s","uart":"%s"' "$(esc "${m:-manual}")" "$(esc "$(conf_get mode UART)")"
-	tunnel=false
+	tunnel=false sticks=true
 	case " $(conf_get rc ARGS) " in *" --bind 10.5.0.1 "*) tunnel=true ;; esac
+	case " $(conf_get rc ARGS) " in *" --no-sticks "*) sticks=false ;; esac
 	for n in rc osd; do
 		[ -f "$(conf "$n")" ] || continue
 		running=false
 		pidof "wbn_$n" >/dev/null 2>&1 && running=true
 		printf ',"%s":{"running":%s,"note":"%s"' "$n" "$running" "$(esc "$(cat "$NOTES/wbn-settings.$n" 2>/dev/null)")"
-		[ "$n" = rc ] && printf ',"tunnel":%s' "$tunnel"
+		[ "$n" = rc ] && printf ',"tunnel":%s,"sticks":%s' "$tunnel" "$sticks"
 		[ "$n" = osd ] && printf ',"font":%s' "$([ -f "$ROOT$(conf_get osd FONT)" ] && echo true || echo false)"
 		printf '}'
 	done
@@ -141,9 +142,10 @@ mode)
 	fi
 	{ conf_plain mode MODE && conf_plain mode UART && conf_plain rc ARGS; } ||
 		reply false "wbn_mode.conf, or ARGS in wbn_rc.conf, is not in KEY=\"value\" form; edit it by hand"
-	# "RC only through the tunnel": wbn_rc's input.
-	args=$(printf ' %s ' "$(conf_get rc ARGS)" | sed 's/ --bind 10\.5\.0\.1 / /g; s/^ *//; s/ *$//')
+	# "RC only through the tunnel" (wbn_rc's input) and "Show sticks" (its OSD).
+	args=$(printf ' %s ' "$(conf_get rc ARGS)" | sed 's/ --bind 10\.5\.0\.1 / /g; s/ --no-sticks / /g; s/^ *//; s/ *$//')
 	[ "$(field tunnel)" = 1 ] && args="${args:+$args }--bind 10.5.0.1"
+	[ "$(field sticks)" = 0 ] && args="${args:+$args }--no-sticks"
 	safe "$args" || reply false "ARGS in wbn_rc.conf holds characters this page will not rewrite"
 	# MODE last: it is the switch the services read.
 	{ set_line rc ARGS "$args" && set_line mode UART "$uart" && set_line mode MODE "$m"; } ||

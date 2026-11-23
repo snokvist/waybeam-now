@@ -263,10 +263,18 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
   `wbn_rc --osd` shows the ground's downlink RSSI and LQ (the LINK_STATISTICS
   frame now-studio appends to its RC, coordination `protocols/crsf-rc.md`),
   the RC rate it measures, sticks and channels 5-8 in microseconds, the
-  battery in `mixed`, and a blinking RC LOST from 250 ms without RC until it
-  returns; blank before any RC. `tools/crsf_sim.py <camera>` sends RC and
-  link stats like the ground, for the bench. In the modes each conf's `ARGS`
-  and `FONT` still apply.
+  battery in `mixed`, and a blinking red RC LOST from 250 ms without RC until
+  it returns. Without RC it still shows the camera's own facts: UP, the mean
+  RSSI it heard from the ground, the link line (`LINK` and the first reason of
+  `now_link`'s verdict, red when down, amber otherwise) and the channel, from
+  `now_link`'s link report on 127.0.0.1:14654 (WIRE §12); and VID, the
+  encoder's fps and Mbit/s from venc's RTP sidecar (port 5602), red `VID --`
+  when venc goes silent. The arrows, RSSI, LQ and Volt are glyphs of the
+  Betaflight font the bundle ships, and the colours its font pages: another
+  font draws other symbols there and no colour, the text stays readable.
+  `--no-sticks` leaves the stick rows off. `tools/crsf_sim.py <camera>` sends
+  RC and link stats like the ground, for the bench. In the modes each conf's
+  `ARGS` and `FONT` still apply.
 - **With `MODE=manual`, the RC relay and OSD** (`S97wbn-rc`, `S98wbn-osd`) are off until their
   conf names a UART: `/etc/waybeam-now/wbn_rc.conf` and `wbn_osd.conf`,
   `UART="/dev/ttyS2"` on the lean cameras. One UART carries CRSF RC or MSP
@@ -327,7 +335,9 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
   - **Control mode:** Waybeam-now, Flight controller, Mixed or Disabled
     (above); the UART for the last two (the kernel console is not offered);
     "RC only through the tunnel" (`--bind 10.5.0.1` in `wbn_rc.conf`
-    `ARGS`); and each service's state and last start message. Applying stops
+    `ARGS`); "Show sticks on the OSD" (`--no-sticks` there when off: an
+    older `wbn_rc` refuses that option, so switch it back on before going
+    back to one); and each service's state and last start message. Applying stops
     both services and starts them in the new mode. `manual` is shown, not
     offered: it is set by hand.
   - The key, the TX power and the mode go through `S99wbn-settings`: busybox `httpd` on
