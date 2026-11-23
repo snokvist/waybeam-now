@@ -134,6 +134,8 @@ int main() {
     CHECK(report_of(h, 44).rssi_dbm == 0);
     h.rssi_dbm = -0.3;  // heard: never reads as "none heard"
     CHECK(report_of(h, 44).rssi_dbm == -1);
+    h.rssi_dbm = -200;
+    CHECK(report_of(h, 44).rssi_dbm == -128);
   }
   // D29: the control status, every arm.
   CHECK(std::string(control_status(false, true, true, false, 0, 9, 0)) == "no key");

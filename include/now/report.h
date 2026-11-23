@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// The link report (docs/WIRE.md §12): the camera's now_link sends its
-// per-second judgement to 127.0.0.1:14654 for wbn_rc's OSD. Local only, never
-// on the air. Plain C, so now_link (C++) and wbn_rc (C) share one codec.
+// The link report's codec (docs/WIRE.md §12), plain C: now_link and wbn_rc share it.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>

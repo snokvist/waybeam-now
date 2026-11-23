@@ -7,8 +7,6 @@
 
 #include "msp_dp.h"
 
-const uint8_t rc_osd_subscribe[8] = {0x52, 0x54, 0x50, 0x53, 1, 1, 0, 0};
-
 void rc_osd_telemetry(rc_osd* o, const uint8_t* f, size_t n, uint64_t now_us) {
   if (n >= 12 && f[2] == CRSF_TYPE_BATTERY) {  // addr len type + 8 payload + CRC
     o->bat_dv = (uint16_t)(f[3] << 8 | f[4]);
@@ -23,9 +21,9 @@ void rc_osd_local(rc_osd* o, const uint8_t* p, size_t n, uint64_t now_us) {
   if (now_report_decode(p, n, &o->rep)) {
     o->rep_us = now_us;
     o->rep_n++;
-  } else if (n >= 52 && be32(p) == 0x52545053 && p[4] == 1 && p[5] == 2 && p[6] == 0) {
-    // A sidecar FRAME (big-endian): base 52 bytes; ENC_INFO (flag 0x02) is
-    // always the first trailer, frame_size_bytes first.
+  } else if (n >= 52 && !memcmp(p, "RTPS\1\2\0", 7)) {
+    // A sidecar FRAME, version 1, stream 0 (big-endian): base 52 bytes;
+    // ENC_INFO (flag 0x02) is always the first trailer, frame_size_bytes first.
     o->vid_n++;
     o->vid_us = now_us;
     if ((p[7] & 0x02) && n >= 56) o->vid_bytes += be32(p + 52);
@@ -64,7 +62,7 @@ static void put_right(burst* b, int row, uint8_t attr, const char* s) {
 static int fresh(uint64_t n, uint64_t at_us, uint64_t now_us) { return n && now_us - at_us < RC_OSD_STALE_US; }
 
 // The first reason's name (include/now/health.h HealthReason order).
-static const char* reason(uint16_t r) {
+static const char* reason(unsigned r) {
   static const char* const names[] = {"DOWN", "TXLOST", "RETRIES", "CHIPDROP", "HOSTDROP", "RXLOST", "RCPTGAP", "SCAN", "JUMP"};
   for (unsigned i = 0; i < sizeof names / sizeof names[0]; i++)
     if (r & 1u << i) return names[i];
@@ -77,12 +75,12 @@ size_t rc_osd_tick(rc_osd* o, const rc_seen* s, uint64_t now_us, uint8_t* out) {
     if (o->rate_us) {
       o->hz = (unsigned)((s->rc_n - o->rate_n) * 1000000u / dt);
       o->fps = (unsigned)((o->vid_n - o->vid_rate_n) * 1000000u / dt);
-      o->kbps = (unsigned)((o->vid_bytes - o->vid_rate_bytes) * 8000u / dt);
+      o->kbps = (unsigned)(o->vid_bytes * 8000u / dt);
     }
     o->rate_us = now_us;
     o->rate_n = s->rc_n;
     o->vid_rate_n = o->vid_n;
-    o->vid_rate_bytes = o->vid_bytes;
+    o->vid_bytes = 0;
   }
   burst b = {out, 0};
   char l[RC_OSD_COLS + 1];
@@ -94,10 +92,12 @@ size_t rc_osd_tick(rc_osd* o, const rc_seen* s, uint64_t now_us, uint8_t* out) {
     else
       snprintf(l, sizeof l, "%c%c--", RC_OSD_SYM_UP, RC_OSD_SYM_RSSI);
     put(&b, DP_WRITE_STRING, 0, 14, 0, l);
-    const char* why = reason(o->rep.reasons);
+    // A scan or a jump is down by design (SCAN, JUMP): it names the second.
+    const unsigned r = o->rep.reasons & 0x180u ? o->rep.reasons & 0x180u : o->rep.reasons;
+    const char* why = reason(r);
     if (why) {
       snprintf(l, sizeof l, "LINK %s", why);
-      put(&b, DP_WRITE_STRING, 2, 1, (o->rep.reasons & 1) ? RC_OSD_RED : RC_OSD_AMBER, l);
+      put(&b, DP_WRITE_STRING, 2, 1, (r & 1) ? RC_OSD_RED : RC_OSD_AMBER, l);
     }
     snprintf(l, sizeof l, "CH %u", o->rep.channel);
     put_right(&b, 2, 0, l);

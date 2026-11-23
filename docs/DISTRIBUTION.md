@@ -269,10 +269,8 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
   `now_link`'s verdict, red when down, amber otherwise) and the channel, from
   `now_link`'s link report on 127.0.0.1:14654 (WIRE §12); and VID, the
   encoder's fps and Mbit/s from venc's RTP sidecar (port 5602), red `VID --`
-  when venc goes silent. The arrows, RSSI, LQ and Volt are glyphs of the
-  Betaflight font the bundle ships, and the colours its font pages: another
-  font draws other symbols there and no colour, the text stays readable.
-  `--no-sticks` leaves the stick rows off. `tools/crsf_sim.py <camera>` sends
+  when venc goes silent. Symbols and colours assume the Betaflight font the
+  bundle ships. `--no-sticks` leaves the stick rows off. `tools/crsf_sim.py <camera>` sends
   RC and link stats like the ground, for the bench. In the modes each conf's
   `ARGS` and `FONT` still apply.
 - **With `MODE=manual`, the RC relay and OSD** (`S97wbn-rc`, `S98wbn-osd`) are off until their

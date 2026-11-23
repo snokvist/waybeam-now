@@ -67,7 +67,8 @@ static void usage(void) {
 
 int main(int argc, char** argv) {
   const char* dev = NULL;
-  int osd_on = 0, no_sticks = 0;
+  int osd_on = 0;
+  static rc_osd osd;  // static: its screen copy is 1 KB
   const char* bind_addr = "0.0.0.0";
   unsigned baud = 420000, port = 14550, tport = 0, lock_ms = 1000, stats_s = 10;
   for (int i = 1; i < argc; i++) {
@@ -78,7 +79,7 @@ int main(int argc, char** argv) {
       continue;
     }
     if (!strcmp(a, "--no-sticks")) {
-      no_sticks = 1;
+      osd.no_sticks = 1;
       continue;
     }
     if (!v || a[0] != '-') {
@@ -125,22 +126,22 @@ int main(int argc, char** argv) {
   uart_rx rx;
   udp_counts uc;
   rc_seen seen;
-  static rc_osd osd;  // static: its screen copy is 1 KB
   struct sockaddr_in osd_to;
   memset(&seen, 0, sizeof seen);
   memset(&osd_to, 0, sizeof osd_to);
   osd_to.sin_family = AF_INET;
   osd_to.sin_port = htons(MSP_DP_UDP_PORT);
   osd_to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-  osd.no_sticks = no_sticks;
-  // now_link's link report and venc's sidecar arrive on one local socket
-  // (rc_osd.h). Without it the OSD still runs: UP, CH and VID stay off.
+  // venc's sidecar SUBSCRIBE: "RTPS", version 1, type 1, 2 pad (coordination
+  // protocols/rtp-sidecar.md); its frames come back to the report socket.
+  static const uint8_t subscribe[8] = {0x52, 0x54, 0x50, 0x53, 1, 1, 0, 0};
   int lfd = -1;
   struct sockaddr_in video_to = osd_to;
-  video_to.sin_port = htons(RC_OSD_VIDEO_PORT);
+  video_to.sin_port = htons(5602);
   if (osd_on) {
     tl.osd = &osd;
-    lfd = wbn_udp_bind("wbn_rc", "127.0.0.1", NOW_REPORT_PORT);
+    if ((lfd = wbn_udp_bind("wbn_rc", "127.0.0.1", NOW_REPORT_PORT)) < 0)
+      fprintf(stderr, "wbn_rc: the OSD runs without UP, the link line, CH and VID\n");
   }
   uint64_t next_sub = 0;
   uint64_t osd_errors = 0;
@@ -198,15 +199,17 @@ int main(int argc, char** argv) {
     if (osd_on && now >= next_osd) {
       next_osd = now + 200000u;
       uint8_t out[RC_OSD_MAX];
-      for (int k = 0; lfd >= 0 && k < 64; k++) {  // ~20 sidecar frames and a report per tick
-        uint8_t b[512];
-        const ssize_t n = recv(lfd, b, sizeof b, MSG_DONTWAIT);
-        if (n <= 0) break;
-        rc_osd_local(&osd, b, (size_t)n, now);
-      }
-      if (lfd >= 0 && now >= next_sub) {  // venc's subscription lives 5 s
-        next_sub = now + 2000000u;
-        sendto(lfd, rc_osd_subscribe, sizeof rc_osd_subscribe, MSG_DONTWAIT, (struct sockaddr*)&video_to, sizeof video_to);
+      if (lfd >= 0) {
+        for (int k = 0; k < 64; k++) {  // ~20 sidecar frames and a report per tick
+          uint8_t b[512];
+          const ssize_t n = recv(lfd, b, sizeof b, MSG_DONTWAIT);
+          if (n <= 0) break;
+          rc_osd_local(&osd, b, (size_t)n, now);
+        }
+        if (now >= next_sub) {  // venc's subscription lives 5 s
+          next_sub = now + 2000000u;
+          sendto(lfd, subscribe, sizeof subscribe, MSG_DONTWAIT, (struct sockaddr*)&video_to, sizeof video_to);
+        }
       }
       const size_t k = rc_osd_tick(&osd, &seen, now, out);
       if (k && sendto(tl.sock, out, k, MSG_DONTWAIT, (struct sockaddr*)&osd_to, sizeof osd_to) < 0) osd_errors++;

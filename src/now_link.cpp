@@ -1068,7 +1068,7 @@ int main(int argc, char** argv) {
         "\"rcpt\":{\"send_fail\":%" PRIu64 ",\"heard\":%" PRIu64 ",\"lost\":%" PRIu64 ",\"late\":%" PRIu64
         ",\"rejected\":%" PRIu64 ",\"gap_max_ms\":%.1f,\"tx_gap_max_ms\":%.1f},"
         "\"out\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"absent\":%" PRIu64 ",\"full\":%" PRIu64
-        ",\"errors\":%" PRIu64 ",\"statements\":%" PRIu64 ",\"statements_missed\":%" PRIu64 ",\"report_err\":%" PRIu64 "},"
+        ",\"errors\":%" PRIu64 ",\"statements\":%" PRIu64 ",\"statements_missed\":%" PRIu64 "},"
         "\"fec\":{\"recovered\":%" PRIu64 ",\"failed_blocks\":%" PRIu64 ",\"parity\":%" PRIu64 ",\"late_dropped\":%" PRIu64 "},"
         "\"ctl\":{\"status\":\"%s\",\"peer_nonce\":%s,\"no_key\":%" PRIu64 ",\"bad_tag\":%" PRIu64
         ",\"new_epoch\":%" PRIu64 "},"
@@ -1085,7 +1085,7 @@ int main(int argc, char** argv) {
         double(st.sec_rcpt_tx_gap_max_us) / 1000.0,
         out[1].sent, out[0].sent,
         out[0].absent + out[1].absent, out[0].full + out[1].full, out[0].errors + out[1].errors, stmt_sent,
-        stmt_missed, report_out.absent + report_out.full + report_out.errors, fec.recovered, fec.failed_blocks, fec.parity_pkts, fec.late_dropped,
+        stmt_missed, fec.recovered, fec.failed_blocks, fec.parity_pkts, fec.late_dropped,
         ctl_status,
         l.peer_nonce() ? "true" : "false", l.receiver().drops(Drop::NoKey), l.receiver().drops(Drop::BadTag),
         l.receiver().drops(Drop::NewControlEpoch), tun_fd >= 0 ? "true" : "false", u.tx_pkts, u.tx_bytes, u.rx_pkts,

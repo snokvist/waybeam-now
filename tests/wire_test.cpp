@@ -253,7 +253,9 @@ int main() {
     CHECK(!now_report_decode(b.data(), b.size() - 1, &d));  // short
     b.push_back(0xEE);
     CHECK(now_report_decode(b.data(), b.size(), &d));  // a longer v1: tail ignored
-    b[2] = 2;
+    b[0] ^= 1;
+    CHECK(!now_report_decode(b.data(), b.size(), &d));  // not a report
+    b[0] ^= 1, b[2] = 2;
     CHECK(!now_report_decode(b.data(), b.size(), &d));  // unknown version
   }
 

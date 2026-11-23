@@ -356,8 +356,9 @@ int main() {
     report(0, 0x01, 2000);  // down, nothing heard
     g = draw(tick(&o, &s, 2000));
     CHECK(g.row[0] == std::string(14, ' ') + "\x75\x01--" && g.row[2].rfind(" LINK DOWN", 0) == 0 && g.page[2][1] == '3');
-    report(-40, 0xFFFF, 3000);  // every bit: the first known one only
-    CHECK(draw(tick(&o, &s, 3000)).row[2].rfind(" LINK DOWN ", 0) == 0);
+    report(-40, 0x81, 3000);  // down during a scan: the scan, amber
+    g = draw(tick(&o, &s, 3000));
+    CHECK(g.row[2].rfind(" LINK SCAN ", 0) == 0 && g.page[2][1] == '2');
     report(-40, 0x8000, 4000);  // only a bit this build does not know: no link line
     g = draw(tick(&o, &s, 4000));
     CHECK(g.row[2] == std::string(47, ' ') + "CH 44");
@@ -381,6 +382,9 @@ int main() {
     rc_osd_local(&o, no_size.data(), no_size.size(), t);
     g = draw(tick(&o, &s, 3100000));
     CHECK(o.vid_n == 101 && g.row[1] == std::string(34, ' ') + "VID 101FPS 8.0MBPS" && g.page[1][34] == '0');
+    for (int i = 0; i < 100; i++, t += 9000) rc_osd_local(&o, good.data(), good.size(), t);
+    g = draw(tick(&o, &s, 5100000));  // 100 frames in a 2 s window
+    CHECK(g.row[1] == std::string(35, ' ') + "VID 50FPS 4.0MBPS");
     g = draw(tick(&o, &s, t + 2000000));  // 2 s without a frame: red
     CHECK(g.row[1] == std::string(46, ' ') + "VID --" && g.page[1][46] == '3');
   }

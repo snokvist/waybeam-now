@@ -68,7 +68,7 @@ a{color:var(--acc)}
 <div class="row" id="modes"></div>
 <div class="mute" id="modewhat"></div>
 <div class="row" id="modeuarts"></div>
-<div class="row" id="modetun"><label><input type="checkbox" id="rctun"> RC only through the tunnel</label> <label id="sticksopt"><input type="checkbox" id="rcsticks"> Show sticks on the OSD</label></div>
+<div class="row" id="modetun"><label><input type="checkbox" id="rctun"> RC only through the tunnel</label> <label><input type="checkbox" id="rcsticks"> Show sticks on the OSD</label></div>
 <div class="row"><button class="go" id="modeapply" disabled>Apply</button><span class="mute" id="modenote"></span></div>
 <div class="mute" id="modestate"></div>
 </section>
@@ -223,7 +223,6 @@ function renderMode() {
   $("modetun").hidden = !(m === "wbnow" || m === "mixed");
   $("rctun").checked = tun;
   $("rctun").onchange = e => { tunChosen = e.target.checked; renderMode(); };
-  $("sticksopt").hidden = st.rc.sticks === undefined;  // an older settings service cannot keep it
   $("rcsticks").checked = !!sticks;
   $("rcsticks").onchange = e => { sticksChosen = e.target.checked; renderMode(); };
   const changed = m !== st.mode || (needUart && u !== st.uart) || tun !== st.rc.tunnel || sticks !== st.rc.sticks;
@@ -232,9 +231,8 @@ function renderMode() {
   $("modestate").innerHTML = `${one("rc", "RC")}<br>${one("osd", "OSD")}${st.osd.font ? "" : ` · <span class="bad">no font in /usr/share/osd/</span>`}`;
 }
 $("modeapply").onclick = async () => {
-  const {m, needUart, u, tun, sticks} = current(), form = {action: "mode", mode: m, tunnel: tun ? 1 : 0};
+  const {m, needUart, u, tun, sticks} = current(), form = {action: "mode", mode: m, tunnel: tun ? 1 : 0, sticks: sticks ? 1 : 0};
   if (needUart) form.uart = u;
-  if (sticks !== undefined) form.sticks = sticks ? 1 : 0;
   $("modeapply").disabled = true;
   $("modenote").textContent = "applying…";
   try {

@@ -15,7 +15,8 @@
 //
 // v ^ L V are glyphs of the Betaflight font the camera ships (RC_OSD_SYM_*).
 // Colour is the font page and marks states only: red for RC LOST, a link
-// that is down and a silent encoder; amber for a degraded link.
+// that is down and a silent encoder; amber for a degraded link, a scan or a
+// jump.
 // DN, RC and the sticks need RC; UP, the link line, CH and VID do not. A
 // screen is sent when it changes, and again every second so a restarted
 // wbn_osd gets it back.
@@ -36,7 +37,6 @@ enum {
   RC_OSD_STALE_US = 2000000,    // anything older: "--" or hidden
   RC_OSD_RESEND_US = 1000000,
   RC_OSD_MAX = 1024,            // one screen's datagram, at most
-  RC_OSD_VIDEO_PORT = 5602,     // venc's RTP sidecar (coordination protocols/rtp-sidecar.md)
   // Glyphs of the Betaflight font (Betaflight osd_symbols.h names).
   RC_OSD_SYM_RSSI = 0x01,
   RC_OSD_SYM_VOLT = 0x06,
@@ -48,10 +48,6 @@ enum {
   RC_OSD_RED = 3,
 };
 
-// The sidecar SUBSCRIBE: magic "RTPS", version 1, type 1, 2 pad
-// (waybeam-hub src/rtp_sidecar_wire.h). wbn_rc sends it every 2 s.
-extern const uint8_t rc_osd_subscribe[8];
-
 typedef struct {
   uint64_t rate_us, rate_n;  // the start of the rate window, and the RC count then
   unsigned hz;               // RC frames per second over the last window
@@ -59,8 +55,8 @@ typedef struct {
   uint64_t bat_us, bat_n;
   now_report rep;            // now_link's last link report
   uint64_t rep_us, rep_n;
-  uint64_t vid_n, vid_bytes, vid_us;  // venc's sidecar frames: count, bytes, the last one's time
-  uint64_t vid_rate_n, vid_rate_bytes;
+  uint64_t vid_n, vid_us, vid_rate_n;  // venc's sidecar frames: count, the last one's time, the count then
+  uint64_t vid_bytes;                  // their bytes in this rate window
   unsigned fps, kbps;
   uint64_t local_bad;        // local datagrams that are neither a report nor a frame
   int no_sticks;             // --no-sticks: rows 18 and 19 stay empty

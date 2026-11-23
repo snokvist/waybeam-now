@@ -66,9 +66,9 @@ state() {
 	printf ',"txpwr_qdb":%s' "$q"
 	m=$(conf_get mode MODE)
 	printf ',"mode":"%s","uart":"%s"' "$(esc "${m:-manual}")" "$(esc "$(conf_get mode UART)")"
-	tunnel=false sticks=true
-	case " $(conf_get rc ARGS) " in *" --bind 10.5.0.1 "*) tunnel=true ;; esac
-	case " $(conf_get rc ARGS) " in *" --no-sticks "*) sticks=false ;; esac
+	tunnel=false sticks=true a=" $(conf_get rc ARGS) "
+	case $a in *" --bind 10.5.0.1 "*) tunnel=true ;; esac
+	case $a in *" --no-sticks "*) sticks=false ;; esac
 	for n in rc osd; do
 		[ -f "$(conf "$n")" ] || continue
 		running=false
