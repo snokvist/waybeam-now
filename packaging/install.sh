@@ -5,14 +5,18 @@
 #   tar xf waybeam-now-<ver>-<platform>.tar -C /tmp && sh /tmp/waybeam-now-*/install.sh
 # Re-runnable: a file whose sha256 already matches is left alone. The
 # operator's configs and key are never overwritten, and --remove keeps them.
-# ROOT=<dir> installs under that directory instead and leaves the service
+# ROOT=<dir> installs under that directory instead and leaves the services
 # alone (a test on the host).
 
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 MANIFEST="$HERE/MANIFEST"
 ROOT=${ROOT:-}
-SERVICES="S96waybeam-now S97wbn-rc S98wbn-osd"
+SERVICES="S96waybeam-now S97wbn-rc S98wbn-osd"  # started in this order
+# Stopped in reverse: the OSD (overlay teardown) is the likeliest to fail, and
+# an install that aborts then has not yet stopped now_link, the link the
+# camera may only be reachable through.
+STOP_ORDER="S98wbn-osd S97wbn-rc S96waybeam-now"
 kept() { case $1 in /etc/waybeam-now/*.conf | /etc/waybeam-now/psk) ;; *) return 1 ;; esac; }
 MARGIN_KB=256
 
@@ -40,7 +44,7 @@ esac
 # (they never escalate past SIGTERM) ends the install untouched.
 stop_services() {
 	[ -n "$ROOT" ] && return 0
-	for s in $SERVICES; do
+	for s in $STOP_ORDER; do
 		[ -x "/etc/init.d/$s" ] || continue
 		"/etc/init.d/$s" stop || die "/etc/init.d/$s did not stop; no file changed"
 	done

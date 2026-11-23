@@ -228,7 +228,7 @@ reset
 flash that was never erased. Erase 0x800000 explicitly as above, or run
 `fw_setenv rootsize 0x800000` first.
 
-## 4. Installing now_link
+## 4. Installing the bundle
 
 ```
 cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /tmp/b/b.tar && tar xf /tmp/b/b.tar -C /tmp/b && sh /tmp/b/waybeam-now-*/install.sh'
@@ -263,11 +263,12 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     `MSP_SET_OSD_CANVAS` unless `--canvas-keepalive` is in `ARGS`: on a
     Betaflight FC not already in HD MSP mode it saves and reboots the FC.
   - The services restart a program 2 s after it exits, but **never after a
-    death by signal**: an overlay owner that crashed leaves the SigmaStar MMU
-    faulting, and a respawn would crash the same way. `/tmp/wbn_*.log` says
-    which.
+    death by signal** (an overlay owner that crashed leaves the SigmaStar MMU
+    faulting, and a respawn would crash the same way) nor after a usage
+    error (exit 2). `/tmp/wbn_*.log` says which. A service refuses to start
+    while its program runs by hand.
   - Stop sends SIGTERM only and never escalates; it reports a program still
-    running after 10 s.
+    running after 10 s. `S96waybeam-now` stops the same way.
   - Their counters go to stdout, which the services discard; run the program
     by hand (`--stats-s 2`) to read them.
 - **Before a bench run by hand,** stop the service

@@ -9,11 +9,14 @@
 #   or MSP DisplayPort, never both. At boot S97 comes first, so the OSD is
 #   the one refused.
 # - Restarts the program 2 s after it exits, but never after a death by
-#   signal: an overlay owner that crashed leaves the SigmaStar MMU faulting
-#   (a burst of read faults), and a respawn would crash the same way again.
-# - Stop sends SIGTERM and waits up to 10 s (an overlay build takes ~4 s); it
-#   never escalates, since SIGKILL mid-teardown can wedge the media stack. A
-#   program still running is reported and stop exits 1.
+#   signal (an overlay owner that crashed leaves the SigmaStar MMU faulting,
+#   a burst of read faults, and a respawn would crash the same way again) nor
+#   after exit 2 (a usage error: a bad ARGS would only repeat).
+# - Refuses while the program already runs outside its service (a bench run).
+# - Stop sends SIGTERM and waits up to 10 s for the program and its respawn
+#   loop (an overlay build takes ~4 s); it never escalates, since SIGKILL
+#   mid-teardown can wedge the media stack. A program still running is
+#   reported, stop exits 1, and a later start still sees it.
 # - stdout (the counters) is not kept; warnings go to /tmp/<program>.log,
 #   cut back past 64 KB at each restart.
 
@@ -31,6 +34,10 @@ STOPFLAG=/tmp/$NAME.stop
 LOOPPID=/tmp/$NAME.loop.pid
 
 uart_of() { (UART=; [ -f "$DIR/$1.conf" ] && . "$DIR/$1.conf"; echo "$UART"); }
+# The program runs, or its service's loop does (it may be in its 2 s sleep).
+# (busybox's kill -0 "" succeeds, so an absent pid file must not reach it.)
+loop_alive() { p=$(cat "/tmp/$1.loop.pid" 2>/dev/null) && [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
+running() { pidof "$1" >/dev/null 2>&1 || loop_alive "$1"; }
 
 start() {
 	[ -f "$CONF" ] || { echo "$NAME: no $CONF"; return 1; }
@@ -40,13 +47,17 @@ start() {
 		echo "$NAME: waybeam_hub drives the FC UART and overlay, not starting"
 		return 1
 	fi
-	if [ "$(uart_of "$OTHER")" = "$UART" ] && pidof "$OTHER" >/dev/null 2>&1; then
+	if [ "$(uart_of "$OTHER")" = "$UART" ] && running "$OTHER"; then
 		echo "$NAME: $OTHER already uses $UART, not starting"
 		return 1
 	fi
-	if [ -f "$LOOPPID" ] && kill -0 "$(cat "$LOOPPID")" 2>/dev/null; then
+	if loop_alive "$NAME"; then
 		echo "$NAME already running"
 		return 0
+	fi
+	if pidof "$NAME" >/dev/null 2>&1; then
+		echo "$NAME: already runs outside its service, not starting"
+		return 1
 	fi
 	if [ "$NAME" = wbn_rc ]; then
 		set -- --uart "$UART"
@@ -64,8 +75,9 @@ start() {
 			"$DAEMON" "$@" $ARGS > /dev/null 2>> "$LOG"
 			rc=$?
 			echo "$(date) $NAME exited $rc" >> "$LOG"
-			if [ $rc -gt 128 ]; then
-				echo "$(date) $NAME died by signal $((rc - 128)): not restarting" >> "$LOG"
+			if [ $rc -gt 128 ] || [ $rc -eq 2 ]; then
+				echo "$(date) $NAME: not restarting (signal death or usage error)" >> "$LOG"
+				rm -f "$LOOPPID"
 				break
 			fi
 			[ -f "$STOPFLAG" ] || sleep 2
@@ -80,15 +92,15 @@ stop() {
 	touch "$STOPFLAG"
 	killall "$NAME" 2>/dev/null  # SIGTERM only, never escalated
 	i=0
-	while pidof "$NAME" >/dev/null 2>&1 && [ $i -lt 20 ]; do
+	while running "$NAME" && [ $i -lt 20 ]; do
 		sleep 0.5
 		i=$((i + 1))
 	done
-	rm -f "$LOOPPID"
 	if pidof "$NAME" >/dev/null 2>&1; then
 		echo "FAILED: $NAME still runs 10 s after SIGTERM"
 		return 1
 	fi
+	rm -f "$LOOPPID"
 	echo "OK"
 }
 

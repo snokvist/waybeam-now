@@ -23,13 +23,18 @@ install -D -m 0755 "$BIN/now_link" "$ROOT/files/usr/bin/now_link"
 install -D -m 0755 "$PKG/S96waybeam-now" "$ROOT/files/etc/init.d/S96waybeam-now"
 install -D -m 0644 "$PKG/now_link.conf" "$ROOT/files/etc/waybeam-now/now_link.conf"
 install -D -m 0600 "$PKG/psk" "$ROOT/files/etc/waybeam-now/psk"
-for p in rc:S97 osd:S98; do
-	n=wbn_${p%%:*}
-	[ -f "$BIN/$n" ] || continue
-	install -D -m 0755 "$BIN/$n" "$ROOT/files/usr/bin/$n"
-	install -D -m 0755 "$PKG/wbn-service" "$ROOT/files/etc/init.d/${p#*:}wbn-${p%%:*}"
-	install -D -m 0644 "$PKG/$n.conf" "$ROOT/files/etc/waybeam-now/$n.conf"
-done
+# wbn_rc and wbn_osd: one init script, installed under the name that picks
+# the program.
+if [ -f "$BIN/wbn_rc" ]; then
+	install -D -m 0755 "$BIN/wbn_rc" "$ROOT/files/usr/bin/wbn_rc"
+	install -D -m 0755 "$PKG/wbn-service" "$ROOT/files/etc/init.d/S97wbn-rc"
+	install -D -m 0644 "$PKG/wbn_rc.conf" "$ROOT/files/etc/waybeam-now/wbn_rc.conf"
+fi
+if [ -f "$BIN/wbn_osd" ]; then
+	install -D -m 0755 "$BIN/wbn_osd" "$ROOT/files/usr/bin/wbn_osd"
+	install -D -m 0755 "$PKG/wbn-service" "$ROOT/files/etc/init.d/S98wbn-osd"
+	install -D -m 0644 "$PKG/wbn_osd.conf" "$ROOT/files/etc/waybeam-now/wbn_osd.conf"
+fi
 install -m 0755 "$PKG/install.sh" "$ROOT/install.sh"
 {
 	echo "VERSION=$VERSION"
