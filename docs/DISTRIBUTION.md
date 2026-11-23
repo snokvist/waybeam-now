@@ -291,7 +291,7 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     field per request and restarts for each: about 3 s per field on CV610,
     14.5 s on SSC338Q; fps alone is live on SSC338Q. A preset the sensor
     cannot do is greyed out.
-  - **Transmit power:** the camera's own, 10 to 100 % of its chip's default
+  - **Transmit power:** the camera's own, 5 to 100 % of its chip's default
     (90 and 100 % in yellow), saved as `now_link.conf`'s `TXPWR_QDB`
     (10·log10(p/100) dB in quarter dB; 100 % is 0); the link restarts 2 s
     later, as for a key. A hand-set value that is no step shows in dB. The

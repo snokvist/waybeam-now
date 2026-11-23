@@ -32,11 +32,11 @@ struct HealthSample {
 
 enum HealthReason : uint32_t {
   kHealthDown = 1u << 0,        // the peer does not hear this end (§5.5)
-  kHealthTxLost = 1u << 1,      // the peer's receipts count lost frames
+  kHealthTxLost = 1u << 1,      // the peer's receipts count lost frames (over kHealthLossPct)
   kHealthRetries = 1u << 2,     // more than kHealthAiringsMax attempts per frame
   kHealthChipDrops = 1u << 3,   // frames dropped in the chip: retry limit or lifetime
   kHealthHostDrops = 1u << 4,   // video dropped before the radio: deadline or full queue
-  kHealthRxLost = 1u << 5,      // this end saw gaps in the peer's frame counter
+  kHealthRxLost = 1u << 5,      // this end saw gaps in the peer's frame counter (over kHealthLossPct)
   kHealthReceiptGap = 1u << 6,  // a receipt gap longer than kHealthReceiptGapMs
   kHealthScan = 1u << 7,        // this end scanned during the second (D31): down by design
   kHealthJump = 1u << 8,        // a synced jump was under way (D32): down by design
@@ -44,6 +44,10 @@ enum HealthReason : uint32_t {
 
 inline constexpr double kHealthAiringsMax = 1.5;        // healthy links measure 1.00–1.06
 inline constexpr uint32_t kHealthReceiptGapMs = 100;    // four receipts (WIRE §8 tail loss)
+// Lost frames up to this share of the second's frames are not a reason
+// (operator 2026-11-23): venc's FEC rebuilds them, and a busy channel loses a
+// few every second (ch 64, 2026-11-23: 0.2-0.9 % with clean video).
+inline constexpr uint64_t kHealthLossPct = 1;
 
 struct Health {
   enum class Verdict : uint8_t { Good, Degraded, Down };
@@ -73,11 +77,12 @@ inline Health assess(const HealthSample& a, const HealthSample& b) {
   if (n) h.airings_per_frame = double(d(a.txr_airings, b.txr_airings)) / double(n);
 
   if (!b.link_up) h.reasons |= kHealthDown;
-  if (h.tx_lost) h.reasons |= kHealthTxLost;
+  auto lossy = [](uint64_t lost, uint64_t frames) { return lost * 100 > frames * kHealthLossPct; };
+  if (lossy(h.tx_lost, h.tx_delivered + h.tx_lost)) h.reasons |= kHealthTxLost;
   if (h.airings_per_frame > kHealthAiringsMax) h.reasons |= kHealthRetries;
   if (h.chip_drops) h.reasons |= kHealthChipDrops;
   if (h.host_drops) h.reasons |= kHealthHostDrops;
-  if (h.rx_lost) h.reasons |= kHealthRxLost;
+  if (lossy(h.rx_lost, d(a.rx_highest, b.rx_highest))) h.reasons |= kHealthRxLost;
   if (b.rcpt_gap_max_ms > kHealthReceiptGapMs) h.reasons |= kHealthReceiptGap;
   h.verdict = !b.link_up ? Health::Verdict::Down : h.reasons ? Health::Verdict::Degraded : Health::Verdict::Good;
   return h;

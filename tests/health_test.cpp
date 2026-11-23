@@ -51,9 +51,9 @@ int main() {
   // Each reason alone makes the link degraded.
   {
     HealthSample b = next(a);
-    b.lost += 3;
+    b.lost += 6;  // 6 of 506: over 1 %
     Health h = assess(a, b);
-    CHECK(h.verdict == Health::Verdict::Degraded && h.reasons == kHealthTxLost && h.tx_lost == 3);
+    CHECK(h.verdict == Health::Verdict::Degraded && h.reasons == kHealthTxLost && h.tx_lost == 6);
 
     b = next(a);
     b.txr_airings = a.txr_airings + 1000;  // 2.0 per frame
@@ -72,7 +72,7 @@ int main() {
     CHECK(h.reasons == kHealthHostDrops && h.host_drops == 4);
 
     b = next(a);
-    b.rx_unique -= 7;  // 7 of the peer's counters never arrived
+    b.rx_unique -= 7;  // 7 of the peer's 500 counters never arrived
     h = assess(a, b);
     CHECK(h.reasons == kHealthRxLost && h.rx_lost == 7);
 
@@ -87,7 +87,10 @@ int main() {
     HealthSample b = next(a);
     b.txr_airings = a.txr_airings + 750;  // 1.5
     b.rcpt_gap_max_ms = kHealthReceiptGapMs;
-    CHECK(assess(a, b).verdict == Health::Verdict::Good);
+    b.lost += 5;       // 5 of 505
+    b.rx_unique -= 5;  // 5 of 500
+    const Health h = assess(a, b);
+    CHECK(h.verdict == Health::Verdict::Good && h.tx_lost == 5 && h.rx_lost == 5);  // counted, not a reason
   }
   // Down wins, whatever else is true.
   {

@@ -209,7 +209,7 @@ function serviceCard(n, title, what) {
 
 // TX power as a share of the chip's default power (D19): 10*log10(p/100) dB in
 // quarter dB, 100 % the default (0); as the ground app's (now-studio words.ts).
-const TXP = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+const TXP = [5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
 const txQdb = p => p >= 100 ? 0 : Math.round(40 * Math.log10(p / 100));
 let txChosen = null;
 function renderTx() {
@@ -223,7 +223,7 @@ function renderTx() {
     return b;
   }));
   $("txapply").disabled = sel === cur;
-  $("txnote").textContent = q == null ? "" : cur ? `now ${cur}%` : `now ${(q / 4).toFixed(1)} dB${q < txQdb(10) ? ", below 10%" : ""}`;
+  $("txnote").textContent = q == null ? "" : cur ? `now ${cur}%` : `now ${(q / 4).toFixed(1)} dB${q < txQdb(TXP[0]) ? `, below ${TXP[0]}%` : ""}`;
 }
 $("txapply").onclick = async () => {
   $("txapply").disabled = true;
