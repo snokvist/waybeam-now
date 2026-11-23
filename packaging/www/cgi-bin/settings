@@ -2,11 +2,13 @@
 # The settings page's one endpoint (docs/DISTRIBUTION.md §4), served by
 # busybox httpd on :8096 (S99wbn-settings). The page itself is venc's
 # /usr/share/www/dashboard.html and sets the video through venc's own API;
-# this covers what venc does not own: the link key and the RC / OSD services.
+# this covers what venc does not own: the link key, the link's TX power and
+# the RC / OSD services.
 #
 #   GET                          the state, as JSON (never the key)
 #   POST action=service&name=rc|osd&enabled=0|1&uart=/dev/ttyS2[&tunnel=0|1]
 #   POST action=key&key=<32 hex>   (the page generates a new key itself)
+#   POST action=txpwr&qdb=<-127..0>  the link's TX power (TXPWR_QDB, D19)
 #
 # No login (operator ruling, as venc's API): the tunnel key is the boundary.
 # A POST must come from the camera's own page (Origin, else Referer, names
@@ -15,7 +17,7 @@
 # name: a page cannot rebind either to the camera (DNS rebinding would make
 # its own name pass the Origin check). Every value is checked against a fixed pattern
 # before any file changes, and only the UART= / ARGS= lines of the confs it
-# owns are edited. The init scripts source those confs, so nothing outside
+# owns (and now_link.conf's TXPWR_QDB=) are edited. The init scripts source those confs, so nothing outside
 # [A-Za-z0-9 ._:/=-] is ever written there. ROOT=<dir> works under that
 # directory and leaves the services alone (a test on the host).
 
@@ -38,20 +40,29 @@ uarts() {
 	done
 }
 
+# A conf by name: rc, osd (wbn_<name>.conf) or now_link.
+conf() { case $1 in now_link) echo "$ETC/now_link.conf" ;; *) echo "$ETC/wbn_$1.conf" ;; esac; }
 # A conf value, read (not sourced): KEY="value" or KEY=value, the last one.
-conf_get() { sed -n "s/^$2=\"\{0,1\}\([^\"]*\)\"\{0,1\}\$/\1/p" "$ETC/wbn_$1.conf" 2>/dev/null | tail -n 1; }
+conf_get() { sed -n "s/^$2=\"\{0,1\}\([^\"]*\)\"\{0,1\}\$/\1/p" "$(conf "$1")" 2>/dev/null | tail -n 1; }
 # Whether every such line is in that plain form (an operator's edit may not be).
 conf_plain() {
-	! grep "^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}$2=" "$ETC/wbn_$1.conf" 2>/dev/null |
+	! grep "^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}$2=" "$(conf "$1")" 2>/dev/null |
 		grep -qvE "^$2=(\"[^\"]*\"|[^\"]*)\$"
 }
 svc() { case $1 in rc) echo S97wbn-rc ;; osd) echo S98wbn-osd ;; esac; }
+# A TX power offset now_link.conf may hold: an integer from -127 to 0 (qdB).
+qdb_ok() { case $1 in 0 | -[1-9] | -[1-9][0-9] | -1[01][0-9] | -12[0-7]) ;; *) return 1 ;; esac; }
+# The link restarted 2 s after the reply, which it and this page drop with.
+restart_link() { [ -z "$ROOT" ] && (sleep 2; /etc/init.d/S96waybeam-now restart) > /dev/null 2>&1 < /dev/null & }
 
 state() {
 	printf '{"uarts":['
 	sep=
 	for u in $(uarts); do printf '%s"%s"' "$sep" "$u"; sep=,; done
 	printf '],"key":%s' "$([ -s "$ETC/psk" ] && echo true || echo false)"
+	q=$(conf_get now_link TXPWR_QDB)
+	qdb_ok "$q" || q=null
+	printf ',"txpwr_qdb":%s' "$q"
 	for n in rc osd; do
 		[ -f "$ETC/wbn_$n.conf" ] || continue
 		tunnel=false
@@ -85,7 +96,7 @@ body=$(head -c "$CONTENT_LENGTH")
 field() { printf '%s\n' "$body" | tr '&' '\n' | sed -n "s/^$1=//p" | head -n 1 | sed 's/%2[Ff]/\//g'; }
 
 # A conf line set to a value already checked by safe() (checked again here).
-set_line() { grep -q "^$2=" "$ETC/wbn_$1.conf" && safe "$3" && sed -i "s|^$2=.*|$2=\"$3\"|" "$ETC/wbn_$1.conf"; }
+set_line() { grep -q "^$2=" "$(conf "$1")" && safe "$3" && sed -i "s|^$2=.*|$2=\"$3\"|" "$(conf "$1")"; }
 restart() {
 	[ -n "$ROOT" ] && return 0
 	"/etc/init.d/$(svc "$1")" stop > /dev/null 2>&1
@@ -130,8 +141,17 @@ key)
 	fi
 	# After this reply: the link, and this page with it, drop until the ground
 	# holds the same key.
-	[ -z "$ROOT" ] && (sleep 2; /etc/init.d/S96waybeam-now restart) > /dev/null 2>&1 < /dev/null &
+	restart_link
 	reply true "key saved; the link restarts in 2 s and needs the same key on the ground"
 	;;
-*) reply false "action: service or key" ;;
+txpwr)
+	q=$(field qdb)
+	qdb_ok "$q" || reply false "qdb: -127 to 0"
+	[ -f "$(conf now_link)" ] || reply false "now_link.conf is not installed"
+	conf_plain now_link TXPWR_QDB || reply false "now_link.conf: TXPWR_QDB is not in KEY=\"value\" form; edit it by hand"
+	set_line now_link TXPWR_QDB "$q" || reply false "could not write now_link.conf"
+	restart_link
+	reply true "TX power saved; the link restarts in 2 s"
+	;;
+*) reply false "action: service, key or txpwr" ;;
 esac
