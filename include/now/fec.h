@@ -17,7 +17,8 @@
 // - L (parity byte 13): the frame's last parity datagram. Its frame's gaps
 //   are final at it, not at the next frame's first datagram (a frame
 //   interval later; nearly every frame is one block, so nearly every failed
-//   block). A lost L, or a producer without it, falls back to that.
+//   block). A lost L, or a producer without it, falls back to that. With an
+//   ear, L waits for the ACKing adapter to reach it (hold_l).
 // - Give up by order: the link never reorders, so parity of a later block, or
 //   a datagram of a later frame, means an earlier gap is final. A ground with
 //   an ear (two receiving adapters) can reorder by their USB skew: a late

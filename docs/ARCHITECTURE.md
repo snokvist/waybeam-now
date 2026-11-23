@@ -37,9 +37,12 @@ heard (§7.5); the ear follows every jump. The first copy wins and nothing
 waits for the other adapter: the two queues are taken as frames arrive, and
 with an ear a video counter below `highest` that neither adapter heard is
 delivered at once (`late`), so the FEC filter's gap fills without waiting for
-parity (a change to §7.6, which otherwise drops it). Counted: `late` and
-`ear_only` (counters only the ear heard). Until ruled, "RX diversity" above
-stands.
+parity (a change to §7.6, which otherwise drops it). One wait, the only one:
+a frame's FEC closes at its L only once the ACKing adapter has reached L's
+counter, since the ear's faster copy of L would otherwise close it while the
+chip still retries a source (operator, 2026-11-23, after simulation); a late
+source still completes its block. Counted: `late` and `ear_only` (counters
+only the ear heard). Until ruled, "RX diversity" above stands.
 
 ## 2. Decisions (operator)
 
