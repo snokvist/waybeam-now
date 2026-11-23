@@ -70,7 +70,7 @@ add_executable(wbn_osd src/osd/wbn_osd.c src/osd/osd_backend_file.c)
 target_link_libraries(wbn_osd PRIVATE wbn_osd_core wbn_sys lodepng)
 # The SoC backends load their SDK at run time, so the host compiles them too
 # (compile only: the camera builds link them).
-add_library(wbn_osd_backends OBJECT src/osd/osd_backend_mirgn.c)
+add_library(wbn_osd_backends OBJECT src/osd/osd_backend_mirgn.c src/osd/osd_backend_hirgn.c)
 target_include_directories(wbn_osd_backends PRIVATE src/osd)
 
 enable_testing()

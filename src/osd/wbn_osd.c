@@ -32,6 +32,7 @@ enum {
   VIDEO_MAX = 8192,        // a larger size from venc or --video is refused
   RETRY_MS = 1000,         // a build that failed is tried again this much later
   KEEPALIVE_MS = 3000,     // --canvas-keepalive: resend when DRAWs stall this long
+  IDLE_COMMIT_MS = 1000,   // nothing changed this long: commit anyway, to learn the overlay still exists
 };
 
 // The sheet whose glyph height equals the cell's (no scaling), else the one
@@ -214,7 +215,7 @@ int main(int argc, char** argv) {
   uint16_t* buf = NULL;  // the window, drawn here, committed rect by rect
   int open = 0, fallback = 0, failed = 0, full_pending = 0;
   uint64_t renders = 0, commits = 0, rects = 0, commit_err = 0, rebuilds = 0, keepalives = 0;
-  uint64_t fail_since = 0, last_draw_us = 0, retry_at = 0;
+  uint64_t fail_since = 0, last_draw_us = 0, retry_at = 0, last_commit_us = 0;
   int size_misses = 0;  // venc polls in a row without a size
   uint32_t last_gen = 0;
   const uint64_t t0 = wbn_now_us(), tick_us = 1000000u / hz;
@@ -322,8 +323,11 @@ int main(int argc, char** argv) {
           r[0] = (osd_rect){0, 0, lay.w, lay.h};
           n = 1;
         }
-        if (n) {
-          renders++;
+        // A static screen still commits now and then: on CV610 a venc restart
+        // deletes the region, and only a failing commit says so.
+        if (n || now - last_commit_us >= IDLE_COMMIT_MS * 1000u) {
+          last_commit_us = now;
+          renders += n != 0;  // commits that carried a change; idle ones are commits + commit_err - renders
           rects += (uint64_t)n;
           full_pending = osd_backend_commit(buf, lay.w, r, n) != 0;
           if (full_pending) {
