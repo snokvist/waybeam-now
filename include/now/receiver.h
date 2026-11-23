@@ -97,7 +97,7 @@ class Receiver {
     if (!has_peer_ || h.epoch != peer_epoch_) {
       has_peer_ = true;
       peer_epoch_ = h.epoch;
-      highest_ = unique_ = retried_ = 0;
+      highest_ = unique_ = retried_ = acker_top_ = 0;
       ear_only_ += only(64), seen_[0] = seen_[1] = 0;
       last_receipt_seq_ = 0;
       v.peer_restarted = true;
@@ -115,6 +115,7 @@ class Receiver {
         if (d != Drop::None) return drop(v, d);
       }
       if (!rc) {  // RC is on its own counter, outside the receipt statistics
+        if (video && acker) acker_top_ = std::max(acker_top_, h.counter);  // its duplicates too
         const bool fresh = h.counter > highest_;
         if (fresh) {
           const uint32_t s = h.counter - highest_;
@@ -189,13 +190,7 @@ class Receiver {
   uint32_t nonce() const { return nonce_; }
   uint64_t rc_delivered() const { return rc_delivered_; }
   uint64_t rc_lost() const { return rc_lost_; }  // gaps in the RC counter, within one sender epoch
-  // The ACKing adapter has heard video counter c or a later one (an ear's L
-  // waits for it, FecFilter::hold_l); past the 64-counter window, assumed.
-  bool acker_reached(uint32_t c) const {
-    if (c > highest_) return false;
-    const uint32_t d = highest_ - c;
-    return d >= 64 || (seen_[0] & ((uint64_t(2) << d) - 1)) != 0;
-  }
+  uint32_t acker_top() const { return acker_top_; }  // the ACKing adapter's highest video counter
   uint64_t late() const { return late_; }  // video delivered below `highest` (out of order), within 64
   uint64_t ear_only() const { return ear_only_; }  // counters only the ear heard, once 64 behind
 
@@ -234,7 +229,7 @@ class Receiver {
   Mac own_, peer_, group_, link_;
   bool has_peer_ = false;
   uint32_t peer_epoch_ = 0;
-  uint32_t highest_ = 0, unique_ = 0, retried_ = 0;
+  uint32_t highest_ = 0, unique_ = 0, retried_ = 0, acker_top_ = 0;
   // Video counters heard, [0] by the acker, [1] by the ear: bit d is highest_ - d.
   uint64_t seen_[2] = {}, late_ = 0, ear_only_ = 0;
   bool ear_ = false;  // a frame has come from an ear

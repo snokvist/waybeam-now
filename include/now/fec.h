@@ -17,8 +17,7 @@
 // - L (parity byte 13): the frame's last parity datagram. Its frame's gaps
 //   are final at it, not at the next frame's first datagram (a frame
 //   interval later; nearly every frame is one block, so nearly every failed
-//   block). A lost L, or a producer without it, falls back to that. With an
-//   ear, L waits for the ACKing adapter to reach it (hold_l).
+//   block). A lost L, or a producer without it, falls back to that.
 // - Give up by order: the link never reorders, so parity of a later block, or
 //   a datagram of a later frame, means an earlier gap is final. A ground with
 //   an ear (two receiving adapters) can reorder by their USB skew: a late
@@ -55,16 +54,13 @@ class FecFilter {
   using Emit = std::function<void(const uint8_t*, size_t)>;
   explicit FecFilter(Emit emit) : emit_(std::move(emit)) {}
 
-  void push(const uint8_t* d, size_t n, uint64_t now_us, uint32_t counter = 0);  // counter: the link frame's
+  void push(const uint8_t* d, size_t n, uint64_t now_us, uint32_t counter);
   void tick(uint64_t now_us);             // the stall backstop
   uint64_t due_us(uint64_t now_us) const;  // until tick() is needed; UINT64_MAX when nothing waits
-  // With an ear (proposed D35), L waits for the ACKing adapter, whose retries
-  // can still fill a gap the ear's copy of L would close: l_waiting() is the
-  // L's counter, and the caller closes once that adapter has reached it. A
-  // new frame closes anyway.
+  // With an ear (proposed D35), L closes only once the ACKing adapter's
+  // highest counter has reached L's: its retries may still fill a gap.
   bool hold_l = false;
-  uint32_t l_waiting() const { return l_wait_ ? l_counter_ : 0; }
-  void close_at_l();
+  void reach(uint32_t acker_top);
 
   uint64_t recovered = 0;      // source packets rebuilt from parity
   uint64_t parity_pkts = 0;    // parity datagrams received

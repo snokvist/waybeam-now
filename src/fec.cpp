@@ -100,12 +100,12 @@ void FecFilter::parity(const uint8_t* d, size_t n, uint64_t now_us, uint32_t cou
   if (d[13] & kFecLast) {
     l_wait_ = true;
     l_counter_ = counter;
-    if (!hold_l) close_at_l();
+    if (!hold_l) reach(counter);
   }
 }
 
-void FecFilter::close_at_l() {
-  if (!l_wait_) return;
+void FecFilter::reach(uint32_t acker_top) {
+  if (!l_wait_ || acker_top < l_counter_) return;
   give_up(end_all());
   blk_.done = true;
   l_wait_ = false;

@@ -891,10 +891,12 @@ int main(int argc, char** argv) {
     if (got) {
       Verdict v;
       uint8_t armed = 0;  // D32: the channel a JUMP armed, logged after the lock
+      uint32_t acker_top;
       {
         std::lock_guard<std::mutex> lk(st.mu);
         const Link::Rx r = st.link.on_frame(fr.mpdu.data(), fr.mpdu.size(), fr.t_us / 1000, !from_ear);
         v = r.v;
+        acker_top = st.link.receiver().acker_top();
         const Judgement& j = r.j;
         if (v.heard() && !from_ear) {  // the link's adapter: heard and RSSI are the ACKer's
           st.heard++;
@@ -949,12 +951,7 @@ int main(int argc, char** argv) {
           st.tun.rx_bytes += ok ? v.payload_len : 0;
         }
       }
-    }
-    if (const uint32_t l = fec.l_waiting()) {  // the ACKing adapter has reached the L (its copy or later)
-      std::unique_lock<std::mutex> lk(st.mu);
-      const bool reached = st.link.receiver().acker_reached(l);
-      lk.unlock();
-      if (reached) fec.close_at_l();
+      fec.reach(acker_top);  // an ear's L closes once the ACKing adapter has reached it
     }
     const uint64_t now = now_us();
     fec.tick(now);

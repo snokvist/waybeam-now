@@ -440,8 +440,8 @@ int main() {
     for (const auto& p : b.par) r.push(p);  // b's parity rebuilds 3
     CHECK(r.out.size() == from + 8 && sources_out(r, from, b) && r.f.failed_blocks == 0);
   }
-  {  // With an ear, L waits for the ACKing adapter: a late source (its retry)
-     // can still make the block whole; the caller closes once it has reached L.
+  {  // With an ear, L closes only once the ACKing adapter has reached it: a
+     // late source (its retry) can still make the block whole meanwhile.
     Stream s;
     s.last = true;
     Rig r;
@@ -449,15 +449,16 @@ int main() {
     r.push(s.frame({{8, 2}}));
     const size_t from = r.out.size();
     const Stream::Frame fr = s.frame({{12, 3}});
-    r.push(fr, {2, 4, 6, 8});  // one too many lost: L waits, nothing given up
-    const uint32_t l = r.f.l_waiting();
-    CHECK(l == r.counter && r.out.size() == from + 2 && r.f.failed_blocks == 0);
+    r.push(fr, {2, 4, 6, 8});  // one too many lost: L waits
+    const uint32_t l = r.counter;
+    r.f.reach(l - 1);  // the ACKing adapter is behind: still waiting
+    CHECK(r.out.size() == from + 2 && r.f.failed_blocks == 0);
     r.push(fr.src[4]);  // late: now the parity rebuilds 2, 6 and 8
     CHECK(r.out.size() == from + 12 && sources_out(r, from, fr) && r.f.recovered == 3);
-    r.f.close_at_l();
-    CHECK(r.f.l_waiting() == 0 && r.f.failed_blocks == 0 && r.out.size() == from + 12);
+    r.f.reach(l);
+    CHECK(r.f.failed_blocks == 0 && r.out.size() == from + 12);
   }
-  {  // ...and without that copy, closing gives up the gaps then.
+  {  // ...and without that copy, reaching L gives the gaps up.
     Stream s;
     s.last = true;
     Rig r;
@@ -465,13 +466,8 @@ int main() {
     r.push(s.frame({{8, 2}}));
     const size_t from = r.out.size();
     r.push(s.frame({{12, 3}}), {2, 4, 6, 8});
-    r.f.close_at_l();
-    CHECK(r.out.size() == from + 8 && r.f.failed_blocks == 1 && r.f.l_waiting() == 0);
-    const Stream::Frame nx = s.frame({{8, 2}});  // a new frame ends a wait too
-    r.push(nx, {1, 2, 3});
-    CHECK(r.f.l_waiting() != 0 && r.out.size() == from + 8 + 1);  // 1..3 lost, r = 2: held
-    r.push(s.frame({{8, 2}}));
-    CHECK(r.f.l_waiting() != 0 && r.f.failed_blocks == 2 && r.out.size() == from + 8 + 5 + 8);
+    r.f.reach(r.counter);
+    CHECK(r.out.size() == from + 8 && r.f.failed_blocks == 1 && r.f.due_us(r.t) == UINT64_MAX);
   }
   return check_done("fec");
 }
