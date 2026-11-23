@@ -262,6 +262,14 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     the service refuses without the first. It does not send
     `MSP_SET_OSD_CANVAS` unless `--canvas-keepalive` is in `ARGS`: on a
     Betaflight FC not already in HD MSP mode it saves and reboots the FC.
+  - `wbn_osd` takes MSP DisplayPort as UDP datagrams instead of a UART when
+    `UART=""` and `MSP_UDP` names a port: 14653, as waybeam-hub's MSP
+    ingress (`protocols/port-registry.md`). The bytes are the FC's own UART
+    stream, split across datagrams any way. Use it when the FC is not wired
+    to the camera, e.g. a relay elsewhere or `tools/mspdp_sim.py` on the
+    bench. Both set is refused. Any host that reaches the port draws into
+    the video unless `ARGS="--bind 10.5.0.1"` limits it to the tunnel.
+    `--canvas-keepalive` needs the UART.
   - The services restart a program 2 s after it exits, but **never after a
     death by signal** (an overlay owner that crashed leaves the SigmaStar MMU
     faulting, and a respawn would crash the same way) nor after a usage
@@ -298,8 +306,10 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     camera never sends a key back. The link drops 2 s
     later until the ground holds the same key.
   - **RC relay** and **OSD:** the UART (the kernel console is not offered),
-    RC's "only through the tunnel" (`--bind 10.5.0.1`), and each service's
-    state and last start message. Each refuses a UART the other holds.
+    or for the OSD "UDP" (`MSP_UDP`, kept if set, else 14653); "only
+    through the tunnel" (`--bind 10.5.0.1`, for the OSD only meaningful on
+    UDP); and each service's state and last start message. Each refuses a
+    UART the other holds.
   - The key, the TX power and the services go through `S99wbn-settings`: busybox `httpd` on
     **:8096** running one CGI (`/usr/share/wbn/www/cgi-bin/settings`). There
     is no login, as with venc's API: the tunnel key is the boundary. A change

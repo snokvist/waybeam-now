@@ -72,7 +72,8 @@ for bad in \
 	'action=txpwr&qdb=-40%3Breboot' \
 	'action=txpwr&qdb=-40;reboot' \
 	'action=txpwr&qdb=' \
-	'action=txpwr' ; do
+	'action=txpwr' \
+	'action=service&name=rc&enabled=1&uart=udp' ; do
 	r=$(post "$bad")
 	check "refused: $bad" '[ "$(printf %s "$r" | js "d[\"ok\"]")" = False ]'
 done
@@ -110,6 +111,32 @@ sed -i 's/^ARGS=.*/ARGS=""/' "$R/etc/waybeam-now/wbn_osd.conf"
 
 r=$(HOST=waybeam.local post 'action=service&name=rc&enabled=0')
 check "a .local name may save" 'okis "$r" True'
+
+O=$R/etc/waybeam-now/wbn_osd.conf
+r=$(post 'action=service&name=osd&enabled=1&uart=udp&tunnel=1')
+check "OSD on UDP: MSP_UDP 14653, no UART, tunnel only" 'okis "$r" True && grep -qx "UART=\"\"" "$O" && grep -qx "MSP_UDP=\"14653\"" "$O" && grep -qx "ARGS=\"--bind 10.5.0.1\"" "$O"'
+check "GET shows it" '[ "$(get | js "d[\"osd\"][\"udp\"], d[\"osd\"][\"uart\"] + \"-\", d[\"osd\"][\"tunnel\"]")" = "14653 - True" ]'
+sed -i 's/^MSP_UDP=.*/MSP_UDP="5005"/' "$O"
+post 'action=service&name=osd&enabled=1&uart=udp&tunnel=1' > /dev/null
+check "a hand-set port is kept" 'grep -qx "MSP_UDP=\"5005\"" "$O"'
+post 'action=service&name=osd&enabled=1&uart=%2Fdev%2FttyS2&tunnel=0' > /dev/null
+check "a UART clears MSP_UDP and the tunnel" 'grep -qx "UART=\"/dev/ttyS2\"" "$O" && grep -qx "MSP_UDP=\"\"" "$O" && grep -qx "ARGS=\"\"" "$O"'
+sed -i '/^MSP_UDP=/d' "$O"
+r=$(post 'action=service&name=osd&enabled=1&uart=udp&tunnel=0')
+check "a conf from before MSP_UDP gains the line once" 'okis "$r" True && [ "$(grep -c "^MSP_UDP=\"14653\"$" "$O")" = 1 ] && grep -qx "UART=\"\"" "$O"'
+sed -i '/^MSP_UDP=/d' "$O"; printf %s "$(cat "$O")" > "$O.t" && mv "$O.t" "$O"
+post 'action=service&name=osd&enabled=1&uart=udp' > /dev/null
+check "...also after a last line with no newline" 'grep -qx "ARGS=\"\"" "$O" && grep -qx "MSP_UDP=\"14653\"" "$O"'
+post 'action=service&name=osd&enabled=0' > /dev/null
+check "OSD off clears UART and MSP_UDP" 'grep -qx "UART=\"\"" "$O" && grep -qx "MSP_UDP=\"\"" "$O"'
+check "the RC conf gains no MSP_UDP" '! grep -q MSP_UDP "$R/etc/waybeam-now/wbn_rc.conf"'
+for v in 99999 '14653;reboot' 0; do
+	sed -i "s/^MSP_UDP=.*/MSP_UDP=\"$v\"/" "$O"
+	before=$(sums)
+	r=$(post 'action=service&name=osd&enabled=1&uart=udp')
+	check "refused: MSP_UDP=$v by hand, no file changed" 'okis "$r" False && [ "$(sums)" = "$before" ]'
+done
+sed -i 's/^MSP_UDP=.*/MSP_UDP=""/' "$O"
 
 NEW=fedcba9876543210fedcba9876543210
 : > "$R/etc/waybeam-now/psk.new"; chmod 644 "$R/etc/waybeam-now/psk.new"
