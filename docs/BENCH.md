@@ -1843,3 +1843,33 @@ No IDRs, and audio had 0 gaps.
 - The 8000 kb/s arm ran right after the bitrate was changed live; its
   `expired_video` counts since now_link's start, which includes about 8 min
   with no ground.
+
+## 2026-11-23 — the ear (proposed D35), near field: P0 two grounds, P1 one ground with an ear
+
+**Setup.**
+- Camera: .232 (SSC338Q, RTL8812EU, link 5742, ch 124, now_link 948d796, venc 0.90.1 with FEC).
+- Ground: the dev host. RTL8812CU `0bda:c812@1-1` (−12 dBm) and RTL8812BU `0bda:b812@6-1` (−26 dBm), same desk.
+- **Every ground ran `--mute`,** so nothing transmitted to the camera (TX video 0, control 0). The camera's link was down, so it sent blind (D23): each frame aired once, with no retries. This is the operator's case for diversity.
+- **Raw logs:** `bench/logs/2026-11-23-ear-p0-p1/` (not committed, per `.gitignore`). Video loss is counted from RTP sequence numbers at `--video-out`, after FEC (`union.py`). The rest is recounted from the per-second lines.
+- **P0** (no code, now_link 948d796): two processes, one per adapter, for 164 s. The union of their outputs was counted over the 140 s both ran.
+- **P1** (this branch): one process, `--adapter` 8812CU and `--ear` 8812BU, for 163 s; its output was counted for 110 s. The CPU baseline was the same process without `--ear`, for 40 s.
+
+| | 8812CU alone (P0) | 8812BU alone (P0) | P0 union | P1: 8812CU + ear |
+|---|---|---|---|---|
+| Video lost after FEC | 4 / 125,383 (0.003 %) | 0.668 % | 0 | 0 / 99,082 |
+| FEC failed blocks | 4 | 346 | — | 0 |
+| FEC rebuilt | 23 | 1,086 | — | 7 |
+| Only via the ear (`ear.only`) | — | — | 4 | 46 |
+| Late copies, delivered (`ear.late`) | — | — | — | 524 (0.29 % of 180,187) |
+| CPU of one core | 4.5 % (no ear, 40 s) | — | — | 5.0 % |
+
+**Reading.**
+- The ear fills what the link's adapter misses, and the output was clean. **But single-ground loss was under 1 %, so near field cannot show the gain:** P0 is inconclusive by its own rule, and range or attenuation must decide.
+- Copies out of order are common, 0.29 % of frames, from the USB skew between the two adapters. The proposed rule delivers them at once; the old §7.6 rule would have dropped all 524. The FEC filter then saw no reordered gap: 0 failed blocks.
+- The ear costs about 0.5 % of a core.
+- At start the link adapter's queue overflows while the ear is brought up (`queue_full` 1,484, all before the main loop). Those frames are dropped as stale anyway (see the 2026-11-22 entry above).
+
+**Counterparts:**
+- Near field, a static scene, one run per arm.
+- The two P0 grounds started a few seconds apart; the union was counted only over the span both ran.
+- No transmitting-ground cell was run (link up with retries). Whether the ear ever ACKs needs the camera's TX reports, which this bench could not read.
