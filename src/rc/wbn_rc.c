@@ -52,10 +52,11 @@ static void telem_frame(void* ctx, const uint8_t* f, size_t n) {
 
 static void usage(void) {
   fprintf(stderr,
-          "usage: wbn_rc [--uart DEV] [--osd] [--baud N] [--bind ADDR] [--port N] [--telem-port N]\n"
+          "usage: wbn_rc [--uart DEV] [--osd [--no-sticks]] [--baud N] [--bind ADDR] [--port N] [--telem-port N]\n"
           "              [--lock-ms N] [--stats-s N]\n"
           "  --uart DEV       the FC's (or a CRSF device's) UART; omit it for no UART (then --osd)\n"
-          "  --osd            draw RC and the link stats as MSP DisplayPort to wbn_osd, 127.0.0.1:14653\n"
+          "  --osd            draw RC, the link and video stats as MSP DisplayPort to wbn_osd, 127.0.0.1:14653\n"
+          "  --no-sticks      leave the stick rows off that OSD\n"
           "  --baud N         default 420000\n"
           "  --bind ADDR      UDP address to listen on (default 0.0.0.0: any host may take the lock)\n"
           "  --port N         UDP port for RC in (default 14550)\n"
@@ -66,7 +67,7 @@ static void usage(void) {
 
 int main(int argc, char** argv) {
   const char* dev = NULL;
-  int osd_on = 0;
+  int osd_on = 0, no_sticks = 0;
   const char* bind_addr = "0.0.0.0";
   unsigned baud = 420000, port = 14550, tport = 0, lock_ms = 1000, stats_s = 10;
   for (int i = 1; i < argc; i++) {
@@ -74,6 +75,10 @@ int main(int argc, char** argv) {
     const char* v = i + 1 < argc ? argv[i + 1] : NULL;
     if (!strcmp(a, "--osd")) {
       osd_on = 1;
+      continue;
+    }
+    if (!strcmp(a, "--no-sticks")) {
+      no_sticks = 1;
       continue;
     }
     if (!v || a[0] != '-') {
@@ -127,7 +132,17 @@ int main(int argc, char** argv) {
   osd_to.sin_family = AF_INET;
   osd_to.sin_port = htons(MSP_DP_UDP_PORT);
   osd_to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-  if (osd_on) tl.osd = &osd;
+  osd.no_sticks = no_sticks;
+  // now_link's link report and venc's sidecar arrive on one local socket
+  // (rc_osd.h). Without it the OSD still runs: UP, CH and VID stay off.
+  int lfd = -1;
+  struct sockaddr_in video_to = osd_to;
+  video_to.sin_port = htons(RC_OSD_VIDEO_PORT);
+  if (osd_on) {
+    tl.osd = &osd;
+    lfd = wbn_udp_bind("wbn_rc", "127.0.0.1", NOW_REPORT_PORT);
+  }
+  uint64_t next_sub = 0;
   uint64_t osd_errors = 0;
   memset(&tx, 0, sizeof tx);
   memset(&rx, 0, sizeof rx);
@@ -183,6 +198,16 @@ int main(int argc, char** argv) {
     if (osd_on && now >= next_osd) {
       next_osd = now + 200000u;
       uint8_t out[RC_OSD_MAX];
+      for (int k = 0; lfd >= 0 && k < 64; k++) {  // ~20 sidecar frames and a report per tick
+        uint8_t b[512];
+        const ssize_t n = recv(lfd, b, sizeof b, MSG_DONTWAIT);
+        if (n <= 0) break;
+        rc_osd_local(&osd, b, (size_t)n, now);
+      }
+      if (lfd >= 0 && now >= next_sub) {  // venc's subscription lives 5 s
+        next_sub = now + 2000000u;
+        sendto(lfd, rc_osd_subscribe, sizeof rc_osd_subscribe, MSG_DONTWAIT, (struct sockaddr*)&video_to, sizeof video_to);
+      }
       const size_t k = rc_osd_tick(&osd, &seen, now, out);
       if (k && sendto(tl.sock, out, k, MSG_DONTWAIT, (struct sockaddr*)&osd_to, sizeof osd_to) < 0) osd_errors++;
     }
@@ -202,14 +227,17 @@ int main(int argc, char** argv) {
              ",\"uart_tx\":{\"written\":%" PRIu64 ",\"short\":%" PRIu64 ",\"replaced\":%" PRIu64 ",\"errors\":%" PRIu64 "}"
              ",\"uart_rx\":{\"frames\":%" PRIu64 ",\"skipped\":%" PRIu64 ",\"errors\":%" PRIu64 "}"
              ",\"telem\":{\"sent\":%" PRIu64 ",\"held\":%" PRIu64 ",\"errors\":%" PRIu64 ",\"battery\":%" PRIu64 "}"
-             ",\"osd\":{\"sent\":%" PRIu64 ",\"errors\":%" PRIu64 "}}\n",
+             ",\"osd\":{\"sent\":%" PRIu64 ",\"errors\":%" PRIu64 "}"
+             ",\"local\":{\"reports\":%" PRIu64 ",\"rssi\":%d,\"frames\":%" PRIu64 ",\"bad\":%" PRIu64 "}}\n",
              (now - t0) / 1000000u, ip, rc_lock_active(&lk, now) ? "true" : "false", owner_changes, dgrams, uc.rc,
              uc.bad, uc.bad_addr, uc.bad_len, uc.other, uc.locked_out, uc.linkstats, tx.written, tx.shorts, tx.replaced, tx.errors,
-             rx.frames, rx.skipped, uart_rx_err, tl.sent, tl.held, tl.errors, osd.bat_n, osd.sent, osd_errors);
+             rx.frames, rx.skipped, uart_rx_err, tl.sent, tl.held, tl.errors, osd.bat_n, osd.sent, osd_errors,
+             osd.rep_n, osd.rep.rssi_dbm, osd.vid_n, osd.local_bad);
       fflush(stdout);
     }
   }
   if (ufd >= 0) close(ufd);
+  if (lfd >= 0) close(lfd);
   close(tl.sock);
   return failed;
 }

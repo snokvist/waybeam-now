@@ -44,9 +44,10 @@ static Bytes cat(const Bytes& a, const Bytes& b) {
   return d;
 }
 // The grid a screen datagram draws, as wbn_osd's parser sees it: each row's
-// text with trailing blanks cut, and the blink cells.
+// text with trailing blanks cut, each cell's font page ('0'..'3': the
+// colour), and the blink cells.
 struct Grid {
-  std::string row[20];
+  std::string row[20], page[20];
   int blink = 0;
   uint32_t draws = 0;
 };
@@ -59,6 +60,7 @@ static Grid draw(const Bytes& out) {
   for (int r = 0; r < 20; r++) {
     for (int c = 0; c < 53; c++) {
       g.row[r] += char(d.front[r][c].glyph);
+      g.page[r] += char('0' + (d.front[r][c].attr & DP_ATTR_PAGE));
       if (d.front[r][c].attr & DP_ATTR_BLINK) g.blink++;
     }
     g.row[r].erase(g.row[r].find_last_not_of(' ') + 1);
@@ -298,10 +300,10 @@ int main() {
     ch[2] = 172;   // T: 988 us
     ch[4] = 1811;  // 5: 2011 us
     const Bytes f = rc_ch(ch);
-    uint64_t t = 1100000;
+    uint64_t t = 1001000;  // the rate window opened at 1001000: 100 frames in exactly 1 s
     for (int i = 0; i < 100; i++, t += 10000) udp_datagram(f.data(), f.size(), 7, t, &l, nullptr, &s, &c);
     g = draw(tick(&o, &s, t));
-    CHECK(g.row[0] == " DN --");
+    CHECK(g.row[0] == " \x76\x01--");  // DN, no link stats yet
     CHECK(g.row[1] == " RC 100HZ");
     CHECK(g.row[18] == " A2011 E1500 T988 R1500");
     CHECK(g.row[19] == " 5:2011 6:1500 7:1500 8:1500");
@@ -312,21 +314,75 @@ int main() {
     const Bytes bat = frame_of(CRSF_ADDR_FC, CRSF_TYPE_BATTERY, {0x00, 0x7E, 0, 12, 0, 1, 44, 80});  // 12.6 V
     rc_osd_telemetry(&o, bat.data(), bat.size(), t);
     g = draw(tick(&o, &s, t + 1));
-    CHECK(g.row[0].rfind(" DN -45DBM 98%", 0) == 0);
-    CHECK(g.row[0].size() == 52 && g.row[0].substr(43) == "BAT 12.6V");
+    CHECK(g.row[0].rfind(" \x76\x01-45 \x7B" "98", 0) == 0);
+    CHECK(g.row[0].size() == 52 && g.row[0].substr(47) == "12.6\x06");
     CHECK(o.bat_n == 1 && o.bat_dv == 126);
 
     g = draw(tick(&o, &s, t + 300000));  // 300 ms without RC
-    CHECK(g.row[9] == std::string(23, ' ') + "RC LOST" && g.blink == 7);
-    CHECK(g.row[18].empty() && g.row[1].empty() && g.row[0].rfind(" DN -45DBM", 0) == 0);
+    CHECK(g.row[9] == std::string(23, ' ') + "RC LOST" && g.blink == 7 && g.page[9].substr(23, 7) == "3333333");
+    CHECK(g.row[18].empty() && g.row[1].empty() && g.row[0].rfind(" \x76\x01-45", 0) == 0 && g.page[0][1] == '0');
     CHECK(tick(&o, &s, t + 500000).empty());  // unchanged
     g = draw(tick(&o, &s, t + 3000000));      // link stats and battery stale now
-    CHECK(g.row[0] == " DN --" && g.row[9].find("RC LOST") != std::string::npos);
+    CHECK(g.row[0] == " \x76\x01--" && g.row[9].find("RC LOST") != std::string::npos);
 
     // A battery frame too short, or another type, is ignored.
     const Bytes other = frame(CRSF_ADDR_FC, 0x21, 4, 1);
     rc_osd_telemetry(&o, other.data(), other.size(), t);
     CHECK(o.bat_n == 1);
+
+    // --no-sticks: RC back, its rate shown, the stick rows left off.
+    o.no_sticks = 1;
+    udp_datagram(f.data(), f.size(), 7, t + 3000000, &l, nullptr, &s, &c);
+    g = draw(tick(&o, &s, t + 3000001));
+    CHECK(g.row[1].rfind(" RC ", 0) == 0 && g.row[18].empty() && g.row[19].empty());
+  }
+
+  // The camera's own facts, no RC needed: now_link's report (UP, the link
+  // line, CH) and venc's sidecar (VID).
+  {
+    rc_osd o{};
+    rc_seen s{};
+    auto report = [&](int8_t rssi, uint16_t reasons, uint64_t at) {
+      const now_report r = {rssi, 44, reasons};
+      uint8_t b[NOW_REPORT_LEN];
+      now_report_encode(&r, b);
+      rc_osd_local(&o, b, sizeof b, at);
+    };
+    report(-38, 0x14, 1000);  // retries + host drops
+    Grid g = draw(tick(&o, &s, 1000));
+    CHECK(g.row[0] == std::string(14, ' ') + "\x75\x01-38");
+    CHECK(g.row[2].rfind(" LINK RETRIES", 0) == 0 && g.page[2].substr(1, 12) == std::string(12, '2'));  // amber
+    CHECK(g.row[2].size() == 52 && g.row[2].substr(47) == "CH 44");
+    report(0, 0x01, 2000);  // down, nothing heard
+    g = draw(tick(&o, &s, 2000));
+    CHECK(g.row[0] == std::string(14, ' ') + "\x75\x01--" && g.row[2].rfind(" LINK DOWN", 0) == 0 && g.page[2][1] == '3');
+    report(-40, 0xFFFF, 3000);  // every bit: the first known one only
+    CHECK(draw(tick(&o, &s, 3000)).row[2].rfind(" LINK DOWN ", 0) == 0);
+    report(-40, 0x8000, 4000);  // only a bit this build does not know: no link line
+    g = draw(tick(&o, &s, 4000));
+    CHECK(g.row[2] == std::string(47, ' ') + "CH 44");
+    g = draw(tick(&o, &s, 2100000));  // stale: UP, the link line and CH go
+    CHECK(g.row[0].empty() && g.row[2].empty());
+
+    // Sidecar frames (big-endian): 100 in a second, 10000 bytes each.
+    auto sidecar = [](uint8_t version, uint8_t type, uint8_t stream, uint8_t flags, size_t n) {
+      Bytes b(n, 0);
+      b[0] = 0x52, b[1] = 0x54, b[2] = 0x50, b[3] = 0x53, b[4] = version, b[5] = type, b[6] = stream, b[7] = flags;
+      if (n >= 56) b[54] = 0x27, b[55] = 0x10;  // frame_size_bytes 10000
+      return b;
+    };
+    const Bytes good = sidecar(1, 2, 0, 0x02, 64);
+    const Bytes bad[] = {sidecar(2, 2, 0, 0x02, 64), sidecar(1, 3, 0, 0x02, 64), sidecar(1, 2, 1, 0x02, 64), sidecar(1, 2, 0, 0x02, 51)};
+    for (const Bytes& b : bad) rc_osd_local(&o, b.data(), b.size(), 2200000);
+    CHECK(o.local_bad == 4 && o.vid_n == 0);
+    uint64_t t = 2200000;  // the window opened at 2100000
+    for (int i = 0; i < 100; i++, t += 9000) rc_osd_local(&o, good.data(), good.size(), t);
+    const Bytes no_size = sidecar(1, 2, 0, 0x01, 52);  // a key frame without ENC_INFO: counted, no bytes
+    rc_osd_local(&o, no_size.data(), no_size.size(), t);
+    g = draw(tick(&o, &s, 3100000));
+    CHECK(o.vid_n == 101 && g.row[1] == std::string(34, ' ') + "VID 101FPS 8.0MBPS" && g.page[1][34] == '0');
+    g = draw(tick(&o, &s, t + 2000000));  // 2 s without a frame: red
+    CHECK(g.row[1] == std::string(46, ' ') + "VID --" && g.page[1][46] == '3');
   }
   return check_done("rc");
 }

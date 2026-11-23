@@ -7,11 +7,30 @@
 
 #include "msp_dp.h"
 
+const uint8_t rc_osd_subscribe[8] = {0x52, 0x54, 0x50, 0x53, 1, 1, 0, 0};
+
 void rc_osd_telemetry(rc_osd* o, const uint8_t* f, size_t n, uint64_t now_us) {
   if (n >= 12 && f[2] == CRSF_TYPE_BATTERY) {  // addr len type + 8 payload + CRC
     o->bat_dv = (uint16_t)(f[3] << 8 | f[4]);
     o->bat_us = now_us;
     o->bat_n++;
+  }
+}
+
+static uint32_t be32(const uint8_t* p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
+
+void rc_osd_local(rc_osd* o, const uint8_t* p, size_t n, uint64_t now_us) {
+  if (now_report_decode(p, n, &o->rep)) {
+    o->rep_us = now_us;
+    o->rep_n++;
+  } else if (n >= 52 && be32(p) == 0x52545053 && p[4] == 1 && p[5] == 2 && p[6] == 0) {
+    // A sidecar FRAME (big-endian): base 52 bytes; ENC_INFO (flag 0x02) is
+    // always the first trailer, frame_size_bytes first.
+    o->vid_n++;
+    o->vid_us = now_us;
+    if ((p[7] & 0x02) && n >= 56) o->vid_bytes += be32(p + 52);
+  } else {
+    o->local_bad++;
   }
 }
 
@@ -38,36 +57,82 @@ static void put(burst* b, uint8_t sub, int row, int col, uint8_t attr, const cha
   b->len += msp_frame(b->out + b->len, '>', MSP_DISPLAYPORT, pl, (uint8_t)n);
 }
 
+static void put_right(burst* b, int row, uint8_t attr, const char* s) {
+  put(b, DP_WRITE_STRING, row, RC_OSD_COLS - 1 - (int)strlen(s), attr, s);
+}
+
+static int fresh(uint64_t n, uint64_t at_us, uint64_t now_us) { return n && now_us - at_us < RC_OSD_STALE_US; }
+
+// The first reason's name (include/now/health.h HealthReason order).
+static const char* reason(uint16_t r) {
+  static const char* const names[] = {"DOWN", "TXLOST", "RETRIES", "CHIPDROP", "HOSTDROP", "RXLOST", "RCPTGAP", "SCAN", "JUMP"};
+  for (unsigned i = 0; i < sizeof names / sizeof names[0]; i++)
+    if (r & 1u << i) return names[i];
+  return NULL;  // only bits this build does not know
+}
+
 size_t rc_osd_tick(rc_osd* o, const rc_seen* s, uint64_t now_us, uint8_t* out) {
-  if (now_us - o->rate_us >= 1000000) {  // the RC rate, per whole second
-    o->hz = o->rate_us ? (unsigned)(s->rc_n - o->rate_n) : 0;
+  const uint64_t dt = now_us - o->rate_us;
+  if (dt >= 1000000) {  // the rates, per whole second
+    if (o->rate_us) {
+      o->hz = (unsigned)((s->rc_n - o->rate_n) * 1000000u / dt);
+      o->fps = (unsigned)((o->vid_n - o->vid_rate_n) * 1000000u / dt);
+      o->kbps = (unsigned)((o->vid_bytes - o->vid_rate_bytes) * 8000u / dt);
+    }
     o->rate_us = now_us;
     o->rate_n = s->rc_n;
+    o->vid_rate_n = o->vid_n;
+    o->vid_rate_bytes = o->vid_bytes;
   }
   burst b = {out, 0};
   char l[RC_OSD_COLS + 1];
   put(&b, DP_CLEAR_SCREEN, 0, 0, 0, NULL);
-  if (s->rc_n) {
-    if (s->ls_n && now_us - s->ls_us < RC_OSD_STALE_US)
-      snprintf(l, sizeof l, "DN %dDBM %d%%", (int8_t)s->ls[7], s->ls[8]);
+  // The camera's own facts first: they hold without RC.
+  if (fresh(o->rep_n, o->rep_us, now_us)) {
+    if (o->rep.rssi_dbm)
+      snprintf(l, sizeof l, "%c%c%d", RC_OSD_SYM_UP, RC_OSD_SYM_RSSI, o->rep.rssi_dbm);
     else
-      snprintf(l, sizeof l, "DN --");
+      snprintf(l, sizeof l, "%c%c--", RC_OSD_SYM_UP, RC_OSD_SYM_RSSI);
+    put(&b, DP_WRITE_STRING, 0, 14, 0, l);
+    const char* why = reason(o->rep.reasons);
+    if (why) {
+      snprintf(l, sizeof l, "LINK %s", why);
+      put(&b, DP_WRITE_STRING, 2, 1, (o->rep.reasons & 1) ? RC_OSD_RED : RC_OSD_AMBER, l);
+    }
+    snprintf(l, sizeof l, "CH %u", o->rep.channel);
+    put_right(&b, 2, 0, l);
+  }
+  if (o->vid_n) {
+    if (fresh(o->vid_n, o->vid_us, now_us)) {
+      snprintf(l, sizeof l, "VID %uFPS %u.%uMBPS", o->fps, o->kbps / 1000, o->kbps / 100 % 10);
+      put_right(&b, 1, 0, l);
+    } else {
+      put_right(&b, 1, RC_OSD_RED, "VID --");
+    }
+  }
+  if (s->rc_n) {
+    if (fresh(s->ls_n, s->ls_us, now_us))
+      snprintf(l, sizeof l, "%c%c%d %c%d", RC_OSD_SYM_DOWN, RC_OSD_SYM_RSSI, (int8_t)s->ls[7], RC_OSD_SYM_LQ, s->ls[8]);
+    else
+      snprintf(l, sizeof l, "%c%c--", RC_OSD_SYM_DOWN, RC_OSD_SYM_RSSI);
     put(&b, DP_WRITE_STRING, 0, 1, 0, l);
-    if (o->bat_n && now_us - o->bat_us < RC_OSD_STALE_US) {
-      snprintf(l, sizeof l, "BAT %d.%dV", o->bat_dv / 10, o->bat_dv % 10);
-      put(&b, DP_WRITE_STRING, 0, RC_OSD_COLS - 1 - (int)strlen(l), 0, l);
+    if (fresh(o->bat_n, o->bat_us, now_us)) {
+      snprintf(l, sizeof l, "%d.%d%c", o->bat_dv / 10, o->bat_dv % 10, RC_OSD_SYM_VOLT);
+      put_right(&b, 0, 0, l);
     }
     if (now_us - s->rc_us >= RC_OSD_LOST_US) {
-      put(&b, DP_WRITE_STRING, 9, (RC_OSD_COLS - 7) / 2, DP_ATTR_BLINK, "RC LOST");
+      put(&b, DP_WRITE_STRING, 9, (RC_OSD_COLS - 7) / 2, RC_OSD_RED | DP_ATTR_BLINK, "RC LOST");
     } else {
-      uint16_t ch[16];
-      crsf_unpack_channels(s->rc + 3, ch);
       snprintf(l, sizeof l, "RC %uHZ", o->hz);
       put(&b, DP_WRITE_STRING, 1, 1, 0, l);
-      snprintf(l, sizeof l, "A%d E%d T%d R%d", us(ch[0]), us(ch[1]), us(ch[2]), us(ch[3]));
-      put(&b, DP_WRITE_STRING, 18, 1, 0, l);
-      snprintf(l, sizeof l, "5:%d 6:%d 7:%d 8:%d", us(ch[4]), us(ch[5]), us(ch[6]), us(ch[7]));
-      put(&b, DP_WRITE_STRING, 19, 1, 0, l);
+      if (!o->no_sticks) {
+        uint16_t ch[16];
+        crsf_unpack_channels(s->rc + 3, ch);
+        snprintf(l, sizeof l, "A%d E%d T%d R%d", us(ch[0]), us(ch[1]), us(ch[2]), us(ch[3]));
+        put(&b, DP_WRITE_STRING, 18, 1, 0, l);
+        snprintf(l, sizeof l, "5:%d 6:%d 7:%d 8:%d", us(ch[4]), us(ch[5]), us(ch[6]), us(ch[7]));
+        put(&b, DP_WRITE_STRING, 19, 1, 0, l);
+      }
     }
   }
   put(&b, DP_DRAW_SCREEN, 0, 0, 0, NULL);
