@@ -203,22 +203,22 @@ function serviceCard(n, title, what) {
   };
 }
 
-// TX power as a share of the chip's default power (D19): now_link gets
-// 10*log10(p/100) dB in quarter dB, so 50 % is -3 dB; 100 % is the default (0).
+// TX power as a share of the chip's default power (D19): 10*log10(p/100) dB in
+// quarter dB, 100 % the default (0); as the ground app's (now-studio words.ts).
 const TXP = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
 const txQdb = p => p >= 100 ? 0 : Math.round(40 * Math.log10(p / 100));
 let txChosen = null;
 function renderTx() {
-  const q = st ? st.txpwr_qdb : null, cur = TXP.find(p => txQdb(p) === q);
+  const q = st ? st.txpwr_qdb : null, cur = TXP.find(p => txQdb(p) === q), sel = txChosen ?? cur;
   $("txp").replaceChildren(...TXP.map(p => {
     const b = document.createElement("button");
     b.textContent = `${p}%`;
     if (p >= 90) b.classList.add("hot");  // the most heat
-    if (p === (txChosen ?? cur)) b.classList.add("on");
+    if (p === sel) b.classList.add("on");
     b.onclick = () => { txChosen = p; renderTx(); };
     return b;
   }));
-  $("txapply").disabled = txChosen === null || txChosen === cur;
+  $("txapply").disabled = sel === cur;
   $("txnote").textContent = q == null ? "" : cur ? `now ${cur}%` : `now ${(q / 4).toFixed(1)} dB${q < txQdb(10) ? ", below 10%" : ""}`;
 }
 $("txapply").onclick = async () => {

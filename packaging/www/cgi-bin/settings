@@ -8,7 +8,7 @@
 #   GET                          the state, as JSON (never the key)
 #   POST action=service&name=rc|osd&enabled=0|1&uart=/dev/ttyS2[&tunnel=0|1]
 #   POST action=key&key=<32 hex>   (the page generates a new key itself)
-#   POST action=txpwr&qdb=<-127..0>  now_link.conf's TXPWR_QDB (D19), the link restarted
+#   POST action=txpwr&qdb=<-127..0>  the link's TX power (TXPWR_QDB, D19)
 #
 # No login (operator ruling, as venc's API): the tunnel key is the boundary.
 # A POST must come from the camera's own page (Origin, else Referer, names
@@ -17,7 +17,7 @@
 # name: a page cannot rebind either to the camera (DNS rebinding would make
 # its own name pass the Origin check). Every value is checked against a fixed pattern
 # before any file changes, and only the UART= / ARGS= lines of the confs it
-# owns are edited, and TXPWR_QDB= of now_link.conf. The init scripts source those confs, so nothing outside
+# owns (and now_link.conf's TXPWR_QDB=) are edited. The init scripts source those confs, so nothing outside
 # [A-Za-z0-9 ._:/=-] is ever written there. ROOT=<dir> works under that
 # directory and leaves the services alone (a test on the host).
 
@@ -50,6 +50,10 @@ conf_plain() {
 		grep -qvE "^$2=(\"[^\"]*\"|[^\"]*)\$"
 }
 svc() { case $1 in rc) echo S97wbn-rc ;; osd) echo S98wbn-osd ;; esac; }
+# A TX power offset now_link.conf may hold: an integer from -127 to 0 (qdB).
+qdb_ok() { case $1 in 0 | -[1-9] | -[1-9][0-9] | -1[01][0-9] | -12[0-7]) ;; *) return 1 ;; esac; }
+# The link restarted 2 s after the reply, which it and this page drop with.
+restart_link() { [ -z "$ROOT" ] && (sleep 2; /etc/init.d/S96waybeam-now restart) > /dev/null 2>&1 < /dev/null & }
 
 state() {
 	printf '{"uarts":['
@@ -57,7 +61,8 @@ state() {
 	for u in $(uarts); do printf '%s"%s"' "$sep" "$u"; sep=,; done
 	printf '],"key":%s' "$([ -s "$ETC/psk" ] && echo true || echo false)"
 	q=$(conf_get now_link TXPWR_QDB)
-	case $q in "" | - | *[!0-9-]* | ?*-*) printf ',"txpwr_qdb":null' ;; *) printf ',"txpwr_qdb":%s' "$q" ;; esac  # an integer, else null
+	qdb_ok "$q" || q=null
+	printf ',"txpwr_qdb":%s' "$q"
 	for n in rc osd; do
 		[ -f "$ETC/wbn_$n.conf" ] || continue
 		tunnel=false
@@ -136,17 +141,16 @@ key)
 	fi
 	# After this reply: the link, and this page with it, drop until the ground
 	# holds the same key.
-	[ -z "$ROOT" ] && (sleep 2; /etc/init.d/S96waybeam-now restart) > /dev/null 2>&1 < /dev/null &
+	restart_link
 	reply true "key saved; the link restarts in 2 s and needs the same key on the ground"
 	;;
 txpwr)
 	q=$(field qdb)
-	case $q in 0 | -[1-9] | -[1-9][0-9] | -1[01][0-9] | -12[0-7]) ;; *) reply false "qdb: -127 to 0" ;; esac
+	qdb_ok "$q" || reply false "qdb: -127 to 0"
 	[ -f "$(conf now_link)" ] || reply false "now_link.conf is not installed"
 	conf_plain now_link TXPWR_QDB || reply false "now_link.conf: TXPWR_QDB is not in KEY=\"value\" form; edit it by hand"
 	set_line now_link TXPWR_QDB "$q" || reply false "could not write now_link.conf"
-	# After this reply: the link, and this page with it, drop for a few seconds.
-	[ -z "$ROOT" ] && (sleep 2; /etc/init.d/S96waybeam-now restart) > /dev/null 2>&1 < /dev/null &
+	restart_link
 	reply true "TX power saved; the link restarts in 2 s"
 	;;
 *) reply false "action: service, key or txpwr" ;;

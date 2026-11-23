@@ -283,13 +283,11 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     field per request and restarts for each: about 3 s per field on CV610,
     14.5 s on SSC338Q; fps alone is live on SSC338Q. A preset the sensor
     cannot do is greyed out.
-  - **Transmit power** (2026-11-23, operator): the camera's own TX power,
-    as a share of its chip's default power, 10 to 100 % (90 and 100 % in
-    yellow): `TXPWR_QDB` of `now_link.conf` set to 10·log10(p/100) dB in
-    quarter dB (50 % is −3 dB; 100 % is 0, the default), then the link
-    restarts 2 s later, as for a key. A value set by hand that is no step
-    shows in dB (the lean bundle's −48 or −96 is below 10 %). The ground
-    sets its own TX power on its side (now-studio's Advanced tab).
+  - **Transmit power:** the camera's own, 10 to 100 % of its chip's default
+    (90 and 100 % in yellow), saved as `now_link.conf`'s `TXPWR_QDB`
+    (10·log10(p/100) dB in quarter dB; 100 % is 0); the link restarts 2 s
+    later, as for a key. A hand-set value that is no step shows in dB. The
+    ground sets its own on its side (now-studio's Advanced tab).
   - **Link key:** paste a key, type a passphrase, or generate one in the
     browser. A passphrase (8 to 63 printable ASCII characters, as WPA2) makes
     the key recreatable anywhere, like an ELRS binding phrase:
