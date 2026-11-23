@@ -3,7 +3,8 @@
 # installed as S98wbn-osd: one script, and the name it runs under picks the
 # program (docs/DISTRIBUTION.md §4).
 #
-# - Off by default: refuses while its conf names no UART.
+# - Off by default: refuses while its conf names no UART. wbn_osd may take
+#   MSP over UDP instead (MSP_UDP, a port, with UART empty); both is refused.
 # - Refuses while waybeam_hub runs (it drives the same UART and overlay), and
 #   while the other program runs on the same UART: one UART carries CRSF RC
 #   or MSP DisplayPort, never both. At boot S97 comes first, so the OSD is
@@ -41,13 +42,23 @@ running() { pidof "$1" >/dev/null 2>&1 || loop_alive "$1"; }
 
 start() {
 	[ -f "$CONF" ] || { echo "$NAME: no $CONF"; return 1; }
+	MSP_UDP=  # wbn_osd only, and absent from a conf installed before it
 	. "$CONF"
-	[ -n "$UART" ] || { echo "$NAME: UART unset in $CONF, not starting"; return 1; }
+	[ "$NAME" = wbn_osd ] || MSP_UDP=
+	if [ -n "$UART" ] && [ -n "$MSP_UDP" ]; then
+		echo "$NAME: both UART and MSP_UDP set in $CONF, not starting"
+		return 1
+	fi
+	if [ -z "$UART$MSP_UDP" ]; then
+		[ "$NAME" = wbn_osd ] && echo "$NAME: UART and MSP_UDP unset in $CONF, not starting" ||
+			echo "$NAME: UART unset in $CONF, not starting"
+		return 1
+	fi
 	if pidof waybeam_hub >/dev/null 2>&1; then
 		echo "$NAME: waybeam_hub drives the FC UART and overlay, not starting"
 		return 1
 	fi
-	if [ "$(uart_of "$OTHER")" = "$UART" ] && running "$OTHER"; then
+	if [ -n "$UART" ] && [ "$(uart_of "$OTHER")" = "$UART" ] && running "$OTHER"; then
 		echo "$NAME: $OTHER already uses $UART, not starting"
 		return 1
 	fi
@@ -65,7 +76,8 @@ start() {
 		set -- --uart "$UART"
 	else
 		[ -f "$FONT" ] || { echo "$NAME: no font at $FONT (FONT in $CONF), not starting"; return 1; }
-		set -- --msp-uart "$UART" --font "$FONT"
+		set -- --font "$FONT"
+		if [ -n "$UART" ]; then set -- --msp-uart "$UART" "$@"; else set -- --msp-udp "$MSP_UDP" "$@"; fi
 		[ -f "$FONT_1080" ] && set -- "$@" --font-1080 "$FONT_1080"
 	fi
 	printf "Starting %s: " "$NAME"

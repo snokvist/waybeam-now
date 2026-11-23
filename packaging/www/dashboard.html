@@ -185,17 +185,21 @@ function serviceCard(n, title, what) {
   const list = s.uart && !st.uarts.includes(s.uart) ? [s.uart, ...st.uarts] : st.uarts;
   const opts = [`<option value="">off</option>`].concat(list.map(u =>
     `<option value="${esc(u)}"${u === s.uart ? " selected" : ""}>${esc(u)}</option>`));
-  const state = s.running ? `<span class="ok">running</span>` : s.uart ? `<span class="bad">not running</span>` : "off";
+  // The OSD may take MSP as UDP datagrams instead (MSP_UDP, with no UART).
+  if (n === "osd") opts.push(`<option value="udp"${s.udp && !s.uart ? " selected" : ""}>UDP ${esc(s.udp || "14653")}</option>`);
+  const state = s.running ? `<span class="ok">running</span>` : s.uart || s.udp ? `<span class="bad">not running</span>` : "off";
   el.innerHTML = `<h2>${title}</h2><div class="mute">${what}</div>
-    <div class="row">UART <select id="${n}-uart">${opts.join("")}</select>
-    ${n === "rc" ? `<label><input type="checkbox" id="rc-tun"${s.tunnel ? " checked" : ""}> only through the tunnel</label>` : ""}
+    <div class="row">${n === "osd" ? "Input" : "UART"} <select id="${n}-uart">${opts.join("")}</select>
+    <label><input type="checkbox" id="${n}-tun"${s.tunnel ? " checked" : ""}> ${n === "osd" ? "UDP " : ""}only through the tunnel</label>
     <button id="${n}-save">Save</button></div>
     <div class="row mute">${state}${n === "osd" && !s.font ? ` · <span class="bad">no font in /usr/share/osd/</span>` : ""}</div>
     ${s.note ? `<div class="row mute">${esc(s.note)}</div>` : ""}
-    ${st.uarts.length ? "" : `<div class="mute">This camera has no free UART.</div>`}`;
+    ${st.uarts.length || n === "osd" ? "" : `<div class="mute">This camera has no free UART.</div>`}`;
+  // UDP takes any host's datagrams: first chosen, it starts tunnel-only.
+  if (n === "osd") $("osd-uart").onchange = e => { if (e.target.value === "udp" && !s.udp) $("osd-tun").checked = true; };
   $(`${n}-save`).onclick = async () => {
     const uart = $(`${n}-uart`).value, form = {action: "service", name: n, enabled: uart ? 1 : 0, uart};
-    if (n === "rc") form.tunnel = $("rc-tun").checked ? 1 : 0;
+    form.tunnel = $(`${n}-tun`).checked ? 1 : 0;
     $(`${n}-save`).disabled = true;
     try { const r = await cgi(form); if (!r.ok) alert(r.msg); }
     catch (e) { alert(`Settings service not reachable: ${e.message}`); }

@@ -7,6 +7,7 @@
 #
 #   GET                          the state, as JSON (never the key)
 #   POST action=service&name=rc|osd&enabled=0|1&uart=/dev/ttyS2[&tunnel=0|1]
+#        (osd also uart=udp: MSP on UDP, MSP_UDP kept or 14653)
 #   POST action=key&key=<32 hex>   (the page generates a new key itself)
 #   POST action=txpwr&qdb=<-127..0>  the link's TX power (TXPWR_QDB, D19)
 #
@@ -15,9 +16,10 @@
 # this host on port 80), so another web page a LAN user opens cannot change
 # the key or the services. The host must be an IPv4 address or a .local
 # name: a page cannot rebind either to the camera (DNS rebinding would make
-# its own name pass the Origin check). Every value is checked against a fixed pattern
-# before any file changes, and only the UART= / ARGS= lines of the confs it
-# owns (and now_link.conf's TXPWR_QDB=) are edited. The init scripts source those confs, so nothing outside
+# its own name pass the Origin check). Every value is checked against a
+# fixed pattern before any file changes, and only the UART= / ARGS= lines of
+# the confs it owns (and wbn_osd's MSP_UDP=, now_link.conf's TXPWR_QDB=) are
+# edited. The init scripts source those confs, so nothing outside
 # [A-Za-z0-9 ._:/=-] is ever written there. ROOT=<dir> works under that
 # directory and leaves the services alone (a test on the host).
 
@@ -71,7 +73,8 @@ state() {
 		pidof "wbn_$n" >/dev/null 2>&1 && running=true
 		printf ',"%s":{"uart":"%s","tunnel":%s,"running":%s,"note":"%s"' "$n" \
 			"$(esc "$(conf_get "$n" UART)")" "$tunnel" "$running" "$(esc "$(cat "$NOTES/wbn-settings.$n" 2>/dev/null)")"
-		[ "$n" = osd ] && printf ',"font":%s' "$([ -f "$ROOT$(conf_get osd FONT)" ] && echo true || echo false)"
+		[ "$n" = osd ] && printf ',"font":%s,"udp":"%s"' "$([ -f "$ROOT$(conf_get osd FONT)" ] && echo true || echo false)" \
+			"$(esc "$(conf_get osd MSP_UDP)")"
 		printf '}'
 	done
 	printf '}\n'
@@ -95,13 +98,23 @@ case ${CONTENT_LENGTH:-x} in *[!0-9]* | "") reply false "no form" ;; esac
 body=$(head -c "$CONTENT_LENGTH")
 field() { printf '%s\n' "$body" | tr '&' '\n' | sed -n "s/^$1=//p" | head -n 1 | sed 's/%2[Ff]/\//g'; }
 
-# A conf line set to a value already checked by safe() (checked again here).
-set_line() { grep -q "^$2=" "$(conf "$1")" && safe "$3" && sed -i "s|^$2=.*|$2=\"$3\"|" "$(conf "$1")"; }
+# A conf line set to a value already checked by safe() (checked again here);
+# added when absent (MSP_UDP in a conf installed before it).
+set_line() {
+	f=$(conf "$1")
+	safe "$3" || return 1
+	if grep -q "^$2=" "$f"; then
+		sed -i "s|^$2=.*|$2=\"$3\"|" "$f"
+	else  # on a line of its own, even after a last line with no newline
+		[ -z "$(tail -c 1 "$f")" ] || echo >> "$f"
+		printf '%s="%s"\n' "$2" "$3" >> "$f"
+	fi
+}
 restart() {
 	[ -n "$ROOT" ] && return 0
 	"/etc/init.d/$(svc "$1")" stop > /dev/null 2>&1
 	out=stopped
-	[ -n "$(conf_get "$1" UART)" ] && out=$("/etc/init.d/$(svc "$1")" start 2>&1)
+	[ -n "$(conf_get "$1" UART)$(conf_get "$1" MSP_UDP)" ] && out=$("/etc/init.d/$(svc "$1")" start 2>&1)
 	printf '%s' "$out" > "$NOTES/wbn-settings.$1"
 	printf '%s' "$out"
 }
@@ -111,10 +124,16 @@ service)
 	n=$(field name)
 	case $n in rc | osd) ;; *) reply false "name: rc or osd" ;; esac
 	[ -f "$ETC/wbn_$n.conf" ] || reply false "wbn_$n is not installed"
-	{ conf_plain "$n" UART && conf_plain "$n" ARGS; } ||
-		reply false "wbn_$n.conf: UART or ARGS is not in KEY=\"value\" form; edit it by hand"
+	{ conf_plain "$n" UART && conf_plain "$n" ARGS && conf_plain "$n" MSP_UDP; } ||
+		reply false "wbn_$n.conf: UART, MSP_UDP or ARGS is not in KEY=\"value\" form; edit it by hand"
 	uart=
-	if [ "$(field enabled)" = 1 ]; then
+	udp=
+	if [ "$(field enabled)" = 1 ] && [ "$n" = osd ] && [ "$(field uart)" = udp ]; then
+		udp=$(conf_get osd MSP_UDP)
+		udp=${udp:-14653}
+		case $udp in *[!0-9]* | 0*) reply false "MSP_UDP in wbn_osd.conf is not a port" ;; esac
+		[ "$udp" -le 65535 ] || reply false "MSP_UDP in wbn_osd.conf is not a port"
+	elif [ "$(field enabled)" = 1 ]; then
 		uart=$(field uart)
 		case $uart in /dev/ttyS[0-9] | /dev/ttyAMA[0-9]) ;; *) reply false "uart: not a UART" ;; esac
 		uarts | grep -qxF -- "$uart" || reply false "uart: not one of this camera's UARTs"
@@ -122,13 +141,20 @@ service)
 		[ "$n" = osd ] && other=rc
 		[ "$(conf_get "$other" UART)" = "$uart" ] && reply false "$uart is set for $other: turn $other off first"
 	fi
-	args=$(conf_get "$n" ARGS)
-	if [ "$n" = rc ]; then
-		args=$(printf ' %s ' "$args" | sed 's/ --bind 10\.5\.0\.1 / /g; s/^ *//; s/ *$//')
-		[ "$(field tunnel)" = 1 ] && args="${args:+$args }--bind 10.5.0.1"
-	fi
+	# "Only through the tunnel": RC's input, or the OSD's when on UDP.
+	args=$(printf ' %s ' "$(conf_get "$n" ARGS)" | sed 's/ --bind 10\.5\.0\.1 / /g; s/^ *//; s/ *$//')
+	[ "$(field tunnel)" = 1 ] && args="${args:+$args }--bind 10.5.0.1"
 	safe "$args" || reply false "ARGS in wbn_$n.conf holds characters this page will not rewrite"
-	{ set_line "$n" UART "$uart" && set_line "$n" ARGS "$args"; } || reply false "could not write wbn_$n.conf"
+	# The input being emptied first: a write that fails half way leaves the
+	# OSD off, never with both inputs set.
+	if [ "$n" = rc ]; then
+		set_line rc UART "$uart"
+	elif [ -n "$udp" ]; then
+		set_line osd UART "" && set_line osd MSP_UDP "$udp"
+	else
+		set_line osd MSP_UDP "" && set_line osd UART "$uart"
+	fi || reply false "could not write wbn_$n.conf"
+	set_line "$n" ARGS "$args" || reply false "could not write wbn_$n.conf"
 	reply true "$(restart "$n")"
 	;;
 key)
