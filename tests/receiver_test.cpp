@@ -305,6 +305,21 @@ int main() {
     CHECK(feed(rx, rcf(0xBBBB, 2, n1)).kind == Verdict::Kind::Deliver && rx.rc_lost() == 2);
     CHECK(rx.rc_delivered() == 4);
   }
+  // ear_only counts video: a control frame the ear hears first (the acker's
+  // copy then a control duplicate) is not the ear's alone.
+  {
+    Psk k;
+    for (int i = 0; i < 16; i++) k[i] = uint8_t(0x55 ^ i);
+    const uint32_t nonce = 0x2468ACE1;
+    Receiver rx(kId, 1, k, nonce);
+    auto c = data(0xAAAA, 5, false, false, 20);
+    append_control_tag(k, nonce, &c);
+    feed(rx, data(0xAAAA, 4));
+    rx.on_frame(c.data(), c.size(), false);  // the ear's control copy first
+    CHECK(feed(rx, c).drop == Drop::Duplicate);  // the acker's
+    feed(rx, data(0xAAAA, 200));
+    CHECK(rx.ear_only() == 0);
+  }
 
   // heard_ago saturates at 255.
   {
@@ -314,6 +329,65 @@ int main() {
     Receipt r;
     for (int i = 0; i < 300; i++) r = rx.make_receipt();
     CHECK(r.heard_ago == 255);
+  }
+  // An ear (proposed D35): its frames deliver and count, but never mark the
+  // peer heard; the ACKing adapter's do.
+  {
+    Receiver rx(kId, 1);
+    auto f = data(0xAAAA, 1);
+    CHECK(rx.on_frame(f.data(), f.size(), false).kind == Verdict::Kind::Deliver);
+    CHECK(rx.highest() == 1 && rx.unique() == 1);
+    Receipt r = rx.make_receipt();
+    CHECK(r.peer_epoch == 0xAAAA && r.highest == 1 && r.heard_ago != 0);
+    f = data(0xAAAA, 2);
+    CHECK(rx.on_frame(f.data(), f.size(), true).kind == Verdict::Kind::Deliver);
+    CHECK(rx.make_receipt().heard_ago == 0);
+    // The acker's own copy of the ear's frame: a duplicate, and it marks heard.
+    f = data(0xAAAA, 2);
+    CHECK(rx.on_frame(f.data(), f.size(), false).drop == Drop::Duplicate);
+    CHECK(rx.make_receipt().heard_ago != 0);
+  }
+
+  // late: a video counter first heard below `highest` (two adapters out of
+  // order) is delivered at once and counted; a copy of one already heard is
+  // a duplicate; one 64 or more behind is too old to tell.
+  {
+    Receiver rx(kId, 1);
+    auto f = data(0xAAAA, 1);
+    rx.on_frame(f.data(), f.size(), false);  // an ear is heard
+    feed(rx, data(0xAAAA, 3));  // 2 missed by this adapter
+    CHECK(feed(rx, data(0xAAAA, 3, true, true)).drop == Drop::Duplicate && rx.late() == 0);  // a retry copy
+    auto v = feed(rx, data(0xAAAA, 2));  // the other adapter's copy, after 3
+    CHECK(v.kind == Verdict::Kind::Deliver && v.video && rx.late() == 1 && rx.unique() == 3 && rx.highest() == 3);
+    CHECK(feed(rx, data(0xAAAA, 2)).drop == Drop::Duplicate && rx.late() == 1);  // once
+    feed(rx, data(0xAAAA, 100));
+    CHECK(feed(rx, data(0xAAAA, 99)).kind == Verdict::Kind::Deliver && rx.late() == 2);
+    CHECK(feed(rx, data(0xAAAA, 36)).drop == Drop::Duplicate && rx.late() == 2);  // 64 behind
+    feed(rx, data(0xBBBB, 5));  // a restarted sender: a new window
+    CHECK(feed(rx, data(0xBBBB, 4)).kind == Verdict::Kind::Deliver && rx.late() == 3);
+  }
+  // ear_only: counters the ear heard and the acker never did, counted as
+  // they fall 64 behind `highest` (or at a sender restart).
+  {
+    Receiver rx(kId, 1);
+    auto in = [&rx](uint32_t c, bool acker, uint32_t epoch = 0xAAAA) {
+      auto f = data(epoch, c);
+      return rx.on_frame(f.data(), f.size(), acker);
+    };
+    in(9, true);
+    in(10, false);  // the ear first; the acker's copy after: not the ear's alone
+    in(11, false);  // the ear only
+    in(12, true);
+    CHECK(in(10, true).drop == Drop::Duplicate && rx.late() == 0);
+    in(74, true);  // 10 is 64 behind and slides out (the acker heard it); 11 is 63 behind
+    CHECK(rx.ear_only() == 0);
+    in(75, true);  // now 11
+    CHECK(rx.ear_only() == 1);
+    for (uint32_t c = 76; c <= 200; c++) in(c, true), in(c, false);  // both hear everything
+    CHECK(rx.ear_only() == 1 && rx.late() == 0);
+    in(201, false);
+    in(1, true, 0xBBBB);  // a restarted sender: 201 was the ear's alone
+    CHECK(rx.ear_only() == 2);
   }
   return check_done("receiver");
 }

@@ -80,6 +80,7 @@ struct Opts {
   bool verbose = false;
   std::string psk;         // D29: the PSK file; empty = no control
   bool tun = false;        // D32: control is the IP tunnel wbn0
+  std::string ear;         // proposed D35: a second adapter that only receives (ground)
 };
 
 // D29: a PSK file is 32 hex digits (optionally a trailing newline), readable
@@ -133,6 +134,9 @@ void usage() {
                "                       and chip-drop sensor (default 8; 0 = off)\n"
                "  --mute               bench only: answer no ACKs and send no receipts, so the peer's\n"
                "                       link stays down and its video arrives blind (D23); still delivers\n"
+               "  --ear VID:PID[@BUS-PORT]  ground: a second adapter that only receives (no ACK, never\n"
+               "                       sends), on the link's channel; its frames join the link's\n"
+               "                       (proposed D35)\n"
                "  -v                   devourer log at info\n");
 }
 
@@ -167,10 +171,15 @@ bool parse(int argc, char** argv, Opts* o) {
     else if (a == "--psk" && (v = val())) o->psk = v;
     else if (a == "--tun") o->tun = true;
     else if (a == "--mute") o->mute = true;
+    else if (a == "--ear" && (v = val())) o->ear = v;
     else if (a == "-v") o->verbose = true;
     else return false;
   }
   if (o->adapter.empty() || o->role > 1) return false;
+  if (!o->ear.empty() && (o->role != 1 || o->ear == o->adapter)) {
+    std::fprintf(stderr, "--ear is the ground's (--role 1) second adapter\n");
+    return false;
+  }
   if (o->home < kFloorMcs || o->home > kTopMcs) return false;  // D15
   if (o->psk.empty() && (!o->control_in.empty() || !o->control_out.empty())) {
     std::fprintf(stderr, "--control-in/--control-out need --psk (D29)\n");
@@ -196,7 +205,8 @@ bool parse(int argc, char** argv, Opts* o) {
 // cap drops, ks/kr/ke RC sent/replaced/expired, kd/kl RC delivered/lost, kg
 // the last second's longest RC gap in ms; D30/D31: ro role, id link id, ch
 // channel, sc 1 while a scan runs; bp the home channel's busy % (ground
-// only, -1 none) and bt 1 when this radio sent in those windows.
+// only, -1 none) and bt 1 when this radio sent in those windows; the ear:
+// ea 1 while one runs, eo Receiver::ear_only, lt Receiver::late.
 constexpr uint64_t kLiveIntervalUs = 250000;
 
 // Everything the three threads share, under one mutex.
@@ -277,9 +287,9 @@ int main(int argc, char** argv) {
     usage();
     return 64;
   }
-  AdapterSpec spec;
-  if (!parse_adapter_spec(o.adapter, &spec)) {
-    std::fprintf(stderr, "bad --adapter %s\n", o.adapter.c_str());
+  AdapterSpec spec, ear_spec;
+  if (!parse_adapter_spec(o.adapter, &spec) || (!o.ear.empty() && !parse_adapter_spec(o.ear, &ear_spec))) {
+    std::fprintf(stderr, "bad --adapter or --ear\n");
     return 64;
   }
   auto logger = std::make_shared<Logger>();
@@ -352,6 +362,17 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "bring_up: %s\n", err.c_str());
     return 2;
   }
+  // The ear (proposed D35): no ACK responder (one ACKer), so no own_addr_only;
+  // it never sends. If it cannot open, the link runs without it.
+  std::unique_ptr<Adapter> ear;
+  if (!o.ear.empty()) {
+    RadioCfg ec = cfg;
+    ec.ack_addr.reset();
+    ec.lifetime_us = 0;
+    ec.tx_report = 0;
+    if ((ear = Adapter::open(ear_spec, ec, logger, &err)) && !ear->bring_up(&err)) ear.reset();
+    if (!ear) logger->error("ear {}: {}; running without it", o.ear, err);
+  }
   // D31, D32: who has the radio's channel. Only the HTTP thread (one request
   // at a time) leaves Idle, for a scan or a jump the page asks for; the main
   // thread runs it and returns to Idle. The sender is quiet during a scan.
@@ -400,10 +421,10 @@ int main(int argc, char** argv) {
   const uint32_t epoch = draw_epoch();
   std::printf("{\"ev\":\"up\",\"chip\":\"%s\",\"adapter\":\"%s\",\"role\":%u,\"link_id\":\"%04x\",\"channel\":%u,"
               "\"home\":%u,\"stbc\":%s,\"mute\":%s,\"txpwr_qdb\":%d,\"qlen\":%d,\"state\":\"%s\",\"id_from\":\"%s\","
-              "\"id_saved\":%s,\"retry\":%u}\n",
+              "\"id_saved\":%s,\"retry\":%u,\"ear\":\"%s\"}\n",
               ad->chip_name(), format_adapter_spec(spec).c_str(), o.role, o.link_id, o.channel, o.home,
               ad->stbc() ? "true" : "false", o.mute ? "true" : "false", o.txpwr_qdb.value_or(0), qlen, o.state.c_str(),
-              id_from, id_saved ? "true" : "false", o.retry);
+              id_from, id_saved ? "true" : "false", o.retry, ear ? format_adapter_spec(ear_spec).c_str() : "");
   std::fflush(stdout);
 
   signal(SIGINT, on_signal);
@@ -751,9 +772,20 @@ int main(int argc, char** argv) {
     std::printf("{\"ev\":\"jump\",\"what\":\"%s\",\"ch\":%u,\"home\":%u}\n", what, ch, o.channel);
     std::fflush(stdout);
   };
+  // The ear follows the link's channel (a jump, its revert): an RX retune, it
+  // never sends. Refused: it would listen on the wrong channel, so it goes.
+  uint8_t ear_ch = o.channel;
+  bool ear_lost = false;
+  auto ear_tune = [&](uint8_t ch) {
+    std::string e;
+    if (!ear || ch == ear_ch) return;
+    if (ear->retune(ch, false, &e)) ear_ch = ch;
+    else ear_lost = true, logger->error("ear: channel {} refused: {}", ch, e);
+  };
   auto go_home = [&] {
     std::string e;
     if (!ad->retune(o.channel, true, &e)) home_failed(e);
+    ear_tune(o.channel);
   };
   auto jump_tick = [&](uint64_t now) {
     const bool req = owner.load(std::memory_order_relaxed) == kJumpReq;
@@ -784,6 +816,7 @@ int main(int argc, char** argv) {
         const bool ok = ad->retune(jump.channel(), true, &e);
         if (!ok) logger->warn("jump: channel {} refused: {}", jump.channel(), e);
         jump_log(ok ? "retune" : "refused", jump.channel());
+        if (ok) ear_tune(jump.channel());  // before the trial's clock starts
         jump.retuned(ok, now_us());
         if (!ok) go_home();
         break;
@@ -816,23 +849,53 @@ int main(int argc, char** argv) {
   // inputs' stale drain (D5).
   uint64_t rx_stale = 0;
   while (rx_stale < 4096 && ad->pop_rx(&fr, 0)) rx_stale++;
+  while (ear && rx_stale < 8192 && ear->pop_rx(&fr, 0)) rx_stale++;
+  // With an ear, the two queues merge by arrival time (each one's head held
+  // here), so only the USB skew between them reorders (Receiver::late).
+  RxFrame held[2];
+  bool has[2] = {}, from_ear = false;
+  auto pop = [&](int wait_ms) {
+    from_ear = false;
+    if (!ear && has[0]) return fr = std::move(held[0]), has[0] = false, true;  // held when the ear went
+    if (!ear) return ad->pop_rx(&fr, wait_ms);
+    Adapter* const a[2] = {ad.get(), ear.get()};
+    for (int pass = 0; pass < 3; pass++) {
+      for (int i = 0; i < 2; i++) has[i] = has[i] || a[i]->pop_rx(&held[i], 0);
+      if (has[0] || has[1]) {
+        const int i = has[0] && (!has[1] || held[0].t_us <= held[1].t_us) ? 0 : 1;
+        fr = std::move(held[i]);
+        has[i] = false;
+        from_ear = i == 1;
+        return true;
+      }
+      if (pass == 0) {  // both empty: clear the eventfds, then look once more before waiting on them
+        for (Adapter* x : a)
+          if (uint64_t n; read(x->rx_fd(), &n, sizeof n) < 0) {}
+      } else if (pass == 1) {
+        pollfd p[2] = {{a[0]->rx_fd(), POLLIN, 0}, {a[1]->rx_fd(), POLLIN, 0}};
+        poll(p, 2, wait_ms);
+      }
+    }
+    return false;
+  };
   while (!g_stop) {
     scan_tick();
     const uint64_t t_pass = now_us();
     jump_tick(t_pass);
     busy_tick(t_pass);
     const uint64_t wait_us = jump.wait_us(t_pass, scan.wait_us(t_pass, std::min<uint64_t>(20000, fec.due_us(t_pass))));
-    bool got = ad->pop_rx(&fr, int((wait_us + 999) / 1000));
-    if (got && scan.take(fr.t_us, fr.mpdu.data(), fr.mpdu.size(), fr.rssi_dbm)) got = false;  // the scan's, not the Link's
+    bool got = pop(int((wait_us + 999) / 1000));
+    // The scan's, not the Link's. The ear stays home: its frames go on to the Link.
+    if (got && !from_ear && scan.take(fr.t_us, fr.mpdu.data(), fr.mpdu.size(), fr.rssi_dbm)) got = false;
     if (got) {
       Verdict v;
       uint8_t armed = 0;  // D32: the channel a JUMP armed, logged after the lock
       {
         std::lock_guard<std::mutex> lk(st.mu);
-        const Link::Rx r = st.link.on_frame(fr.mpdu.data(), fr.mpdu.size(), fr.t_us / 1000);
+        const Link::Rx r = st.link.on_frame(fr.mpdu.data(), fr.mpdu.size(), fr.t_us / 1000, !from_ear);
         v = r.v;
         const Judgement& j = r.j;
-        if (v.heard()) {
+        if (v.heard() && !from_ear) {  // the link's adapter: heard and RSSI are the ACKer's
           st.heard++;
           st.rssi_sum += fr.rssi_dbm;
           st.rssi_n++;
@@ -892,6 +955,12 @@ int main(int argc, char** argv) {
       exit_code = 2;
       g_stop = true;
     }
+    if (ear && (ear_lost || ear->watchdog())) {  // it never sends: a failed RX worker or retune
+      logger->error("ear detached; the link runs on");
+      ShutdownWatchdog wd(logger, 3000);  // a wedged ear must not hang the link
+      ear.reset();
+      has[1] = false;
+    }
     if (now >= next_stmt) {
       next_stmt += kStatementIntervalUs;
       if (next_stmt < now) next_stmt = now + kStatementIntervalUs;
@@ -913,6 +982,7 @@ int main(int argc, char** argv) {
       uint64_t blind, rcpt_age_ms;
       TunRc u;
       KeyMatch km;
+      uint64_t late, ear_only;
       {
         std::lock_guard<std::mutex> lk(st.mu);
         s = st.link.statement(now / 1000);
@@ -921,24 +991,26 @@ int main(int argc, char** argv) {
         rcpt_age_ms = st.last_rcpt_us && now > st.last_rcpt_us ? (now - st.last_rcpt_us) / 1000 : 0;
         u = tun_rc();
         km = st.link.peer_key();
+        late = st.link.receiver().late();
+        ear_only = st.link.receiver().ear_only();
         can_jump = o.role == 1 && s.link_up && st.link.keyed();
       }
       static const char* const kJumpName[] = {"idle", "armed", "trial"};
-      char live[900];
+      char live[1280];
       std::snprintf(live, sizeof live,
           "{\"t\":%" PRIu64 ",\"up\":%s,%s,\"q\":%u,\"d\":%" PRIu64 ",\"l\":%" PRIu64 ",\"b\":%" PRIu64
           ",\"tn\":%" PRIu64 ",\"ta\":%" PRIu64 ",\"cd\":%" PRIu64 ",\"hd\":%" PRIu64 ",\"rv\":%" PRIu64
           ",\"rh\":%" PRIu64 ",\"ru\":%" PRIu64 ",\"rs\":%" PRId64 ",\"rn\":%" PRIu64 ",\"ra\":%" PRIu64
           ",\"fr\":%" PRIu64 ",\"ff\":%" PRIu64 ",\"fp\":%" PRIu64 ",\"am\":%.2f,\"gm\":%u,\"cs\":\"%s\",\"un\":%d,\"ut\":%" PRIu64 ",\"ur\":%" PRIu64
           ",\"ub\":%" PRIu64 ",\"uc\":%" PRIu64 ",\"ks\":%" PRIu64 ",\"kr\":%" PRIu64 ",\"ke\":%" PRIu64
-          ",\"kd\":%" PRIu64 ",\"kl\":%" PRIu64 ",\"kg\":%" PRIu64 ",\"ro\":%u,\"id\":\"%04x\",\"ch\":%u,\"sc\":%d,\"jp\":\"%s\",\"jc\":%u,\"cj\":%d,\"km\":\"%s\",\"bp\":%d,\"bt\":%d}",
+          ",\"kd\":%" PRIu64 ",\"kl\":%" PRIu64 ",\"kg\":%" PRIu64 ",\"ro\":%u,\"id\":\"%04x\",\"ch\":%u,\"sc\":%d,\"jp\":\"%s\",\"jc\":%u,\"cj\":%d,\"km\":\"%s\",\"bp\":%d,\"bt\":%d,\"ea\":%d,\"eo\":%" PRIu64 ",\"lt\":%" PRIu64 "}",
           (now - t0) / 1000, s.link_up ? "true" : "false", verdict.c_str(), s.queue_ms, hs.delivered, hs.lost, blind,
           hs.txr_n, hs.txr_airings, hs.txr_retry_drops + hs.txr_expired, hs.expired_video + hs.overflow_video,
           hs.rx_video, hs.rx_highest, hs.rx_unique, hs.rssi_sum, hs.rssi_n, rcpt_age_ms, fec.recovered,
           fec.failed_blocks, fec.parity_pkts, kHealthAiringsMax,
           kHealthReceiptGapMs, ctl_status, tun_fd >= 0, u.tx_bytes, u.rx_bytes, u.drop_cap, u.drop_tel, u.rc_sent,
           u.rc_replaced, u.rc_expired, u.rc_delivered, u.rc_lost, u.rc_gap_ms, o.role, o.link_id, o.channel,
-          scan.running() ? 1 : 0, kJumpName[int(jump.state())], unsigned(jump.channel()), can_jump ? 1 : 0, key_match_name(km), bp, bt);
+          scan.running() ? 1 : 0, kJumpName[int(jump.state())], unsigned(jump.channel()), can_jump ? 1 : 0, key_match_name(km), bp, bt, ear ? 1 : 0, ear_only, late);
       http.publish_live(live);
     }
     if (now < next_sec) continue;
@@ -1029,10 +1101,12 @@ int main(int argc, char** argv) {
         "\"txr\":{\"n\":%" PRIu64 ",\"airings\":%" PRIu64 ",\"retry_drops\":%" PRIu64 ",\"expired\":%" PRIu64 "},"
         "\"health\":{\"verdict\":\"%s\",\"reasons\":%s,\"tx_delivered\":%" PRIu64 ",\"tx_lost\":%" PRIu64
         ",\"airings_per_frame\":%.3f,\"chip_drops\":%" PRIu64 ",\"host_drops\":%" PRIu64 ",\"rx_video\":%" PRIu64
-        ",\"rx_lost\":%" PRIu64 ",\"rssi_dbm\":%.1f},\"busy\":{\"pct\":%d,\"own_tx\":%s}}",
+        ",\"rx_lost\":%" PRIu64 ",\"rssi_dbm\":%.1f},\"busy\":{\"pct\":%d,\"own_tx\":%s},"
+        "\"ear\":{\"on\":%s,\"only\":%" PRIu64 ",\"late\":%" PRIu64 "}}",
         rc.txr_n, rc.txr_airings, rc.txr_retry_drops, rc.txr_expired, verdict_name(h.verdict),
         reasons.c_str(), h.tx_delivered, h.tx_lost, h.airings_per_frame, h.chip_drops, h.host_drops,
-        h.rx_video, h.rx_lost, h.rssi_dbm, bp, bt ? "true" : "false");
+        h.rx_video, h.rx_lost, h.rssi_dbm, bp, bt ? "true" : "false", ear ? "true" : "false",
+        l.receiver().ear_only(), l.receiver().late());
     }
     http.publish(line);
     std::printf("%s\n", line);  // one call: devourer's tx.report lines come from another thread
@@ -1044,6 +1118,7 @@ int main(int argc, char** argv) {
     st.cv.notify_all();
     sender.join();
     if (reader.joinable()) reader.join();
+    if (ear) ear->stop();
     ad->stop();
   }
   return exit_code;

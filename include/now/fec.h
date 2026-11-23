@@ -19,7 +19,10 @@
 //   interval later; nearly every frame is one block, so nearly every failed
 //   block). A lost L, or a producer without it, falls back to that.
 // - Give up by order: the link never reorders, so parity of a later block, or
-//   a datagram of a later frame, means an earlier gap is final. Release what
+//   a datagram of a later frame, means an earlier gap is final. A ground with
+//   an ear (two receiving adapters) can reorder by their USB skew: a late
+//   datagram of an earlier frame is then ignored (armed) or passed (unarmed),
+//   never ending the current frame, and a source already released is dropped. Release what
 //   arrived, in order, with the gap. Backstops: kFecStallUs with nothing new,
 //   and kFecHoldBytes held.
 // - Parity is never forwarded. A new parity SSRC (a venc restart) flushes and
@@ -62,7 +65,8 @@ class FecFilter {
  private:
   void parity(const uint8_t* d, size_t n, uint64_t now_us);
   void new_frame(uint32_t ts);
-  void resync(uint16_t seq, uint64_t now_us);
+  void resync(uint16_t seq, uint32_t ts, uint64_t now_us);
+  bool earlier(uint32_t ts) const { return int32_t(ts - ts_) < 0; }  // than the current frame
   void end_frame();
   void try_decode();
   void drain(uint64_t now_us);

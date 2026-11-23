@@ -34,20 +34,27 @@ void FecFilter::push(const uint8_t* d, size_t n, uint64_t now_us) {
       have_ssrc_ = true;
       ssrc_ = ssrc ^ kFecSsrcXor;
       next_ = 1u << 20 | get_be16(d + 16);  // extended seqs start at this block
+      ts_ = be32(d + 4);
       last_us_ = now_us;
     }
-    resync(get_be16(d + 16), now_us);
+    resync(get_be16(d + 16), be32(d + 4), now_us);
+    if (earlier(be32(d + 4))) return;  // an earlier frame's parity, late: its frame is released
     return parity(d, n, now_us);
   }
   if (!have_ssrc_ || ssrc != ssrc_) return emit_(d, n);
-  resync(get_be16(d + 2), now_us);
+  resync(get_be16(d + 2), be32(d + 4), now_us);
   pt_ = d[1] & 0x7F;
+  // Late, from a second receiving adapter (an ear): an earlier frame's
+  // datagram never ends this frame, and armed, a source already released
+  // (rebuilt or given up on) is never forwarded twice or out of order.
+  if (earlier(be32(d + 4))) return armed() ? void() : emit_(d, n);
   new_frame(be32(d + 4));
   const uint32_t e = ext(get_be16(d + 2));
-  if (!armed() || e < next_) {
+  if (!armed()) {
     next_ = std::max(next_, e + 1);
     return emit_(d, n);
   }
+  if (e < next_) return;
   if (!pkts_.try_emplace(e, d, d + n).second) return;  // a duplicate of one held
   held_bytes_ += n;
   drain(now_us);
@@ -55,10 +62,11 @@ void FecFilter::push(const uint8_t* d, size_t n, uint64_t now_us) {
 
 // After a long silence the seq may have moved by any amount: start the
 // extended seqs again at this datagram.
-void FecFilter::resync(uint16_t seq, uint64_t now_us) {
+void FecFilter::resync(uint16_t seq, uint32_t ts, uint64_t now_us) {
   if (now_us - last_us_ > kFecResyncUs) {
     end_frame();
     next_ = 1u << 20 | seq;
+    ts_ = ts;  // the timestamp may have moved by any amount too
   }
   last_us_ = now_us;
 }

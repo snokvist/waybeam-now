@@ -410,5 +410,34 @@ int main() {
     r.push(fr, {3, 25});
     CHECK(r.out.size() == from + 40 && sources_out(r, from, fr) && r.f.recovered == 2 && r.f.failed_blocks == 0);
   }
+
+  {  // An ear's late copy of a source the parity already rebuilt: not forwarded twice.
+    Stream s;
+    Rig r;
+    r.push(s.frame({{8, 2}}));
+    const size_t from = r.out.size();
+    const Stream::Frame fr = s.frame({{12, 3}});
+    r.push(fr, {11});  // the last source lost; the parity rebuilds it
+    CHECK(r.out.size() == from + 12 && sources_out(r, from, fr) && r.f.recovered == 1);
+    r.push(fr.src[11]);  // the other adapter's copy, after
+    CHECK(r.out.size() == from + 12);
+  }
+
+  {  // A late source or parity of the previous frame neither ends the current
+     // frame (its own parity still rebuilds its loss) nor goes out of order.
+    Stream s;
+    Rig r;
+    r.push(s.frame({{8, 2}}));
+    const Stream::Frame a = s.frame({{8, 2}});
+    const Stream::Frame b = s.frame({{8, 2}});
+    r.push(a, {7});                         // a's last source lost...
+    const size_t from = r.out.size();       // (a's parity rebuilt it)
+    for (unsigned i = 0; i < 8; i++)
+      if (i != 3) r.push(b.src[i]);         // b loses source 3
+    r.push(a.src[7]);                       // a's own copy, late
+    r.push(a.par[0]);                       // and a's parity again, late
+    for (const auto& p : b.par) r.push(p);  // b's parity rebuilds 3
+    CHECK(r.out.size() == from + 8 && sources_out(r, from, b) && r.f.failed_blocks == 0);
+  }
   return check_done("fec");
 }

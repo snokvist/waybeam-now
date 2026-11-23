@@ -29,6 +29,18 @@ Not in scope: range, rate adaptation, RX diversity, spectators, FEC, software
 ARQ, encoder control, channel switching (except the user's scan and pick,
 D31), negotiation, fragmentation, USB batching.
 
+**Proposed, pending the operator's ruling (draft D35, not a decision):** a
+ground's receive-only second adapter, the *ear* (`now_link --ear`). It never
+transmits or ACKs; its frames pass the same receiver rules (WIRE §7), so the
+frame counter removes copies; only the ACKing adapter's frames mark the peer
+heard (§7.5); the ear follows every jump. The first copy wins and nothing
+waits for the other adapter: the two queues are taken as frames arrive, and
+with an ear a video counter below `highest` that neither adapter heard is
+delivered at once (`late`), so the FEC filter's gap fills without waiting for
+parity (a change to §7.6, which otherwise drops it). Counted: `late` and
+`ear_only` (counters only the ear heard). Until ruled, "RX diversity" above
+stands.
+
 ## 2. Decisions (operator)
 
 | # | Decision |
