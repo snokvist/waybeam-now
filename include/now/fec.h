@@ -14,6 +14,10 @@
 //   A frame without parity cannot be told from one whose parity is still to
 //   come, so a gap in it, or a lost last packet, holds what follows until the
 //   next frame's parity or the frame after it: at most about one frame.
+// - L (parity byte 13): the frame's last parity datagram. Its frame's gaps
+//   are final at it, not at the next frame's first datagram (a frame
+//   interval later; nearly every frame is one block, so nearly every failed
+//   block). A lost L, or a producer without it, falls back to that.
 // - Give up by order: the link never reorders, so parity of a later block, or
 //   a datagram of a later frame, means an earlier gap is final. Release what
 //   arrived, in order, with the gap. Backstops: kFecStallUs with nothing new,
@@ -34,6 +38,7 @@
 namespace now {
 
 inline constexpr uint8_t kFecPt = 100;
+inline constexpr uint8_t kFecLast = 0x10;  // L, parity byte 13: the frame's last parity datagram
 inline constexpr uint32_t kFecSsrcXor = 0x52534643;   // parity SSRC = media SSRC ^ this
 inline constexpr uint64_t kFecStallUs = 50000;
 inline constexpr uint64_t kFecResyncUs = 1000000;

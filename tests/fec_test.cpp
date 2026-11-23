@@ -76,6 +76,7 @@ Bytes rtp(uint8_t pt, bool m, uint16_t seq, uint32_t ts, uint32_t ssrc, const By
 struct Stream {
   uint32_t ssrc = 0x11223344, ts = 90000;
   uint16_t seq = 65530, pseq = 7;  // the media seq wraps inside the run
+  bool last = false;  // L on the frame's last parity datagram (venc 0.90.2)
   struct Frame {
     std::vector<Bytes> src, par;
   };
@@ -105,6 +106,7 @@ struct Stream {
       }
     }
     if (!f.par.empty()) f.par.back()[1] |= 0x80;
+    if (last && !f.par.empty()) f.par.back()[13] |= kFecLast;
     ts += 1500;
     return f;
   }
@@ -368,5 +370,45 @@ int main() {
     CHECK(r.out.size() == n + 23 && sources_out(r, n + 11, h));
   }
 
+  {  // L: a failed last block is released at the frame's last parity, at
+     // once; without L (the case above) it waits for the next frame.
+    Stream s;
+    s.last = true;
+    Rig r;
+    r.push(s.frame({{8, 2}}));
+    const size_t from = r.out.size();
+    const Stream::Frame fr = s.frame({{12, 3}});
+    r.push(fr, {2, 4, 6, 8});
+    std::vector<Bytes> want = {fr.src[0], fr.src[1], fr.src[3], fr.src[5], fr.src[7]};
+    for (unsigned i = 9; i < 12; i++) want.push_back(fr.src[i]);
+    CHECK(std::vector<Bytes>(r.out.begin() + long(from), r.out.end()) == want);
+    CHECK(r.f.failed_blocks == 1 && r.f.due_us(r.t) == UINT64_MAX);  // nothing left held
+    const Stream::Frame nx = s.frame({{8, 2}});  // the next frame passes as usual
+    r.push(nx, {3});
+    CHECK(r.out.size() == from + 8 + 8 && sources_out(r, from + 8, nx) && r.f.recovered == 1);
+  }
+
+  {  // L on a block already decoded still closes the frame: here the last
+     // block got no parity (r = 0), so its loss is final at L.
+    Stream s;
+    s.last = true;
+    Rig r;
+    r.push(s.frame({{8, 2}}));
+    const size_t from = r.out.size();
+    const Stream::Frame fr = s.frame({{20, 2}, {20, 0}});
+    r.push(fr, {25});
+    CHECK(r.out.size() == from + 39 && r.f.failed_blocks == 1 && r.f.due_us(r.t) == UINT64_MAX);
+  }
+
+  {  // L on a recoverable block changes nothing: rebuilt, in order.
+    Stream s;
+    s.last = true;
+    Rig r;
+    r.push(s.frame({{8, 2}}));
+    const size_t from = r.out.size();
+    const Stream::Frame fr = s.frame({{20, 2}, {20, 2}});
+    r.push(fr, {3, 25});
+    CHECK(r.out.size() == from + 40 && sources_out(r, from, fr) && r.f.recovered == 2 && r.f.failed_blocks == 0);
+  }
   return check_done("fec");
 }

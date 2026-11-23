@@ -81,10 +81,17 @@ void FecFilter::parity(const uint8_t* d, size_t n, uint64_t now_us) {
     give_up(base);  // parity comes in block order: every earlier block is final
     blk_ = Block{false, (d[13] & 0x20) != 0, base, d[14], {}};
   }
-  if (blk_.done) return;
-  blk_.parity.push_back({d[15], std::vector<uint8_t>(d + 18, d + n)});
-  try_decode();
-  drain(now_us);
+  if (!blk_.done) {
+    blk_.parity.push_back({d[15], std::vector<uint8_t>(d + 18, d + n)});
+    try_decode();
+    drain(now_us);
+  }
+  // L: no more parity for this frame, so its gaps are final now. Also when
+  // this block was decoded already: a later one may have had no parity.
+  if (d[13] & kFecLast) {
+    give_up(end_all());
+    blk_.done = true;
+  }
 }
 
 void FecFilter::try_decode() {

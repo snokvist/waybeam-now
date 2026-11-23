@@ -316,7 +316,8 @@ status record: nothing acts on it today (no adaptor for waybeam_venc).
   does not disarm the next:
   - In-order packets pass at once.
   - After a gap, later packets wait until the block is rebuilt, or until the
-    order shows it cannot be (a later block's parity, or a later frame).
+    order shows it cannot be (a later block's parity, the frame's last parity
+    datagram, flagged L by venc 0.90.2 and later, or a later frame).
   - Backstops: 50 ms without progress, or 256 datagrams held.
   - Parity is never forwarded.
   - Anything else passes untouched: a stream without parity, and other SSRCs.
