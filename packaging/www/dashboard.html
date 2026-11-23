@@ -225,11 +225,11 @@ $("txapply").onclick = async () => {
   $("txapply").disabled = true;
   try {
     const r = await cgi({action: "txpwr", qdb: txQdb(txChosen)});
+    if (!r.ok) { renderTx(); $("txnote").textContent = r.msg; return; }
     $("txnote").textContent = r.msg;
-    if (!r.ok) return;
     txChosen = null;
     await sleep(10000);  // the link restarts, and the page's way here with it
-  } catch (e) { $("txnote").textContent = `Settings service not reachable: ${e.message}`; return; }
+  } catch (e) { renderTx(); $("txnote").textContent = `Settings service not reachable: ${e.message}`; return; }
   await loadSettings();
 };
 
