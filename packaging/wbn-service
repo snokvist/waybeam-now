@@ -61,15 +61,15 @@ start() {
 	case $MODE/$NAME in
 		manual/*) ;;
 		off/* | fc/wbn_rc) echo "$NAME: off in mode $MODE (wbn_mode.conf), not starting"; return 1 ;;
-		fc/wbn_osd)
-			UART=$2 MSP_UDP=''
-			[ -n "$UART" ] || { echo "$NAME: no UART for mode fc in wbn_mode.conf, not starting"; return 1; }
-			;;
+		fc/wbn_osd) UART=$2 MSP_UDP='' ;;
 		wbnow/wbn_rc) UART='' OSD=1 ;;
 		mixed/wbn_rc) UART=$2 OSD=1 ;;
 		# wbn_rc's screen: local only, on the grid wbn_rc draws for.
 		wbnow/wbn_osd | mixed/wbn_osd) UART='' MSP_UDP=14653 LOCAL="--bind 127.0.0.1 --grid 53x20" ;;
 		*) echo "$NAME: MODE=$MODE in wbn_mode.conf is not a mode, not starting"; return 1 ;;
+	esac
+	case $MODE/$NAME in fc/wbn_osd | mixed/wbn_rc)
+		[ -n "$UART" ] || { echo "$NAME: no UART for mode $MODE in wbn_mode.conf, not starting"; return 1; } ;;
 	esac
 	# The rest of these checks only ever refuse a hand-written (manual) conf.
 	if [ -n "$UART" ] && [ -n "$MSP_UDP" ]; then

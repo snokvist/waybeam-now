@@ -116,6 +116,11 @@ apply() {
 	[ -n "$ROOT" ] && return 0
 	"/etc/init.d/$(svc osd)" stop > /dev/null 2>&1
 	"/etc/init.d/$(svc rc)" stop > /dev/null 2>&1
+	# A program still stopping may hold the UART the new mode gives the other.
+	if pidof wbn_rc > /dev/null 2>&1 || pidof wbn_osd > /dev/null 2>&1; then
+		printf 'a service is still stopping: apply again in a few seconds'
+		return 0
+	fi
 	for n in rc osd; do
 		out=$("/etc/init.d/$(svc "$n")" start 2>&1)
 		printf '%s' "$out" > "$NOTES/wbn-settings.$n"

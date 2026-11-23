@@ -42,6 +42,8 @@ mode fc /dev/ttyS2
 expect "fc: osd on the UART, rc off" 1 "wbn_osd --msp-uart /dev/ttyS2 --font T/font.png --grid 60x22|"
 mode fc ""
 expect "fc without a UART: nothing" 0 ""
+mode mixed ""
+expect "mixed without a UART: osd only, rc refuses" 1 "wbn_osd --msp-udp 14653 --font T/font.png --grid 60x22 --bind 127.0.0.1 --grid 53x20|"
 mode off ""
 expect "off: nothing" 0 ""
 mode bogus ""

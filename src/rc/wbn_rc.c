@@ -54,7 +54,7 @@ static void usage(void) {
   fprintf(stderr,
           "usage: wbn_rc [--uart DEV] [--osd] [--baud N] [--bind ADDR] [--port N] [--telem-port N]\n"
           "              [--lock-ms N] [--stats-s N]\n"
-          "  --uart DEV       the FC's (or a CRSF device's) UART; none: RC is only drawn (--osd)\n"
+          "  --uart DEV       the FC's (or a CRSF device's) UART; omit it for no UART (then --osd)\n"
           "  --osd            draw RC and the link stats as MSP DisplayPort to wbn_osd, 127.0.0.1:14653\n"
           "  --baud N         default 420000\n"
           "  --bind ADDR      UDP address to listen on (default 0.0.0.0: any host may take the lock)\n"
