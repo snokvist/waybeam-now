@@ -1,7 +1,7 @@
 # waybeam-now wire format, version 3
 
 The byte-level companion to `docs/ARCHITECTURE.md`, which says why. This says
-what goes on the air and on the local statement socket, and the state each
+what goes on the air and on the local statement and report sockets, and the state each
 end keeps to produce and read it. All multi-byte fields are little-endian.
 Codec and receiver/sender rules: `include/now/`, tested against section 10.
 On the radio: see `docs/BENCH.md`.
@@ -35,6 +35,9 @@ Same version, 2026-11-22 (D34, operator): the receipt's last 3 bytes, reserved
 until now, carry a key check: who holds the same PSK can tell from any
 receipt, without transmitting (section 5). 0 there means "not sent", so a
 receiver of an older build's receipts knows it cannot tell.
+
+Same version, 2026-11-23 (D36): a camera also sends a link report on a local
+socket (section 12). No air byte changed.
 
 ## 1. Addresses
 
@@ -352,3 +355,21 @@ and 12 datagrams expired:
 No encryption, no tag on video or receipts (D28), no fragmentation, no
 capability exchange. Any of them is a new version number, not a flag: a
 receiver drops a version it does not know.
+
+## 12. The link report
+
+Not on the air: a camera's `now_link` sends 7 bytes to `127.0.0.1:14654`
+once a second, after its per-second health verdict (D25), for `wbn_rc`'s OSD
+(D36). A ground sends none. Codec: `include/now/report.h`.
+
+| Offset | Size | Field | Meaning |
+|---|---|---|---|
+| 0 | 2 | magic | `57 52` |
+| 2 | 1 | version | 1 |
+| 3 | 1 | rssi_dbm | int8: the second's mean RSSI of the frames heard from the peer; 0 = none heard |
+| 4 | 1 | channel | the home channel |
+| 5 | 2 | reasons | the verdict's reason bits (`include/now/health.h`): 0 good; bit 0 down; any other bit degraded |
+
+A reader takes 7 bytes or more and ignores the rest, so a later field needs
+no new version; it ignores reason bits it does not know. Example: -38 dBm,
+channel 44, retries and host drops: `57 52 01 DA 2C 14 00`.
