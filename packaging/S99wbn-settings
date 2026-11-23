@@ -1,0 +1,37 @@
+#!/bin/sh
+# The settings endpoint (docs/DISTRIBUTION.md §4): busybox httpd on :8096
+# running packaging/www/cgi-bin/settings. On by default: it is the way in to
+# the other settings, and opens no UART. Stop is SIGTERM only. -c /dev/null:
+# no stray /etc/httpd.conf rules apply.
+
+PIDFILE=/tmp/wbn-settings.pid
+WWW=/usr/share/wbn/www
+PORT=8096
+
+# The pidfile's process, if it is still our httpd (a crashed one's pid may
+# have been reused).
+pid() {
+	p=$(cat "$PIDFILE" 2>/dev/null) && [ -n "$p" ] &&
+		tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q "httpd -f -c /dev/null -p $PORT" && echo "$p"
+}
+
+case "$1" in
+start)
+	[ -n "$(pid)" ] && { echo "wbn-settings already running"; exit 0; }
+	printf "Starting wbn-settings: "
+	rm -f "$PIDFILE"  # not ours (pid above): start-stop-daemon would trust it
+	start-stop-daemon -S -b -m -p "$PIDFILE" -x /bin/busybox -- httpd -f -c /dev/null -p "$PORT" -h "$WWW"
+	sleep 0.5
+	[ -n "$(pid)" ] || { echo "FAILED (port $PORT taken?)"; exit 1; }
+	echo "OK"
+	;;
+stop)
+	printf "Stopping wbn-settings: "
+	p=$(pid)
+	[ -n "$p" ] && kill "$p"
+	rm -f "$PIDFILE"
+	echo "OK"
+	;;
+restart) "$0" stop; "$0" start ;;
+*) echo "Usage: $0 {start|stop|restart}"; exit 1 ;;
+esac

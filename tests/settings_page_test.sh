@@ -1,0 +1,31 @@
+#!/bin/sh
+# packaging/www/dashboard.html: its own SHA-256 and passphrase key against
+# sha256sum, at every phrase length 8..63 (both sides of the 64-byte block
+# edge) and with the characters a shell or URL would mangle. Needs node.
+command -v node > /dev/null || { echo "skip: no node"; exit 77; }
+PAGE=$(cd "$(dirname "$0")/.." && pwd)/packaging/www/dashboard.html
+# The documented one-liner, for one phrase, ties the formula to the docs.
+want=$(printf 'waybeam-now:%s' 'correct horse battery' | sha256sum | cut -c1-32)
+node - "$PAGE" "$want" <<'JS'
+const [page, want] = process.argv.slice(2);
+const src = require("fs").readFileSync(page, "utf8");
+eval(src.match(/function sha256hex[\s\S]*?\n}\n/)[0]);
+eval(src.match(/const phraseKey = .*/)[0].replace("const phraseKey", "globalThis.phraseKey"));
+const ref = p => require("crypto").createHash("sha256").update(`waybeam-now:${p}`).digest("hex").slice(0, 32);
+let fail = 0, n = 0;
+const check = (p, ok) => { n++; if (!ok) { fail++; console.log("FAIL", JSON.stringify(p)); } };
+check("correct horse battery", phraseKey("correct horse battery") === want);
+const odd = " \"'\\$`%&=+;|<>~!*#{}";
+for (let len = 8; len <= 63; len++)
+  for (let t = 0; t < 4; t++) {
+    let p = "";
+    for (let i = 0; i < len; i++) p += t === 0 ? odd[i % odd.length] : String.fromCharCode(32 + Math.floor(Math.random() * 95));
+    check(p, phraseKey(p) === ref(p));
+  }
+for (const len of [0, 1, 55, 56, 63, 64, 65, 119, 120, 200]) {  // the hash alone
+  const b = new Uint8Array(len).map((_, i) => i * 7 + len);
+  n++; if (sha256hex(b) !== require("crypto").createHash("sha256").update(b).digest("hex")) { fail++; console.log("FAIL bytes", len); }
+}
+console.log(`${n - fail}/${n} ok`);
+process.exit(fail ? 1 : 0);
+JS

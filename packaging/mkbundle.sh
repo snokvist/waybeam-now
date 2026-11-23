@@ -35,6 +35,10 @@ if [ -f "$BIN/wbn_osd" ]; then
 	install -D -m 0755 "$PKG/wbn-service" "$ROOT/files/etc/init.d/S98wbn-osd"
 	install -D -m 0644 "$PKG/wbn_osd.conf" "$ROOT/files/etc/waybeam-now/wbn_osd.conf"
 fi
+# The settings page (venc serves it in place of its own) and its endpoint.
+install -D -m 0644 "$PKG/www/dashboard.html" "$ROOT/files/usr/share/www/dashboard.html"
+install -D -m 0755 "$PKG/www/cgi-bin/settings" "$ROOT/files/usr/share/wbn/www/cgi-bin/settings"
+install -D -m 0755 "$PKG/S99wbn-settings" "$ROOT/files/etc/init.d/S99wbn-settings"
 install -m 0755 "$PKG/install.sh" "$ROOT/install.sh"
 {
 	echo "VERSION=$VERSION"
