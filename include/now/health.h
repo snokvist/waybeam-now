@@ -8,8 +8,11 @@
 // interval between two samples. A counter that went down (a peer restart
 // resets the receiver's) counts as no change for that interval.
 #pragma once
+#include <cmath>
 #include <cstdint>
 #include <string>
+
+#include "now/report.h"
 
 namespace now {
 
@@ -104,6 +107,16 @@ inline const char* control_status(bool has_psk, bool link_up, bool peer_nonce, b
 
 inline const char* verdict_name(Health::Verdict v) {
   return v == Health::Verdict::Good ? "good" : v == Health::Verdict::Degraded ? "degraded" : "down";
+}
+
+// The second's link report (WIRE §12) for wbn_rc's OSD: the RSSI rounded,
+// never 0 for a second that heard something (0 means none heard).
+inline now_report report_of(const Health& h, uint8_t channel) {
+  now_report r{};
+  if (h.rssi_dbm != 0) r.rssi_dbm = int8_t(std::lround(std::fmin(-1.0, std::fmax(-128.0, h.rssi_dbm))));
+  r.channel = channel;
+  r.reasons = uint16_t(h.reasons);
+  return r;
 }
 
 // The reasons as a JSON array of names, e.g. ["tx_lost","retries"].

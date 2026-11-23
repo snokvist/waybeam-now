@@ -123,6 +123,20 @@ int main() {
     b.rx_unique = 1;
     CHECK(assess(fresh, b).rx_lost == 0 && assess(fresh, b).verdict == Health::Verdict::Good);
   }
+  // The link report (WIRE §12): RSSI rounded, 0 only when nothing was heard.
+  {
+    Health h;
+    h.rssi_dbm = -37.6;
+    h.reasons = kHealthRetries | kHealthJump;
+    now_report r = report_of(h, 44);
+    CHECK(r.rssi_dbm == -38 && r.channel == 44 && r.reasons == (kHealthRetries | kHealthJump));
+    h.rssi_dbm = 0;
+    CHECK(report_of(h, 44).rssi_dbm == 0);
+    h.rssi_dbm = -0.3;  // heard: never reads as "none heard"
+    CHECK(report_of(h, 44).rssi_dbm == -1);
+    h.rssi_dbm = -200;
+    CHECK(report_of(h, 44).rssi_dbm == -128);
+  }
   // D29: the control status, every arm.
   CHECK(std::string(control_status(false, true, true, false, 0, 9, 0)) == "no key");
   CHECK(std::string(control_status(true, false, true, false, 0, 9, 0)) == "waiting");

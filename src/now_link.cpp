@@ -322,6 +322,8 @@ int main(int argc, char** argv) {
   DgramOut out[2] = {DgramOut(o.control_out), DgramOut(o.video_out)};
   std::deque<DgramOut> stmt_out;  // DgramOut does not move; a deque never moves its elements
   for (const auto& p : o.statement_out) stmt_out.emplace_back(p);
+  // The camera's link report (WIRE §12) for wbn_rc's OSD; none from a ground.
+  DgramOut report_out(o.role == 0 ? "udp://127.0.0.1:" + std::to_string(NOW_REPORT_PORT) : "");
   bool bad = false;
   auto check = [&bad](const DgramOut& d, const std::string& name) {
     if (d.ok()) return;
@@ -1027,6 +1029,7 @@ int main(int argc, char** argv) {
     // Formatted under the lock, written after it: a stalled stdout must not
     // stall the reader and sender with it.
     char line[3584];
+    uint8_t report[NOW_REPORT_LEN];
     uint64_t stmt_sent = 0, stmt_missed = 0;
     for (const auto& so : stmt_out) {
       stmt_sent += so.sent;
@@ -1098,6 +1101,8 @@ int main(int argc, char** argv) {
     moved_this_sec = (scan.running() ? uint32_t(kHealthScan) : 0u) |
                      (jump.state() != SyncedJump::State::Idle ? uint32_t(kHealthJump) : 0u);
     hs_prev = hs;
+    const now_report rp = report_of(h, uint8_t(o.channel));
+    now_report_encode(&rp, report);
     const std::string reasons = reasons_json(h.reasons);
     verdict = std::string("\"v\":\"") + verdict_name(h.verdict) + "\",\"r\":" + reasons;
     const size_t used = std::strlen(line);
@@ -1112,6 +1117,7 @@ int main(int argc, char** argv) {
         h.rx_video, h.rx_lost, h.rssi_dbm, bp, bt ? "true" : "false", ear ? "true" : "false",
         l.receiver().ear_only(), l.receiver().late());
     }
+    report_out.send(report, sizeof report);  // after the lock, like the statement
     http.publish(line);
     std::printf("%s\n", line);  // one call: devourer's tx.report lines come from another thread
     std::fflush(stdout);

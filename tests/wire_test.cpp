@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// docs/WIRE.md §10: the byte examples, encoded and decoded exactly, and the
+// docs/WIRE.md §10 and §12: the byte examples, encoded and decoded exactly, and the
 // control tag's SipHash-2-4 against its 64 reference vectors.
 #include <cstring>
 #include <vector>
 
 #include "check.h"
+#include "now/report.h"
 #include "now/wire.h"
 
 using namespace now;
@@ -239,6 +240,23 @@ int main() {
     CHECK(d && d->link_up && d->capacity_kbps == 8000 && d->queue_ms == 3 && d->expired == 12);
     b[2] = 2;
     CHECK(!decode_statement(b.data(), b.size()));  // unknown version
+  }
+
+  // Link report (§12): -38 dBm, channel 44, retries + host drops.
+  {
+    const now_report r = {-38, 44, 0x0014};
+    std::vector<uint8_t> b(NOW_REPORT_LEN);
+    now_report_encode(&r, b.data());
+    CHECK(eq(b, {0x57, 0x52, 0x01, 0xDA, 0x2C, 0x14, 0x00}));
+    now_report d{};
+    CHECK(now_report_decode(b.data(), b.size(), &d) && d.rssi_dbm == -38 && d.channel == 44 && d.reasons == 0x0014);
+    CHECK(!now_report_decode(b.data(), b.size() - 1, &d));  // short
+    b.push_back(0xEE);
+    CHECK(now_report_decode(b.data(), b.size(), &d));  // a longer v1: tail ignored
+    b[0] ^= 1;
+    CHECK(!now_report_decode(b.data(), b.size(), &d));  // not a report
+    b[0] ^= 1, b[2] = 2;
+    CHECK(!now_report_decode(b.data(), b.size(), &d));  // unknown version
   }
 
   // Largest MPDU on the air: 24 + 12 + 3800 + 4; a control datagram leaves

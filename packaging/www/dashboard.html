@@ -68,7 +68,7 @@ a{color:var(--acc)}
 <div class="row" id="modes"></div>
 <div class="mute" id="modewhat"></div>
 <div class="row" id="modeuarts"></div>
-<div class="row" id="modetun"><label><input type="checkbox" id="rctun"> RC only through the tunnel</label></div>
+<div class="row" id="modetun"><label><input type="checkbox" id="rctun"> RC only through the tunnel</label> <label><input type="checkbox" id="rcsticks"> Show sticks on the OSD</label></div>
 <div class="row"><button class="go" id="modeapply" disabled>Apply</button><span class="mute" id="modenote"></span></div>
 <div class="mute" id="modestate"></div>
 </section>
@@ -193,7 +193,7 @@ const MODES = [
   ["mixed", "Mixed", "RC to a CRSF device on the UART (e.g. a CRSF-to-PWM board); the OSD shows RC, link stats and its battery."],
   ["off", "Disabled", "RC and OSD off."],
 ];
-let modeChosen = null, uartChosen = null, tunChosen = null;
+let modeChosen = null, uartChosen = null, tunChosen = null, sticksChosen = null;
 function tiles(el, items, sel, pick) {
   el.replaceChildren(...items.map(([v, label]) => {
     const b = document.createElement("button");
@@ -206,14 +206,14 @@ function tiles(el, items, sel, pick) {
 // What Apply would send: the operator's picks over the camera's state.
 function current() {
   const m = modeChosen ?? st.mode;
-  return {m, needUart: m === "fc" || m === "mixed", tun: tunChosen ?? st.rc.tunnel,
+  return {m, needUart: m === "fc" || m === "mixed", tun: tunChosen ?? st.rc.tunnel, sticks: sticksChosen ?? st.rc.sticks,
           u: uartChosen ?? (st.uarts.includes(st.uart) ? st.uart : st.uarts[0] ?? "")};
 }
 function renderMode() {
   const card = $("modecard");
   if (!st || !st.rc || !st.osd) { card.hidden = true; return; }
   card.hidden = false;
-  const {m, needUart, u, tun} = current();
+  const {m, needUart, u, tun, sticks} = current();
   tiles($("modes"), MODES, m, v => { modeChosen = v; renderMode(); });
   const d = MODES.find(x => x[0] === m);
   $("modewhat").textContent = d ? d[2] : "Manual: set by hand in /etc/waybeam-now/ (wbn_rc.conf, wbn_osd.conf).";
@@ -223,20 +223,22 @@ function renderMode() {
   $("modetun").hidden = !(m === "wbnow" || m === "mixed");
   $("rctun").checked = tun;
   $("rctun").onchange = e => { tunChosen = e.target.checked; renderMode(); };
-  const changed = m !== st.mode || (needUart && u !== st.uart) || tun !== st.rc.tunnel;
+  $("rcsticks").checked = !!sticks;
+  $("rcsticks").onchange = e => { sticksChosen = e.target.checked; renderMode(); };
+  const changed = m !== st.mode || (needUart && u !== st.uart) || tun !== st.rc.tunnel || sticks !== st.rc.sticks;
   $("modeapply").disabled = !d || !changed || (needUart && !u);
   const one = (n, label) => `${label} ${st[n].running ? `<span class="ok">running</span>` : "stopped"}${st[n].note ? ` · ${esc(st[n].note)}` : ""}`;
   $("modestate").innerHTML = `${one("rc", "RC")}<br>${one("osd", "OSD")}${st.osd.font ? "" : ` · <span class="bad">no font in /usr/share/osd/</span>`}`;
 }
 $("modeapply").onclick = async () => {
-  const {m, needUart, u, tun} = current(), form = {action: "mode", mode: m, tunnel: tun ? 1 : 0};
+  const {m, needUart, u, tun, sticks} = current(), form = {action: "mode", mode: m, tunnel: tun ? 1 : 0, sticks: sticks ? 1 : 0};
   if (needUart) form.uart = u;
   $("modeapply").disabled = true;
   $("modenote").textContent = "applying…";
   try {
     const r = await cgi(form);
     $("modenote").textContent = r.ok ? "" : r.msg;
-    if (r.ok) modeChosen = uartChosen = tunChosen = null;
+    if (r.ok) modeChosen = uartChosen = tunChosen = sticksChosen = null;
   } catch (e) { $("modenote").textContent = `Settings service not reachable: ${e.message}`; }
   await loadSettings();
 };

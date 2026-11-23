@@ -55,7 +55,7 @@ add_library(wbn_sys STATIC src/common/wbn_sys.c)
 target_include_directories(wbn_sys PUBLIC src/common)
 add_library(wbn_crsf STATIC src/rc/crsf_fwd.c src/rc/rc_osd.c)
 target_link_libraries(wbn_crsf PUBLIC wbn_osd_core)  # msp_frame
-target_include_directories(wbn_crsf PUBLIC src/rc)
+target_include_directories(wbn_crsf PUBLIC src/rc include)  # include: now/report.h
 add_executable(wbn_rc src/rc/wbn_rc.c)
 target_link_libraries(wbn_rc PRIVATE wbn_crsf wbn_sys)
 add_library(wbn_osd_core STATIC src/osd/msp_dp.c src/osd/osd_render.c)
