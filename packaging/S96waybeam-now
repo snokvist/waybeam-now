@@ -30,7 +30,9 @@ start() {
 		echo "now_link: waybeam_hub owns the radio, not starting"
 		return 1
 	fi
-	if [ -f "$LOOPPID" ] && kill -0 "$(cat "$LOOPPID")" 2>/dev/null; then
+	lp=$(cat "$LOOPPID" 2>/dev/null)
+	if [ -n "$lp" ] && kill -0 "$lp" 2>/dev/null; then  # busybox: kill -0 "" succeeds
+		[ -f "$STOPFLAG" ] && { echo "now_link: still stopping (stop failed), not starting"; return 1; }
 		echo "now_link already running"
 		return 0
 	fi

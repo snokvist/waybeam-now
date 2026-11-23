@@ -52,6 +52,8 @@ start() {
 		return 1
 	fi
 	if loop_alive "$NAME"; then
+		# A stop that timed out: the program still has its SIGTERM and will end.
+		[ -f "$STOPFLAG" ] && { echo "$NAME: still stopping (stop failed), not starting"; return 1; }
 		echo "$NAME already running"
 		return 0
 	fi
@@ -94,6 +96,8 @@ stop() {
 	i=0
 	while running "$NAME" && [ $i -lt 20 ]; do
 		sleep 0.5
+		# Again each step: a respawn starting as the flag was set missed the first.
+		killall "$NAME" 2>/dev/null
 		i=$((i + 1))
 	done
 	if pidof "$NAME" >/dev/null 2>&1; then
