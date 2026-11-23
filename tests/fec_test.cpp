@@ -388,6 +388,18 @@ int main() {
     CHECK(r.out.size() == from + 8 + 8 && sources_out(r, from + 8, nx) && r.f.recovered == 1);
   }
 
+  {  // L on a block already decoded still closes the frame: here the last
+     // block got no parity (r = 0), so its loss is final at L.
+    Stream s;
+    s.last = true;
+    Rig r;
+    r.push(s.frame({{8, 2}}));
+    const size_t from = r.out.size();
+    const Stream::Frame fr = s.frame({{20, 2}, {20, 0}});
+    r.push(fr, {25});
+    CHECK(r.out.size() == from + 39 && r.f.failed_blocks == 1 && r.f.due_us(r.t) == UINT64_MAX);
+  }
+
   {  // L on a recoverable block changes nothing: rebuilt, in order.
     Stream s;
     s.last = true;
