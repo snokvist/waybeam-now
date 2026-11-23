@@ -78,10 +78,10 @@ void msp_dp_feed(msp_dp* d, const uint8_t* p, size_t n) {
   }
 }
 
-size_t msp_request(uint8_t* out, uint8_t cmd, const uint8_t* payload, uint8_t n) {
+size_t msp_frame(uint8_t* out, uint8_t dir, uint8_t cmd, const uint8_t* payload, uint8_t n) {
   out[0] = '$';
   out[1] = 'M';
-  out[2] = '<';
+  out[2] = dir;
   out[3] = n;
   out[4] = cmd;
   uint8_t x = n ^ cmd;

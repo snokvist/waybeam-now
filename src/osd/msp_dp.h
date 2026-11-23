@@ -24,6 +24,9 @@ enum {
   DP_BLANK = 0x20,      // the transparent glyph
   DP_COLS_MAX = 60,     // INAV's largest fixed grid is 60x22
   DP_ROWS_MAX = 22,
+  DP_COLS_DEFAULT = 53,  // Betaflight HD: wbn_osd's default --grid, and wbn_rc's own screen
+  DP_ROWS_DEFAULT = 20,
+  MSP_DP_UDP_PORT = 14653,  // MSP DisplayPort as UDP (coordination port-registry)
 };
 
 typedef struct {
@@ -47,8 +50,9 @@ void msp_dp_init(msp_dp* d, int cols, int rows);
 // Any chunking of the byte stream. Only FC-to-host ('>') DisplayPort
 // frames change the grid; everything else is counted and ignored.
 void msp_dp_feed(msp_dp* d, const uint8_t* p, size_t n);
-// An MSPv1 request ('<') into out (n + 6 bytes); returns its length.
-size_t msp_request(uint8_t* out, uint8_t cmd, const uint8_t* payload, uint8_t n);
+// An MSPv1 frame into out (n + 6 bytes): dir '<' a request to the FC, '>'
+// what an FC sends (wbn_rc's own DisplayPort). Returns its length.
+size_t msp_frame(uint8_t* out, uint8_t dir, uint8_t cmd, const uint8_t* payload, uint8_t n);
 
 #ifdef __cplusplus
 }

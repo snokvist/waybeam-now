@@ -3,8 +3,13 @@
 # installed as S98wbn-osd: one script, and the name it runs under picks the
 # program (docs/DISTRIBUTION.md §4).
 #
-# - Off by default: refuses while its conf names no UART. wbn_osd may take
-#   MSP over UDP instead (MSP_UDP, a port, with UART empty); both is refused.
+# - The mode (wbn_mode.conf, MODE=) decides what each one runs: wbnow (RC
+#   from the ground drawn by wbn_rc, no UART), fc (the FC's OSD on UART, RC
+#   off), mixed (RC to UART, wbn_rc draws it with the UART's telemetry), off.
+#   In wbnow and mixed wbn_osd takes wbn_rc's screen on 127.0.0.1:14653 only.
+# - MODE=manual, or no wbn_mode.conf, leaves each conf alone in charge: off
+#   while it names no UART; wbn_osd may take MSP over UDP instead (MSP_UDP, a
+#   port, with UART empty); both is refused.
 # - Refuses while waybeam_hub runs (it drives the same UART and overlay), and
 #   while the other program runs on the same UART: one UART carries CRSF RC
 #   or MSP DisplayPort, never both. At boot S97 comes first, so the OSD is
@@ -21,7 +26,7 @@
 # - stdout (the counters) is not kept; warnings go to /tmp/<program>.log,
 #   cut back past 64 KB at each restart.
 
-# shellcheck disable=SC1090,SC2030,SC2031 # confs are sourced; uart_of reads one in a subshell
+# shellcheck disable=SC1090,SC1091,SC2030,SC2031 # confs are sourced; uart_of and mode_of read one in a subshell
 case "$(basename "$0")" in
 	*wbn-rc) NAME=wbn_rc OTHER=wbn_osd ;;
 	*wbn-osd) NAME=wbn_osd OTHER=wbn_rc ;;
@@ -34,6 +39,9 @@ LOG=/tmp/$NAME.log
 STOPFLAG=/tmp/$NAME.stop
 LOOPPID=/tmp/$NAME.loop.pid
 
+# MODE and UART from wbn_mode.conf, read in a subshell (its UART is not the
+# service's own): "manual" without the file.
+mode_of() { (MODE=manual UART=; [ -f "$DIR/wbn_mode.conf" ] && . "$DIR/wbn_mode.conf"; echo "${MODE:-manual} $UART"); }
 uart_of() { (UART=; [ -f "$DIR/$1.conf" ] && . "$DIR/$1.conf"; echo "$UART"); }
 # The program runs, or its service's loop does (it may be in its 2 s sleep).
 # (busybox's kill -0 "" succeeds, so an absent pid file must not reach it.)
@@ -45,11 +53,30 @@ start() {
 	MSP_UDP=  # wbn_osd only, and absent from a conf installed before it
 	. "$CONF"
 	[ "$NAME" = wbn_osd ] || MSP_UDP=
+	OSD=     # wbn_rc --osd
+	LOCAL=   # wbn_osd --bind 127.0.0.1 --grid 53x20, after ARGS so they win
+	# shellcheck disable=SC2046 # MODE and a UART path: no spaces
+	set -- $(mode_of)
+	MODE=$1
+	case $MODE/$NAME in
+		manual/*) ;;
+		off/* | fc/wbn_rc) echo "$NAME: off in mode $MODE (wbn_mode.conf), not starting"; return 1 ;;
+		fc/wbn_osd) UART=$2 MSP_UDP='' ;;
+		wbnow/wbn_rc) UART='' OSD=1 ;;
+		mixed/wbn_rc) UART=$2 OSD=1 ;;
+		# wbn_rc's screen: local only, on the grid wbn_rc draws for.
+		wbnow/wbn_osd | mixed/wbn_osd) UART='' MSP_UDP=14653 LOCAL="--bind 127.0.0.1 --grid 53x20" ;;
+		*) echo "$NAME: MODE=$MODE in wbn_mode.conf is not a mode, not starting"; return 1 ;;
+	esac
+	case $MODE/$NAME in fc/wbn_osd | mixed/wbn_rc)
+		[ -n "$UART" ] || { echo "$NAME: no UART for mode $MODE in wbn_mode.conf, not starting"; return 1; } ;;
+	esac
+	# The rest of these checks only ever refuse a hand-written (manual) conf.
 	if [ -n "$UART" ] && [ -n "$MSP_UDP" ]; then
 		echo "$NAME: both UART and MSP_UDP set in $CONF, not starting"
 		return 1
 	fi
-	if [ -z "$UART$MSP_UDP" ]; then
+	if [ -z "$UART$MSP_UDP$OSD" ]; then
 		[ "$NAME" = wbn_osd ] && echo "$NAME: UART and MSP_UDP unset in $CONF, not starting" ||
 			echo "$NAME: UART unset in $CONF, not starting"
 		return 1
@@ -58,7 +85,8 @@ start() {
 		echo "$NAME: waybeam_hub drives the FC UART and overlay, not starting"
 		return 1
 	fi
-	if [ -n "$UART" ] && [ "$(uart_of "$OTHER")" = "$UART" ] && running "$OTHER"; then
+	# In a mode only one of them has the UART; by hand both confs may name it.
+	if [ "$MODE" = manual ] && [ -n "$UART" ] && [ "$(uart_of "$OTHER")" = "$UART" ] && running "$OTHER"; then
 		echo "$NAME: $OTHER already uses $UART, not starting"
 		return 1
 	fi
@@ -73,7 +101,9 @@ start() {
 		return 1
 	fi
 	if [ "$NAME" = wbn_rc ]; then
-		set -- --uart "$UART"
+		set --
+		[ -n "$UART" ] && set -- --uart "$UART"
+		[ -n "$OSD" ] && set -- "$@" --osd
 	else
 		[ -f "$FONT" ] || { echo "$NAME: no font at $FONT (FONT in $CONF), not starting"; return 1; }
 		set -- --font "$FONT"
@@ -85,8 +115,8 @@ start() {
 	(
 		while [ ! -f "$STOPFLAG" ]; do
 			[ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 65536 ] && tail -c 16384 "$LOG" > "$LOG.1" && mv "$LOG.1" "$LOG"
-			# shellcheck disable=SC2086 # ARGS is a list of options
-			"$DAEMON" "$@" $ARGS > /dev/null 2>> "$LOG"
+			# shellcheck disable=SC2086 # ARGS and LOCAL are lists of options
+			"$DAEMON" "$@" $ARGS $LOCAL > /dev/null 2>> "$LOG"
 			rc=$?
 			echo "$(date) $NAME exited $rc" >> "$LOG"
 			if [ $rc -gt 128 ] || [ $rc -eq 2 ]; then

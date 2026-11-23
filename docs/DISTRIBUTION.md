@@ -248,7 +248,26 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
   - restarts now_link 2 s after it exits;
   - logs only warnings, to `/tmp/now_link.log` (capped).
 - **Link id and channel** live in `/etc/waybeam-now/state` (D30).
-- **The RC relay and OSD** (`S97wbn-rc`, `S98wbn-osd`) are off until their
+- **The camera control mode** (`/etc/waybeam-now/wbn_mode.conf`, `MODE=`
+  and `UART=`, set from the settings page) decides what the RC relay and the
+  OSD run (coordination `specs/cross/2026-11-23-camera-control-modes/`):
+
+  | MODE | `wbn_rc` | `wbn_osd` |
+  |---|---|---|
+  | `wbnow` | RC from the ground, no UART; draws RC and the link stats (`--osd`) | `wbn_rc`'s screen on 127.0.0.1:14653 only |
+  | `fc` | off | the FC's MSP DisplayPort from `UART` |
+  | `mixed` | RC to a CRSF device on `UART`; draws RC, link stats and its battery | as `wbnow` |
+  | `off` | off | off |
+  | `manual` (or no file) | as its own conf says, below | as its own conf says, below |
+
+  `wbn_rc --osd` shows the ground's downlink RSSI and LQ (the LINK_STATISTICS
+  frame now-studio appends to its RC, coordination `protocols/crsf-rc.md`),
+  the RC rate it measures, sticks and channels 5-8 in microseconds, the
+  battery in `mixed`, and a blinking RC LOST from 250 ms without RC until it
+  returns; blank before any RC. `tools/crsf_sim.py <camera>` sends RC and
+  link stats like the ground, for the bench. In the modes each conf's `ARGS`
+  and `FONT` still apply.
+- **With `MODE=manual`, the RC relay and OSD** (`S97wbn-rc`, `S98wbn-osd`) are off until their
   conf names a UART: `/etc/waybeam-now/wbn_rc.conf` and `wbn_osd.conf`,
   `UART="/dev/ttyS2"` on the lean cameras. One UART carries CRSF RC or MSP
   DisplayPort, never both: with both confs on the same UART, the second
@@ -305,19 +324,21 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     use several random words. The page shows the key before sending; the
     camera never sends a key back. The link drops 2 s
     later until the ground holds the same key.
-  - **RC relay** and **OSD:** the UART (the kernel console is not offered),
-    or for the OSD "UDP" (`MSP_UDP`, kept if set, else 14653); "only
-    through the tunnel" (`--bind 10.5.0.1`, for the OSD only meaningful on
-    UDP); and each service's state and last start message. Each refuses a
-    UART the other holds.
-  - The key, the TX power and the services go through `S99wbn-settings`: busybox `httpd` on
+  - **Control mode:** Waybeam-now, Flight controller, Mixed or Disabled
+    (above); the UART for the last two (the kernel console is not offered);
+    "RC only through the tunnel" (`--bind 10.5.0.1` in `wbn_rc.conf`
+    `ARGS`); and each service's state and last start message. Applying stops
+    both services and starts them in the new mode. `manual` is shown, not
+    offered: it is set by hand.
+  - The key, the TX power and the mode go through `S99wbn-settings`: busybox `httpd` on
     **:8096** running one CGI (`/usr/share/wbn/www/cgi-bin/settings`). There
     is no login, as with venc's API: the tunnel key is the boundary. A change
     is accepted only from the camera's own page (Origin or Referer), opened by
     its IP address or a `.local` name (a rebound DNS name is refused), every
-    value is checked against a fixed pattern, and only the `UART=` / `ARGS=`
-    lines of the two confs, `TXPWR_QDB=` of `now_link.conf` (an integer from
-    −127 to 0) and the key file are written.
+    value is checked against a fixed pattern, and only `MODE=` / `UART=` of
+    `wbn_mode.conf`, `ARGS=` of `wbn_rc.conf`, `TXPWR_QDB=` of
+    `now_link.conf` (an integer from −127 to 0) and the key file are
+    written.
 - **Before a bench run by hand,** stop the service
   (`/etc/init.d/S96waybeam-now stop`), and pass the run its own `--state`
   directory in `/tmp`.

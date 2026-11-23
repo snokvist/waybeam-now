@@ -6,17 +6,70 @@
 
 #include "check.h"
 #include "../src/rc/crsf_fwd.h"
+#include "../src/rc/rc_osd.h"
+#include "../src/osd/msp_dp.h"
+#include <string>
 
 using Bytes = std::vector<uint8_t>;
 
 // A frame as the spec builds it: addr, len, type, payload, CRC over type + payload.
-static Bytes frame(uint8_t addr, uint8_t type, size_t payload, uint8_t fill) {
-  Bytes f{addr, uint8_t(payload + 2), type};
-  for (size_t i = 0; i < payload; i++) f.push_back(uint8_t(fill + i));
-  f.push_back(crsf_crc8(f.data() + 2, payload + 1));
+static Bytes frame_of(uint8_t addr, uint8_t type, const Bytes& pl) {
+  Bytes f{addr, uint8_t(pl.size() + 2), type};
+  f.insert(f.end(), pl.begin(), pl.end());
+  f.push_back(crsf_crc8(f.data() + 2, pl.size() + 1));
   return f;
 }
+// ...with a counting fill pattern as the payload.
+static Bytes frame(uint8_t addr, uint8_t type, size_t payload, uint8_t fill) {
+  Bytes pl;
+  for (size_t i = 0; i < payload; i++) pl.push_back(uint8_t(fill + i));
+  return frame_of(addr, type, pl);
+}
 static Bytes rc(uint8_t fill) { return frame(CRSF_ADDR_FC, CRSF_TYPE_RC, 22, fill); }
+static Bytes rc_ch(const uint16_t ch[16]) {
+  Bytes pl(22);
+  crsf_pack_channels(ch, pl.data());
+  return frame_of(CRSF_ADDR_FC, CRSF_TYPE_RC, pl);
+}
+// LINK_STATISTICS as the ground sends it: downlink RSSI (int8 dBm) and LQ only.
+static Bytes linkstats(int8_t dn_rssi, uint8_t dn_lq) {
+  Bytes pl(10, 0);
+  pl[7] = uint8_t(dn_rssi);
+  pl[8] = dn_lq;
+  return frame_of(CRSF_ADDR_FC, CRSF_TYPE_LINK_STATS, pl);
+}
+static Bytes cat(const Bytes& a, const Bytes& b) {
+  Bytes d = a;
+  d.insert(d.end(), b.begin(), b.end());
+  return d;
+}
+// The grid a screen datagram draws, as wbn_osd's parser sees it: each row's
+// text with trailing blanks cut, and the blink cells.
+struct Grid {
+  std::string row[20];
+  int blink = 0;
+  uint32_t draws = 0;
+};
+static Grid draw(const Bytes& out) {
+  static msp_dp d;
+  msp_dp_init(&d, 53, 20);
+  msp_dp_feed(&d, out.data(), out.size());
+  Grid g;
+  g.draws = d.draws;
+  for (int r = 0; r < 20; r++) {
+    for (int c = 0; c < 53; c++) {
+      g.row[r] += char(d.front[r][c].glyph);
+      if (d.front[r][c].attr & DP_ATTR_BLINK) g.blink++;
+    }
+    g.row[r].erase(g.row[r].find_last_not_of(' ') + 1);
+  }
+  return g;
+}
+static Bytes tick(rc_osd* o, const rc_seen* s, uint64_t now) {
+  uint8_t out[RC_OSD_MAX];
+  const size_t n = rc_osd_tick(o, s, now, out);
+  return Bytes(out, out + n);
+}
 
 // A UART stand-in: accepts up to `room` bytes per call; 0 is EAGAIN, kEio EIO.
 static const size_t kEio = size_t(-1);
@@ -79,7 +132,7 @@ int main() {
                 short_rc = frame(CRSF_ADDR_FC, CRSF_TYPE_RC, 10, 4), b = rc(5);
     for (const Bytes* f : {&a, &ee, &ping, &short_rc, &b}) d.insert(d.end(), f->begin(), f->end());
     rc_lock l{0, 0, 1000000};
-    CHECK(udp_datagram(d.data(), d.size(), 7, 0, &l, &q, &c) == 2);
+    CHECK(udp_datagram(d.data(), d.size(), 7, 0, &l, &q, nullptr, &c) == 2);
     CHECK(c.rc == 2 && c.bad_addr == 1 && c.other == 1 && c.bad_len == 1 && c.bad == 0);
     CHECK(uart_tx_flush(&q, uart_wr, &u) == 0);
     CHECK(u.out == b);  // a replaced by b before any byte went out: the newest only
@@ -90,7 +143,7 @@ int main() {
     Bytes d2 = broken;
     d2.insert(d2.end(), a.begin(), a.end());  // after a broken frame: not trusted
     udp_counts c2{};
-    CHECK(udp_datagram(d2.data(), d2.size(), 7, 1, &l, &q, &c2) == 0);
+    CHECK(udp_datagram(d2.data(), d2.size(), 7, 1, &l, &q, nullptr, &c2) == 0);
     CHECK(c2.bad == 1 && c2.rc == 0 && !uart_tx_pending(&q));
 
     // Only RC takes the lock: garbage and non-RC frames from B, even first,
@@ -99,11 +152,11 @@ int main() {
     uart_tx q3{};
     udp_counts c3{};
     const Bytes junk{0x01, 0x02, 0x03};
-    CHECK(udp_datagram(junk.data(), junk.size(), 9, 0, &l2, &q3, &c3) == 0);
-    CHECK(udp_datagram(ping.data(), ping.size(), 9, 10, &l2, &q3, &c3) == 0);
+    CHECK(udp_datagram(junk.data(), junk.size(), 9, 0, &l2, &q3, nullptr, &c3) == 0);
+    CHECK(udp_datagram(ping.data(), ping.size(), 9, 10, &l2, &q3, nullptr, &c3) == 0);
     CHECK(l2.owner == 0 && !uart_tx_pending(&q3));
-    CHECK(udp_datagram(a.data(), a.size(), 7, 20, &l2, &q3, &c3) == 2 && l2.owner == 7);
-    CHECK(udp_datagram(b.data(), b.size(), 9, 30, &l2, &q3, &c3) == 0 && c3.locked_out == 1);
+    CHECK(udp_datagram(a.data(), a.size(), 7, 20, &l2, &q3, nullptr, &c3) == 2 && l2.owner == 7);
+    CHECK(udp_datagram(b.data(), b.size(), 9, 30, &l2, &q3, nullptr, &c3) == 0 && c3.locked_out == 1);
     Uart u3;
     CHECK(uart_tx_flush(&q3, uart_wr, &u3) == 0 && u3.out == a);
   }
@@ -185,6 +238,95 @@ int main() {
     for (int i = 0; i < 40; i++) many.insert(many.end(), bat.begin(), bat.end());
     uart_rx_feed(&r2, many.data(), many.size(), collect, &got2);
     CHECK(got2.size() == 40 && r2.skipped == 0);
+  }
+  // The 11-bit channel packing round-trips (the hub's layout).
+  {
+    uint16_t ch[16], back[16];
+    for (int i = 0; i < 16; i++) ch[i] = uint16_t((172 + i * 109) & 0x7FF);
+    ch[15] = 2047;
+    uint8_t pl[22];
+    crsf_pack_channels(ch, pl);
+    crsf_unpack_channels(pl, back);
+    CHECK(std::memcmp(ch, back, sizeof ch) == 0);
+  }
+
+  // LINK_STATISTICS: kept only from the RC owner while it is heard, never
+  // queued for the UART, never a lock; a broken one ends the datagram.
+  {
+    rc_lock l{0, 0, 1000000};
+    uart_tx q{};
+    udp_counts c{};
+    rc_seen s{};
+    const Bytes d = cat(rc(1), linkstats(-45, 98));
+    CHECK(udp_datagram(d.data(), d.size(), 7, 0, &l, &q, &s, &c) == 2);
+    CHECK(c.rc == 1 && c.linkstats == 1 && s.ls_n == 1 && int8_t(s.ls[7]) == -45 && s.ls[8] == 98);
+    CHECK(q.cur_len == 26 && q.next_len == 0);  // the RC frame only
+    const Bytes alone = linkstats(-60, 50);
+    CHECK(udp_datagram(alone.data(), alone.size(), 9, 10, &l, &q, &s, &c) == 0);  // not the owner
+    CHECK(c.linkstats == 1 && c.other == 1 && s.ls_n == 1 && l.owner == 7);
+    CHECK(udp_datagram(alone.data(), alone.size(), 7, 10, &l, &q, &s, &c) == 0);  // the owner, alone: kept
+    CHECK(c.linkstats == 2 && s.ls[8] == 50);
+    CHECK(udp_datagram(alone.data(), alone.size(), 7, 2000000, &l, &q, &s, &c) == 0);  // the owner went silent
+    CHECK(c.linkstats == 2 && l.last_us == 0);  // and none of it took the lock
+    Bytes broken = linkstats(-30, 99);
+    broken[6] ^= 1;
+    const Bytes d2 = cat(rc(2), broken);
+    CHECK(udp_datagram(d2.data(), d2.size(), 7, 2000010, &l, &q, &s, &c) == 1);
+    CHECK(c.bad == 1 && s.ls[8] == 50);
+    // No UART (q NULL): RC is still taken, and seen.
+    udp_counts c2{};
+    const uint64_t n0 = s.rc_n;
+    CHECK(udp_datagram(d.data(), d.size(), 7, 2000020, &l, nullptr, &s, &c2) == 1 && c2.rc == 1 && s.rc_n == n0 + 1);
+  }
+
+  // The OSD: blank before RC; live (DN, rate, sticks, channels 5-8);
+  // battery from the UART; RC LOST blinking; nothing resent unchanged
+  // within a second.
+  {
+    rc_osd o{};
+    rc_seen s{};
+    rc_lock l{0, 0, 1000000};
+    udp_counts c{};
+    Grid g = draw(tick(&o, &s, 1000));
+    CHECK(g.draws == 1 && g.row[0].empty() && g.row[9].empty() && g.row[18].empty());
+    CHECK(tick(&o, &s, 200000).empty());  // the same blank screen, within the second
+    CHECK(!tick(&o, &s, 1001000).empty());  // and again after it
+
+    uint16_t ch[16];
+    for (int i = 0; i < 16; i++) ch[i] = 992;
+    ch[0] = 1811;  // A: 2011 us
+    ch[2] = 172;   // T: 988 us
+    ch[4] = 1811;  // 5: 2011 us
+    const Bytes f = rc_ch(ch);
+    uint64_t t = 1100000;
+    for (int i = 0; i < 100; i++, t += 10000) udp_datagram(f.data(), f.size(), 7, t, &l, nullptr, &s, &c);
+    g = draw(tick(&o, &s, t));
+    CHECK(g.row[0] == " DN --");
+    CHECK(g.row[1] == " RC 100HZ");
+    CHECK(g.row[18] == " A2011 E1500 T988 R1500");
+    CHECK(g.row[19] == " 5:2011 6:1500 7:1500 8:1500");
+    CHECK(g.blink == 0);
+
+    const Bytes d = cat(f, linkstats(-45, 98));
+    udp_datagram(d.data(), d.size(), 7, t, &l, nullptr, &s, &c);
+    const Bytes bat = frame_of(CRSF_ADDR_FC, CRSF_TYPE_BATTERY, {0x00, 0x7E, 0, 12, 0, 1, 44, 80});  // 12.6 V
+    rc_osd_telemetry(&o, bat.data(), bat.size(), t);
+    g = draw(tick(&o, &s, t + 1));
+    CHECK(g.row[0].rfind(" DN -45DBM 98%", 0) == 0);
+    CHECK(g.row[0].size() == 52 && g.row[0].substr(43) == "BAT 12.6V");
+    CHECK(o.bat_n == 1 && o.bat_dv == 126);
+
+    g = draw(tick(&o, &s, t + 300000));  // 300 ms without RC
+    CHECK(g.row[9] == std::string(23, ' ') + "RC LOST" && g.blink == 7);
+    CHECK(g.row[18].empty() && g.row[1].empty() && g.row[0].rfind(" DN -45DBM", 0) == 0);
+    CHECK(tick(&o, &s, t + 500000).empty());  // unchanged
+    g = draw(tick(&o, &s, t + 3000000));      // link stats and battery stale now
+    CHECK(g.row[0] == " DN --" && g.row[9].find("RC LOST") != std::string::npos);
+
+    // A battery frame too short, or another type, is ignored.
+    const Bytes other = frame(CRSF_ADDR_FC, 0x21, 4, 1);
+    rc_osd_telemetry(&o, other.data(), other.size(), t);
+    CHECK(o.bat_n == 1);
   }
   return check_done("rc");
 }
