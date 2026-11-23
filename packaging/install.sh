@@ -104,7 +104,8 @@ done || exit 1
 
 [ -n "$ROOT" ] && exit 0
 # Each service refuses to start while its config is unset (now_link: no
-# ADAPTER; wbn_rc, wbn_osd: no UART), so a first install starts none of them.
+# ADAPTER; wbn_rc, wbn_osd: MODE=manual in wbn_mode.conf and no UART), so a
+# first install starts none of them.
 for s in $SERVICES; do
 	[ -x "/etc/init.d/$s" ] || continue
 	"/etc/init.d/$s" start || echo "installed; $s did not start (reason above): /etc/init.d/$s start once it can"

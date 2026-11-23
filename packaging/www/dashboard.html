@@ -21,6 +21,7 @@ section{background:var(--card);border:1px solid var(--line);border-radius:10px;p
 h2{font-size:16px;margin:0 0 10px}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
 button{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer}
+#modes button,#modeuarts button{min-height:44px}
 button.on{border-color:var(--acc);color:var(--acc);font-weight:600}
 button.go{background:var(--acc);border-color:var(--acc);color:#fff}
 button.hot{color:#e9b23a}button.hot.on{border-color:#e9b23a}
@@ -62,8 +63,15 @@ a{color:var(--acc)}
 <div class="mute">The link (and this page) drops until the ground holds the same key.</div>
 </section>
 
-<section id="svc-rc"></section>
-<section id="svc-osd"></section>
+<section id="modecard">
+<h2>Control mode</h2>
+<div class="row" id="modes"></div>
+<div class="mute" id="modewhat"></div>
+<div class="row" id="modeuarts"></div>
+<div class="row" id="modetun"><label><input type="checkbox" id="rctun"> RC only through the tunnel</label></div>
+<div class="row"><button class="go" id="modeapply" disabled>Apply</button><span class="mute" id="modenote"></span></div>
+<div class="mute" id="modestate"></div>
+</section>
 
 <div class="mute">Link channel and scan: <a id="health" href="#">link health page</a>.</div>
 </main>
@@ -177,35 +185,57 @@ async function cgi(form) {
   return r.json();
 }
 
-function serviceCard(n, title, what) {
-  const s = st[n], el = $(`svc-${n}`);
-  if (!s) { el.hidden = true; return; }
-  // The current UART stays selectable even when it is not in the list (a
-  // hand edit, the console): falling back to "off" would turn it off on save.
-  const list = s.uart && !st.uarts.includes(s.uart) ? [s.uart, ...st.uarts] : st.uarts;
-  const opts = [`<option value="">off</option>`].concat(list.map(u =>
-    `<option value="${esc(u)}"${u === s.uart ? " selected" : ""}>${esc(u)}</option>`));
-  // The OSD may take MSP as UDP datagrams instead (MSP_UDP, with no UART).
-  if (n === "osd") opts.push(`<option value="udp"${s.udp && !s.uart ? " selected" : ""}>UDP ${esc(s.udp || "14653")}</option>`);
-  const state = s.running ? `<span class="ok">running</span>` : s.uart || s.udp ? `<span class="bad">not running</span>` : "off";
-  el.innerHTML = `<h2>${title}</h2><div class="mute">${what}</div>
-    <div class="row">${n === "osd" ? "Input" : "UART"} <select id="${n}-uart">${opts.join("")}</select>
-    <label><input type="checkbox" id="${n}-tun"${s.tunnel ? " checked" : ""}> ${n === "osd" ? "UDP " : ""}only through the tunnel</label>
-    <button id="${n}-save">Save</button></div>
-    <div class="row mute">${state}${n === "osd" && !s.font ? ` · <span class="bad">no font in /usr/share/osd/</span>` : ""}</div>
-    ${s.note ? `<div class="row mute">${esc(s.note)}</div>` : ""}
-    ${st.uarts.length || n === "osd" ? "" : `<div class="mute">This camera has no free UART.</div>`}`;
-  // UDP takes any host's datagrams: first chosen, it starts tunnel-only.
-  if (n === "osd") $("osd-uart").onchange = e => { if (e.target.value === "udp" && !s.udp) $("osd-tun").checked = true; };
-  $(`${n}-save`).onclick = async () => {
-    const uart = $(`${n}-uart`).value, form = {action: "service", name: n, enabled: uart ? 1 : 0, uart};
-    form.tunnel = $(`${n}-tun`).checked ? 1 : 0;
-    $(`${n}-save`).disabled = true;
-    try { const r = await cgi(form); if (!r.ok) alert(r.msg); }
-    catch (e) { alert(`Settings service not reachable: ${e.message}`); }
-    await loadSettings();
-  };
+// The camera control modes (wbn_mode.conf, docs/DISTRIBUTION.md §4). The
+// UART is chosen for fc and mixed; manual (set in the confs) is only shown.
+const MODES = [
+  ["wbnow", "Waybeam-now", "RC from the ground app; the OSD shows RC and the link stats. No UART."],
+  ["fc", "Flight controller", "The flight controller's MSP DisplayPort OSD from the UART. RC off."],
+  ["mixed", "Mixed", "RC to a CRSF device on the UART (e.g. a CRSF-to-PWM board); the OSD shows RC, link stats and its battery."],
+  ["off", "Disabled", "RC and OSD off."],
+];
+let modeChosen = null, uartChosen = null, tunChosen = null;
+function tiles(el, items, sel, pick) {
+  el.replaceChildren(...items.map(([v, label]) => {
+    const b = document.createElement("button");
+    b.textContent = label;
+    if (v === sel) b.classList.add("on");
+    b.onclick = () => pick(v);
+    return b;
+  }));
 }
+function renderMode() {
+  const card = $("modecard");
+  if (!st || !st.rc || !st.osd) { card.hidden = true; return; }
+  card.hidden = false;
+  const m = modeChosen ?? st.mode, needUart = m === "fc" || m === "mixed";
+  const u = uartChosen ?? (st.uarts.includes(st.uart) ? st.uart : st.uarts[0] ?? "");
+  const tun = tunChosen ?? st.rc.tunnel;
+  tiles($("modes"), MODES, m, v => { modeChosen = v; renderMode(); });
+  const d = MODES.find(x => x[0] === m);
+  $("modewhat").textContent = d ? d[2] : "Manual: set by hand in /etc/waybeam-now/ (wbn_rc.conf, wbn_osd.conf).";
+  $("modeuarts").hidden = !needUart;
+  tiles($("modeuarts"), st.uarts.map(x => [x, x]), u, v => { uartChosen = v; renderMode(); });
+  if (needUart && !st.uarts.length) $("modeuarts").innerHTML = `<span class="bad">This camera has no free UART.</span>`;
+  $("modetun").hidden = !(m === "wbnow" || m === "mixed");
+  $("rctun").checked = tun;
+  $("rctun").onchange = e => { tunChosen = e.target.checked; renderMode(); };
+  const changed = m !== st.mode || (needUart && u !== st.uart) || tun !== st.rc.tunnel;
+  $("modeapply").disabled = !d || !changed || (needUart && !u);
+  const one = (n, label) => `${label} ${st[n].running ? `<span class="ok">running</span>` : "stopped"}${st[n].note ? ` · ${esc(st[n].note)}` : ""}`;
+  $("modestate").innerHTML = `${one("rc", "RC")}<br>${one("osd", "OSD")}${st.osd.font ? "" : ` · <span class="bad">no font in /usr/share/osd/</span>`}`;
+}
+$("modeapply").onclick = async () => {
+  const m = modeChosen ?? st.mode, form = {action: "mode", mode: m, tunnel: (tunChosen ?? st.rc.tunnel) ? 1 : 0};
+  if (m === "fc" || m === "mixed") form.uart = uartChosen ?? (st.uarts.includes(st.uart) ? st.uart : st.uarts[0]);
+  $("modeapply").disabled = true;
+  $("modenote").textContent = "applying…";
+  try {
+    const r = await cgi(form);
+    $("modenote").textContent = r.ok ? "" : r.msg;
+    if (r.ok) modeChosen = uartChosen = tunChosen = null;
+  } catch (e) { $("modenote").textContent = `Settings service not reachable: ${e.message}`; }
+  await loadSettings();
+};
 
 // TX power as a share of the chip's default power (D19): 10*log10(p/100) dB in
 // quarter dB, 100 % the default (0); as the ground app's (now-studio words.ts).
@@ -239,13 +269,12 @@ $("txapply").onclick = async () => {
 
 async function loadSettings() {
   try { st = await cgi(); } catch (e) {
-    for (const id of ["keycard", "svc-rc", "svc-osd"]) $(id).innerHTML = `<div class="bad">Settings service on :8096 not reachable.</div>`;
+    for (const id of ["keycard", "modestate"]) $(id).innerHTML = `<div class="bad">Settings service on :8096 not reachable.</div>`;
     return;
   }
   renderTx();
   $("keystate").innerHTML = st.key ? `<span class="ok">A key is set.</span>` : `<span class="bad">No key: control and the tunnel are off.</span>`;
-  serviceCard("rc", "RC relay", "CRSF RC from the ground (UDP 14550) to the flight controller.");
-  serviceCard("osd", "OSD", "The flight controller's MSP DisplayPort OSD, drawn into the video.");
+  renderMode();
 }
 
 // SHA-256 (FIPS 180-4) of bytes, as hex. crypto.subtle needs HTTPS and the

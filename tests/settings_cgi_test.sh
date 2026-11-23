@@ -28,7 +28,7 @@ sums() { cat "$R"/etc/waybeam-now/* | cksum; }
 
 s=$(get)
 check "GET is JSON, console hidden" '[ "$(printf %s "$s" | js "\",\".join(d[\"uarts\"])")" = "/dev/ttyS1,/dev/ttyS2,/dev/ttyS3" ]'
-check "GET: key set, font present, both off" '[ "$(printf %s "$s" | js "d[\"key\"], d[\"osd\"][\"font\"], d[\"rc\"][\"uart\"] + d[\"osd\"][\"uart\"] + \"-\"")" = "True True -" ]'
+check "GET: key set, font present, mode manual (no wbn_mode.conf)" '[ "$(printf %s "$s" | js "d[\"key\"], d[\"osd\"][\"font\"], d[\"mode\"], d[\"uart\"] + \"-\"")" = "True True manual -" ]'
 check "GET never carries the key" '! printf %s "$s" | grep -qi "$KEY"'
 
 check "GET: the link's TX power, from now_link.conf" '[ "$(printf %s "$s" | js "d[\"txpwr_qdb\"]")" = -48 ]'
@@ -47,42 +47,50 @@ r=$(post 'action=txpwr&qdb=-40%3Breboot')
 check "...but a bad value is still refused, no line added" 'okis "$r" False && [ "$(sums)" = "$before" ]'
 echo 'TXPWR_QDB="0"' >> "$N"
 
-r=$(post 'action=service&name=osd&enabled=1&uart=%2Fdev%2FttyS2')
-check "OSD on ttyS2" '[ "$(printf %s "$r" | js "d[\"ok\"]")" = True ] && grep -qx "UART=\"/dev/ttyS2\"" "$R/etc/waybeam-now/wbn_osd.conf"'
-r=$(post 'action=service&name=rc&enabled=1&uart=%2Fdev%2FttyS3&tunnel=1')
-check "RC on ttyS3, tunnel only" 'grep -qx "UART=\"/dev/ttyS3\"" "$R/etc/waybeam-now/wbn_rc.conf" && grep -qx "ARGS=\"--bind 10.5.0.1\"" "$R/etc/waybeam-now/wbn_rc.conf"'
-check "GET shows it" '[ "$(get | js "d[\"rc\"][\"uart\"], d[\"rc\"][\"tunnel\"]")" = "/dev/ttyS3 True" ]'
-post 'action=service&name=rc&enabled=1&uart=%2Fdev%2FttyS3&tunnel=0' > /dev/null
-check "tunnel off removes --bind only" 'grep -qx "ARGS=\"\"" "$R/etc/waybeam-now/wbn_rc.conf"'
-post 'action=service&name=rc&enabled=0' > /dev/null
-check "RC off empties UART" 'grep -qx "UART=\"\"" "$R/etc/waybeam-now/wbn_rc.conf"'
+M=$R/etc/waybeam-now/wbn_mode.conf
+RCC=$R/etc/waybeam-now/wbn_rc.conf
+r=$(post 'action=mode&mode=wbnow&tunnel=1')
+check "wbnow: written (the file created), RC tunnel only" 'okis "$r" True && grep -qx "MODE=\"wbnow\"" "$M" && grep -qx "UART=\"\"" "$M" && grep -qx "ARGS=\"--bind 10.5.0.1\"" "$RCC"'
+check "GET shows it" '[ "$(get | js "d[\"mode\"], d[\"uart\"] + \"-\", d[\"rc\"][\"tunnel\"]")" = "wbnow - True" ]'
+r=$(post 'action=mode&mode=fc&uart=%2Fdev%2FttyS2&tunnel=0')
+check "fc on ttyS2, tunnel off removes --bind only" 'okis "$r" True && grep -qx "MODE=\"fc\"" "$M" && grep -qx "UART=\"/dev/ttyS2\"" "$M" && grep -qx "ARGS=\"\"" "$RCC"'
+r=$(post 'action=mode&mode=mixed&uart=%2Fdev%2FttyS3')
+check "mixed on ttyS3" 'okis "$r" True && grep -qx "MODE=\"mixed\"" "$M" && grep -qx "UART=\"/dev/ttyS3\"" "$M"'
+r=$(post 'action=mode&mode=off')
+check "off clears the UART" 'okis "$r" True && grep -qx "MODE=\"off\"" "$M" && grep -qx "UART=\"\"" "$M"'
+check "the per-service confs keep their UART lines" 'grep -qx "UART=\"\"" "$RCC" && grep -qx "UART=\"\"" "$R/etc/waybeam-now/wbn_osd.conf"'
+printf %s 'MODE="off"' > "$M"  # a last line with no newline, and no UART line
+r=$(post 'action=mode&mode=fc&uart=%2Fdev%2FttyS1')
+check "a hand-made wbn_mode.conf gains UART on its own line" 'okis "$r" True && grep -qx "MODE=\"fc\"" "$M" && grep -qx "UART=\"/dev/ttyS1\"" "$M" && [ "$(wc -l < "$M")" = 2 ]'
 
 before=$(sums)
 for bad in \
-	'action=service&name=rc&enabled=1&uart=%2Fdev%2FttyS2' \
-	'action=service&name=rc&enabled=1&uart=%2Fdev%2FttyS0' \
-	'action=service&name=rc&enabled=1&uart=%2Fetc%2Fpasswd' \
-	'action=service&name=rc&enabled=1&uart=%2Fdev%2FttyS3%22%3Btouch%20x' \
-	'action=service&name=rc&enabled=1&uart=/dev/ttyS3;touch x' \
-	'action=service&name=evil&enabled=1&uart=%2Fdev%2FttyS3' \
-	'action=service&name=..%2Frc&enabled=0' \
+	'action=mode&mode=fc' \
+	'action=mode&mode=mixed&uart=%2Fdev%2FttyS0' \
+	'action=mode&mode=fc&uart=%2Fetc%2Fpasswd' \
+	'action=mode&mode=fc&uart=%2Fdev%2FttyS3%22%3Btouch%20x' \
+	'action=mode&mode=fc&uart=/dev/ttyS3;touch x' \
+	'action=mode&mode=fc&uart=/dev/ttyS[2$(touch${IFS}x)]' \
+	'action=mode&mode=fc&uart=%2Fdev%2FttyS[23]' \
+	'action=mode&mode=fc&uart=%2Fdev%2FttyS.' \
+	'action=mode&mode=manual' \
+	'action=mode&mode=wbnow%3Breboot' \
+	'action=mode&mode=' \
+	'action=mode' \
+	'action=service&name=rc&enabled=1&uart=%2Fdev%2FttyS3' \
 	'action=reboot' \
 	'action=key&key=abc' \
 	'action=key&key=0123456789abcdef0123456789abcdefAA' \
 	'action=key&key=0123456789abcdef0123456789abcde%3B' \
 	'action=key&key=$(touch x)0123456789abcdef0123456' \
 	'action=key&generate=1' \
-	'action=service&name=rc&enabled=1&uart=/dev/ttyS[2$(touch${IFS}x)]' \
-	'action=service&name=rc&enabled=1&uart=%2Fdev%2FttyS[23]' \
-	'action=service&name=rc&enabled=1&uart=%2Fdev%2FttyS.' \
 	'action=txpwr&qdb=12' \
 	'action=txpwr&qdb=-128' \
 	'action=txpwr&qdb=-0' \
 	'action=txpwr&qdb=-40%3Breboot' \
 	'action=txpwr&qdb=-40;reboot' \
 	'action=txpwr&qdb=' \
-	'action=txpwr' \
-	'action=service&name=rc&enabled=1&uart=udp' ; do
+	'action=txpwr' ; do
 	r=$(post "$bad")
 	check "refused: $bad" '[ "$(printf %s "$r" | js "d[\"ok\"]")" = False ]'
 done
@@ -98,54 +106,35 @@ r=$(ORIGIN=http://192.168.2.50:8096 post 'action=key&key=0123456789abcdef0123456
 check "refused: the CGI's own port as Origin" 'okis "$r" False'
 r=$(HOST=evil.example post 'action=key&key=0123456789abcdef0123456789abcdef')
 check "refused: a rebound name (Host and Origin agree)" 'okis "$r" False'
+r=$(ORIGIN=http://evil.example post 'action=mode&mode=off')
+check "refused: another site's Origin for a mode" 'okis "$r" False'
 check "refusals changed no file" '[ "$(sums)" = "$before" ] && [ ! -e x ] && [ ! -e "$R/x" ]'
 
-sed -i 's/^ARGS=.*/ARGS="--bind 10.5.0.10 --stats-s 5"/' "$R/etc/waybeam-now/wbn_rc.conf"
-post 'action=service&name=rc&enabled=1&uart=%2Fdev%2FttyS3&tunnel=0' > /dev/null
-check "tunnel off keeps --bind 10.5.0.10 and other options" 'grep -qx "ARGS=\"--bind 10.5.0.10 --stats-s 5\"" "$R/etc/waybeam-now/wbn_rc.conf"'
-sed -i 's/^ARGS=.*/ARGS="--grid 60x22" # INAV/' "$R/etc/waybeam-now/wbn_osd.conf"
+sed -i 's/^ARGS=.*/ARGS="--bind 10.5.0.10 --stats-s 5"/' "$RCC"
+post 'action=mode&mode=wbnow&tunnel=0' > /dev/null
+check "tunnel off keeps --bind 10.5.0.10 and other options" 'grep -qx "ARGS=\"--bind 10.5.0.10 --stats-s 5\"" "$RCC"'
+sed -i 's/^ARGS=.*/ARGS="--stats-s 5" # hand/' "$RCC"
 before=$(sums)
-r=$(post 'action=service&name=osd&enabled=0')
-check "refused: an operator ARGS line not in plain form, no file changed" 'okis "$r" False && [ "$(sums)" = "$before" ]'
-printf 'ARGS="--x\n--y"\n' >> "$R/etc/waybeam-now/wbn_osd.conf"
+r=$(post 'action=mode&mode=off')
+check "refused: an RC ARGS line not in plain form, no file changed" 'okis "$r" False && [ "$(sums)" = "$before" ]'
+sed -i 's/^ARGS=.*/ARGS="--stats-s 5;reboot"/' "$RCC"
 before=$(sums)
-r=$(post 'action=service&name=osd&enabled=0')
-check "refused: a multi-line ARGS value, no file changed" 'okis "$r" False && [ "$(sums)" = "$before" ]'
-sed -i '/^ARGS="--x$/d; /^--y"$/d' "$R/etc/waybeam-now/wbn_osd.conf"
-sed -i 's/^ARGS=.*/ARGS="--grid 60x22;reboot"/' "$R/etc/waybeam-now/wbn_osd.conf"
+r=$(post 'action=mode&mode=off')
+check "refused: unsafe RC ARGS kept, nothing written" 'okis "$r" False && [ "$(sums)" = "$before" ]'
+sed -i 's/^ARGS=.*/ARGS=""/' "$RCC"
+printf 'MODE="off"\nUART="/dev/ttyS1" # hand\n' > "$M"
 before=$(sums)
-r=$(post 'action=service&name=osd&enabled=0')
-check "refused: unsafe ARGS kept, UART untouched" 'okis "$r" False && [ "$(sums)" = "$before" ]'
-sed -i 's/^ARGS=.*/ARGS=""/' "$R/etc/waybeam-now/wbn_osd.conf"
-
-r=$(HOST=waybeam.local post 'action=service&name=rc&enabled=0')
+r=$(post 'action=mode&mode=wbnow')
+check "refused: a wbn_mode.conf line not in plain form, no file changed" 'okis "$r" False && [ "$(sums)" = "$before" ]'
+printf 'MODE="off"\nUART=""\n' > "$M"
+r=$(HOST=waybeam.local post 'action=mode&mode=off')
 check "a .local name may save" 'okis "$r" True'
-
-O=$R/etc/waybeam-now/wbn_osd.conf
-r=$(post 'action=service&name=osd&enabled=1&uart=udp&tunnel=1')
-check "OSD on UDP: MSP_UDP 14653, no UART, tunnel only" 'okis "$r" True && grep -qx "UART=\"\"" "$O" && grep -qx "MSP_UDP=\"14653\"" "$O" && grep -qx "ARGS=\"--bind 10.5.0.1\"" "$O"'
-check "GET shows it" '[ "$(get | js "d[\"osd\"][\"udp\"], d[\"osd\"][\"uart\"] + \"-\", d[\"osd\"][\"tunnel\"]")" = "14653 - True" ]'
-sed -i 's/^MSP_UDP=.*/MSP_UDP="5005"/' "$O"
-post 'action=service&name=osd&enabled=1&uart=udp&tunnel=1' > /dev/null
-check "a hand-set port is kept" 'grep -qx "MSP_UDP=\"5005\"" "$O"'
-post 'action=service&name=osd&enabled=1&uart=%2Fdev%2FttyS2&tunnel=0' > /dev/null
-check "a UART clears MSP_UDP and the tunnel" 'grep -qx "UART=\"/dev/ttyS2\"" "$O" && grep -qx "MSP_UDP=\"\"" "$O" && grep -qx "ARGS=\"\"" "$O"'
-sed -i '/^MSP_UDP=/d' "$O"
-r=$(post 'action=service&name=osd&enabled=1&uart=udp&tunnel=0')
-check "a conf from before MSP_UDP gains the line once" 'okis "$r" True && [ "$(grep -c "^MSP_UDP=\"14653\"$" "$O")" = 1 ] && grep -qx "UART=\"\"" "$O"'
-sed -i '/^MSP_UDP=/d' "$O"; printf %s "$(cat "$O")" > "$O.t" && mv "$O.t" "$O"
-post 'action=service&name=osd&enabled=1&uart=udp' > /dev/null
-check "...also after a last line with no newline" 'grep -qx "ARGS=\"\"" "$O" && grep -qx "MSP_UDP=\"14653\"" "$O"'
-post 'action=service&name=osd&enabled=0' > /dev/null
-check "OSD off clears UART and MSP_UDP" 'grep -qx "UART=\"\"" "$O" && grep -qx "MSP_UDP=\"\"" "$O"'
-check "the RC conf gains no MSP_UDP" '! grep -q MSP_UDP "$R/etc/waybeam-now/wbn_rc.conf"'
-for v in 99999 '14653;reboot' 0; do
-	sed -i "s/^MSP_UDP=.*/MSP_UDP=\"$v\"/" "$O"
-	before=$(sums)
-	r=$(post 'action=service&name=osd&enabled=1&uart=udp')
-	check "refused: MSP_UDP=$v by hand, no file changed" 'okis "$r" False && [ "$(sums)" = "$before" ]'
-done
-sed -i 's/^MSP_UDP=.*/MSP_UDP=""/' "$O"
+rm "$R/etc/waybeam-now/wbn_osd.conf"
+before=$(sums)
+r=$(post 'action=mode&mode=wbnow')
+check "refused: wbn_osd not installed, no file changed" 'okis "$r" False && [ "$(sums)" = "$before" ]'
+check "GET without wbn_osd: no osd entry" '[ "$(get | js "\"osd\" in d")" = False ]'
+cp "$CONFS/wbn_osd.conf" "$R/etc/waybeam-now/"
 
 NEW=fedcba9876543210fedcba9876543210
 : > "$R/etc/waybeam-now/psk.new"; chmod 644 "$R/etc/waybeam-now/psk.new"

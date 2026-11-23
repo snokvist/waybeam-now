@@ -109,7 +109,7 @@ int main() {
     feed(&d2, bad);
     const uint8_t canvas[2] = {53, 20};
     uint8_t req[8];
-    CHECK(msp_request(req, MSP_SET_OSD_CANVAS, canvas, 2) == 8);
+    CHECK(msp_frame(req, '<', MSP_SET_OSD_CANVAS, canvas, 2) == 8);
     msp_dp_feed(&d2, req, 8);
     CHECK(d2.bad == 1 && d2.frames == 4 && d2.writes == 0);
   }

@@ -53,7 +53,8 @@ target_link_libraries(now_link PRIVATE now_io now_fec)
 # devourer, no SDK. src/common/ is what both share.
 add_library(wbn_sys STATIC src/common/wbn_sys.c)
 target_include_directories(wbn_sys PUBLIC src/common)
-add_library(wbn_crsf STATIC src/rc/crsf_fwd.c)
+add_library(wbn_crsf STATIC src/rc/crsf_fwd.c src/rc/rc_osd.c)
+target_link_libraries(wbn_crsf PUBLIC wbn_osd_core)  # msp_frame
 target_include_directories(wbn_crsf PUBLIC src/rc)
 add_executable(wbn_rc src/rc/wbn_rc.c)
 target_link_libraries(wbn_rc PRIVATE wbn_crsf wbn_sys)
@@ -123,6 +124,8 @@ set_tests_properties(osd PROPERTIES LABELS now)
 
 # The settings page's CGI against a scratch root (needs python3 for JSON).
 add_test(NAME settings_cgi COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/settings_cgi_test.sh)
+add_test(NAME service_modes COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/service_modes_test.sh)
+set_tests_properties(service_modes PROPERTIES LABELS now)
 set_tests_properties(settings_cgi PROPERTIES LABELS now)
 # The page's passphrase -> key derivation against sha256sum (skipped without node).
 add_test(NAME settings_page COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/settings_page_test.sh)

@@ -14,6 +14,28 @@ uint8_t crsf_crc8(const uint8_t* p, size_t n) {
   return crc;
 }
 
+void crsf_unpack_channels(const uint8_t payload[22], uint16_t ch[16]) {
+  uint32_t bit = 0;
+  for (int i = 0; i < 16; i++, bit += 11) {
+    const uint32_t at = bit >> 3, off = bit & 7;
+    uint32_t v = (uint32_t)(payload[at] >> off);
+    if (at + 1 < 22) v |= (uint32_t)payload[at + 1] << (8 - off);
+    if (off >= 6 && at + 2 < 22) v |= (uint32_t)payload[at + 2] << (16 - off);
+    ch[i] = (uint16_t)(v & 0x7FF);
+  }
+}
+
+void crsf_pack_channels(const uint16_t ch[16], uint8_t payload[22]) {
+  memset(payload, 0, 22);
+  uint32_t bit = 0;
+  for (int i = 0; i < 16; i++, bit += 11) {
+    const uint32_t at = bit >> 3, off = bit & 7, v = ch[i] & 0x7FFu;
+    payload[at] |= (uint8_t)(v << off);
+    if (at + 1 < 22) payload[at + 1] |= (uint8_t)(v >> (8 - off));
+    if (off >= 6 && at + 2 < 22) payload[at + 2] |= (uint8_t)(v >> (16 - off));
+  }
+}
+
 int crsf_frame(const uint8_t* p, size_t avail) {
   if (avail < 2) return 0;
   const size_t len = p[1], total = len + 2;
@@ -71,7 +93,7 @@ int uart_tx_flush(uart_tx* q, uart_write_fn wr, void* ctx) {
 }
 
 int udp_datagram(const uint8_t* p, size_t n, uint32_t ip, uint64_t now_us, rc_lock* l, uart_tx* q,
-                 udp_counts* c) {
+                 rc_seen* s, udp_counts* c) {
   int acc = -1;  // -1: no RC frame yet
   while (n) {
     const int t = crsf_frame(p, n);
@@ -80,7 +102,14 @@ int udp_datagram(const uint8_t* p, size_t n, uint32_t ip, uint64_t now_us, rc_lo
       break;
     }
     if (p[0] != CRSF_ADDR_FC) c->bad_addr++;
-    else if (p[2] != CRSF_TYPE_RC) c->other++;
+    else if (p[2] == CRSF_TYPE_LINK_STATS && p[1] == CRSF_LINK_STATS_LEN && rc_lock_active(l, now_us) == ip) {
+      c->linkstats++;
+      if (s) {
+        memcpy(s->ls, p + 3, sizeof s->ls);
+        s->ls_us = now_us;
+        s->ls_n++;
+      }
+    } else if (p[2] != CRSF_TYPE_RC) c->other++;
     else if (p[1] != CRSF_RC_LEN) c->bad_len++;
     else {
       if (acc < 0 && !(acc = rc_lock_accept(l, ip, now_us))) {
@@ -88,7 +117,12 @@ int udp_datagram(const uint8_t* p, size_t n, uint32_t ip, uint64_t now_us, rc_lo
         return 0;
       }
       c->rc++;
-      uart_tx_offer(q, p, (size_t)t);
+      if (q) uart_tx_offer(q, p, (size_t)t);
+      if (s) {
+        memcpy(s->rc, p, (size_t)t);
+        s->rc_us = now_us;
+        s->rc_n++;
+      }
     }
     p += t;
     n -= (size_t)t;

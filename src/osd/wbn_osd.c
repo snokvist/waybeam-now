@@ -342,7 +342,7 @@ int main(int argc, char** argv) {
       if (keepalive && now - last_draw_us >= KEEPALIVE_MS * 1000u) {
         const uint8_t pl[2] = {(uint8_t)cols, (uint8_t)rows};
         uint8_t req[8];
-        if (write(in, req, msp_request(req, MSP_SET_OSD_CANVAS, pl, 2)) > 0) keepalives++;
+        if (write(in, req, msp_frame(req, '<', MSP_SET_OSD_CANVAS, pl, 2)) > 0) keepalives++;
         last_draw_us = now;
       }
     }
