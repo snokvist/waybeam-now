@@ -10,7 +10,7 @@ CONFS=$(cd "$(dirname "$0")/.." && pwd)/packaging
 R=$(mktemp -d)
 trap 'rm -rf "$R"' EXIT
 mkdir -p "$R/etc/waybeam-now" "$R/dev" "$R/proc" "$R/tmp" "$R/usr/share/osd"
-cp "$CONFS/wbn_rc.conf" "$CONFS/wbn_osd.conf" "$R/etc/waybeam-now/"
+cp "$CONFS/wbn_rc.conf" "$CONFS/wbn_osd.conf" "$CONFS/now_link.conf" "$R/etc/waybeam-now/"
 for t in ttyS0 ttyS1 ttyS2 ttyS3; do : > "$R/dev/$t"; done
 echo "console=ttyS0,115200 root=/dev/mtdblock3" > "$R/proc/cmdline"
 : > "$R/usr/share/osd/font_btfl_hd.png"
@@ -30,6 +30,13 @@ s=$(get)
 check "GET is JSON, console hidden" '[ "$(printf %s "$s" | js "\",\".join(d[\"uarts\"])")" = "/dev/ttyS1,/dev/ttyS2,/dev/ttyS3" ]'
 check "GET: key set, font present, both off" '[ "$(printf %s "$s" | js "d[\"key\"], d[\"osd\"][\"font\"], d[\"rc\"][\"uart\"] + d[\"osd\"][\"uart\"] + \"-\"")" = "True True -" ]'
 check "GET never carries the key" '! printf %s "$s" | grep -qi "$KEY"'
+
+check "GET: the link's TX power, from now_link.conf" '[ "$(printf %s "$s" | js "d[\"txpwr_qdb\"]")" = -48 ]'
+r=$(post 'action=txpwr&qdb=-40')
+check "TX power -40 saved" 'okis "$r" True && grep -qx "TXPWR_QDB=\"-40\"" "$R/etc/waybeam-now/now_link.conf"'
+check "GET shows it" '[ "$(get | js "d[\"txpwr_qdb\"]")" = -40 ]'
+post 'action=txpwr&qdb=0' > /dev/null
+check "TX power 0 (the chip default) saved" 'grep -qx "TXPWR_QDB=\"0\"" "$R/etc/waybeam-now/now_link.conf"'
 
 r=$(post 'action=service&name=osd&enabled=1&uart=%2Fdev%2FttyS2')
 check "OSD on ttyS2" '[ "$(printf %s "$r" | js "d[\"ok\"]")" = True ] && grep -qx "UART=\"/dev/ttyS2\"" "$R/etc/waybeam-now/wbn_osd.conf"'
@@ -58,7 +65,14 @@ for bad in \
 	'action=key&generate=1' \
 	'action=service&name=rc&enabled=1&uart=/dev/ttyS[2$(touch${IFS}x)]' \
 	'action=service&name=rc&enabled=1&uart=%2Fdev%2FttyS[23]' \
-	'action=service&name=rc&enabled=1&uart=%2Fdev%2FttyS.' ; do
+	'action=service&name=rc&enabled=1&uart=%2Fdev%2FttyS.' \
+	'action=txpwr&qdb=12' \
+	'action=txpwr&qdb=-128' \
+	'action=txpwr&qdb=-0' \
+	'action=txpwr&qdb=-40%3Breboot' \
+	'action=txpwr&qdb=-40;reboot' \
+	'action=txpwr&qdb=' \
+	'action=txpwr' ; do
 	r=$(post "$bad")
 	check "refused: $bad" '[ "$(printf %s "$r" | js "d[\"ok\"]")" = False ]'
 done

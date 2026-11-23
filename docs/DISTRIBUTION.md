@@ -275,7 +275,7 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
   through the tunnel, or its LAN address on the bench. The bundle's
   `/usr/share/www/dashboard.html` replaces venc's built-in page (venc serves
   that file at `/` when it exists; `install.sh --remove` brings venc's page
-  back). It has four cards:
+  back). It has five cards:
   - **Video:** the presets 1080p60, 1080p90 and 720p100, applied through
     venc's own API. The page picks the sensor mode from `/api/v1/modes` (16:9,
     at least the size, fps in range), because venc's automatic pick takes a
@@ -283,6 +283,13 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     field per request and restarts for each: about 3 s per field on CV610,
     14.5 s on SSC338Q; fps alone is live on SSC338Q. A preset the sensor
     cannot do is greyed out.
+  - **Transmit power** (2026-11-23, operator): the camera's own TX power,
+    as a share of its chip's default power, 10 to 100 % (90 and 100 % in
+    yellow): `TXPWR_QDB` of `now_link.conf` set to 10·log10(p/100) dB in
+    quarter dB (50 % is −3 dB; 100 % is 0, the default), then the link
+    restarts 2 s later, as for a key. A value set by hand that is no step
+    shows in dB (the lean bundle's −48 or −96 is below 10 %). The ground
+    sets its own TX power on its side (now-studio's Advanced tab).
   - **Link key:** paste a key, type a passphrase, or generate one in the
     browser. A passphrase (8 to 63 printable ASCII characters, as WPA2) makes
     the key recreatable anywhere, like an ELRS binding phrase:
@@ -295,13 +302,14 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
   - **RC relay** and **OSD:** the UART (the kernel console is not offered),
     RC's "only through the tunnel" (`--bind 10.5.0.1`), and each service's
     state and last start message. Each refuses a UART the other holds.
-  - The key and the services go through `S99wbn-settings`: busybox `httpd` on
+  - The key, the TX power and the services go through `S99wbn-settings`: busybox `httpd` on
     **:8096** running one CGI (`/usr/share/wbn/www/cgi-bin/settings`). There
     is no login, as with venc's API: the tunnel key is the boundary. A change
     is accepted only from the camera's own page (Origin or Referer), opened by
     its IP address or a `.local` name (a rebound DNS name is refused), every
     value is checked against a fixed pattern, and only the `UART=` / `ARGS=`
-    lines of the two confs and the key file are written.
+    lines of the two confs, `TXPWR_QDB=` of `now_link.conf` (an integer from
+    −127 to 0) and the key file are written.
 - **Before a bench run by hand,** stop the service
   (`/etc/init.d/S96waybeam-now stop`), and pass the run its own `--state`
   directory in `/tmp`.
