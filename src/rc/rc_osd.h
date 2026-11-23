@@ -6,20 +6,22 @@
 // No sockets and no clock of its own: wbn_rc feeds it and sends what
 // rc_osd_tick returns.
 //
-//   row 0   v-31 L100  ^-38                  12.6V   DN: the ground's LINK_STATISTICS;
-//   row 1   RC 100HZ           VID 100FPS 8.4MBPS     UP: now_link's report; battery
-//   row 2   LINK RETRIES                     CH 44    from a CRSF device on the UART
-//   row 9              RC LOST                        red, blinking (wbn_osd blinks it)
-//   row 18  A1500 E1500 T1000 R1500                   sticks, AETR, microseconds
-//   row 19  5:2000 6:1000 7:1500 8:1500               (hidden with --no-sticks)
+//   row 0   v-31 L100                  VID 100FPS 8.4MBPS   left, the link: DN, the ground's
+//   row 1   ^-38                                   CH 44   LINK_STATISTICS; UP, now_link's
+//   row 2   RC 100HZ                               12.6V   report; the RC rate; LINK, its
+//   row 3   LINK RETRIES                                   first reason. Right, the camera:
+//   row 9              RC LOST                             VID from venc's sidecar, CH, and
+//   row 18  A1500 E1500 T1000 R1500                        the battery of a CRSF device on
+//   row 19  5:2000 6:1000 7:1500 8:1500                    the UART. RC LOST blinks red.
 //
-// v ^ L V are glyphs of the Betaflight font the camera ships (RC_OSD_SYM_*).
-// Colour is the font page and marks states only: red for RC LOST, a link
-// that is down and a silent encoder; amber for a degraded link, a scan or a
-// jump.
-// DN, RC and the sticks need RC; UP, the link line, CH and VID do not. A
-// screen is sent when it changes, and again every second so a restarted
-// wbn_osd gets it back.
+// Each item keeps its place and reads "--" while unknown; only the warnings,
+// LINK and RC LOST, come and go, and the battery is there only in mixed.
+// The sticks (AETR and 5-8, microseconds) show while RC flows, unless
+// --no-sticks. v ^ L V are glyphs of the Betaflight font the camera ships
+// (RC_OSD_SYM_*). Colour is the font page and marks states only: red for RC
+// LOST, a link that is down and an encoder gone silent; amber for a degraded
+// link, a scan or a jump. A screen is sent when it changes, and again every
+// second so a restarted wbn_osd gets it back.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>

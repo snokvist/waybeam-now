@@ -85,56 +85,53 @@ size_t rc_osd_tick(rc_osd* o, const rc_seen* s, uint64_t now_us, uint8_t* out) {
   burst b = {out, 0};
   char l[RC_OSD_COLS + 1];
   put(&b, DP_CLEAR_SCREEN, 0, 0, 0, NULL);
-  // The camera's own facts first: they hold without RC.
-  if (fresh(o->rep_n, o->rep_us, now_us)) {
-    if (o->rep.rssi_dbm)
-      snprintf(l, sizeof l, "%c%c%d", RC_OSD_SYM_UP, RC_OSD_SYM_RSSI, o->rep.rssi_dbm);
-    else
-      snprintf(l, sizeof l, "%c%c--", RC_OSD_SYM_UP, RC_OSD_SYM_RSSI);
-    put(&b, DP_WRITE_STRING, 0, 14, 0, l);
+  // Each item has its place and reads "--" when unknown (rc_osd.h); only the
+  // warnings, LINK and RC LOST, come and go. Left, the link: DN, UP, RC, LINK.
+  if (fresh(s->ls_n, s->ls_us, now_us))
+    snprintf(l, sizeof l, "%c%c%d %c%d", RC_OSD_SYM_DOWN, RC_OSD_SYM_RSSI, (int8_t)s->ls[7], RC_OSD_SYM_LQ, s->ls[8]);
+  else
+    snprintf(l, sizeof l, "%c%c--", RC_OSD_SYM_DOWN, RC_OSD_SYM_RSSI);
+  put(&b, DP_WRITE_STRING, 0, 1, 0, l);
+  const int rep = fresh(o->rep_n, o->rep_us, now_us);
+  if (rep && o->rep.rssi_dbm)
+    snprintf(l, sizeof l, "%c%c%d", RC_OSD_SYM_UP, RC_OSD_SYM_RSSI, o->rep.rssi_dbm);
+  else
+    snprintf(l, sizeof l, "%c%c--", RC_OSD_SYM_UP, RC_OSD_SYM_RSSI);
+  put(&b, DP_WRITE_STRING, 1, 1, 0, l);
+  const int rc_live = s->rc_n && now_us - s->rc_us < RC_OSD_LOST_US;
+  if (rc_live) snprintf(l, sizeof l, "RC %uHZ", o->hz);
+  put(&b, DP_WRITE_STRING, 2, 1, 0, rc_live ? l : "RC --");
+  if (rep) {
     // A scan or a jump is down by design (SCAN, JUMP): it names the second.
     const unsigned r = o->rep.reasons & 0x180u ? o->rep.reasons & 0x180u : o->rep.reasons;
     const char* why = reason(r);
     if (why) {
       snprintf(l, sizeof l, "LINK %s", why);
-      put(&b, DP_WRITE_STRING, 2, 1, (r & 1) ? RC_OSD_RED : RC_OSD_AMBER, l);
+      put(&b, DP_WRITE_STRING, 3, 1, (r & 1) ? RC_OSD_RED : RC_OSD_AMBER, l);
     }
-    snprintf(l, sizeof l, "CH %u", o->rep.channel);
+  }
+  // Right, the camera: VID, CH, and a CRSF device's battery (mixed).
+  if (fresh(o->vid_n, o->vid_us, now_us)) {
+    const unsigned dm = (o->kbps + 50) / 100;  // 0.1 Mbit/s, rounded
+    snprintf(l, sizeof l, "VID %uFPS %u.%uMBPS", o->fps, dm / 10, dm % 10);
+    put_right(&b, 0, 0, l);
+  } else {
+    put_right(&b, 0, o->vid_n ? RC_OSD_RED : 0, "VID --");  // red: the encoder went silent
+  }
+  if (rep) snprintf(l, sizeof l, "CH %u", o->rep.channel);
+  put_right(&b, 1, 0, rep ? l : "CH --");
+  if (fresh(o->bat_n, o->bat_us, now_us)) {
+    snprintf(l, sizeof l, "%d.%d%c", o->bat_dv / 10, o->bat_dv % 10, RC_OSD_SYM_VOLT);
     put_right(&b, 2, 0, l);
   }
-  if (o->vid_n) {
-    if (fresh(o->vid_n, o->vid_us, now_us)) {
-      const unsigned dm = (o->kbps + 50) / 100;  // 0.1 Mbit/s, rounded
-      snprintf(l, sizeof l, "VID %uFPS %u.%uMBPS", o->fps, dm / 10, dm % 10);
-      put_right(&b, 1, 0, l);
-    } else {
-      put_right(&b, 1, RC_OSD_RED, "VID --");
-    }
-  }
-  if (s->rc_n) {
-    if (fresh(s->ls_n, s->ls_us, now_us))
-      snprintf(l, sizeof l, "%c%c%d %c%d", RC_OSD_SYM_DOWN, RC_OSD_SYM_RSSI, (int8_t)s->ls[7], RC_OSD_SYM_LQ, s->ls[8]);
-    else
-      snprintf(l, sizeof l, "%c%c--", RC_OSD_SYM_DOWN, RC_OSD_SYM_RSSI);
-    put(&b, DP_WRITE_STRING, 0, 1, 0, l);
-    if (fresh(o->bat_n, o->bat_us, now_us)) {
-      snprintf(l, sizeof l, "%d.%d%c", o->bat_dv / 10, o->bat_dv % 10, RC_OSD_SYM_VOLT);
-      put_right(&b, 0, 0, l);
-    }
-    if (now_us - s->rc_us >= RC_OSD_LOST_US) {
-      put(&b, DP_WRITE_STRING, 9, (RC_OSD_COLS - 7) / 2, RC_OSD_RED | DP_ATTR_BLINK, "RC LOST");
-    } else {
-      snprintf(l, sizeof l, "RC %uHZ", o->hz);
-      put(&b, DP_WRITE_STRING, 1, 1, 0, l);
-      if (!o->no_sticks) {
-        uint16_t ch[16];
-        crsf_unpack_channels(s->rc + 3, ch);
-        snprintf(l, sizeof l, "A%d E%d T%d R%d", us(ch[0]), us(ch[1]), us(ch[2]), us(ch[3]));
-        put(&b, DP_WRITE_STRING, 18, 1, 0, l);
-        snprintf(l, sizeof l, "5:%d 6:%d 7:%d 8:%d", us(ch[4]), us(ch[5]), us(ch[6]), us(ch[7]));
-        put(&b, DP_WRITE_STRING, 19, 1, 0, l);
-      }
-    }
+  if (s->rc_n && !rc_live) put(&b, DP_WRITE_STRING, 9, (RC_OSD_COLS - 7) / 2, RC_OSD_RED | DP_ATTR_BLINK, "RC LOST");
+  if (rc_live && !o->no_sticks) {
+    uint16_t ch[16];
+    crsf_unpack_channels(s->rc + 3, ch);
+    snprintf(l, sizeof l, "A%d E%d T%d R%d", us(ch[0]), us(ch[1]), us(ch[2]), us(ch[3]));
+    put(&b, DP_WRITE_STRING, 18, 1, 0, l);
+    snprintf(l, sizeof l, "5:%d 6:%d 7:%d 8:%d", us(ch[4]), us(ch[5]), us(ch[6]), us(ch[7]));
+    put(&b, DP_WRITE_STRING, 19, 1, 0, l);
   }
   put(&b, DP_DRAW_SCREEN, 0, 0, 0, NULL);
   // The bytes are the screen: the same bytes, the same screen.
