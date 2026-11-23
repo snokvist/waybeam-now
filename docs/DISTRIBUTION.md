@@ -20,7 +20,8 @@ cameras run it.
 | SSC338Q sensor drivers | venc's `drivers/`, built against the image's kernel (`BR2_PACKAGE_WAYBEAM_STAR6E_OWN`) | in the image: `/lib/modules/4.9.84/sigmastar/sensor_imx{335,415}_mipi.ko` |
 | CV610 encoder runtime | venc: `load-cv610-online`, `S95waybeam.cv610`, `open_sys_config_imx662.ko`, `open_pm_stub.ko`, `libsns_imx662.so` | in the image: `/usr/bin`, `/usr/lib/cv610/` |
 | Kernel usbfs fix (SSC338Q) | OpenIPC/linux#280, carried by builder's `infinity6e-usbfs` until it merges (§6) | inside the kernel |
-| waybeam-now | this repo: `now_link`, `packaging/` | the bundle, on the overlay: `/usr/bin/now_link`, `/etc/init.d/S96waybeam-now`, `/etc/waybeam-now/` |
+| waybeam-now | this repo: `now_link`, `wbn_rc`, `wbn_osd`, `packaging/` | the bundle, on the overlay: `/usr/bin/{now_link,wbn_rc,wbn_osd}`, `/etc/init.d/S96waybeam-now`, `S97wbn-rc`, `S98wbn-osd`, `/etc/waybeam-now/` |
+| OSD font sheets | msposd's Betaflight sheets (not in the bundle) | copied by hand to `/usr/share/osd/` |
 
 **The sensor driver travels with venc's config.** OpenIPC's stock imx415
 driver lists different modes from venc's. The same `sensor.mode = 3` is
@@ -134,13 +135,24 @@ $WBLINK_CV610_TOOLCHAIN/bin/arm-openipc-linux-musleabi-strip -o now_link.cv610 b
 - **Use a fresh build directory:** one reused from another checkout keeps its
   old source path, and the binary comes out stale.
 
+### wbn_rc and wbn_osd
+The same build directories build them, C only: `--target wbn_rc wbn_osd`.
+`wbn_osd` needs its overlay chosen at configure time with
+`-DWBN_OSD_BACKEND=mirgn` (SSC338Q) or `hirgn` (CV610); the default, `file`,
+draws a PPM on the host. Both load the SoC's SDK with `dlopen` at run time,
+so they need only libc and libdl. Strip them as now_link.
+- **Size:** wbn_rc about 14 KB, wbn_osd about 84 KB (glibc) or 51 KB (musl),
+  stripped.
+
 ### The bundles
 ```
-packaging/mkbundle.sh <now_link, stripped> <out dir> <BUILD_PLATFORM>...
-packaging/mkbundle.sh now_link.stripped out ssc338q_lean
-packaging/mkbundle.sh now_link.cv610 out hi3516cv6xx_lean
+packaging/mkbundle.sh <bin dir> <out dir> <BUILD_PLATFORM>...
+packaging/mkbundle.sh bin-ssc338q out ssc338q_lean
+packaging/mkbundle.sh bin-cv610 out hi3516cv6xx_lean
 ```
-Each command writes `waybeam-now-<git describe>-<first platform>.tar`.
+- `<bin dir>` holds the stripped `now_link`, and `wbn_rc` and `wbn_osd`
+  when the bundle should carry them; each comes with its init script and conf.
+- Each command writes `waybeam-now-<git describe>-<first platform>.tar`.
 
 ## 3. Flashing a lean camera
 
@@ -236,6 +248,28 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
   - restarts now_link 2 s after it exits;
   - logs only warnings, to `/tmp/now_link.log` (capped).
 - **Link id and channel** live in `/etc/waybeam-now/state` (D30).
+- **The RC relay and OSD** (`S97wbn-rc`, `S98wbn-osd`) are off until their
+  conf names a UART: `/etc/waybeam-now/wbn_rc.conf` and `wbn_osd.conf`,
+  `UART="/dev/ttyS2"` on the lean cameras. One UART carries CRSF RC or MSP
+  DisplayPort, never both: with both confs on the same UART, the second
+  service refuses (at boot `S97` comes first). Both refuse while
+  `waybeam_hub` runs.
+  - `wbn_rc` takes RC on UDP 14550 from any host unless `ARGS="--bind
+    10.5.0.1"` limits it to the tunnel. The FC's own RX-loss failsafe is the
+    only failsafe.
+  - `wbn_osd` needs the font sheets in `/usr/share/osd/`
+    (`font_btfl_hd.png` 24×36 for 720p, `font_btfl.png` 36×54 for 1080p);
+    the service refuses without the first. It does not send
+    `MSP_SET_OSD_CANVAS` unless `--canvas-keepalive` is in `ARGS`: on a
+    Betaflight FC not already in HD MSP mode it saves and reboots the FC.
+  - The services restart a program 2 s after it exits, but **never after a
+    death by signal**: an overlay owner that crashed leaves the SigmaStar MMU
+    faulting, and a respawn would crash the same way. `/tmp/wbn_*.log` says
+    which.
+  - Stop sends SIGTERM only and never escalates; it reports a program still
+    running after 10 s.
+  - Their counters go to stdout, which the services discard; run the program
+    by hand (`--stats-s 2`) to read them.
 - **Before a bench run by hand,** stop the service
   (`/etc/init.d/S96waybeam-now stop`), and pass the run its own `--state`
   directory in `/tmp`.

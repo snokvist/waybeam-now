@@ -64,12 +64,14 @@ add_library(lodepng STATIC third_party/lodepng/lodepng.c)
 target_include_directories(lodepng PUBLIC third_party/lodepng)
 target_compile_definitions(lodepng PUBLIC LODEPNG_NO_COMPILE_ENCODER LODEPNG_NO_COMPILE_CPP)
 target_compile_options(lodepng PRIVATE -w)
-# The host build draws into a PPM (osd_backend_file.c); the camera builds
-# link their SoC's overlay backend instead.
-add_executable(wbn_osd src/osd/wbn_osd.c src/osd/osd_backend_file.c)
-target_link_libraries(wbn_osd PRIVATE wbn_osd_core wbn_sys lodepng)
+# The overlay wbn_osd draws on: file (the host: a PPM picture), mirgn
+# (Star6E MI_RGN) or hirgn (CV610 ss_mpi region). The camera builds set it.
+set(WBN_OSD_BACKEND file CACHE STRING "wbn_osd overlay: file, mirgn or hirgn")
+set_property(CACHE WBN_OSD_BACKEND PROPERTY STRINGS file mirgn hirgn)
+add_executable(wbn_osd src/osd/wbn_osd.c src/osd/osd_backend_${WBN_OSD_BACKEND}.c)
+target_link_libraries(wbn_osd PRIVATE wbn_osd_core wbn_sys lodepng ${CMAKE_DL_LIBS})
 # The SoC backends load their SDK at run time, so the host compiles them too
-# (compile only: the camera builds link them).
+# (compile only: the camera builds link one through WBN_OSD_BACKEND).
 add_library(wbn_osd_backends OBJECT src/osd/osd_backend_mirgn.c src/osd/osd_backend_hirgn.c)
 target_include_directories(wbn_osd_backends PRIVATE src/osd)
 

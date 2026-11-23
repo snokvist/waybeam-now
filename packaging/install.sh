@@ -1,9 +1,10 @@
 #!/bin/sh
-# Installs (or with --remove, removes) the now_link bundle this script came
-# in (docs/DISTRIBUTION.md §5). Unpack it in /tmp and run it from there:
+# Installs (or with --remove, removes) the bundle this script came in:
+# now_link, and wbn_rc / wbn_osd when it carries them (docs/DISTRIBUTION.md
+# §5). Unpack it in /tmp and run it from there:
 #   tar xf waybeam-now-<ver>-<platform>.tar -C /tmp && sh /tmp/waybeam-now-*/install.sh
 # Re-runnable: a file whose sha256 already matches is left alone. The
-# operator's config and key are never overwritten, and --remove keeps them.
+# operator's configs and key are never overwritten, and --remove keeps them.
 # ROOT=<dir> installs under that directory instead and leaves the service
 # alone (a test on the host).
 
@@ -11,10 +12,8 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 MANIFEST="$HERE/MANIFEST"
 ROOT=${ROOT:-}
-INIT=$ROOT/etc/init.d/S96waybeam-now
-CONF=/etc/waybeam-now/now_link.conf
-PSK=/etc/waybeam-now/psk
-kept() { [ "$1" = "$CONF" ] || [ "$1" = "$PSK" ]; }
+SERVICES="S96waybeam-now S97wbn-rc S98wbn-osd"
+kept() { case $1 in /etc/waybeam-now/*.conf | /etc/waybeam-now/psk) ;; *) return 1 ;; esac; }
 MARGIN_KB=256
 
 die() { echo "install: $*" >&2; exit 1; }
@@ -37,10 +36,18 @@ case " $PLATFORMS " in
 	*) die "BUILD_PLATFORM '$PLATFORM' is not one of: $PLATFORMS" ;;
 esac
 
-stop_service() { [ -z "$ROOT" ] && [ -x "$INIT" ] && "$INIT" stop; }
+# Every service is stopped before its files change; one that does not stop
+# (they never escalate past SIGTERM) ends the install untouched.
+stop_services() {
+	[ -n "$ROOT" ] && return 0
+	for s in $SERVICES; do
+		[ -x "/etc/init.d/$s" ] || continue
+		"/etc/init.d/$s" stop || die "/etc/init.d/$s did not stop; no file changed"
+	done
+}
 
 if [ "${1:-}" = --remove ]; then
-	stop_service
+	stop_services
 	files | while read -r _ _ path; do
 		kept "$path" && { echo "keep $path"; continue; }
 		rm -f "$ROOT$path" && echo "removed $path"
@@ -66,7 +73,7 @@ free_kb() { df -k "$ROOT/overlay" | awk 'NR == 2 { print $4 }'; }
 	die "/overlay has $(free_kb) KB free, needs ${need_kb} KB + ${MARGIN_KB} KB margin"
 
 echo "waybeam-now $VERSION on $PLATFORM"
-stop_service
+stop_services
 files | while read -r sum size path; do
 	src="$HERE/files$path" dst="$ROOT$path"
 	if kept "$path" && [ -f "$dst" ]; then
@@ -92,5 +99,9 @@ files | while read -r sum size path; do
 done || exit 1
 
 [ -n "$ROOT" ] && exit 0
-# The service refuses to start while the config names no adapter.
-"$INIT" start || echo "installed; the service did not start (reason above): $INIT start once it can"
+# Each service refuses to start while its config is unset (now_link: no
+# ADAPTER; wbn_rc, wbn_osd: no UART), so a first install starts none of them.
+for s in $SERVICES; do
+	[ -x "/etc/init.d/$s" ] || continue
+	"/etc/init.d/$s" start || echo "installed; $s did not start (reason above): /etc/init.d/$s start once it can"
+done

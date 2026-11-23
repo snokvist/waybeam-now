@@ -513,3 +513,28 @@ The first design's cells 1–3 have passed on the 8733BU, 8812BU and 8812EU
 Hardware ACK as the only delivery mechanism, with no association: ESP-NOW.
 Bounding queue age instead of queue length: CoDel's sojourn time, and
 802.11's own MSDU lifetime.
+
+## 14. The camera's RC relay and OSD (wbn_rc, wbn_osd)
+
+Two small C programs beside now_link, moved out of waybeam-hub (69f98d6,
+relicensed GPL by its author), each without LVGL or SDK headers. Neither
+touches the radio: they ride the tunnel like any other IP traffic.
+
+- **`wbn_rc`** (`src/rc/`) forwards CRSF RC frames from UDP 14550 to the
+  flight controller's UART at 420000 baud, verbatim: only address `0xC8`,
+  type `0x16`, length 24 passes. A frame that has started on the UART is
+  always finished; a newer RC frame replaces only one not yet begun. One
+  sender owns the lock until it is silent for 1 s. The FC's CRSF telemetry
+  goes back to that sender's 14550, and stops when it goes silent.
+- **`wbn_osd`** (`src/osd/`) reads MSP DisplayPort (MSPv1, cmd 182) from the
+  FC's UART at 115200 and draws the character grid onto the encoder's overlay:
+  - Star6E: one MI_RGN region, ARGB4444, handle 8 on VPE 0/0;
+  - CV610: one ss_mpi region, handle 8 / layer 1 on VENC 0/0, double-buffered,
+    rebuilt after a venc restart (which deletes it).
+  - The cell is 2k×3k pixels, `k` the largest that fits the encoded size
+    (from venc's `/api/v1/modes`); 720p gives 24×36 cells, 1080p 36×54.
+    Only changed cells are copied, 5 times a second by default (`--hz`).
+  - A full-screen change (the FC's menu, its stats screen) costs the encoder
+    one large frame, a burst on the link. It is not capped (operator choice).
+- **One UART, one program.** A camera with one FC UART runs one of them; the
+  init scripts refuse a shared UART (DISTRIBUTION.md §4).
