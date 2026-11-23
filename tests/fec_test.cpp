@@ -420,7 +420,7 @@ int main() {
     r.push(fr, {11});  // the last source lost; the parity rebuilds it
     CHECK(r.out.size() == from + 12 && sources_out(r, from, fr) && r.f.recovered == 1);
     r.push(fr.src[11]);  // the other adapter's copy, after
-    CHECK(r.out.size() == from + 12);
+    CHECK(r.out.size() == from + 12 && r.f.late_dropped == 1);
   }
 
   {  // A late source or parity of the previous frame neither ends the current

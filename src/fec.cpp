@@ -47,14 +47,14 @@ void FecFilter::push(const uint8_t* d, size_t n, uint64_t now_us) {
   // Late, from a second receiving adapter (an ear): an earlier frame's
   // datagram never ends this frame, and armed, a source already released
   // (rebuilt or given up on) is never forwarded twice or out of order.
-  if (earlier(be32(d + 4))) return armed() ? void() : emit_(d, n);
+  if (earlier(be32(d + 4))) return armed() ? void(late_dropped++) : emit_(d, n);
   new_frame(be32(d + 4));
   const uint32_t e = ext(get_be16(d + 2));
   if (!armed()) {
     next_ = std::max(next_, e + 1);
     return emit_(d, n);
   }
-  if (e < next_) return;
+  if (e < next_) return void(late_dropped++);
   if (!pkts_.try_emplace(e, d, d + n).second) return;  // a duplicate of one held
   held_bytes_ += n;
   drain(now_us);

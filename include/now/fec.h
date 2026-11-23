@@ -61,6 +61,7 @@ class FecFilter {
   uint64_t recovered = 0;      // source packets rebuilt from parity
   uint64_t parity_pkts = 0;    // parity datagrams received
   uint64_t failed_blocks = 0;  // releases that skipped a lost packet
+  uint64_t late_dropped = 0;   // sources come after their frame or block was released (two adapters reorder)
 
  private:
   void parity(const uint8_t* d, size_t n, uint64_t now_us);
