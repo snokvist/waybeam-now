@@ -203,13 +203,17 @@ function tiles(el, items, sel, pick) {
     return b;
   }));
 }
+// What Apply would send: the operator's picks over the camera's state.
+function current() {
+  const m = modeChosen ?? st.mode;
+  return {m, needUart: m === "fc" || m === "mixed", tun: tunChosen ?? st.rc.tunnel,
+          u: uartChosen ?? (st.uarts.includes(st.uart) ? st.uart : st.uarts[0] ?? "")};
+}
 function renderMode() {
   const card = $("modecard");
   if (!st || !st.rc || !st.osd) { card.hidden = true; return; }
   card.hidden = false;
-  const m = modeChosen ?? st.mode, needUart = m === "fc" || m === "mixed";
-  const u = uartChosen ?? (st.uarts.includes(st.uart) ? st.uart : st.uarts[0] ?? "");
-  const tun = tunChosen ?? st.rc.tunnel;
+  const {m, needUart, u, tun} = current();
   tiles($("modes"), MODES, m, v => { modeChosen = v; renderMode(); });
   const d = MODES.find(x => x[0] === m);
   $("modewhat").textContent = d ? d[2] : "Manual: set by hand in /etc/waybeam-now/ (wbn_rc.conf, wbn_osd.conf).";
@@ -225,8 +229,8 @@ function renderMode() {
   $("modestate").innerHTML = `${one("rc", "RC")}<br>${one("osd", "OSD")}${st.osd.font ? "" : ` · <span class="bad">no font in /usr/share/osd/</span>`}`;
 }
 $("modeapply").onclick = async () => {
-  const m = modeChosen ?? st.mode, form = {action: "mode", mode: m, tunnel: (tunChosen ?? st.rc.tunnel) ? 1 : 0};
-  if (m === "fc" || m === "mixed") form.uart = uartChosen ?? (st.uarts.includes(st.uart) ? st.uart : st.uarts[0]);
+  const {m, needUart, u, tun} = current(), form = {action: "mode", mode: m, tunnel: tun ? 1 : 0};
+  if (needUart) form.uart = u;
   $("modeapply").disabled = true;
   $("modenote").textContent = "applying…";
   try {

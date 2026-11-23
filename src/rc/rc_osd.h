@@ -24,7 +24,7 @@ extern "C" {
 #endif
 
 enum {
-  RC_OSD_COLS = 53,             // wbn_osd's default grid (53x20)
+  RC_OSD_COLS = 53,             // DP_COLS_DEFAULT: wbn_osd runs with --grid 53x20 in the modes
   RC_OSD_LOST_US = 250000,      // no RC this long: RC LOST
   RC_OSD_STALE_US = 2000000,    // link stats or battery this old: "--" / hidden
   RC_OSD_RESEND_US = 1000000,
@@ -36,7 +36,7 @@ typedef struct {
   unsigned hz;               // RC frames in the last whole second
   uint16_t bat_dv;           // the last BATTERY_SENSOR voltage, 0.1 V
   uint64_t bat_us, bat_n;
-  char last[RC_OSD_MAX];     // the last screen sent, as text (the change test)
+  uint8_t last[RC_OSD_MAX];  // the last screen's datagram (the change test)
   size_t last_len;
   uint64_t sent_us, sent;
 } rc_osd;

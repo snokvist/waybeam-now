@@ -24,6 +24,9 @@ enum {
   DP_BLANK = 0x20,      // the transparent glyph
   DP_COLS_MAX = 60,     // INAV's largest fixed grid is 60x22
   DP_ROWS_MAX = 22,
+  DP_COLS_DEFAULT = 53,  // Betaflight HD: wbn_osd's default --grid, and wbn_rc's own screen
+  DP_ROWS_DEFAULT = 20,
+  MSP_DP_UDP_PORT = 14653,  // MSP DisplayPort as UDP (coordination port-registry)
 };
 
 typedef struct {

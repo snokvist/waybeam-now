@@ -21,8 +21,6 @@ static int us(uint16_t t) { return 1500 + ((int)t - 992) * 5 / 8; }
 typedef struct {
   uint8_t* out;
   size_t len;
-  char* text;  // every line also as "row col attr text\n": the change test
-  size_t tlen;
 } burst;
 
 static void put(burst* b, uint8_t sub, int row, int col, uint8_t attr, const char* s) {
@@ -36,7 +34,6 @@ static void put(burst* b, uint8_t sub, int row, int col, uint8_t attr, const cha
     pl[3] = attr;
     memcpy(pl + 4, s, k);
     n = 4 + k;
-    b->tlen += (size_t)snprintf(b->text + b->tlen, RC_OSD_MAX - b->tlen, "%d %d %d %s\n", row, col, attr, s);
   }
   b->len += msp_frame(b->out + b->len, '>', MSP_DISPLAYPORT, pl, (uint8_t)n);
 }
@@ -47,8 +44,7 @@ size_t rc_osd_tick(rc_osd* o, const rc_seen* s, uint64_t now_us, uint8_t* out) {
     o->rate_us = now_us;
     o->rate_n = s->rc_n;
   }
-  char text[RC_OSD_MAX];
-  burst b = {out, 0, text, 0};
+  burst b = {out, 0};
   char l[RC_OSD_COLS + 1];
   put(&b, DP_CLEAR_SCREEN, 0, 0, 0, NULL);
   if (s->rc_n) {
@@ -75,10 +71,10 @@ size_t rc_osd_tick(rc_osd* o, const rc_seen* s, uint64_t now_us, uint8_t* out) {
     }
   }
   put(&b, DP_DRAW_SCREEN, 0, 0, 0, NULL);
-  const int same = b.tlen == o->last_len && !memcmp(text, o->last, b.tlen);
-  if (same && o->sent && now_us - o->sent_us < RC_OSD_RESEND_US) return 0;
-  memcpy(o->last, text, b.tlen);
-  o->last_len = b.tlen;
+  // The bytes are the screen: the same bytes, the same screen.
+  if (b.len == o->last_len && !memcmp(out, o->last, b.len) && now_us - o->sent_us < RC_OSD_RESEND_US) return 0;
+  memcpy(o->last, out, b.len);
+  o->last_len = b.len;
   o->sent_us = now_us;
   o->sent++;
   return b.len;

@@ -41,8 +41,8 @@ uarts() {
 	done
 }
 
-# A conf by name: rc, osd (wbn_<name>.conf) or now_link.
-conf() { case $1 in now_link) echo "$ETC/now_link.conf" ;; *) echo "$ETC/wbn_$1.conf" ;; esac; }  # rc, osd, mode
+# A conf by name: rc, osd, mode (wbn_<name>.conf) or now_link.
+conf() { case $1 in now_link) echo "$ETC/now_link.conf" ;; *) echo "$ETC/wbn_$1.conf" ;; esac; }
 # A conf value, read (not sourced): KEY="value" or KEY=value, the last one.
 conf_get() { sed -n "s/^$2=\"\{0,1\}\([^\"]*\)\"\{0,1\}\$/\1/p" "$(conf "$1")" 2>/dev/null | tail -n 1; }
 # Whether every such line is in that plain form (an operator's edit may not be).
@@ -66,12 +66,14 @@ state() {
 	printf ',"txpwr_qdb":%s' "$q"
 	m=$(conf_get mode MODE)
 	printf ',"mode":"%s","uart":"%s"' "$(esc "${m:-manual}")" "$(esc "$(conf_get mode UART)")"
+	tunnel=false
+	case " $(conf_get rc ARGS) " in *" --bind 10.5.0.1 "*) tunnel=true ;; esac
 	for n in rc osd; do
 		[ -f "$(conf "$n")" ] || continue
 		running=false
 		pidof "wbn_$n" >/dev/null 2>&1 && running=true
 		printf ',"%s":{"running":%s,"note":"%s"' "$n" "$running" "$(esc "$(cat "$NOTES/wbn-settings.$n" 2>/dev/null)")"
-		case $n/" $(conf_get rc ARGS) " in rc/*" --bind 10.5.0.1 "*) printf ',"tunnel":true' ;; rc/*) printf ',"tunnel":false' ;; esac
+		[ "$n" = rc ] && printf ',"tunnel":%s' "$tunnel"
 		[ "$n" = osd ] && printf ',"font":%s' "$([ -f "$ROOT$(conf_get osd FONT)" ] && echo true || echo false)"
 		printf '}'
 	done
@@ -133,7 +135,7 @@ mode)
 		uarts | grep -qxF -- "$uart" || reply false "uart: not one of this camera's UARTs"
 	fi
 	{ conf_plain mode MODE && conf_plain mode UART && conf_plain rc ARGS; } ||
-		reply false "wbn_mode.conf or wbn_rc.conf ARGS is not in KEY=\"value\" form; edit it by hand"
+		reply false "wbn_mode.conf, or ARGS in wbn_rc.conf, is not in KEY=\"value\" form; edit it by hand"
 	# "RC only through the tunnel": wbn_rc's input.
 	args=$(printf ' %s ' "$(conf_get rc ARGS)" | sed 's/ --bind 10\.5\.0\.1 / /g; s/^ *//; s/ *$//')
 	[ "$(field tunnel)" = 1 ] && args="${args:+$args }--bind 10.5.0.1"

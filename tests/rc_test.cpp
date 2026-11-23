@@ -13,20 +13,19 @@
 using Bytes = std::vector<uint8_t>;
 
 // A frame as the spec builds it: addr, len, type, payload, CRC over type + payload.
-static Bytes frame(uint8_t addr, uint8_t type, size_t payload, uint8_t fill) {
-  Bytes f{addr, uint8_t(payload + 2), type};
-  for (size_t i = 0; i < payload; i++) f.push_back(uint8_t(fill + i));
-  f.push_back(crsf_crc8(f.data() + 2, payload + 1));
-  return f;
-}
-static Bytes rc(uint8_t fill) { return frame(CRSF_ADDR_FC, CRSF_TYPE_RC, 22, fill); }
-// A frame with this exact payload.
 static Bytes frame_of(uint8_t addr, uint8_t type, const Bytes& pl) {
   Bytes f{addr, uint8_t(pl.size() + 2), type};
   f.insert(f.end(), pl.begin(), pl.end());
   f.push_back(crsf_crc8(f.data() + 2, pl.size() + 1));
   return f;
 }
+// ...with a counting fill pattern as the payload.
+static Bytes frame(uint8_t addr, uint8_t type, size_t payload, uint8_t fill) {
+  Bytes pl;
+  for (size_t i = 0; i < payload; i++) pl.push_back(uint8_t(fill + i));
+  return frame_of(addr, type, pl);
+}
+static Bytes rc(uint8_t fill) { return frame(CRSF_ADDR_FC, CRSF_TYPE_RC, 22, fill); }
 static Bytes rc_ch(const uint16_t ch[16]) {
   Bytes pl(22);
   crsf_pack_channels(ch, pl.data());

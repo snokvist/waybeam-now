@@ -23,6 +23,7 @@
 #include <unistd.h>
 
 #include "crsf_fwd.h"
+#include "msp_dp.h"
 #include "rc_osd.h"
 #include "wbn_sys.h"
 
@@ -124,7 +125,7 @@ int main(int argc, char** argv) {
   memset(&seen, 0, sizeof seen);
   memset(&osd_to, 0, sizeof osd_to);
   osd_to.sin_family = AF_INET;
-  osd_to.sin_port = htons(14653);
+  osd_to.sin_port = htons(MSP_DP_UDP_PORT);
   osd_to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
   if (osd_on) tl.osd = &osd;
   uint64_t osd_errors = 0;

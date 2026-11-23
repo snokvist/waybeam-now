@@ -151,7 +151,7 @@ int main(int argc, char** argv) {
   const char *uart = NULL, *bind_addr = "0.0.0.0", *video = NULL, *venc_arg = "127.0.0.1:80";
   const char* font_path[2] = {NULL, NULL};  // --font, --font-1080
   unsigned udp_port = 0, baud = 115200, hz = 5, stats_s = 10;
-  int cols = 53, rows = 20, max_k = 0, keepalive = 0;
+  int cols = DP_COLS_DEFAULT, rows = DP_ROWS_DEFAULT, max_k = 0, keepalive = 0;
   for (int i = 1; i < argc; i++) {
     const char* a = argv[i];
     if (!strcmp(a, "--canvas-keepalive")) {

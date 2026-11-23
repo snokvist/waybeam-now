@@ -33,11 +33,11 @@ mode() { printf 'MODE="%s"\nUART="%s"\n' "$1" "$2" > "$T/etc/wbn_mode.conf"; }
 
 expect "no wbn_mode.conf, confs unset: nothing" 0 ""
 mode wbnow ""
-expect "wbnow: rc --osd, osd on 127.0.0.1:14653 after ARGS" 2 \
-	"wbn_osd --msp-udp 14653 --font T/font.png --grid 60x22 --bind 127.0.0.1|wbn_rc --osd --bind 10.5.0.1|"
+expect "wbnow: rc --osd, osd local and on 53x20 after ARGS" 2 \
+	"wbn_osd --msp-udp 14653 --font T/font.png --grid 60x22 --bind 127.0.0.1 --grid 53x20|wbn_rc --osd --bind 10.5.0.1|"
 mode mixed /dev/ttyS2
 expect "mixed: rc on the UART and --osd" 2 \
-	"wbn_osd --msp-udp 14653 --font T/font.png --grid 60x22 --bind 127.0.0.1|wbn_rc --uart /dev/ttyS2 --osd --bind 10.5.0.1|"
+	"wbn_osd --msp-udp 14653 --font T/font.png --grid 60x22 --bind 127.0.0.1 --grid 53x20|wbn_rc --uart /dev/ttyS2 --osd --bind 10.5.0.1|"
 mode fc /dev/ttyS2
 expect "fc: osd on the UART, rc off" 1 "wbn_osd --msp-uart /dev/ttyS2 --font T/font.png --grid 60x22|"
 mode fc ""
@@ -53,5 +53,5 @@ expect "manual: each conf as before the modes" 2 \
 	"wbn_osd --msp-udp 14653 --font T/font.png --grid 60x22|wbn_rc --uart /dev/ttyS3 --bind 10.5.0.1|"
 mode wbnow ""
 expect "a mode overrides the confs' own UART lines" 2 \
-	"wbn_osd --msp-udp 14653 --font T/font.png --grid 60x22 --bind 127.0.0.1|wbn_rc --osd --bind 10.5.0.1|"
+	"wbn_osd --msp-udp 14653 --font T/font.png --grid 60x22 --bind 127.0.0.1 --grid 53x20|wbn_rc --osd --bind 10.5.0.1|"
 exit $fail
