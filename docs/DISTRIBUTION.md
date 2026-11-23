@@ -271,6 +271,30 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     running after 10 s. `S96waybeam-now` stops the same way.
   - Their counters go to stdout, which the services discard; run the program
     by hand (`--stats-s 2`) to read them.
+- **The settings page** is the camera's own address: `http://10.5.0.1/`
+  through the tunnel, or its LAN address on the bench. The bundle's
+  `/usr/share/www/dashboard.html` replaces venc's built-in page (venc serves
+  that file at `/` when it exists; `install.sh --remove` brings venc's page
+  back). It has four cards:
+  - **Video:** the presets 1080p60, 1080p90 and 720p100, applied through
+    venc's own API. The page picks the sensor mode from `/api/v1/modes` (16:9,
+    at least the size, fps in range), because venc's automatic pick takes a
+    2952x1656 crop for 1080p60 on the imx415. venc takes one restart-class
+    field per request and restarts for each: about 3 s per field on CV610,
+    14.5 s on SSC338Q; fps alone is live on SSC338Q. A preset the sensor
+    cannot do is greyed out.
+  - **Link key:** paste a key, or generate one in the browser. The page shows
+    it before sending; the camera never sends a key back. The link drops 2 s
+    later until the ground holds the same key.
+  - **RC relay** and **OSD:** the UART (the kernel console is not offered),
+    RC's "only through the tunnel" (`--bind 10.5.0.1`), and each service's
+    state and last start message. Each refuses a UART the other holds.
+  - The key and the services go through `S99wbn-settings`: busybox `httpd` on
+    **:8096** running one CGI (`/usr/share/wbn/www/cgi-bin/settings`). There
+    is no login, as with venc's API: the tunnel key is the boundary. A change
+    is accepted only from the camera's own page (Origin or Referer), every
+    value is checked against a fixed pattern, and only the `UART=` / `ARGS=`
+    lines of the two confs and the key file are written.
 - **Before a bench run by hand,** stop the service
   (`/etc/init.d/S96waybeam-now stop`), and pass the run its own `--state`
   directory in `/tmp`.
