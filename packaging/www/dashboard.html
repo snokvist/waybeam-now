@@ -67,12 +67,19 @@ const PRESETS = [
   {id: "1080p90", w: 1920, h: 1080, fps: 90},
   {id: "720p100", w: 1280, h: 720, fps: 100},
 ];
-let venc = {}, chosen = null, st = null;
+let venc = null, chosen = null, busy = false, st = null;
 $("health").href = `http://${location.hostname}:8093/`;
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"})[c]);
+class Busy extends Error {}  // venc is restarting (503) or not answering: worth a retry
 async function api(path) {
-  const r = await fetch(path, {cache: "no-store"});
+  let r;
+  try { r = await fetch(path, {cache: "no-store"}); } catch (e) { throw new Busy("venc not answering"); }
+  // 503: venc is pausing to restart. 404: a restarted venc answers before its
+  // API routes are registered ("no matching route"); every path used here
+  // exists on a running venc, so a 404 means "still starting" too.
+  if (r.status === 503 || r.status === 404) throw new Busy("venc restarting");
   const j = await r.json();
   if (!r.ok || j.ok === false) throw new Error(j.error?.message || j.error || `${path}: HTTP ${r.status}`);
   return j.data;
@@ -87,63 +94,75 @@ function pickMode(modes, p) {
   ok.sort((a, b) => a.width * a.height - b.width * b.height || a.max_fps - b.max_fps);
   return ok.length ? ok[0].index : null;
 }
+const isCurrent = p => venc && venc.size === `${p.w}x${p.h}` && venc.fps === p.fps && venc.mode === p.mode;
 
 async function loadVideo() {
   const [ver, cfg, modes] = await Promise.all([api("/api/v1/version"), api("/api/v1/config"), api("/api/v1/modes")]);
   const c = cfg.config;
-  const list = modes.pads?.[0]?.modes || [];
-  venc = {backend: ver.backend, version: ver.app_version, size: c.video0.size, fps: c.video0.fps,
-          mode: c.sensor?.mode ?? -1, modes: list};
+  venc = {backend: ver.backend, size: c.video0.size, fps: c.video0.fps, mode: c.sensor?.mode ?? -1,
+          modes: modes.pads?.[0]?.modes || []};
+  for (const p of PRESETS) p.mode = pickMode(venc.modes, p);
   $("who").textContent = `${ver.backend} · venc ${ver.app_version} · ${c.video0.size} @ ${c.video0.fps} fps`;
-  const cur = PRESETS.find(p => c.video0.size === `${p.w}x${p.h}` && c.video0.fps === p.fps);
+  renderVideo();
+}
+function renderVideo() {
+  const cur = PRESETS.find(isCurrent);
   $("presets").replaceChildren(...PRESETS.map(p => {
     const b = document.createElement("button");
-    p.mode = pickMode(list, p);
     b.textContent = p.id;
-    b.disabled = p.mode === null;
+    b.disabled = busy || p.mode === null;
     b.title = p.mode === null ? "this sensor has no mode for it" : `sensor mode ${p.mode}`;
     b.className = p === (chosen || cur) ? "on" : "";
-    b.onclick = () => { chosen = p; loadVideo(); };
+    b.onclick = () => { chosen = p; renderVideo(); };
     return b;
   }));
-  $("vnote").textContent = cur ? `now ${cur.id}` : "now custom";
-  $("apply").disabled = !chosen || chosen === cur && venc.mode === chosen.mode;
+  if (!busy) $("vnote").textContent = cur ? `now ${cur.id}` : "now custom";
+  $("apply").disabled = busy || !chosen || chosen === cur;
 }
 
-// One field at a time: venc refuses several restart-class fields in one set,
-// and each one restarts it. After every set, wait for venc to answer again.
+// One field per set: venc refuses several restart-class fields at once, and
+// each one restarts it. CV610 refuses a size larger than the mode's, so a
+// smaller size goes before the mode and a larger one after it; fps goes last
+// (a forced mode decides it on CV610, and Star6E clamps it to the mode).
+function steps(p) {
+  const s = [], size = `${p.w}x${p.h}`, [w, h] = venc.size.split("x").map(Number);
+  const shrink = p.w * p.h < w * h;
+  if (venc.size !== size && shrink) s.push(["video0.size", size]);
+  if (venc.mode !== p.mode) s.push(["sensor.mode", p.mode]);
+  if (venc.size !== size && !shrink) s.push(["video0.size", size]);
+  if (venc.fps !== p.fps) s.push(["video0.fps", p.fps]);
+  return s;
+}
 async function waitVenc() {
-  await sleep(1500);
   for (let i = 0; i < 60; i++) {
-    try { await api("/api/v1/version"); return; } catch (e) { await sleep(500); }
+    await sleep(500);
+    try { await api("/api/v1/version"); return; } catch (e) { if (!(e instanceof Busy)) throw e; }
   }
   throw new Error("venc did not come back within 30 s");
 }
 async function applyPreset() {
-  const p = chosen, steps = [];
-  if (venc.fps !== p.fps) steps.push(["video0.fps", p.fps]);
-  if (venc.mode !== p.mode) steps.push(["sensor.mode", p.mode]);
-  if (venc.size !== `${p.w}x${p.h}`) steps.push(["video0.size", `${p.w}x${p.h}`]);
-  $("apply").disabled = true;
+  const p = chosen;
+  busy = true;
+  renderVideo();
   try {
-    for (const [k, v] of steps) {
+    for (const [k, v] of steps(p)) {
       $("vnote").textContent = `setting ${k} = ${v} …`;
-      for (let t = 0; ; t++) {  // venc may still be restarting from the step before
-        try { await api(`/api/v1/set?${k}=${encodeURIComponent(v)}`); break; }
-        catch (e) { if (t >= 10) throw e; await sleep(1000); }
+      let d;
+      for (let t = 0; ; t++) {  // only while venc is restarting from the step before
+        try { d = await api(`/api/v1/set?${k}=${encodeURIComponent(v)}`); break; }
+        catch (e) { if (!(e instanceof Busy) || t >= 20) throw e; await sleep(1000); }
       }
-      await waitVenc();
+      if (d.reinit_pending) { await sleep(1000); await waitVenc(); }
     }
     chosen = null;
-    await loadVideo();
   } catch (e) {
     $("vnote").innerHTML = `<span class="bad">${esc(e.message)}</span>`;
-    $("apply").disabled = false;
   }
+  busy = false;
+  try { await loadVideo(); } catch (e) { /* the note above already says why */ }
+  if (!isCurrent(p)) $("vnote").innerHTML += ` <span class="bad">— ${p.id} only partly applied</span>`;
 }
 $("apply").onclick = applyPreset;
-
-const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"})[c]);
 
 async function cgi(form) {
   const r = await fetch(CGI, form ? {method: "POST", body: new URLSearchParams(form)} : {cache: "no-store"});
@@ -153,22 +172,25 @@ async function cgi(form) {
 function serviceCard(n, title, what) {
   const s = st[n], el = $(`svc-${n}`);
   if (!s) { el.hidden = true; return; }
-  const opts = [`<option value="">off</option>`].concat(st.uarts.map(u =>
+  // The current UART stays selectable even when it is not in the list (a
+  // hand edit, the console): falling back to "off" would turn it off on save.
+  const list = s.uart && !st.uarts.includes(s.uart) ? [s.uart, ...st.uarts] : st.uarts;
+  const opts = [`<option value="">off</option>`].concat(list.map(u =>
     `<option value="${esc(u)}"${u === s.uart ? " selected" : ""}>${esc(u)}</option>`));
   const state = s.running ? `<span class="ok">running</span>` : s.uart ? `<span class="bad">not running</span>` : "off";
   el.innerHTML = `<h2>${title}</h2><div class="mute">${what}</div>
     <div class="row">UART <select id="${n}-uart">${opts.join("")}</select>
     ${n === "rc" ? `<label><input type="checkbox" id="rc-tun"${s.tunnel ? " checked" : ""}> only through the tunnel</label>` : ""}
     <button id="${n}-save">Save</button></div>
-    <div class="row mute">${state}${n === "osd" ? (s.font ? "" : ` · <span class="bad">no font in /usr/share/osd/</span>`) : ""}</div>
+    <div class="row mute">${state}${n === "osd" && !s.font ? ` · <span class="bad">no font in /usr/share/osd/</span>` : ""}</div>
     ${s.note ? `<div class="row mute">${esc(s.note)}</div>` : ""}
     ${st.uarts.length ? "" : `<div class="mute">This camera has no free UART.</div>`}`;
   $(`${n}-save`).onclick = async () => {
     const uart = $(`${n}-uart`).value, form = {action: "service", name: n, enabled: uart ? 1 : 0, uart};
     if (n === "rc") form.tunnel = $("rc-tun").checked ? 1 : 0;
     $(`${n}-save`).disabled = true;
-    const r = await cgi(form);
-    if (!r.ok) alert(r.msg);
+    try { const r = await cgi(form); if (!r.ok) alert(r.msg); }
+    catch (e) { alert(`Settings service not reachable: ${e.message}`); }
     await loadSettings();
   };
 }
@@ -183,20 +205,27 @@ async function loadSettings() {
   serviceCard("osd", "OSD", "The flight controller's MSP DisplayPort OSD, drawn into the video.");
 }
 
-async function saveKey(form) {
-  if (!confirm("Change the link key? The link drops until the ground has the same key.")) return;
-  const r = await cgi(form);
-  if (!r.ok) { alert(r.msg); return; }
-  $("keyout").hidden = false;
-  $("keyout").innerHTML = r.key ? `<div>New key, shown once — copy it to the ground:</div><div class="key">${esc(r.key)}</div>` : esc(r.msg);
+// The key is made here and shown before it is sent, so it is never lost to
+// a reply that does not arrive, and the camera never sends a key back.
+async function saveKey(k, fresh) {
+  const note = fresh ? `New key:\n\n${k}\n\nCopy it to the ground first. ` : "";
+  if (!confirm(`${note}Change the link key? The link drops until the ground has the same key.`)) return;
+  try {
+    const r = await cgi({action: "key", key: k});
+    $("keyout").hidden = false;
+    $("keyout").innerHTML = r.ok && fresh ? `<div>${esc(r.msg)}. The key you copied:</div><div class="key">${esc(k)}</div>` : esc(r.msg);
+  } catch (e) { alert(`Settings service not reachable: ${e.message}`); }
   $("keyin").value = "";
 }
 $("keysave").onclick = () => {
   const k = $("keyin").value.trim();
   if (!/^[0-9a-fA-F]{32}$/.test(k)) { alert("The key is 32 hex digits."); return; }
-  saveKey({action: "key", key: k});
+  saveKey(k, false);
 };
-$("keygen").onclick = () => saveKey({action: "key", generate: 1});
+$("keygen").onclick = () => {
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  saveKey(Array.from(b, x => x.toString(16).padStart(2, "0")).join(""), true);
+};
 
 loadVideo().catch(e => { $("who").innerHTML = `<span class="bad">venc: ${esc(e.message)}</span>`; });
 loadSettings();

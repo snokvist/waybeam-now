@@ -6,21 +6,27 @@
 #
 #   GET                          the state, as JSON (never the key)
 #   POST action=service&name=rc|osd&enabled=0|1&uart=/dev/ttyS2[&tunnel=0|1]
-#   POST action=key&key=<32 hex> | action=key&generate=1
+#   POST action=key&key=<32 hex>   (the page generates a new key itself)
 #
 # No login (operator ruling, as venc's API): the tunnel key is the boundary.
-# Every value is checked against a fixed pattern before use, and only the
-# UART= / ARGS= lines of the confs it owns are edited. ROOT=<dir> works under
-# that directory and leaves the services alone (a test on the host).
+# A POST must come from the camera's own page (Origin, else Referer, names
+# this host on port 80), so another web page a LAN user opens cannot change
+# the key or the services. Every value is checked against a fixed pattern
+# before any file changes, and only the UART= / ARGS= lines of the confs it
+# owns are edited. The init scripts source those confs, so nothing outside
+# [A-Za-z0-9 ._:/=-] is ever written there. ROOT=<dir> works under that
+# directory and leaves the services alone (a test on the host).
 
 ROOT=${ROOT:-}
 ETC=$ROOT/etc/waybeam-now
 NOTES=$ROOT/tmp
+PAGE="http://${HTTP_HOST%:*}"  # the page's origin: venc on port 80
 
-printf 'Content-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\n\r\n'
+printf 'Content-Type: application/json\r\nAccess-Control-Allow-Origin: %s\r\nCache-Control: no-store\r\n\r\n' "$PAGE"
 
-reply() { printf '{"ok":%s,"msg":"%s"%s}\n' "$1" "$(esc "$2")" "${3:-}"; exit 0; }
-esc() { printf '%s' "$1" | tr '\n\r\t' '   ' | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+reply() { printf '{"ok":%s,"msg":"%s"}\n' "$1" "$(esc "$2")"; exit 0; }
+esc() { printf '%s' "$1" | tr '\n\r\t' '   ' | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+safe() { case $1 in *[!A-Za-z0-9\ ._:/=-]*) return 1 ;; esac; }
 
 # The FC UARTs: every ttyS/ttyAMA but the kernel console.
 console=$(sed -n 's/.*console=\([a-zA-Z0-9]*\).*/\1/p' "$ROOT/proc/cmdline" 2>/dev/null)
@@ -32,7 +38,11 @@ uarts() {
 
 # A conf value, read (not sourced): KEY="value" or KEY=value, the last one.
 conf_get() { sed -n "s/^$2=\"\{0,1\}\([^\"]*\)\"\{0,1\}\$/\1/p" "$ETC/wbn_$1.conf" 2>/dev/null | tail -n 1; }
-# The service a name means: init script and program.
+# Whether every such line is in that plain form (an operator's edit may not be).
+conf_plain() {
+	! grep "^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}$2=" "$ETC/wbn_$1.conf" 2>/dev/null |
+		grep -qv "^$2=\"\{0,1\}[^\"]*\"\{0,1\}\$"
+}
 svc() { case $1 in rc) echo S97wbn-rc ;; osd) echo S98wbn-osd ;; esac; }
 
 state() {
@@ -41,9 +51,9 @@ state() {
 	for u in $(uarts); do printf '%s"%s"' "$sep" "$u"; sep=,; done
 	printf '],"key":%s' "$([ -s "$ETC/psk" ] && echo true || echo false)"
 	for n in rc osd; do
-		args=$(conf_get "$n" ARGS)
+		[ -f "$ETC/wbn_$n.conf" ] || continue
 		tunnel=false
-		case " $args " in *" --bind 10.5.0.1 "*) tunnel=true ;; esac
+		case " $(conf_get "$n" ARGS) " in *" --bind 10.5.0.1 "*) tunnel=true ;; esac
 		running=false
 		pidof "wbn_$n" >/dev/null 2>&1 && running=true
 		printf ',"%s":{"uart":"%s","tunnel":%s,"running":%s,"note":"%s"' "$n" \
@@ -56,6 +66,11 @@ state() {
 
 [ "${REQUEST_METHOD:-GET}" = GET ] && { state; exit 0; }
 [ "$REQUEST_METHOD" = POST ] || reply false "GET or POST only"
+if [ -n "${HTTP_ORIGIN:-}" ]; then
+	[ "$HTTP_ORIGIN" = "$PAGE" ] || reply false "only the camera's own page may change settings"
+else
+	case ${HTTP_REFERER:-} in "$PAGE/"*) ;; *) reply false "only the camera's own page may change settings" ;; esac
+fi
 
 # The form, at most 512 bytes. Only "/" is ever needed decoded (a UART
 # path); anything else encoded fails the patterns below.
@@ -64,11 +79,12 @@ case ${CONTENT_LENGTH:-x} in *[!0-9]* | "") reply false "no form" ;; esac
 body=$(head -c "$CONTENT_LENGTH")
 field() { printf '%s\n' "$body" | tr '&' '\n' | sed -n "s/^$1=//p" | head -n 1 | sed 's/%2[Ff]/\//g'; }
 
-# A conf line set to a value already checked against a pattern.
-set_line() { sed -i "s|^$2=.*|$2=\"$3\"|" "$ETC/wbn_$1.conf"; }
+# A conf line set to a value already checked by safe() (checked again here).
+set_line() { safe "$3" && sed -i "s|^$2=.*|$2=\"$3\"|" "$ETC/wbn_$1.conf"; }
 restart() {
 	[ -n "$ROOT" ] && return 0
-	out=$("/etc/init.d/$(svc "$1")" stop 2>&1)
+	"/etc/init.d/$(svc "$1")" stop > /dev/null 2>&1
+	out=stopped
 	[ -n "$(conf_get "$1" UART)" ] && out=$("/etc/init.d/$(svc "$1")" start 2>&1)
 	printf '%s' "$out" > "$NOTES/wbn-settings.$1"
 	printf '%s' "$out"
@@ -79,40 +95,38 @@ service)
 	n=$(field name)
 	case $n in rc | osd) ;; *) reply false "name: rc or osd" ;; esac
 	[ -f "$ETC/wbn_$n.conf" ] || reply false "wbn_$n is not installed"
+	{ conf_plain "$n" UART && conf_plain "$n" ARGS; } ||
+		reply false "wbn_$n.conf: UART or ARGS is not in KEY=\"value\" form; edit it by hand"
 	uart=
 	if [ "$(field enabled)" = 1 ]; then
 		uart=$(field uart)
-		uarts | grep -qx -- "$uart" || reply false "uart: not one of this camera's UARTs"
+		case $uart in /dev/ttyS[0-9] | /dev/ttyAMA[0-9]) ;; *) reply false "uart: not a UART" ;; esac
+		uarts | grep -qxF -- "$uart" || reply false "uart: not one of this camera's UARTs"
 		other=osd
 		[ "$n" = osd ] && other=rc
 		[ "$(conf_get "$other" UART)" = "$uart" ] && reply false "$uart is set for $other: turn $other off first"
 	fi
-	set_line "$n" UART "$uart"
+	args=$(conf_get "$n" ARGS)
 	if [ "$n" = rc ]; then
-		args=$(conf_get rc ARGS | sed 's/ *--bind 10\.5\.0\.1//')
+		args=$(printf ' %s ' "$args" | sed 's/ --bind 10\.5\.0\.1 / /g; s/^ *//; s/ *$//')
 		[ "$(field tunnel)" = 1 ] && args="${args:+$args }--bind 10.5.0.1"
-		case $args in *[!A-Za-z0-9\ ._:/=-]*) reply false "ARGS in wbn_rc.conf holds characters this page will not rewrite" ;; esac
-		set_line rc ARGS "$args"
 	fi
+	safe "$args" || reply false "ARGS in wbn_$n.conf holds characters this page will not rewrite"
+	{ set_line "$n" UART "$uart" && set_line "$n" ARGS "$args"; } || reply false "could not write wbn_$n.conf"
 	reply true "$(restart "$n")"
 	;;
 key)
-	if [ "$(field generate)" = 1 ]; then
-		key=$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')
-		shown=",\"key\":\"$key\""
-	else
-		key=$(field key)
-		shown=
-	fi
+	key=$(field key)
 	case $key in *[!0-9a-fA-F]* | "") reply false "key: 32 hex digits" ;; esac
 	[ ${#key} -eq 32 ] || reply false "key: 32 hex digits"
-	if ! (umask 077 && echo "$key" > "$ETC/psk.new" && mv "$ETC/psk.new" "$ETC/psk"); then
+	rm -f "$ETC/psk.new"
+	if ! (umask 077 && echo "$key" > "$ETC/psk.new" && chmod 600 "$ETC/psk.new" && mv "$ETC/psk.new" "$ETC/psk" && sync); then
 		reply false "could not write the key"
 	fi
 	# After this reply: the link, and this page with it, drop until the ground
 	# holds the same key.
 	[ -z "$ROOT" ] && (sleep 2; /etc/init.d/S96waybeam-now restart) > /dev/null 2>&1 < /dev/null &
-	reply true "key saved; the link restarts in 2 s and needs the same key on the ground" "$shown"
+	reply true "key saved; the link restarts in 2 s and needs the same key on the ground"
 	;;
 *) reply false "action: service or key" ;;
 esac

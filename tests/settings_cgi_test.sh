@@ -1,4 +1,5 @@
 #!/bin/sh
+# shellcheck disable=SC2016,SC2034,SC2329,SC1007 # checks are strings run by eval
 # packaging/www/cgi-bin/settings against a scratch root: every action, and
 # every malformed input refused with no file changed. Runs under the shell
 # given as $1 (default sh), e.g. "busybox sh" for the camera's ash.
@@ -17,12 +18,15 @@ KEY=0123456789abcdef0123456789ABCDEF
 echo "$KEY" > "$R/etc/waybeam-now/psk"
 fail=0
 get() { ROOT=$R REQUEST_METHOD=GET $SH "$CGI" | sed '1,/^\r*$/d'; }
-post() { printf '%s' "$1" | ROOT=$R REQUEST_METHOD=POST CONTENT_LENGTH=${2:-${#1}} $SH "$CGI" | sed '1,/^\r*$/d'; }
+# A POST from the camera's own page: Origin http://cam (venc, port 80).
+post() { printf '%s' "$1" | ROOT=$R REQUEST_METHOD=POST CONTENT_LENGTH=${2:-${#1}} HTTP_HOST=cam:8096 \
+	HTTP_ORIGIN=${ORIGIN-http://cam} HTTP_REFERER=${REFERER:-} $SH "$CGI" | sed '1,/^\r*$/d'; }
+okis() { [ "$(printf %s "$1" | js "d[\"ok\"]")" = "$2" ]; }
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 js() { python3 -I -c "import json,sys; d=json.loads(sys.stdin.read()); print($1)"; }
 sums() { cat "$R"/etc/waybeam-now/* | cksum; }
 
-s=$(get)  # shellcheck disable=SC2034 # read inside check's eval
+s=$(get)
 check "GET is JSON, console hidden" '[ "$(printf %s "$s" | js "\",\".join(d[\"uarts\"])")" = "/dev/ttyS1,/dev/ttyS2,/dev/ttyS3" ]'
 check "GET: key set, font present, both off" '[ "$(printf %s "$s" | js "d[\"key\"], d[\"osd\"][\"font\"], d[\"rc\"][\"uart\"] + d[\"osd\"][\"uart\"] + \"-\"")" = "True True -" ]'
 check "GET never carries the key" '! printf %s "$s" | grep -qi "$KEY"'
@@ -50,18 +54,42 @@ for bad in \
 	'action=key&key=abc' \
 	'action=key&key=0123456789abcdef0123456789abcdefAA' \
 	'action=key&key=0123456789abcdef0123456789abcde%3B' \
-	'action=key&key=$(touch x)0123456789abcdef0123456' ; do
+	'action=key&key=$(touch x)0123456789abcdef0123456' \
+	'action=key&generate=1' \
+	'action=service&name=rc&enabled=1&uart=/dev/ttyS[2$(touch${IFS}x)]' \
+	'action=service&name=rc&enabled=1&uart=%2Fdev%2FttyS[23]' \
+	'action=service&name=rc&enabled=1&uart=%2Fdev%2FttyS.' ; do
 	r=$(post "$bad")
 	check "refused: $bad" '[ "$(printf %s "$r" | js "d[\"ok\"]")" = False ]'
 done
 r=$(post 'action=key&key=0123456789abcdef0123456789abcdef' 99999)
-check "refused: an over-long form" '[ "$(printf %s "$r" | js "d[\"ok\"]")" = False ]'
+check "refused: an over-long form" 'okis "$r" False'
+r=$(ORIGIN=http://evil.example post 'action=key&key=0123456789abcdef0123456789abcdef')
+check "refused: another site's Origin" 'okis "$r" False'
+r=$(ORIGIN= REFERER=http://evil.example/x post 'action=key&key=0123456789abcdef0123456789abcdef')
+check "refused: another site's Referer (text/plain form)" 'okis "$r" False'
+r=$(ORIGIN= post 'action=key&key=0123456789abcdef0123456789abcdef')
+check "refused: neither Origin nor Referer" 'okis "$r" False'
+r=$(ORIGIN=http://cam:8096 post 'action=key&key=0123456789abcdef0123456789abcdef')
+check "refused: the CGI's own port as Origin" 'okis "$r" False'
 check "refusals changed no file" '[ "$(sums)" = "$before" ] && [ ! -e x ] && [ ! -e "$R/x" ]'
 
+sed -i 's/^ARGS=.*/ARGS="--bind 10.5.0.10 --stats-s 5"/' "$R/etc/waybeam-now/wbn_rc.conf"
+post 'action=service&name=rc&enabled=1&uart=%2Fdev%2FttyS3&tunnel=0' > /dev/null
+check "tunnel off keeps --bind 10.5.0.10 and other options" 'grep -qx "ARGS=\"--bind 10.5.0.10 --stats-s 5\"" "$R/etc/waybeam-now/wbn_rc.conf"'
+sed -i 's/^ARGS=.*/ARGS="--grid 60x22" # INAV/' "$R/etc/waybeam-now/wbn_osd.conf"
+before=$(sums)
+r=$(post 'action=service&name=osd&enabled=0')
+check "refused: an operator ARGS line not in plain form, no file changed" 'okis "$r" False && [ "$(sums)" = "$before" ]'
+sed -i 's/^ARGS=.*/ARGS="--grid 60x22;reboot"/' "$R/etc/waybeam-now/wbn_osd.conf"
+before=$(sums)
+r=$(post 'action=service&name=osd&enabled=0')
+check "refused: unsafe ARGS kept, UART untouched" 'okis "$r" False && [ "$(sums)" = "$before" ]'
+sed -i 's/^ARGS=.*/ARGS=""/' "$R/etc/waybeam-now/wbn_osd.conf"
+
 NEW=fedcba9876543210fedcba9876543210
+: > "$R/etc/waybeam-now/psk.new"; chmod 644 "$R/etc/waybeam-now/psk.new"
 r=$(post "action=key&key=$NEW")
-check "key pasted: saved, 600, not echoed" '[ "$(cat "$R/etc/waybeam-now/psk")" = "$NEW" ] && [ "$(stat -c %a "$R/etc/waybeam-now/psk")" = 600 ] && ! printf %s "$r" | grep -q "$NEW"'
-r=$(post 'action=key&generate=1')
-g=$(printf %s "$r" | js 'd.get("key","")')
-check "key generated: shown once, saved" '[ ${#g} -eq 32 ] && [ "$(cat "$R/etc/waybeam-now/psk")" = "$g" ] && ! get | grep -q "$g"'
+check "key pasted (over a stale 644 psk.new): saved, 600, not echoed" '[ "$(cat "$R/etc/waybeam-now/psk")" = "$NEW" ] && [ "$(stat -c %a "$R/etc/waybeam-now/psk")" = 600 ] && ! printf %s "$r" | grep -q "$NEW"'
+check "GET never carries the new key" '! get | grep -qi "$NEW"'
 exit $fail
