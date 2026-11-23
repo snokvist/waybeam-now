@@ -148,9 +148,10 @@ class Link {
   };
 
   // A received MPDU (FCS stripped and checked by the radio), at `now_ms`.
-  Rx on_frame(const uint8_t* mpdu, size_t len, uint64_t now_ms) {
+  // `acker`: Receiver::on_frame.
+  Rx on_frame(const uint8_t* mpdu, size_t len, uint64_t now_ms, bool acker = true) {
     Rx r;
-    r.v = rx_.on_frame(mpdu, len);
+    r.v = rx_.on_frame(mpdu, len, acker);
     // The peer nonce is kept across a peer restart (§7.4): an untagged frame
     // can fake one, and clearing the nonce would stop RC and control until
     // the next receipt. A really restarted peer rejects the old nonce's tags

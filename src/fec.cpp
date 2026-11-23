@@ -23,7 +23,7 @@ bool is_parity(const uint8_t* d, size_t n) {
 
 uint32_t FecFilter::ext(uint16_t seq) const { return next_ + uint32_t(int16_t(uint16_t(seq - uint16_t(next_)))); }
 
-void FecFilter::push(const uint8_t* d, size_t n, uint64_t now_us) {
+void FecFilter::push(const uint8_t* d, size_t n, uint64_t now_us, uint32_t counter) {
   if (n < 12 || (d[0] & 0xC0) != 0x80) return emit_(d, n);
   const uint32_t ssrc = be32(d + 8);
   if (is_parity(d, n)) {
@@ -34,31 +34,40 @@ void FecFilter::push(const uint8_t* d, size_t n, uint64_t now_us) {
       have_ssrc_ = true;
       ssrc_ = ssrc ^ kFecSsrcXor;
       next_ = 1u << 20 | get_be16(d + 16);  // extended seqs start at this block
+      ts_ = be32(d + 4);
       last_us_ = now_us;
     }
-    resync(get_be16(d + 16), now_us);
-    return parity(d, n, now_us);
+    resync(get_be16(d + 16), be32(d + 4), now_us);
+    if (earlier(be32(d + 4))) return;  // an earlier frame's parity, late: its frame is released
+    return parity(d, n, now_us, counter);
   }
   if (!have_ssrc_ || ssrc != ssrc_) return emit_(d, n);
-  resync(get_be16(d + 2), now_us);
+  resync(get_be16(d + 2), be32(d + 4), now_us);
   pt_ = d[1] & 0x7F;
+  // Late, from a second receiving adapter (an ear): an earlier frame's
+  // datagram never ends this frame, and armed, a source already released
+  // (rebuilt or given up on) is never forwarded twice or out of order.
+  if (earlier(be32(d + 4))) return armed() ? void(late_dropped++) : emit_(d, n);
   new_frame(be32(d + 4));
   const uint32_t e = ext(get_be16(d + 2));
-  if (!armed() || e < next_) {
+  if (!armed()) {
     next_ = std::max(next_, e + 1);
     return emit_(d, n);
   }
+  if (e < next_) return void(late_dropped++);
   if (!pkts_.try_emplace(e, d, d + n).second) return;  // a duplicate of one held
   held_bytes_ += n;
+  if (blk_.k && !blk_.done && e - blk_.base < blk_.k) try_decode();  // late, after its parity (an ear)
   drain(now_us);
 }
 
 // After a long silence the seq may have moved by any amount: start the
 // extended seqs again at this datagram.
-void FecFilter::resync(uint16_t seq, uint64_t now_us) {
+void FecFilter::resync(uint16_t seq, uint32_t ts, uint64_t now_us) {
   if (now_us - last_us_ > kFecResyncUs) {
     end_frame();
     next_ = 1u << 20 | seq;
+    ts_ = ts;  // the timestamp may have moved by any amount too
   }
   last_us_ = now_us;
 }
@@ -69,7 +78,7 @@ void FecFilter::new_frame(uint32_t ts) {
   ts_ = ts;
 }
 
-void FecFilter::parity(const uint8_t* d, size_t n, uint64_t now_us) {
+void FecFilter::parity(const uint8_t* d, size_t n, uint64_t now_us, uint32_t counter) {
   new_frame(be32(d + 4));
   frame_parity_ = true;
   const uint32_t base = ext(get_be16(d + 16));
@@ -89,9 +98,17 @@ void FecFilter::parity(const uint8_t* d, size_t n, uint64_t now_us) {
   // L: no more parity for this frame, so its gaps are final now. Also when
   // this block was decoded already: a later one may have had no parity.
   if (d[13] & kFecLast) {
-    give_up(end_all());
-    blk_.done = true;
+    l_wait_ = true;
+    l_counter_ = counter;
+    if (!hold_l) reach(counter);
   }
+}
+
+void FecFilter::reach(uint32_t acker_top) {
+  if (!l_wait_ || acker_top < l_counter_) return;
+  give_up(end_all());
+  blk_.done = true;
+  l_wait_ = false;
 }
 
 void FecFilter::try_decode() {
@@ -174,6 +191,7 @@ void FecFilter::end_frame() {
   frame_parity_ = false;
   pkts_.clear();
   blk_ = Block{};
+  l_wait_ = false;
 }
 
 void FecFilter::tick(uint64_t now_us) {

@@ -19,7 +19,10 @@
 //   interval later; nearly every frame is one block, so nearly every failed
 //   block). A lost L, or a producer without it, falls back to that.
 // - Give up by order: the link never reorders, so parity of a later block, or
-//   a datagram of a later frame, means an earlier gap is final. Release what
+//   a datagram of a later frame, means an earlier gap is final. A ground with
+//   an ear (two receiving adapters) can reorder by their USB skew: a late
+//   datagram of an earlier frame is then ignored (armed) or passed (unarmed),
+//   never ending the current frame, and a source already released is dropped. Release what
 //   arrived, in order, with the gap. Backstops: kFecStallUs with nothing new,
 //   and kFecHoldBytes held.
 // - Parity is never forwarded. A new parity SSRC (a venc restart) flushes and
@@ -51,18 +54,24 @@ class FecFilter {
   using Emit = std::function<void(const uint8_t*, size_t)>;
   explicit FecFilter(Emit emit) : emit_(std::move(emit)) {}
 
-  void push(const uint8_t* d, size_t n, uint64_t now_us);
+  void push(const uint8_t* d, size_t n, uint64_t now_us, uint32_t counter);
   void tick(uint64_t now_us);             // the stall backstop
   uint64_t due_us(uint64_t now_us) const;  // until tick() is needed; UINT64_MAX when nothing waits
+  // With an ear (D35), L closes only once the ACKing adapter's
+  // highest counter has reached L's: its retries may still fill a gap.
+  bool hold_l = false;
+  void reach(uint32_t acker_top);
 
   uint64_t recovered = 0;      // source packets rebuilt from parity
   uint64_t parity_pkts = 0;    // parity datagrams received
   uint64_t failed_blocks = 0;  // releases that skipped a lost packet
+  uint64_t late_dropped = 0;   // sources come after their frame or block was released (two adapters reorder)
 
  private:
-  void parity(const uint8_t* d, size_t n, uint64_t now_us);
+  void parity(const uint8_t* d, size_t n, uint64_t now_us, uint32_t counter);
   void new_frame(uint32_t ts);
-  void resync(uint16_t seq, uint64_t now_us);
+  void resync(uint16_t seq, uint32_t ts, uint64_t now_us);
+  bool earlier(uint32_t ts) const { return int32_t(ts - ts_) < 0; }  // than the current frame
   void end_frame();
   void try_decode();
   void drain(uint64_t now_us);
@@ -74,9 +83,9 @@ class FecFilter {
   Emit emit_;
   bool armed() const { return since_parity_ < kFecArmFrames; }
 
-  bool have_ssrc_ = false, frame_parity_ = false;
+  bool have_ssrc_ = false, frame_parity_ = false, l_wait_ = false;
   unsigned since_parity_ = kFecArmFrames;  // frames ended without parity since the last with
-  uint32_t ssrc_ = 0, ts_ = 0, next_ = 0;  // next_: the next source to forward (extended seq)
+  uint32_t ssrc_ = 0, ts_ = 0, next_ = 0, l_counter_ = 0;  // next_: the next source to forward (extended seq)
   uint8_t pt_ = 96;
   std::map<uint32_t, std::vector<uint8_t>> pkts_;  // the current frame's sources, by extended seq
   size_t held_bytes_ = 0;                          // of pkts_ at or after next_

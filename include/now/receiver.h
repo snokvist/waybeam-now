@@ -53,6 +53,7 @@ struct Verdict {
   bool rc = false;  // from the peer's RC slot (D32)
   const uint8_t* payload = nullptr;
   size_t payload_len = 0;
+  uint32_t counter = 0;
   // Receipt: the decoded receipt and its sequence number, for the sender side.
   Receipt receipt;
   uint32_t receipt_seq = 0;
@@ -67,7 +68,10 @@ class Receiver {
       : own_(node_addr(link_id, role)), peer_(node_addr(link_id, role ? 0 : 1)),
         group_(group_addr(link_id)), link_(link_addr(link_id)), psk_(psk), nonce_(nonce ? nonce : 1) {}
 
-  Verdict on_frame(const uint8_t* mpdu, size_t len) {
+  // `acker` false: from a ground's ear (D35), a receive-only second
+  // adapter. Delivered and counted like any frame, but never marks the peer
+  // heard (§7.5): heard_ago tells the peer its unicast will be ACKed.
+  Verdict on_frame(const uint8_t* mpdu, size_t len, bool acker = true) {
     Verdict v;
     // §7.1 (FCS is the radio layer's: only clean frames reach here).
     auto f = view_mpdu(mpdu, len);
@@ -93,12 +97,14 @@ class Receiver {
     if (!has_peer_ || h.epoch != peer_epoch_) {
       has_peer_ = true;
       peer_epoch_ = h.epoch;
-      highest_ = unique_ = retried_ = 0;
+      highest_ = unique_ = retried_ = acker_top_ = 0;
+      ear_only_ += only(64), seen_[0] = seen_[1] = 0;
       last_receipt_seq_ = 0;
       v.peer_restarted = true;
     }
     // §7.5
-    heard_this_interval_ = true;
+    if (acker) heard_this_interval_ = true;
+    else ear_ = true;
     // §7.6: control passes its tag and replay state first (D29); then both
     // streams count in the receipt statistics, and video is a duplicate unless
     // its counter is new.
@@ -109,19 +115,37 @@ class Receiver {
         if (d != Drop::None) return drop(v, d);
       }
       if (!rc) {  // RC is on its own counter, outside the receipt statistics
+        if (video && acker) acker_top_ = std::max(acker_top_, h.counter);  // its duplicates too
         const bool fresh = h.counter > highest_;
         if (fresh) {
+          const uint32_t s = h.counter - highest_;
+          ear_only_ += only(s);
+          for (uint64_t& w : seen_) w = s >= 64 ? 0 : w << s;
+          if (video) seen_[!acker] |= 1;  // video only: control dedupes on its own counter
           highest_ = h.counter;
           unique_++;
           if (f->retry()) retried_++;
         }
-        if (!fresh && video) return drop(v, Drop::Duplicate);  // a duplicate still counts as heard (§5)
+        if (!fresh && video) {  // a duplicate still counts as heard (§5)
+          // With an ear, below `highest` but never heard (two adapters
+          // reorder; the air does not): delivered now, late, so the FEC
+          // filter's gap fills at once instead of waiting for parity. Too old
+          // to tell, or no ear: a duplicate, as §7.6.
+          const uint32_t d = highest_ - h.counter;
+          if (d >= 64 || !h.counter) return drop(v, Drop::Duplicate);
+          const bool heard = (seen_[0] | seen_[1]) >> d & 1;
+          seen_[!acker] |= uint64_t(1) << d;  // this adapter heard it too (ear_only)
+          if (heard || !ear_) return drop(v, Drop::Duplicate);
+          late_++;
+          unique_++;
+        }
       }
       v.kind = !video && (h.flags & kFlagCommand) ? Verdict::Kind::Command : Verdict::Kind::Deliver;
       v.video = video;
       v.rc = rc;
       v.payload = f->payload;
       v.payload_len = f->payload_len - (video ? 0 : kTagLen);
+      v.counter = h.counter;
       return v;
     }
     // §7.7
@@ -166,6 +190,9 @@ class Receiver {
   uint32_t nonce() const { return nonce_; }
   uint64_t rc_delivered() const { return rc_delivered_; }
   uint64_t rc_lost() const { return rc_lost_; }  // gaps in the RC counter, within one sender epoch
+  uint32_t acker_top() const { return acker_top_; }  // the ACKing adapter's highest video counter
+  uint64_t late() const { return late_; }  // video delivered below `highest` (out of order), within 64
+  uint64_t ear_only() const { return ear_only_; }  // counters only the ear heard, once 64 behind
 
  private:
   Verdict drop(Verdict& v, Drop d) {
@@ -202,7 +229,14 @@ class Receiver {
   Mac own_, peer_, group_, link_;
   bool has_peer_ = false;
   uint32_t peer_epoch_ = 0;
-  uint32_t highest_ = 0, unique_ = 0, retried_ = 0;
+  uint32_t highest_ = 0, unique_ = 0, retried_ = 0, acker_top_ = 0;
+  // Video counters heard, [0] by the acker, [1] by the ear: bit d is highest_ - d.
+  uint64_t seen_[2] = {}, late_ = 0, ear_only_ = 0;
+  bool ear_ = false;  // a frame has come from an ear
+  uint64_t only(uint32_t s) const {  // the ear's alone among the s oldest bits, about to slide out
+    const uint64_t e = seen_[1] & ~seen_[0];
+    return uint64_t(__builtin_popcountll(s >= 64 ? e : e >> (64 - s)));
+  }
   uint32_t last_receipt_seq_ = 0;
   std::optional<Psk> psk_;
   uint32_t nonce_;

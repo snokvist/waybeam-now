@@ -201,7 +201,10 @@ For each received frame, in order:
    - if the counter is above `highest`: set `highest` to it, add one to
      `unique`, add one to `retried` if the 802.11 Retry bit (frame control
      byte 1, bit 3) is set, and deliver the payload to the video socket;
-   - otherwise drop it. It is a duplicate.
+   - otherwise drop it. It is a duplicate. Exception, a ground with an
+     ear (D35): a counter below `highest` that neither adapter has heard
+     (within the last 64 counters) is delivered at once and adds one to
+     `unique`; `highest` and `retried` stay.
 
    Control DATA:
    - drop it if this end holds no PSK, or if the tag does not verify

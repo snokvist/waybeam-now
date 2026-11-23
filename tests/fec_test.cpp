@@ -116,7 +116,8 @@ struct Rig {
   std::vector<Bytes> out;
   FecFilter f{[this](const uint8_t* p, size_t n) { out.emplace_back(p, p + n); }};
   uint64_t t = 1000000;
-  void push(const Bytes& b) { f.push(b.data(), b.size(), t); }
+  uint32_t counter = 0;  // the link frame's, one per datagram
+  void push(const Bytes& b) { f.push(b.data(), b.size(), t, ++counter); }
   // Push a frame, skipping the source indices in `lose`.
   void push(const Stream::Frame& fr, std::vector<unsigned> lose = {}, bool parity = true) {
     for (unsigned i = 0; i < fr.src.size(); i++)
@@ -409,6 +410,64 @@ int main() {
     const Stream::Frame fr = s.frame({{20, 2}, {20, 2}});
     r.push(fr, {3, 25});
     CHECK(r.out.size() == from + 40 && sources_out(r, from, fr) && r.f.recovered == 2 && r.f.failed_blocks == 0);
+  }
+
+  {  // An ear's late copy of a source the parity already rebuilt: not forwarded twice.
+    Stream s;
+    Rig r;
+    r.push(s.frame({{8, 2}}));
+    const size_t from = r.out.size();
+    const Stream::Frame fr = s.frame({{12, 3}});
+    r.push(fr, {11});  // the last source lost; the parity rebuilds it
+    CHECK(r.out.size() == from + 12 && sources_out(r, from, fr) && r.f.recovered == 1);
+    r.push(fr.src[11]);  // the other adapter's copy, after
+    CHECK(r.out.size() == from + 12 && r.f.late_dropped == 1);
+  }
+
+  {  // A late source or parity of the previous frame neither ends the current
+     // frame (its own parity still rebuilds its loss) nor goes out of order.
+    Stream s;
+    Rig r;
+    r.push(s.frame({{8, 2}}));
+    const Stream::Frame a = s.frame({{8, 2}});
+    const Stream::Frame b = s.frame({{8, 2}});
+    r.push(a, {7});                         // a's last source lost...
+    const size_t from = r.out.size();       // (a's parity rebuilt it)
+    for (unsigned i = 0; i < 8; i++)
+      if (i != 3) r.push(b.src[i]);         // b loses source 3
+    r.push(a.src[7]);                       // a's own copy, late
+    r.push(a.par[0]);                       // and a's parity again, late
+    for (const auto& p : b.par) r.push(p);  // b's parity rebuilds 3
+    CHECK(r.out.size() == from + 8 && sources_out(r, from, b) && r.f.failed_blocks == 0);
+  }
+  {  // With an ear, L closes only once the ACKing adapter has reached it: a
+     // late source (its retry) can still make the block whole meanwhile.
+    Stream s;
+    s.last = true;
+    Rig r;
+    r.f.hold_l = true;
+    r.push(s.frame({{8, 2}}));
+    const size_t from = r.out.size();
+    const Stream::Frame fr = s.frame({{12, 3}});
+    r.push(fr, {2, 4, 6, 8});  // one too many lost: L waits
+    const uint32_t l = r.counter;
+    r.f.reach(l - 1);  // the ACKing adapter is behind: still waiting
+    CHECK(r.out.size() == from + 2 && r.f.failed_blocks == 0);
+    r.push(fr.src[4]);  // late: now the parity rebuilds 2, 6 and 8
+    CHECK(r.out.size() == from + 12 && sources_out(r, from, fr) && r.f.recovered == 3);
+    r.f.reach(l);
+    CHECK(r.f.failed_blocks == 0 && r.out.size() == from + 12);
+  }
+  {  // ...and without that copy, reaching L gives the gaps up.
+    Stream s;
+    s.last = true;
+    Rig r;
+    r.f.hold_l = true;
+    r.push(s.frame({{8, 2}}));
+    const size_t from = r.out.size();
+    r.push(s.frame({{12, 3}}), {2, 4, 6, 8});
+    r.f.reach(r.counter);
+    CHECK(r.out.size() == from + 8 && r.f.failed_blocks == 1 && r.f.due_us(r.t) == UINT64_MAX);
   }
   return check_done("fec");
 }
