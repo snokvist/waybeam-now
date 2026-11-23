@@ -37,6 +37,15 @@ check "TX power -40 saved" 'okis "$r" True && grep -qx "TXPWR_QDB=\"-40\"" "$R/e
 check "GET shows it" '[ "$(get | js "d[\"txpwr_qdb\"]")" = -40 ]'
 post 'action=txpwr&qdb=0' > /dev/null
 check "TX power 0 (the chip default) saved" 'grep -qx "TXPWR_QDB=\"0\"" "$R/etc/waybeam-now/now_link.conf"'
+N=$R/etc/waybeam-now/now_link.conf
+sed -i '/^TXPWR_QDB=/d' "$N"
+r=$(post 'action=txpwr&qdb=-20')
+check "an older now_link.conf gains TXPWR_QDB once" 'okis "$r" True && [ "$(grep -c "^TXPWR_QDB=" "$N")" = 1 ] && grep -qx "TXPWR_QDB=\"-20\"" "$N"'
+sed -i '/^TXPWR_QDB=/d' "$N"
+before=$(sums)
+r=$(post 'action=txpwr&qdb=-40%3Breboot')
+check "...but a bad value is still refused, no line added" 'okis "$r" False && [ "$(sums)" = "$before" ]'
+echo 'TXPWR_QDB="0"' >> "$N"
 
 r=$(post 'action=service&name=osd&enabled=1&uart=%2Fdev%2FttyS2')
 check "OSD on ttyS2" '[ "$(printf %s "$r" | js "d[\"ok\"]")" = True ] && grep -qx "UART=\"/dev/ttyS2\"" "$R/etc/waybeam-now/wbn_osd.conf"'
