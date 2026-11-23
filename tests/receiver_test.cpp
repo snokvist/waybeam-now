@@ -389,5 +389,21 @@ int main() {
     in(1, true, 0xBBBB);  // a restarted sender: 201 was the ear's alone
     CHECK(rx.ear_only() == 2);
   }
+  // acker_reached: the ACKing adapter has heard this video counter or a later one.
+  {
+    Receiver rx(kId, 1);
+    auto in = [&rx](uint32_t c, bool acker) {
+      auto f = data(0xAAAA, c);
+      return rx.on_frame(f.data(), f.size(), acker);
+    };
+    in(5, true);
+    in(6, false);
+    in(7, false);  // the ear is ahead
+    CHECK(rx.acker_reached(5) && !rx.acker_reached(6) && !rx.acker_reached(7) && !rx.acker_reached(8));
+    in(6, true);  // the acker's own copy, a duplicate: it has reached 6
+    CHECK(rx.acker_reached(6) && !rx.acker_reached(7));
+    in(9, true);  // or a later one: past 7
+    CHECK(rx.acker_reached(7) && rx.acker_reached(9) && !rx.acker_reached(10));
+  }
   return check_done("receiver");
 }

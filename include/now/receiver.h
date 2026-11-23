@@ -53,6 +53,7 @@ struct Verdict {
   bool rc = false;  // from the peer's RC slot (D32)
   const uint8_t* payload = nullptr;
   size_t payload_len = 0;
+  uint32_t counter = 0;
   // Receipt: the decoded receipt and its sequence number, for the sender side.
   Receipt receipt;
   uint32_t receipt_seq = 0;
@@ -143,6 +144,7 @@ class Receiver {
       v.rc = rc;
       v.payload = f->payload;
       v.payload_len = f->payload_len - (video ? 0 : kTagLen);
+      v.counter = h.counter;
       return v;
     }
     // §7.7
@@ -187,6 +189,13 @@ class Receiver {
   uint32_t nonce() const { return nonce_; }
   uint64_t rc_delivered() const { return rc_delivered_; }
   uint64_t rc_lost() const { return rc_lost_; }  // gaps in the RC counter, within one sender epoch
+  // The ACKing adapter has heard video counter c or a later one (an ear's L
+  // waits for it, FecFilter::hold_l); past the 64-counter window, assumed.
+  bool acker_reached(uint32_t c) const {
+    if (c > highest_) return false;
+    const uint32_t d = highest_ - c;
+    return d >= 64 || (seen_[0] & ((uint64_t(2) << d) - 1)) != 0;
+  }
   uint64_t late() const { return late_; }  // video delivered below `highest` (out of order), within 64
   uint64_t ear_only() const { return ear_only_; }  // counters only the ear heard, once 64 behind
 

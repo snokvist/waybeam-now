@@ -23,7 +23,7 @@ bool is_parity(const uint8_t* d, size_t n) {
 
 uint32_t FecFilter::ext(uint16_t seq) const { return next_ + uint32_t(int16_t(uint16_t(seq - uint16_t(next_)))); }
 
-void FecFilter::push(const uint8_t* d, size_t n, uint64_t now_us) {
+void FecFilter::push(const uint8_t* d, size_t n, uint64_t now_us, uint32_t counter) {
   if (n < 12 || (d[0] & 0xC0) != 0x80) return emit_(d, n);
   const uint32_t ssrc = be32(d + 8);
   if (is_parity(d, n)) {
@@ -39,7 +39,7 @@ void FecFilter::push(const uint8_t* d, size_t n, uint64_t now_us) {
     }
     resync(get_be16(d + 16), be32(d + 4), now_us);
     if (earlier(be32(d + 4))) return;  // an earlier frame's parity, late: its frame is released
-    return parity(d, n, now_us);
+    return parity(d, n, now_us, counter);
   }
   if (!have_ssrc_ || ssrc != ssrc_) return emit_(d, n);
   resync(get_be16(d + 2), be32(d + 4), now_us);
@@ -57,6 +57,7 @@ void FecFilter::push(const uint8_t* d, size_t n, uint64_t now_us) {
   if (e < next_) return void(late_dropped++);
   if (!pkts_.try_emplace(e, d, d + n).second) return;  // a duplicate of one held
   held_bytes_ += n;
+  if (blk_.k && !blk_.done && e - blk_.base < blk_.k) try_decode();  // late, after its parity (an ear)
   drain(now_us);
 }
 
@@ -77,7 +78,7 @@ void FecFilter::new_frame(uint32_t ts) {
   ts_ = ts;
 }
 
-void FecFilter::parity(const uint8_t* d, size_t n, uint64_t now_us) {
+void FecFilter::parity(const uint8_t* d, size_t n, uint64_t now_us, uint32_t counter) {
   new_frame(be32(d + 4));
   frame_parity_ = true;
   const uint32_t base = ext(get_be16(d + 16));
@@ -97,9 +98,17 @@ void FecFilter::parity(const uint8_t* d, size_t n, uint64_t now_us) {
   // L: no more parity for this frame, so its gaps are final now. Also when
   // this block was decoded already: a later one may have had no parity.
   if (d[13] & kFecLast) {
-    give_up(end_all());
-    blk_.done = true;
+    l_wait_ = true;
+    l_counter_ = counter;
+    if (!hold_l) close_at_l();
   }
+}
+
+void FecFilter::close_at_l() {
+  if (!l_wait_) return;
+  give_up(end_all());
+  blk_.done = true;
+  l_wait_ = false;
 }
 
 void FecFilter::try_decode() {
@@ -182,6 +191,7 @@ void FecFilter::end_frame() {
   frame_parity_ = false;
   pkts_.clear();
   blk_ = Block{};
+  l_wait_ = false;
 }
 
 void FecFilter::tick(uint64_t now_us) {

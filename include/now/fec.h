@@ -54,9 +54,16 @@ class FecFilter {
   using Emit = std::function<void(const uint8_t*, size_t)>;
   explicit FecFilter(Emit emit) : emit_(std::move(emit)) {}
 
-  void push(const uint8_t* d, size_t n, uint64_t now_us);
+  void push(const uint8_t* d, size_t n, uint64_t now_us, uint32_t counter = 0);  // counter: the link frame's
   void tick(uint64_t now_us);             // the stall backstop
   uint64_t due_us(uint64_t now_us) const;  // until tick() is needed; UINT64_MAX when nothing waits
+  // With an ear (proposed D35), L waits for the ACKing adapter, whose retries
+  // can still fill a gap the ear's copy of L would close: l_waiting() is the
+  // L's counter, and the caller closes once that adapter has reached it. A
+  // new frame closes anyway.
+  bool hold_l = false;
+  uint32_t l_waiting() const { return l_wait_ ? l_counter_ : 0; }
+  void close_at_l();
 
   uint64_t recovered = 0;      // source packets rebuilt from parity
   uint64_t parity_pkts = 0;    // parity datagrams received
@@ -64,7 +71,7 @@ class FecFilter {
   uint64_t late_dropped = 0;   // sources come after their frame or block was released (two adapters reorder)
 
  private:
-  void parity(const uint8_t* d, size_t n, uint64_t now_us);
+  void parity(const uint8_t* d, size_t n, uint64_t now_us, uint32_t counter);
   void new_frame(uint32_t ts);
   void resync(uint16_t seq, uint32_t ts, uint64_t now_us);
   bool earlier(uint32_t ts) const { return int32_t(ts - ts_) < 0; }  // than the current frame
@@ -79,9 +86,9 @@ class FecFilter {
   Emit emit_;
   bool armed() const { return since_parity_ < kFecArmFrames; }
 
-  bool have_ssrc_ = false, frame_parity_ = false;
+  bool have_ssrc_ = false, frame_parity_ = false, l_wait_ = false;
   unsigned since_parity_ = kFecArmFrames;  // frames ended without parity since the last with
-  uint32_t ssrc_ = 0, ts_ = 0, next_ = 0;  // next_: the next source to forward (extended seq)
+  uint32_t ssrc_ = 0, ts_ = 0, next_ = 0, l_counter_ = 0;  // next_: the next source to forward (extended seq)
   uint8_t pt_ = 96;
   std::map<uint32_t, std::vector<uint8_t>> pkts_;  // the current frame's sources, by extended seq
   size_t held_bytes_ = 0;                          // of pkts_ at or after next_

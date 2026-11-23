@@ -116,7 +116,8 @@ struct Rig {
   std::vector<Bytes> out;
   FecFilter f{[this](const uint8_t* p, size_t n) { out.emplace_back(p, p + n); }};
   uint64_t t = 1000000;
-  void push(const Bytes& b) { f.push(b.data(), b.size(), t); }
+  uint32_t counter = 0;  // the link frame's, one per datagram
+  void push(const Bytes& b) { f.push(b.data(), b.size(), t, ++counter); }
   // Push a frame, skipping the source indices in `lose`.
   void push(const Stream::Frame& fr, std::vector<unsigned> lose = {}, bool parity = true) {
     for (unsigned i = 0; i < fr.src.size(); i++)
@@ -438,6 +439,39 @@ int main() {
     r.push(a.par[0]);                       // and a's parity again, late
     for (const auto& p : b.par) r.push(p);  // b's parity rebuilds 3
     CHECK(r.out.size() == from + 8 && sources_out(r, from, b) && r.f.failed_blocks == 0);
+  }
+  {  // With an ear, L waits for the ACKing adapter: a late source (its retry)
+     // can still make the block whole; the caller closes once it has reached L.
+    Stream s;
+    s.last = true;
+    Rig r;
+    r.f.hold_l = true;
+    r.push(s.frame({{8, 2}}));
+    const size_t from = r.out.size();
+    const Stream::Frame fr = s.frame({{12, 3}});
+    r.push(fr, {2, 4, 6, 8});  // one too many lost: L waits, nothing given up
+    const uint32_t l = r.f.l_waiting();
+    CHECK(l == r.counter && r.out.size() == from + 2 && r.f.failed_blocks == 0);
+    r.push(fr.src[4]);  // late: now the parity rebuilds 2, 6 and 8
+    CHECK(r.out.size() == from + 12 && sources_out(r, from, fr) && r.f.recovered == 3);
+    r.f.close_at_l();
+    CHECK(r.f.l_waiting() == 0 && r.f.failed_blocks == 0 && r.out.size() == from + 12);
+  }
+  {  // ...and without that copy, closing gives up the gaps then.
+    Stream s;
+    s.last = true;
+    Rig r;
+    r.f.hold_l = true;
+    r.push(s.frame({{8, 2}}));
+    const size_t from = r.out.size();
+    r.push(s.frame({{12, 3}}), {2, 4, 6, 8});
+    r.f.close_at_l();
+    CHECK(r.out.size() == from + 8 && r.f.failed_blocks == 1 && r.f.l_waiting() == 0);
+    const Stream::Frame nx = s.frame({{8, 2}});  // a new frame ends a wait too
+    r.push(nx, {1, 2, 3});
+    CHECK(r.f.l_waiting() != 0 && r.out.size() == from + 8 + 1);  // 1..3 lost, r = 2: held
+    r.push(s.frame({{8, 2}}));
+    CHECK(r.f.l_waiting() != 0 && r.f.failed_blocks == 2 && r.out.size() == from + 8 + 5 + 8);
   }
   return check_done("fec");
 }

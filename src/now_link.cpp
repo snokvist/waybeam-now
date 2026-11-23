@@ -643,6 +643,7 @@ int main(int argc, char** argv) {
   RxFrame fr;
   // Received video goes through the venc FEC filter (D3): this thread only.
   FecFilter fec([&out](const uint8_t* p, size_t n) { out[1].send(p, n); });
+  fec.hold_l = ear != nullptr;
   // D31: the scan (src/scan.h) runs on this thread; the radio calls are here.
   Scan scan;
   SyncedJump jump;  // D32, below
@@ -938,7 +939,7 @@ int main(int argc, char** argv) {
       if (armed) jump_log("armed", armed);
       // Outside the lock, never blocking (§5.6); the payload lives in `fr`.
       if (v.kind == Verdict::Kind::Deliver) {
-        if (v.video) fec.push(v.payload, v.payload_len, fr.t_us);
+        if (v.video) fec.push(v.payload, v.payload_len, fr.t_us, v.counter);
         else if (tun_fd < 0) out[0].send(v.payload, v.payload_len);
         else {
           const bool ok = write(tun_fd, v.payload, v.payload_len) == long(v.payload_len);
@@ -948,6 +949,12 @@ int main(int argc, char** argv) {
           st.tun.rx_bytes += ok ? v.payload_len : 0;
         }
       }
+    }
+    if (const uint32_t l = fec.l_waiting()) {  // the ACKing adapter has reached the L (its copy or later)
+      std::unique_lock<std::mutex> lk(st.mu);
+      const bool reached = st.link.receiver().acker_reached(l);
+      lk.unlock();
+      if (reached) fec.close_at_l();
     }
     const uint64_t now = now_us();
     fec.tick(now);
