@@ -71,11 +71,11 @@ static const char* reason(unsigned r) {
 
 size_t rc_osd_tick(rc_osd* o, const rc_seen* s, uint64_t now_us, uint8_t* out) {
   const uint64_t dt = now_us - o->rate_us;
-  if (dt >= 1000000) {  // the rates, per whole second
+  if (dt >= 1000000) {  // the rates, rounded: a window runs a tick's latency over 1 s
     if (o->rate_us) {
-      o->hz = (unsigned)((s->rc_n - o->rate_n) * 1000000u / dt);
-      o->fps = (unsigned)((o->vid_n - o->vid_rate_n) * 1000000u / dt);
-      o->kbps = (unsigned)(o->vid_bytes * 8000u / dt);
+      o->hz = (unsigned)(((s->rc_n - o->rate_n) * 1000000u + dt / 2) / dt);
+      o->fps = (unsigned)(((o->vid_n - o->vid_rate_n) * 1000000u + dt / 2) / dt);
+      o->kbps = (unsigned)((o->vid_bytes * 8000u + dt / 2) / dt);
     }
     o->rate_us = now_us;
     o->rate_n = s->rc_n;
@@ -104,7 +104,8 @@ size_t rc_osd_tick(rc_osd* o, const rc_seen* s, uint64_t now_us, uint8_t* out) {
   }
   if (o->vid_n) {
     if (fresh(o->vid_n, o->vid_us, now_us)) {
-      snprintf(l, sizeof l, "VID %uFPS %u.%uMBPS", o->fps, o->kbps / 1000, o->kbps / 100 % 10);
+      const unsigned dm = (o->kbps + 50) / 100;  // 0.1 Mbit/s, rounded
+      snprintf(l, sizeof l, "VID %uFPS %u.%uMBPS", o->fps, dm / 10, dm % 10);
       put_right(&b, 1, 0, l);
     } else {
       put_right(&b, 1, RC_OSD_RED, "VID --");

@@ -385,6 +385,9 @@ int main() {
     for (int i = 0; i < 100; i++, t += 9000) rc_osd_local(&o, good.data(), good.size(), t);
     g = draw(tick(&o, &s, 5100000));  // 100 frames in a 2 s window
     CHECK(g.row[1] == std::string(35, ' ') + "VID 50FPS 4.0MBPS");
+    for (int i = 0; i < 100; i++, t += 9000) rc_osd_local(&o, good.data(), good.size(), t);
+    g = draw(tick(&o, &s, 6100300));  // a tick 300 us late: 100, not 99
+    CHECK(g.row[1] == std::string(34, ' ') + "VID 100FPS 8.0MBPS");
     g = draw(tick(&o, &s, t + 2000000));  // 2 s without a frame: red
     CHECK(g.row[1] == std::string(46, ' ') + "VID --" && g.page[1][46] == '3');
   }

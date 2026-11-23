@@ -120,6 +120,9 @@ check "sticks off twice: one --no-sticks" 'grep -qx "ARGS=\"--bind 10.5.0.10 --s
 check "GET shows sticks off, tunnel on" '[ "$(get | js "d[\"rc\"][\"sticks\"], d[\"rc\"][\"tunnel\"]")" = "False True" ]'
 post 'action=mode&mode=wbnow&tunnel=1&sticks=1' > /dev/null
 check "sticks on removes only --no-sticks" 'grep -qx "ARGS=\"--bind 10.5.0.10 --stats-s 5 --bind 10.5.0.1\"" "$RCC" && [ "$(get | js "d[\"rc\"][\"sticks\"]")" = True ]'
+sed -i 's/^ARGS=.*/ARGS="--no-sticks --no-sticks --stats-s 5"/' "$RCC"
+post 'action=mode&mode=wbnow&tunnel=0&sticks=1' > /dev/null
+check "sticks on clears a hand-doubled --no-sticks" 'grep -qx "ARGS=\"--stats-s 5\"" "$RCC"'
 sed -i 's/^ARGS=.*/ARGS="--stats-s 5" # hand/' "$RCC"
 before=$(sums)
 r=$(post 'action=mode&mode=off')

@@ -143,7 +143,7 @@ mode)
 	{ conf_plain mode MODE && conf_plain mode UART && conf_plain rc ARGS; } ||
 		reply false "wbn_mode.conf, or ARGS in wbn_rc.conf, is not in KEY=\"value\" form; edit it by hand"
 	# "RC only through the tunnel" (wbn_rc's input) and "Show sticks" (its OSD).
-	args=$(printf ' %s ' "$(conf_get rc ARGS)" | sed 's/ --bind 10\.5\.0\.1 / /g; s/ --no-sticks / /g; s/^ *//; s/ *$//')
+	args=$(printf ' %s ' "$(conf_get rc ARGS)" | sed -e :a -e 's/ --bind 10\.5\.0\.1 / /' -e 's/ --no-sticks / /' -e ta -e 's/^ *//; s/ *$//')
 	[ "$(field tunnel)" = 1 ] && args="${args:+$args }--bind 10.5.0.1"
 	[ "$(field sticks)" = 0 ] && args="${args:+$args }--no-sticks"
 	safe "$args" || reply false "ARGS in wbn_rc.conf holds characters this page will not rewrite"
