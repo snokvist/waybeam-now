@@ -1,13 +1,16 @@
 #!/bin/sh
-# Builds the now_link install bundle (docs/DISTRIBUTION.md §5):
-#   packaging/mkbundle.sh <now_link, stripped> <out dir> <BUILD_PLATFORM>...
-# writes <out dir>/waybeam-now-<version>-<first platform>.tar, holding
+# Builds the install bundle (docs/DISTRIBUTION.md §5):
+#   packaging/mkbundle.sh <bin dir> <out dir> <BUILD_PLATFORM>...
+# <bin dir> holds the stripped now_link, and wbn_rc and wbn_osd when the
+# bundle carries them (each with its init script and conf). It writes
+# <out dir>/waybeam-now-<version>-<first platform>.tar, holding
 # install.sh, MANIFEST and files/ at their camera paths. The camera's busybox
 # tar has no -z, so the tar is plain.
 
 set -eu
-[ $# -ge 3 ] || { echo "usage: $0 <now_link> <out dir> <BUILD_PLATFORM>..." >&2; exit 2; }
+[ $# -ge 3 ] || { echo "usage: $0 <bin dir> <out dir> <BUILD_PLATFORM>..." >&2; exit 2; }
 BIN=$1 OUT=$2
+[ -f "$BIN/now_link" ] || { echo "$0: no $BIN/now_link" >&2; exit 2; }
 shift 2
 PKG=$(cd "$(dirname "$0")" && pwd)
 VERSION=$(git -C "$PKG" describe --always --dirty)
@@ -16,10 +19,22 @@ STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 ROOT=$STAGE/$NAME
 
-install -D -m 0755 "$BIN" "$ROOT/files/usr/bin/now_link"
+install -D -m 0755 "$BIN/now_link" "$ROOT/files/usr/bin/now_link"
 install -D -m 0755 "$PKG/S96waybeam-now" "$ROOT/files/etc/init.d/S96waybeam-now"
 install -D -m 0644 "$PKG/now_link.conf" "$ROOT/files/etc/waybeam-now/now_link.conf"
 install -D -m 0600 "$PKG/psk" "$ROOT/files/etc/waybeam-now/psk"
+# wbn_rc and wbn_osd: one init script, installed under the name that picks
+# the program.
+if [ -f "$BIN/wbn_rc" ]; then
+	install -D -m 0755 "$BIN/wbn_rc" "$ROOT/files/usr/bin/wbn_rc"
+	install -D -m 0755 "$PKG/wbn-service" "$ROOT/files/etc/init.d/S97wbn-rc"
+	install -D -m 0644 "$PKG/wbn_rc.conf" "$ROOT/files/etc/waybeam-now/wbn_rc.conf"
+fi
+if [ -f "$BIN/wbn_osd" ]; then
+	install -D -m 0755 "$BIN/wbn_osd" "$ROOT/files/usr/bin/wbn_osd"
+	install -D -m 0755 "$PKG/wbn-service" "$ROOT/files/etc/init.d/S98wbn-osd"
+	install -D -m 0644 "$PKG/wbn_osd.conf" "$ROOT/files/etc/waybeam-now/wbn_osd.conf"
+fi
 install -m 0755 "$PKG/install.sh" "$ROOT/install.sh"
 {
 	echo "VERSION=$VERSION"

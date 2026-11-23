@@ -1,0 +1,116 @@
+#!/bin/sh
+# The camera's CRSF RC relay, installed as S97wbn-rc, or its MSP OSD,
+# installed as S98wbn-osd: one script, and the name it runs under picks the
+# program (docs/DISTRIBUTION.md §4).
+#
+# - Off by default: refuses while its conf names no UART.
+# - Refuses while waybeam_hub runs (it drives the same UART and overlay), and
+#   while the other program runs on the same UART: one UART carries CRSF RC
+#   or MSP DisplayPort, never both. At boot S97 comes first, so the OSD is
+#   the one refused.
+# - Restarts the program 2 s after it exits, but never after a death by
+#   signal (an overlay owner that crashed leaves the SigmaStar MMU faulting,
+#   a burst of read faults, and a respawn would crash the same way again) nor
+#   after exit 2 (a usage error: a bad ARGS would only repeat).
+# - Refuses while the program already runs outside its service (a bench run).
+# - Stop sends SIGTERM and waits up to 10 s for the program and its respawn
+#   loop (an overlay build takes ~4 s); it never escalates, since SIGKILL
+#   mid-teardown can wedge the media stack. A program still running is
+#   reported, stop exits 1, and a later start still sees it.
+# - stdout (the counters) is not kept; warnings go to /tmp/<program>.log,
+#   cut back past 64 KB at each restart.
+
+# shellcheck disable=SC1090,SC2030,SC2031 # confs are sourced; uart_of reads one in a subshell
+case "$(basename "$0")" in
+	*wbn-rc) NAME=wbn_rc OTHER=wbn_osd ;;
+	*wbn-osd) NAME=wbn_osd OTHER=wbn_rc ;;
+	*) echo "run as S97wbn-rc or S98wbn-osd"; exit 1 ;;
+esac
+DIR=/etc/waybeam-now
+CONF=$DIR/$NAME.conf
+DAEMON=/usr/bin/$NAME
+LOG=/tmp/$NAME.log
+STOPFLAG=/tmp/$NAME.stop
+LOOPPID=/tmp/$NAME.loop.pid
+
+uart_of() { (UART=; [ -f "$DIR/$1.conf" ] && . "$DIR/$1.conf"; echo "$UART"); }
+# The program runs, or its service's loop does (it may be in its 2 s sleep).
+# (busybox's kill -0 "" succeeds, so an absent pid file must not reach it.)
+loop_alive() { p=$(cat "/tmp/$1.loop.pid" 2>/dev/null) && [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
+running() { pidof "$1" >/dev/null 2>&1 || loop_alive "$1"; }
+
+start() {
+	[ -f "$CONF" ] || { echo "$NAME: no $CONF"; return 1; }
+	. "$CONF"
+	[ -n "$UART" ] || { echo "$NAME: UART unset in $CONF, not starting"; return 1; }
+	if pidof waybeam_hub >/dev/null 2>&1; then
+		echo "$NAME: waybeam_hub drives the FC UART and overlay, not starting"
+		return 1
+	fi
+	if [ "$(uart_of "$OTHER")" = "$UART" ] && running "$OTHER"; then
+		echo "$NAME: $OTHER already uses $UART, not starting"
+		return 1
+	fi
+	if loop_alive "$NAME"; then
+		# A stop that timed out: the program still has its SIGTERM and will end.
+		[ -f "$STOPFLAG" ] && { echo "$NAME: still stopping (stop failed), not starting"; return 1; }
+		echo "$NAME already running"
+		return 0
+	fi
+	if pidof "$NAME" >/dev/null 2>&1; then
+		echo "$NAME: already runs outside its service, not starting"
+		return 1
+	fi
+	if [ "$NAME" = wbn_rc ]; then
+		set -- --uart "$UART"
+	else
+		[ -f "$FONT" ] || { echo "$NAME: no font at $FONT (FONT in $CONF), not starting"; return 1; }
+		set -- --msp-uart "$UART" --font "$FONT"
+		[ -f "$FONT_1080" ] && set -- "$@" --font-1080 "$FONT_1080"
+	fi
+	printf "Starting %s: " "$NAME"
+	rm -f "$STOPFLAG"
+	(
+		while [ ! -f "$STOPFLAG" ]; do
+			[ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 65536 ] && tail -c 16384 "$LOG" > "$LOG.1" && mv "$LOG.1" "$LOG"
+			# shellcheck disable=SC2086 # ARGS is a list of options
+			"$DAEMON" "$@" $ARGS > /dev/null 2>> "$LOG"
+			rc=$?
+			echo "$(date) $NAME exited $rc" >> "$LOG"
+			if [ $rc -gt 128 ] || [ $rc -eq 2 ]; then
+				echo "$(date) $NAME: not restarting (signal death or usage error)" >> "$LOG"
+				rm -f "$LOOPPID"
+				break
+			fi
+			[ -f "$STOPFLAG" ] || sleep 2
+		done
+	) < /dev/null > /dev/null 2>&1 &  # detached: a start over SSH returns
+	echo $! > "$LOOPPID"
+	echo "OK"
+}
+
+stop() {
+	printf "Stopping %s: " "$NAME"
+	touch "$STOPFLAG"
+	killall "$NAME" 2>/dev/null  # SIGTERM only, never escalated
+	i=0
+	while running "$NAME" && [ $i -lt 20 ]; do
+		sleep 0.5
+		# Again each step: a respawn starting as the flag was set missed the first.
+		killall "$NAME" 2>/dev/null
+		i=$((i + 1))
+	done
+	if pidof "$NAME" >/dev/null 2>&1; then
+		echo "FAILED: $NAME still runs 10 s after SIGTERM"
+		return 1
+	fi
+	rm -f "$LOOPPID"
+	echo "OK"
+}
+
+case "$1" in
+	start) start ;;
+	stop) stop ;;
+	restart) stop && start ;;
+	*) echo "Usage: $0 {start|stop|restart}"; exit 1 ;;
+esac
