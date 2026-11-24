@@ -79,6 +79,7 @@ struct Opts {
   std::string video_in, control_in, video_out, control_out;
   std::vector<std::string> statement_out;
   uint16_t http_port = kHealthHttpPort;  // 0: no health page
+  bool http_local = false;               // D38: the page on 127.0.0.1 only
   unsigned tx_report = 8;  // a TX report on every Nth frame; 0: none (ARCHITECTURE §8, D25)
   unsigned retry = RadioCfg{}.retry_limit;  // the chip's retry limit (D33)
   bool mute = false;       // bench: no ACKs, no receipts, so the peer stays down and sends blind (D23)
@@ -138,6 +139,7 @@ void usage() {
                "                       to and from the camera's port 14550, for the first local sender only\n"
                "  --statement-out PATH send the capacity statement here every 100 ms (repeatable)\n"
                "  --http-port N        the link health page and /health JSON (default 8093; 0 = off)\n"
+               "  --http-local         the health page on 127.0.0.1 only, not every network (D38)\n"
                "  --retry N            the chip's retry limit, 1..16 (default 7, D33)\n"
                "  --tx-report N        a chip TX report on every Nth frame, the health report's airings\n"
                "                       and chip-drop sensor (default 8; 0 = off)\n"
@@ -171,6 +173,7 @@ bool parse(int argc, char** argv, Opts* o) {
     else if (a == "--control-out" && (v = val())) o->control_out = v;
     else if (a == "--statement-out" && (v = val())) o->statement_out.push_back(v);
     else if (a == "--http-port" && (v = val())) o->http_port = uint16_t(std::atoi(v));
+    else if (a == "--http-local") o->http_local = true;
     else if (a == "--tx-report" && (v = val())) o->tx_report = unsigned(std::atoi(v));
     else if (a == "--retry" && (v = val())) {
       char* end = nullptr;
@@ -474,7 +477,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     stop = true;  // exit 0; the service loop starts now_link on the pick
     return {"200 OK", "saved; restarting\n"};
   });
-  if (o.http_port && !http.start(o.http_port, &err))
+  if (o.http_port && !http.start(o.http_port, o.http_local, &err))
     logger->warn("health page off: {}", err);  // the link runs without it
   const uint32_t epoch = draw_epoch();
   std::printf("{\"ev\":\"up\",\"chip\":\"%s\",\"adapter\":\"%s\",\"role\":%u,\"link_id\":\"%04x\",\"channel\":%u,"
