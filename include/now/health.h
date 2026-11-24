@@ -86,9 +86,7 @@ inline Health assess(const HealthSample& a, const HealthSample& b) {
   if (lossy(h.tx_lost, h.tx_delivered + h.tx_lost)) h.reasons |= kHealthTxLost;
   if (h.airings_per_frame > kHealthAiringsMax) h.reasons |= kHealthRetries;
   if (h.chip_drops) h.reasons |= kHealthChipDrops;
-  // D37: while the radio keeps up the reader empties venc's socket after
-  // every frame; a second of video that never emptied it means venc is
-  // stalling or dropping frames, which only venc can count.
+  // D37: video, but venc's socket never emptied: venc is stalling or cutting frames.
   const bool backlog = d(a.video_in, b.video_in) && !d(a.drains, b.drains);
   if (h.host_drops || backlog) h.reasons |= kHealthHostDrops;
   if (lossy(h.rx_lost, d(a.rx_highest, b.rx_highest))) h.reasons |= kHealthRxLost;

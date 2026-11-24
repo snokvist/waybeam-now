@@ -60,7 +60,6 @@ using namespace now;
 namespace {
 
 constexpr uint64_t kReceiptIntervalUs = Link::kReceiptIntervalMs * 1000;
-constexpr int kVideoQlen = 48;                   // D37: the video socket's depth, ~65 ms at 8 Mbit/s
 constexpr uint64_t kStatementIntervalUs = 100000;  // WIRE §9
 
 struct Opts {
@@ -223,7 +222,7 @@ struct State {
   uint64_t in_bad = 0;         // empty or oversize datagrams (WIRE §4), not sent
   uint64_t in_stale = 0;       // queued in the kernel before the reader started, dropped
   uint64_t in_held_us = 0;     // time the reader held video (D37)
-  uint64_t in_drains = 0;      // times the reader emptied the video socket (D37)
+  std::atomic<uint64_t> in_drains{0};  // times the reader emptied the video socket (D37)
   bool video_held = false;     // the reader holds video: the sender's next video pop wakes it
   // The tunnel (D32): packets and bytes from wbn0 to the link and from the
   // link to wbn0; drops at the bulk and port-14550 caps; failed writes.
@@ -321,13 +320,13 @@ int main(int argc, char** argv) {
     std::string err;
     if (in_path[i]->empty()) continue;
     const int sys = qlen;
-    const bool set = Stream(i) == Stream::Video && sys >= 0 && set_unix_max_dgram_qlen(kVideoQlen);
+    const bool set = Stream(i) == Stream::Video && sys >= 0 && set_unix_max_dgram_qlen(TxQueues::kVideoSocketQlen);
     const bool bound = in[i].bind(*in_path[i], &err);
     if (set) {
-      qlen = kVideoQlen;
+      qlen = TxQueues::kVideoSocketQlen;
       if (!set_unix_max_dgram_qlen(sys)) logger->warn("could not put net.unix.max_dgram_qlen back to {}", sys);
     } else if (Stream(i) == Stream::Video) {
-      logger->warn("could not set net.unix.max_dgram_qlen to {} for the video socket", kVideoQlen);
+      logger->warn("could not set net.unix.max_dgram_qlen to {} for the video socket", TxQueues::kVideoSocketQlen);
     }
     if (!bound) {
       std::fprintf(stderr, "%s\n", err.c_str());
@@ -458,7 +457,7 @@ int main(int argc, char** argv) {
 
   // Reader: input sockets -> stream queues. Video holds (D37): while its
   // queue is full the reader leaves the video socket unread, so the backlog
-  // waits in the kernel (kVideoQlen deep) and the encoder stalls behind it.
+  // waits in the kernel (TxQueues::kVideoSocketQlen deep) and the encoder stalls behind it.
   // Control never holds: a full queue drops its oldest (D5).
   // D37: the sender wakes a holding reader through this when it takes video.
   const int room_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
@@ -567,10 +566,12 @@ int main(int argc, char** argv) {
           st.cv.notify_one();
           if (s == Stream::Video && st.link.queues().video_full()) break;  // D37: hold; the rest waits in the kernel
         }
-        if (s == Stream::Video && len < 0) {  // emptied: the radio kept up with what venc sent
-          std::lock_guard<std::mutex> lk(st.mu);
-          st.in_drains++;
-        }
+        // D37: emptied, the radio kept up with what venc sent. A frame's last
+        // datagram often fills the queue and ends the loop on the hold, so
+        // look at the socket then too.
+        pollfd e{p[i].fd, POLLIN, 0};
+        if (s == Stream::Video && (len == DgramIn::kNone || (len >= 0 && ::poll(&e, 1, 0) == 0)))
+          st.in_drains.fetch_add(1, std::memory_order_relaxed);
       }
     }
   });
@@ -669,7 +670,7 @@ int main(int argc, char** argv) {
     hs.expired_video = qs.expired[1];
     hs.overflow_video = qs.overflow[1];
     hs.video_in = qs.queued[1];
-    hs.drains = st.in_drains;
+    hs.drains = st.in_drains.load(std::memory_order_relaxed);
     hs.rx_highest = l.receiver().highest();
     hs.rx_unique = l.receiver().unique();
     hs.rx_video = st.rx_delivered[1];
@@ -1130,7 +1131,7 @@ int main(int argc, char** argv) {
         "\"rc\":{\"queued\":%" PRIu64 ",\"replaced\":%" PRIu64 ",\"expired\":%" PRIu64 ",\"sent\":%" PRIu64
         ",\"delivered\":%" PRIu64 ",\"lost\":%" PRIu64 ",\"gap_max_ms\":%" PRIu64 "},",
         sec_n, s.link_up ? "true" : "false", l.video_mcs(), s.queue_ms, s.capacity_kbps,
-        qs.queued[1], qs.queued[0], st.in_bad, st.in_stale, qs.expired[1], qs.expired[0], qs.overflow[1], qs.overflow[0], st.in_held_us / 1000, st.in_drains,
+        qs.queued[1], qs.queued[0], st.in_bad, st.in_stale, qs.expired[1], qs.expired[0], qs.overflow[1], qs.overflow[0], st.in_held_us / 1000, st.in_drains.load(std::memory_order_relaxed),
         st.sent[1], st.sent[0], st.blind, st.send_fail, st.judged_delivered, st.judged_lost, st.judged_retried, st.sec_video_wait_max_ms, st.sec_video_send_max_us,
         st.rx_delivered[1], st.rx_delivered[0], st.rx_dup, st.heard,
         st.rssi_n ? double(st.rssi_sum) / double(st.rssi_n) : 0.0, rc.rx_fcs_host, rc.rx_unverified, rc.rx_stbc, rx_stale, rc.rx_dropped_q, st.rcpt_send_fail,

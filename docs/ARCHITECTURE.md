@@ -280,7 +280,8 @@ quarter-dB units relative to devourer's default for the chip.
   the reader emptied the socket (`in.drains`) are counted. A second of video
   with no drain is the `host_drops` health reason, as venc's own drops are
   invisible here: while the radio keeps up the socket empties after every
-  frame, however busy the air. `queue_ms` and `wait_max_ms` do not
+  frame, however busy the air. A shortfall shorter than a second can pass
+  unseen. `queue_ms` and `wait_max_ms` do not
   include the wait in the socket. A full control queue **drops its oldest
   datagram**, counted, and the new one goes in (D5).
 - **Sender thread.** It sends receipts on their 25 ms timer, then control,

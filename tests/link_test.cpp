@@ -85,7 +85,7 @@ struct Air {
     t++;
     if (video_every && t % uint64_t(video_every) == 0) {
       if (!hold) a->push(Stream::Video, dg(t, ++seq), t);
-      else if (kernel.size() < 48) kernel.push_back(dg(t, ++seq));
+      else if (kernel.size() < size_t(TxQueues::kVideoSocketQlen)) kernel.push_back(dg(t, ++seq));
       else stalled++;
     }
     while (hold && !kernel.empty() && !a->queues().video_full()) {
@@ -284,7 +284,7 @@ int main() {
     air.run(3000, 1);
     const auto& qs = air.a->queues().stats();
     CHECK(qs.expired[1] == 0 && qs.overflow[1] == 0 && air.stalled > 1000 && air.in_order);
-    CHECK(air.video > 1400 && air.max_age <= 2 * (48 + TxQueues::kCap[1]) + 2);
+    CHECK(air.video > 1400 && air.max_age <= 2 * (TxQueues::kVideoSocketQlen + TxQueues::kCap[1]) + 2);
     CHECK(air.stmt.link_up && air.stmt.capacity_kbps == 8000 && air.up_not_cap == 0);
   }
   // The same air with a reader that never holds (the bound as a guard): the

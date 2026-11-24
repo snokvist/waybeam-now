@@ -44,6 +44,7 @@ struct QueueStats {
 class TxQueues {
  public:
   static constexpr size_t kCap[kStreams] = {32, 4, 1};             // control, video, RC
+  static constexpr int kVideoSocketQlen = 48;  // D37: the camera's video socket, ~65 ms at 8 Mbit/s
   static constexpr uint64_t kDeadlineMs[kStreams] = {200, 200, 20};  // control, video, RC
   static constexpr unsigned kAll = bit(Stream::Control) | bit(Stream::Video) | bit(Stream::Rc);
 
