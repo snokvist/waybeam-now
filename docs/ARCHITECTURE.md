@@ -43,7 +43,7 @@ fragmentation, USB batching.
 | D7 | Publish one capacity figure: the cap while the link is up, 0 while it is down; it never follows the radio (2026-11-20, §6). |
 | D8 | Adaptors are separate processes; the boundary must be lean (low-power embedded). |
 | D9 | Its own repository, `snokvist/waybeam-now` (2026-11-19). |
-| D10 | Target adapters: RTL8733BU, RTL8812BU, RTL8812CU, RTL8812EU. The protocol works on their lowest common denominator. 2026-11-21 (operator): plus the RTL8812AU, on either end, and the MT7612U, **ground only**. Only the RTL8733B, 8812A, 8822B, 8822C and 8822E backends program the chip lifetime, so `now_link` refuses any other chip on the end that sends video. The RTL8812AU needed fork work (devourer Jaguar1: data on BE, lifetime, RX filters, TX-report BMC); it skips BE fast retry, which cost it half its saturated throughput, while the lifetime alone still bounds stale video (`docs/BENCH.md`). The MT7612U has no chip lifetime, so it cannot bound stale video (D20), and `now_link` refuses it on the end that sends video. Its ACK timeout is fixed by the chip (D22), and it has no RX filters (D24) and no TX reports (D25). None of these touch the ground's role: video flows camera → ground, and receipts go to the group address and air once. Its MAC strips the FCS, so every frame counts as `unverified` (§7.1). |
+| D10 | Target adapters: RTL8733BU, RTL8812BU, RTL8812CU, RTL8812EU. The protocol works on their lowest common denominator. 2026-11-21 (operator): plus the RTL8812AU, on either end, and the MT7612U, **ground only**. Only the RTL8733B, 8812A, 8822B, 8822C and 8822E backends program the chip lifetime (devourer reports it as `tx_ac_lifetime_ok`, which also needs the 8812A's or 8822B's 3 bulk-OUT endpoints), so `now_link` refuses any other adapter on the end that sends video. The RTL8812AU needed devourer Jaguar1 work (data on BE, lifetime, RX filters, TX-report BMC; upstream since 2026-11-24); it skips BE fast retry, which cost it half its saturated throughput, while the lifetime alone still bounds stale video (`docs/BENCH.md`). The MT7612U has no chip lifetime, so it cannot bound stale video (D20), and `now_link` refuses it on the end that sends video. Its ACK timeout is fixed by the chip (D22), and it has no RX filters (D24) and no TX reports (D25). None of these touch the ground's role: video flows camera → ground, and receipts go to the group address and air once. Its MAC strips the FCS, so every frame counts as `unverified` (§7.1). |
 | D11 | Not a range link: low to medium range with robustness, low latency and versatility. |
 | D12 | The local interface is Unix datagram sockets. No shared memory in the link. (2026-11-20, for now: an output may also be UDP, `udp://A.B.C.D:PORT`. Inputs stay Unix.) |
 | D13 | Two streams, video and one control stream, strict priority, control first. |
@@ -415,18 +415,16 @@ vendored commit (`third_party/README.md`).
 | 8812BU | 8822B | admits a frame in ~28 µs; queues 120+ in the chip | `tx.report` |
 | 8812CU | 8822C | not yet run in this repo | |
 | 8812EU | 8822E | data on BE; 64.8 ms retry chains; send blocks 30–85 ms on a dead peer | `tx.report`; up 4.75 s after open |
-| 8812AU | 8812A (Jaguar1) | data on BE (LOW endpoint), 68 ms lifetime, no BE fast retry (fork); deaf peer: delivered age max 69 ms | `tx.report`; host FCS checked |
+| 8812AU | 8812A (Jaguar1) | data on BE (LOW endpoint), 68 ms lifetime, no BE fast retry (devourer skips it); deaf peer: delivered age max 69 ms | `tx.report`; host FCS checked |
 | MT7612U | MT7612U | ground only (D10): no chip lifetime; control 300/300, 0 retried | no `tx.report`; FCS stripped; cell 2 MCS2 13.2 Mbit/s as receiver |
 
 - **The devourer knobs** (§5.2) make all three measured chips behave alike:
   a 9.2 ms chain on a dead peer, delivered age at the lifetime, and no cost
   on a healthy link.
-  - They live on the snokvist fork of devourer, branch
-    `feature/ac-queue-fast-retry`, and are not in upstream OpenIPC/devourer.
-  - waybeam-now vendors that fork (operator, 2026-11-20). Nothing goes
-    upstream until the whole solution is tested and verified on all four
-    chips; it is then upstreamed as one complete change.
-- **The 8812CU** is the remaining chip to run (cells 1, 2 and the fork
+  - They are in upstream OpenIPC/devourer (#595, #598–#601), which
+    waybeam-now vendors unmodified since 2026-11-24; the snokvist fork that
+    carried them is retired (`third_party/README.md`).
+- **The 8812CU** is the remaining chip to run (cells 1, 2 and the knob
   trial).
 - **Power steps differ about fourfold:**
   - 8733BU: about 1.8 dB per 8 units;
@@ -490,7 +488,7 @@ vendored commit (`third_party/README.md`).
 The first design's cells 1–3 have passed on the 8733BU, 8812BU and 8812EU
 (`docs/BENCH.md`). For the redesign:
 
-1. **The 8812CU:** cells 1 and 2 and the fork trial.
+1. **The 8812CU:** cells 1 and 2 and the knob trial.
 2. **The tail without the bound:** `now_link` at 700 × 1412 B/s for 25 s,
    both directions, knobs on. Pass: p99 under 5 ms, max under 15 ms, 0 lost.
 3. **Freshness after an outage:** stop the receiver for 2 s, and blank it

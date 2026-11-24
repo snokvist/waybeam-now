@@ -341,22 +341,19 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   im.chip = (caps.chip_name && caps.chip_name[0]) ? caps.chip_name : "unknown";
   im.stbc = cfg.stbc && caps.tx.stbc_ok;
   logger->info("now: {} ({}) opened, STBC {}", im.chip, format_adapter_spec(spec), im.stbc ? "on" : "off");
-  // D10/D20: only these backends program the AC lifetime that bounds stale
-  // video (devourer apply_ac_tx_queue; the 8812A from the fork's Jaguar1
-  // change). Any other chip is ground only.
-  static constexpr const char* kSendsVideo[] = {"RTL8733B", "RTL8812A", "RTL8822B", "RTL8822C", "RTL8822E"};
-  const bool realtek =
-      std::any_of(std::begin(kSendsVideo), std::end(kSendsVideo), [&](const char* c) { return im.chip == c; });
-  // own_addr_only is honoured by these generations (DeviceConfig rx), inert elsewhere.
+  // D10/D20: the chip lifetime bounds stale video; devourer reports whether
+  // this adapter programs it (an 8812A or 8822B needs its 3 bulk-OUT
+  // endpoints). Any other adapter is ground only.
+  const bool lifetime = caps.tx_ac_lifetime_ok;
+  // own_addr_only is honoured where devourer has the RX filters, inert elsewhere.
+  im.rx_all = !(caps.rx_mac_filters_ok && dc.rx.own_addr_only);
   using Gen = devourer::ChipGeneration;
   const Gen g = caps.generation;
-  const bool rx_filters = g == Gen::Jaguar1 || g == Gen::Jaguar2 || g == Gen::Jaguar3 || g == Gen::Rtl8733b;
-  im.rx_all = !(rx_filters && dc.rx.own_addr_only);
   im.busy_src = !caps.busy_airtime_ok ? nullptr : g == Gen::Mt7612u ? "chtime" : "clm";
-  if (!realtek) {
+  if (!lifetime) {
     if (cfg.sends_video)
       return fail(im.chip + " has no chip lifetime, so stale video would not expire (D20): ground only (--role 1)");
-    logger->warn("now: {} is ground only (D10); its chip RX filters are inert (D24)", im.chip);
+    logger->warn("now: {} is ground only (D10){}", im.chip, caps.rx_mac_filters_ok ? "" : "; its chip RX filters are inert (D24)");
   }
   return a;
 }

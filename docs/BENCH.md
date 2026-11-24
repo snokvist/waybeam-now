@@ -1910,3 +1910,18 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Held time tracks airtime use,** not a shortfall: it flagged up to half the seconds at a rate the radio carried. A second without a drain marks the shortfall alone.
 - **The one frame-drop second at 10 Mbit/s** held 830 ms with a standing backlog (6 retries) and no frame cut.
 - **RTP against PTS:** within 0.01 ms over 45 s in every arm.
+
+## 2026-11-24 — devourer back on plain upstream (`d76fb90`)
+
+.142 (CV610, 8733BU camera, 720p100 at 8 Mbit/s) and an 8812BU ground on this host (`0bda:b812@6-1`), link 5743 on channel 116; an 8812AU (`0bda:8812@1-1`) listened with `now_bench` on link 0d38 (`own_addr_only` on). One 63 s window per build, ground and camera of the same build.
+
+| | main (fork `661170f`) | plain upstream `d76fb90` |
+|---|---|---|
+| ground video received/s, health | 1101, GOOD 64/64 s | 1114, GOOD 64/64 s |
+| camera delivered/s, lost, retried | 992, 29, 1030 | 1004, 20, 1116 |
+| chip `txr.expired`, retry drops | 17, 29 | 13, 39 |
+| airings per frame | 1.032 | 1.035 |
+| 8812AU foreign frames/s (mean, min–max) | 80 (76–81) | 80 (78–81) |
+
+- **The RTL8812AU keeps RCR_ADF upstream** (the fork cleared it). It changes nothing measurable here: the listener passed the same 80 frames/s (the two ends' group receipts; 855/s with the filter off, 2026-11-21).
+- **New log line:** the 8812AU says once at bring-up that `be_fast_retry` does not apply to it.

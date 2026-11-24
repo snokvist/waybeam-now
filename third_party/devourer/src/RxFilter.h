@@ -1,5 +1,5 @@
 /* Register values for DeviceConfig::Rx::drop_ctrl / own_addr_only, shared by
- * the Jaguar1, Jaguar2, Jaguar3 and RTL8733B monitor RX setups (RCR bits as
+ * the Jaguar2, Jaguar3 and RTL8733B monitor RX setups (RCR bits as
  * hal/hal_com_reg.h RCR_AAP..RCR_AB). */
 #pragma once
 #include <cstdint>
@@ -22,6 +22,19 @@ inline uint32_t monitor_rcr(uint32_t rcr, const DeviceConfig::Rx &rx) {
 /* RXFLTMAP1 (0x06A2, one bit per control subtype) for the monitor setup. */
 inline uint16_t monitor_ctrl_map(const DeviceConfig::Rx &rx) {
   return rx.drop_ctrl ? 0x0000 : 0xFFFF;
+}
+
+/* rx.own_addr_only leaves MACID as the only unicast accept path, and MACID
+ * holds one address. A beamformee arm and an ACK responder each program it,
+ * so the two can only share a session when they name the same address. */
+inline bool own_addr_identity_conflict(const DeviceConfig &cfg,
+                                       const uint8_t beamformee_mac[6]) {
+  if (!cfg.rx.own_addr_only || !cfg.bf.beamformee_of || !cfg.rx.ack_responder)
+    return false;
+  for (int i = 0; i < 6; ++i)
+    if (cfg.rx.ack_responder->bytes[i] != beamformee_mac[i])
+      return true;
+  return false;
 }
 
 } // namespace devourer

@@ -1,3 +1,4 @@
+#include "RxFilter.h"
 #include "RtlJaguar3Device.h"
 #include "TxQueueMap.h"
 #include "AcTxQueue.h"
@@ -112,6 +113,10 @@ void RtlJaguar3Device::Init(Action_ParsedRadioPacket packetProcessor,
    * the TX path (InitWrite, cold + warm); the RX-only
    * Init path has not been measured with it on a ground-station card. */
   _hal.rtw_hal_init(channel);  /* full vendor-source bring-up */
+  /* rtw_hal_init wrote this session's monitor filter maps. A TX-only
+   * InitWrite earlier on this object no longer applies: re-opening the maps
+   * in StartRxLoop would undo the beamformee arm's RXFLTMAP1 below. */
+  _rx_filters_closed = false;
   /* Tune the channel/bandwidth (5/10 MHz ChannelWidth re-clocks to narrowband),
    * then run IQK calibration (it reads RF18 for the tuned channel).
    *
@@ -170,6 +175,11 @@ void RtlJaguar3Device::Init(Action_ParsedRadioPacket packetProcessor,
      * RA has nothing to match. Give the beamformee a known identity here so
      * the sounder can address it; log it for the test harness. */
     static const uint8_t kBfeeMac[6] = {0x00, 0xe0, 0x4c, 0x88, 0x22, 0xce};
+    if (devourer::own_addr_identity_conflict(_cfg, kBfeeMac))
+      throw std::runtime_error(
+          "Jaguar3: rx.own_addr_only cannot serve a beamformee and an ACK "
+          "responder on different addresses (one MACID); give the responder "
+          "the beamformee address 00:e0:4c:88:22:ce");
     for (uint16_t i = 0; i < 6; ++i)
       _device.rtw_write8(0x0610 + i, kBfeeMac[i]);
     /* bf.mu upgrades the responder to an MU beamformee, whose report appends
@@ -194,6 +204,7 @@ void RtlJaguar3Device::Init(Action_ParsedRadioPacket packetProcessor,
       !SetAckResponder(*_cfg.rx.ack_responder)) /* DEVOURER_ACK_RESPONDER */
     throw std::runtime_error(
         "Jaguar3: configured ACK responder could not be armed");
+  apply_ac_tx_queue_knobs();
   apply_replay_wseq(); /* DEVOURER_REPLAY_WSEQ — end of both bring-ups,
                         * like Jaguar2's. */
   if (_cfg.debug.bb_dump) {
@@ -276,6 +287,17 @@ void RtlJaguar3Device::start_rx_loop(Action_ParsedRadioPacket packetProcessor, b
         _device, _logger, devourer::tonemask::Family::JGR3, _channel, 2,
         _cfg.rx.csi_mask ? _cfg.rx.csi_mask->c_str() : nullptr,
         _cfg.rx.nbi ? _cfg.rx.nbi->c_str() : nullptr);
+  }
+
+  /* rx.own_addr_only passes only unicast to MACID, which this bring-up never
+   * programs: say so if nothing has armed an identity by now. */
+  static constexpr uint8_t kNoMac[6] = {};
+  if (_cfg.rx.own_addr_only) {
+    std::lock_guard<std::mutex> lk(_reg_mu); /* against the coex tick */
+    if (devourer::ack::macid_is(_device, kNoMac))
+      _logger->warn("Jaguar3: rx.own_addr_only with MACID 00:00:00:00:00:00: no "
+                    "unicast passes until SetAckResponder or a station or beacon "
+                    "arm sets an identity");
   }
 
   _logger->info("Jaguar3: entering RX loop (kernel-style async URB queue)");
@@ -825,6 +847,27 @@ void RtlJaguar3Device::apply_dpdt_route_8822e() {
   }
 }
 
+/* Three bulk-OUT endpoints: DATA rides BE (TxQueueMap.h), where the
+ * lifetime reaches it. */
+bool RtlJaguar3Device::ac_queue_ok() const {
+  return jaguar3::per_queue_routing(_device.bulk_out_ep_count());
+}
+
+/* DEVOURER_TX_BE_FAST_RETRY / _AC_LIFETIME_US, from both bring-ups (Init
+ * and InitWrite): with three bulk-OUT endpoints DATA rides BE after either
+ * (TxQueueMap.h), so the lifetime must be programmed after either. After
+ * init_edca_cfg, before the debug replay (which keeps the last word) and
+ * before the coex thread starts, so no _reg_mu. Both Jaguar3 parts, the
+ * RTL8822C and RTL8822E, were measured with three bulk-OUT endpoints; below
+ * that DATA stays on MGMT, which is never aged. */
+void RtlJaguar3Device::apply_ac_tx_queue_knobs() {
+  if (_cfg.tx.ac_lifetime_us && !ac_queue_ok())
+    _logger->warn("Jaguar3: tx.ac_lifetime_us does not reach DATA with fewer "
+                  "than three bulk-OUT endpoints (DATA stays on MGMT)");
+  if (!devourer::apply_ac_tx_queue(_device, _cfg.tx))
+    throw std::runtime_error("Jaguar3: AC-queue options could not be set");
+}
+
 /* Golden-init replay — same file format as Jaguar2's ("%x %u %llx" = addr
  * width value per line, tests/decode_wseq.py output). */
 void RtlJaguar3Device::apply_replay_wseq() {
@@ -971,6 +1014,11 @@ void RtlJaguar3Device::InitWrite(SelectedChannel channel) {
                   [this] { _device.flush_writes(); });
   WriteBatchScope batch(_device);
   _hal.rtw_hal_init(channel);  /* full vendor-source bring-up */
+  /* That bring-up wrote the monitor filter maps, so a "closed" state left by
+   * an earlier TX-only InitWrite on this object no longer describes the chip.
+   * Left set, start_rx_loop would rewrite the maps after a beamformee arm and
+   * take its control subtypes back out under rx.drop_ctrl. */
+  _rx_filters_closed = false;
   timer.stage("hal_init");
   /* 8822C at 40/80 MHz: IQK at 20 MHz, then retune — see Init. */
   const bool iqk_at_20 = _variant == jaguar3::ChipVariant::C8822C &&
@@ -1176,10 +1224,10 @@ void RtlJaguar3Device::InitWrite(SelectedChannel channel) {
       _cfg.tx.ack_timeout_us > 255   ? 255
       : _cfg.tx.ack_timeout_us < 1 ? 1
                                      : _cfg.tx.ack_timeout_us));
-  /* DEVOURER_TX_BE_FAST_RETRY / _AC_LIFETIME_US: after init_edca_cfg, before
-   * the debug replay (which keeps the last word) and the coex thread. */
-  if (!devourer::apply_ac_tx_queue(_device, _cfg.tx))
-    throw std::runtime_error("Jaguar3: AC-queue options could not be set");
+  /* Inside the pipelined write batch, so a failed write most likely surfaces
+   * at batch.end() rather than as the helper's throw; bring-up fails either
+   * way. */
+  apply_ac_tx_queue_knobs();
   apply_replay_wseq(); /* DEVOURER_REPLAY_WSEQ golden-init replay (debug) */
   if (_cfg.debug.bb_dump) {
     /* Full MAC+BB dump (0x000..0x4ffc — MAC plane, then BB incl. the RF
@@ -1969,6 +2017,9 @@ devourer::AdapterCaps RtlJaguar3Device::GetAdapterCaps() {
   c.station_mode_ok = _variant == jaguar3::ChipVariant::C8822C;
   /* TxMode::no_agg: AGG_EN=0 + BK=1 in build_tx_block. */
   c.tx_no_agg_ok = true;
+  c.rx_mac_filters_ok = true;
+  c.tx_ac_lifetime_ok = ac_queue_ok();
+  c.tx_be_fast_retry_ok = true;
   /* Per-packet TX power: the TXPWR_OFSET_TYPE bank selector + programmable
    * 0x1e70 offset banks (SetTxPacketPowerOffsetQdb / radiotap DBM_TX_POWER;
    * TxPktPwrBanks.h). Continuous in step_qdb units, ±63/-64 index travel, 2

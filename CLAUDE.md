@@ -84,11 +84,10 @@ Or use the `/build-test` skill.
   orders, prioritises, watches liveness and counts, and never throttles on
   feedback. One fixed rate per stream, one beacon that never gates DATA, two
   streams. The core is about 1k lines; if it grows, ask what crept in.
-- devourer is vendored from the snokvist fork, branch
-  `feature/ac-queue-fast-retry` (operator, 2026-11-20). Fixes go on that fork
-  first, then into `third_party/devourer` as a recorded bump. Nothing goes
-  upstream to OpenIPC/devourer until the whole solution is verified on all
-  four chips and the operator says so; then it goes as one complete change.
+- devourer is vendored unmodified from upstream OpenIPC/devourer (since
+  2026-11-24; the snokvist fork is retired). A devourer change goes upstream
+  as a PR when the operator says so, then into `third_party/devourer` as a
+  recorded bump (`third_party/README.md`). Never edit the vendored tree.
 - Never commit to `main`. Use a branch (`feature/`, `fix/`, `bench/`) and a PR.
   Stage paths explicitly (no `git add -u`/`-A`).
 
