@@ -26,8 +26,8 @@ upstream again.
   (the fork cleared it), so `own_addr_only` may no longer drop other
   stations' unicast there: the link address check still drops it, but it
   would load the host and the scan's occupancy, which `radio.cpp` labels
-  group-only for this chip. Unmeasured; BENCH.md's 855 → 77 frames/s was
-  taken with ADF cleared. The RTL8812AU also logs once at bring-up that
+  group-only for this chip. Measured: no change, 80 frames/s on both trees
+  (BENCH.md, 2026-11-24). The RTL8812AU also logs once at bring-up that
   `be_fast_retry` does not apply there.
 - **Bumped on 2026-11-21 to `661170f`** (the operator: the RTL8812AU as a camera, its RX filters and TX reports). Only Jaguar1 and the shared `RtlAdapter::send_packet_ep` changed; the other backends are byte-identical. Bench: `docs/BENCH.md`, "RTL8812AU as the camera".
 - **First pin: `182e344`** (2026-10-31, #510), the commit every design-doc
