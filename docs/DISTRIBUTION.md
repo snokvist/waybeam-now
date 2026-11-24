@@ -325,8 +325,8 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
       per datagram, then drops the rest of the frame. Most waits end in time,
       so the frame rate still falls; cut frames show as damage.
 
-    Both rest on `now_link` holding its video socket, which it makes 32 deep
-    (about 45 ms at 8 Mbit/s).
+    Both rest on `now_link` holding its video socket, which it makes 48 deep
+    (about 65 ms at 8 Mbit/s, 2.4-4 frames at 1080p60).
   - **Transmit power:** the camera's own, 5 to 100 % of its chip's default
     (90 and 100 % in yellow), saved as `now_link.conf`'s `TXPWR_QDB`
     (10·log10(p/100) dB in quarter dB; 100 % is 0); the link restarts 2 s
