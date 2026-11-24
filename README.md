@@ -34,8 +34,8 @@ an SSC338Q.
   - the kernel fix for zero-copy RX on the SSC338Q;
   - the devourer fix for frames that never left the chip;
   - the 68 ms chip lifetime.
-- **devourer** is vendored from the snokvist fork, for its AC-queue knobs and
-  fixes (`third_party/README.md`).
+- **devourer** is vendored unmodified from upstream OpenIPC/devourer, which
+  carries the AC-queue knobs and fixes (`third_party/README.md`).
 - **Not built yet:** releases. How the lean camera image, venc and waybeam-now
   are built, flashed and installed is in `docs/DISTRIBUTION.md`.
 
