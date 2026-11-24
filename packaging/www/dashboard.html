@@ -90,7 +90,7 @@ const PRESETS = [
 // What venc does when the link's video socket is full (D37): outgoing.allowUnixEncoderStall.
 const SHORTFALL = [
   [true, "Stall drain FPS decimation", "The encoder waits for the radio and drops whole frames: fewer fps, no damaged frames."],
-  [false, "Frame drop on stall", "The encoder waits at most 2 ms per frame, then cuts the frame short: fps falls less, and cut frames show as damage."],
+  [false, "Frame drop on stall", "The encoder waits up to 2 ms per datagram, then cuts the frame short on a timeout: fps falls less, and cut frames show as damage."],
 ];
 let venc = null, chosen = null, stallChosen = null, busy = false, st = null;
 $("health").href = `http://${location.hostname}:8093/`;

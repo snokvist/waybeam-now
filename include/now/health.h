@@ -52,8 +52,8 @@ inline constexpr uint32_t kHealthReceiptGapMs = 100;    // four receipts (WIRE Â
 // few every second (ch 64, 2026-11-23: 0.2-0.9 % with clean video).
 inline constexpr uint64_t kHealthLossPct = 1;
 // The reader held video this long in a second (D37): the radio is short and
-// venc is stalling or dropping frames. On .142 at MCS2 (2026-11-24): 863-869
-// ms/s with 14 Mbit/s offered, 207-222 ms/s at 8 Mbit/s.
+// venc is stalling or dropping frames. On .142 at MCS2 (2026-11-24, 720p100 and
+// 1080p60): 863-880 ms/s with 14 Mbit/s offered, 207-287 ms/s at 8 Mbit/s.
 inline constexpr uint64_t kHealthHeldMs = 500;
 
 struct Health {

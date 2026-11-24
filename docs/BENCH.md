@@ -1873,3 +1873,21 @@ No IDRs, and audio had 0 gaps.
 - Near field, a static scene, one run per arm.
 - The two P0 grounds started a few seconds apart; the union was counted only over the span both ran.
 - No transmitting-ground cell was run (link up with retries). Whether the ear ever ACKs needs the camera's TX reports, which this bench could not read.
+
+## 2026-11-24 — D37: camera video holds (.142, 8733BU at MCS2)
+
+CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windows.
+
+| Offered | Arm | venc fps | held ms/s | ground damaged | frame age p99 |
+|---|---|---|---|---|---|
+| 720p100 14 Mbit/s | before D37 (host drops) | 100 | — | 45 % | 18.9 ms |
+| 720p100 14 Mbit/s | Frame drop on stall | 78–82 | 869–877 | 5–8 % | 16–19 ms |
+| 720p100 14 Mbit/s | Stall drain FPS decimation | 77–81 | 863–872 | 0 | 13–14 ms |
+| 720p100 8 Mbit/s | either mode | 100 | 207–222 | 0 | ~12 ms |
+| 1080p60 8 Mbit/s | Stall drain | 60 | 287 | 0 | 21.6 ms |
+| 1080p60 14 Mbit/s | Stall drain / Frame drop | 50 / 49 | 880 / 875 | 0 / 5.5 % | 22 ms |
+
+- **Before D37,** the send blocked for 5–7 ms, but the 20 ms host deadline dropped 13 % of video mid-frame.
+- **With D37:** 0 expired, 0 overflow, 0 chip drops.
+- **RTP clock against the encoder's PTS:** −0.01 ms over 45 s while decimating.
+- **Packets per frame (1400 B):** 720p100 14 Mbit/s 14; 1080p60 8 Mbit/s 12; 1080p60 14 Mbit/s 20. The 32-deep video socket therefore holds 2.7 frames at 1080p60 8 Mbit/s, and 1.6 at 14 Mbit/s.
