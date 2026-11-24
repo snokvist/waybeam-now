@@ -321,9 +321,9 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     - **Stall drain FPS decimation** (on): the encoder waits for the radio and
       drops whole frames before encoding them. The frame rate falls; no frame
       is damaged.
-    - **Frame drop on stall** (off, venc's default): venc waits 2 ms, then
-      drops the rest of the frame. The frame rate holds; cut frames show as
-      damage.
+    - **Frame drop on stall** (off, venc's default): venc waits up to 2 ms
+      per datagram, then drops the rest of the frame. Most waits end in time,
+      so the frame rate still falls; cut frames show as damage.
 
     Both rest on `now_link` holding its video socket, which it makes 32 deep
     (about 45 ms at 8 Mbit/s).
