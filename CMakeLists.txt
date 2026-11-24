@@ -21,6 +21,12 @@ set(DEVOURER_KESTREL_8852C  OFF CACHE BOOL "" FORCE)
 set(DEVOURER_MT7612U        ON  CACHE BOOL "" FORCE)  # ground only (radio.cpp refuses it as the camera)
 set(NOW_DEVOURER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/devourer" CACHE PATH "devourer source tree")
 add_subdirectory(${NOW_DEVOURER_DIR} ${CMAKE_BINARY_DIR}/devourer EXCLUDE_FROM_ALL)
+# D38 (the ground in an Android app): the Jaguar1 and 8733B sources use
+# std::jthread, which the NDK's libc++ (r27) keeps behind -fexperimental-library.
+if(ANDROID)
+  target_compile_options(devourer PUBLIC -fexperimental-library)
+  target_link_libraries(devourer PUBLIC c++experimental)
+endif()
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(libusb REQUIRED IMPORTED_TARGET libusb-1.0)
