@@ -22,9 +22,12 @@
 // an IP tunnel instead of the control sockets: every packet on the TUN
 // interface is one control datagram, under two rate caps, and on the ground
 // CRSF RC frames to port 14550 take the RC slot (src/tunnel.h).
+// --tun-udp (D38) is the ground's tunnel over a loopback UDP port instead of
+// wbn0, for an app without root; now_link_run (D38) is the link as a call.
+#include <netinet/in.h>
 #include <poll.h>
-#include <signal.h>
 #include <sys/eventfd.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -45,6 +48,7 @@
 #include <vector>
 
 #include "health_http.h"
+#include "now/now_link.h"
 #include "jump.h"
 #include "scan.h"
 #include "state.h"
@@ -81,6 +85,7 @@ struct Opts {
   bool verbose = false;
   std::string psk;         // D29: the PSK file; empty = no control
   bool tun = false;        // D32: control is the IP tunnel wbn0
+  uint16_t tun_udp = 0;    // D38: the tunnel's UDP on this local port, without wbn0 (ground)
   std::string ear;         // D35: a second adapter that only receives (ground)
 };
 
@@ -128,6 +133,9 @@ void usage() {
                "  --tun                control is an IP tunnel, wbn0: camera 10.5.0.1, ground 10.5.0.2, MTU 1400,\n"
                "                       capped at 500 kbit/s (port 14550: 200); needs --psk, replaces the\n"
                "                       control sockets (D32)\n"
+               "  --tun-udp PORT       ground: the tunnel's UDP without wbn0 or root (D38). A datagram to\n"
+               "                       127.0.0.1:PORT goes to the camera's port 14550 as wbn0 would send it;\n"
+               "                       the camera's 14550 traffic comes back to the last sender\n"
                "  --statement-out PATH send the capacity statement here every 100 ms (repeatable)\n"
                "  --http-port N        the link health page and /health JSON (default 8093; 0 = off)\n"
                "  --retry N            the chip's retry limit, 1..16 (default 7, D33)\n"
@@ -171,12 +179,21 @@ bool parse(int argc, char** argv, Opts* o) {
     }
     else if (a == "--psk" && (v = val())) o->psk = v;
     else if (a == "--tun") o->tun = true;
+    else if (a == "--tun-udp" && (v = val())) {
+      const long port = std::strtol(v, nullptr, 10);
+      if (port < 1 || port > 65535) return false;
+      o->tun_udp = uint16_t(port);
+    }
     else if (a == "--mute") o->mute = true;
     else if (a == "--ear" && (v = val())) o->ear = v;
     else if (a == "-v") o->verbose = true;
     else return false;
   }
   if (o->adapter.empty() || o->role > 1) return false;
+  if (!o->ear.empty() && (o->adapter.rfind("fd:", 0) == 0) != (o->ear.rfind("fd:", 0) == 0)) {
+    std::fprintf(stderr, "--adapter and --ear are both fd:N or both VID:PID (D38)\n");
+    return false;
+  }
   if (!o->ear.empty() && (o->role != 1 || o->ear == o->adapter)) {
     std::fprintf(stderr, "--ear is the ground's (--role 1) second adapter\n");
     return false;
@@ -188,6 +205,10 @@ bool parse(int argc, char** argv, Opts* o) {
   }
   if (o->tun && (o->psk.empty() || !o->control_in.empty() || !o->control_out.empty())) {
     std::fprintf(stderr, "--tun needs --psk and replaces --control-in/--control-out (D32)\n");
+    return false;
+  }
+  if (o->tun_udp && (o->tun || o->role != 1 || o->psk.empty() || !o->control_in.empty() || !o->control_out.empty())) {
+    std::fprintf(stderr, "--tun-udp is the ground's (--role 1) tunnel without --tun; needs --psk, replaces the control sockets (D38)\n");
     return false;
   }
   return true;
@@ -247,8 +268,13 @@ struct State {
   explicit State(const LinkConfig& c) : link(c) {}
 };
 
-std::atomic<bool> g_stop{false};
-void on_signal(int) { g_stop = true; }
+// Closes an fd on every return (D38: now_link_run may run again in-process).
+struct CloseFd {
+  int fd = -1;
+  ~CloseFd() {
+    if (fd >= 0) close(fd);
+  }
+};
 
 // D30/D31: the link id and channel from the state directory; the flags are
 // only the defaults while a file is absent. A camera without an id takes
@@ -285,7 +311,7 @@ const char* resolve_state(Opts* o, bool* saved, Logger& lg) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   Opts o;
   if (!parse(argc, argv, &o)) {
     usage();
@@ -358,6 +384,20 @@ int main(int argc, char** argv) {
       return 2;
     }
   }
+  if (o.tun_udp) {  // D38: a loopback UDP socket stands in for wbn0
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(o.tun_udp);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    tun_fd = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (tun_fd < 0 || bind(tun_fd, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) {
+      std::fprintf(stderr, "--tun-udp 127.0.0.1:%u: %s\n", o.tun_udp, std::strerror(errno));
+      if (tun_fd >= 0) close(tun_fd);
+      return 2;
+    }
+  }
+  const CloseFd tun_close{tun_fd};
+  std::atomic<uint16_t> tun_app_port{0};  // D38: the app's port, learnt from what it sends
 
   RadioCfg cfg;
   cfg.channel = o.channel;
@@ -429,7 +469,7 @@ int main(int argc, char** argv) {
     if (!write_pick(o.state, *ch, *id, &werr)) return {"500 Internal Server Error", werr + "\n"};
     std::printf("{\"ev\":\"pick\",\"channel\":%u,\"link_id\":\"%04x\"}\n", *ch, *id);
     std::fflush(stdout);
-    g_stop = true;  // exit 0; the service loop starts now_link on the pick
+    stop = true;  // exit 0; the service loop starts now_link on the pick
     return {"200 OK", "saved; restarting\n"};
   });
   if (o.http_port && !http.start(o.http_port, &err))
@@ -443,8 +483,6 @@ int main(int argc, char** argv) {
               id_from, id_saved ? "true" : "false", o.retry, ear ? format_adapter_spec(ear_spec).c_str() : "");
   std::fflush(stdout);
 
-  signal(SIGINT, on_signal);
-  signal(SIGTERM, on_signal);
   LinkConfig lc;
   lc.link_id = o.link_id;
   lc.role = o.role;
@@ -465,6 +503,7 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "eventfd: %s\n", std::strerror(errno));
     return 1;
   }
+  const CloseFd room_close{room_fd};
   std::thread reader;
   if (in[0].fd() >= 0 || in[1].fd() >= 0 || tun_fd >= 0) reader = std::thread([&] {
     std::vector<uint8_t> buf(kMaxPayload + 1);
@@ -493,6 +532,18 @@ int main(int argc, char** argv) {
       p[n++] = {tun_fd, POLLIN, 0};
       drain([&] { return read(tun_fd, buf.data(), buf.size()) > 0; });
     }
+    // D38: with --tun-udp the app's datagram becomes the packet wbn0 would
+    // have read (MSG_TRUNC: an oversize one reads as oversize, not cut short).
+    auto tun_read = [&](uint8_t* b, size_t cap) -> long {
+      if (!o.tun_udp) return read(tun_fd, b, cap);
+      sockaddr_in from{};
+      socklen_t fl = sizeof from;
+      const long n = recvfrom(tun_fd, b + kUdpWrap, cap - kUdpWrap, MSG_TRUNC, reinterpret_cast<sockaddr*>(&from), &fl);
+      if (n < 0) return n;
+      tun_app_port = ntohs(from.sin_port);
+      udp_wrap(b, size_t(n));
+      return n + long(kUdpWrap);
+    };
     Shaper cap[2] = {Shaper(kTunCapBps, kTunBurst), Shaper(kTelemetryCapBps, kTunBurst)};
     auto to_link = [&](Stream s, std::vector<uint8_t> pk, uint64_t t) {
       std::lock_guard<std::mutex> lk(st.mu);
@@ -512,7 +563,7 @@ int main(int argc, char** argv) {
     const nfds_t room_i = n;
     if (video_i < room_i) p[n++] = {room_fd, POLLIN, 0};
     uint64_t t_prev = now_us();
-    while (!g_stop) {
+    while (!stop) {
       // Wake for the next held packet's turn, or every 100 ms.
       int wait_ms = 100;
       const uint64_t t0 = now_us();
@@ -533,7 +584,7 @@ int main(int argc, char** argv) {
       }
       if (pr > 0 && tun_fd >= 0 && (p[tun_i].revents & POLLIN)) {
         long len;
-        while ((len = read(tun_fd, buf.data(), buf.size())) > 0) {
+        while ((len = tun_read(buf.data(), buf.size())) > 0) {
           const TunPath path = classify(buf.data(), size_t(len), o.role == 1);
           const bool tel = path == TunPath::Telemetry;
           if (size_t(len) > kMaxControl || path == TunPath::Multicast) {
@@ -582,7 +633,7 @@ int main(int argc, char** argv) {
     auto send = [&](uint8_t mcs, const std::vector<uint8_t>& f) { return ad->send(ht(mcs), f.data(), f.size()); };
     Handover h;
     uint64_t last_rcpt_tx = 0;
-    while (!g_stop) {
+    while (!stop) {
       const uint64_t now = now_us();
       if (const int w = owner.load(std::memory_order_relaxed); w == kScanReq || w == kScan) {  // D31: TX muted
         next_rcpt = now + kReceiptIntervalUs;
@@ -633,7 +684,7 @@ int main(int argc, char** argv) {
       if (n == Link::Next::Wrap) {
         logger->error("frame counter would wrap; exiting for a restart (WIRE §3)");
         exit_code = 5;
-        g_stop = true;
+        stop = true;
         break;
       }
       const uint64_t t_send = now_us();
@@ -780,7 +831,7 @@ int main(int argc, char** argv) {
   auto home_failed = [&](const std::string& why) {
     logger->error("cannot return to channel {} ({}); exiting for a restart", o.channel, why);
     exit_code = 2;
-    g_stop = true;
+    stop = true;
   };
   auto scan_tick = [&] {
     if (owner.load(std::memory_order_relaxed) == kScanReq) {
@@ -935,7 +986,7 @@ int main(int argc, char** argv) {
     }
     return false;
   };
-  while (!g_stop) {
+  while (!stop) {
     scan_tick();
     const uint64_t t_pass = now_us();
     jump_tick(t_pass);
@@ -1000,7 +1051,19 @@ int main(int argc, char** argv) {
         if (v.video) fec.push(v.payload, v.payload_len, fr.t_us, v.counter);
         else if (tun_fd < 0) out[0].send(v.payload, v.payload_len);
         else {
-          const bool ok = write(tun_fd, v.payload, v.payload_len) == long(v.payload_len);
+          bool ok;
+          if (!o.tun_udp) {
+            ok = write(tun_fd, v.payload, v.payload_len) == long(v.payload_len);
+          } else {  // D38: the payload to the app's port; nothing else has a way there
+            const uint8_t* pl = nullptr;
+            size_t pn = 0;
+            sockaddr_in to{};
+            to.sin_family = AF_INET;
+            to.sin_port = htons(tun_app_port);
+            to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            ok = to.sin_port && udp_unwrap(v.payload, v.payload_len, &pl, &pn) &&
+                 sendto(tun_fd, pl, pn, 0, reinterpret_cast<sockaddr*>(&to), sizeof to) == long(pn);
+          }
           std::lock_guard<std::mutex> lk(st.mu);
           st.tun.write_fail += !ok;
           st.tun.rx_pkts += ok;
@@ -1013,7 +1076,7 @@ int main(int argc, char** argv) {
     fec.tick(now);
     if (ad->watchdog()) {
       exit_code = 2;
-      g_stop = true;
+      stop = true;
     }
     if (ear && (ear_lost || ear->watchdog())) {  // it never sends: a failed RX worker or retune
       logger->error("ear detached; the link runs on");

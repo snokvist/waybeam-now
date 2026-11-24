@@ -150,6 +150,13 @@ SelectedChannel make_channel_20(uint8_t channel) {
 bool parse_adapter_spec(const std::string& s, AdapterSpec* out) {
   if (!out) return false;
   AdapterSpec a;
+  if (s.rfind("fd:", 0) == 0) {  // D38: digits only, no topology
+    const std::string n = s.substr(3);
+    if (n.empty() || n.size() > 9 || n.find_first_not_of("0123456789") != std::string::npos) return false;
+    a.fd = std::stoi(n);
+    *out = a;
+    return true;
+  }
   std::string ids = s, topo;
   auto at = s.find('@');
   if (at != std::string::npos) {
@@ -177,6 +184,7 @@ bool parse_adapter_spec(const std::string& s, AdapterSpec* out) {
 }
 
 std::string format_adapter_spec(const AdapterSpec& s) {
+  if (s.fd >= 0) return "fd:" + std::to_string(s.fd);
   char buf[64];
   std::snprintf(buf, sizeof buf, "%04x:%04x", s.vid, s.pid);
   std::string r = buf;
@@ -259,37 +267,48 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   im.evfd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
   if (im.evfd < 0) return fail(std::string("eventfd: ") + std::strerror(errno));
 
+  // D38: an fd (Android's UsbManager) is wrapped, not found. No discovery,
+  // which libusb sets process-wide (so parse() refuses mixing fd and VID:PID),
+  // and no reset: it re-enumerates the device and orphans the fd.
+  const bool by_fd = spec.fd >= 0;
+  if (by_fd) libusb_set_option(nullptr, LIBUSB_OPTION_NO_DEVICE_DISCOVERY);
   libusb_context* ctx = nullptr;
   if (libusb_init(&ctx) < 0) return fail("libusb_init failed");
   im.session.adopt_context(ctx);
 
-  libusb_device** list = nullptr;
-  ssize_t n = libusb_get_device_list(ctx, &list);
-  if (n < 0) return fail("libusb_get_device_list failed");
-  libusb_device* match = nullptr;
-  int candidates = 0;
-  for (ssize_t i = 0; i < n; i++) {
-    libusb_device_descriptor d{};
-    if (libusb_get_device_descriptor(list[i], &d) != 0) continue;
-    if (d.idVendor != spec.vid || d.idProduct != spec.pid) continue;
-    candidates++;
-    if (spec.bus >= 0 && libusb_get_bus_number(list[i]) != spec.bus) continue;
-    if (!spec.port.empty() && port_path(list[i]) != spec.port) continue;
-    if (!match) match = list[i];
-  }
   libusb_device_handle* handle = nullptr;
-  int rc = match ? libusb_open(match, &handle) : LIBUSB_ERROR_NOT_FOUND;
-  libusb_free_device_list(list, 1);
-  if (!match) {
-    return fail(candidates ? "no device at that bus/port (" + std::to_string(candidates) +
-                                 " with this VID:PID elsewhere)"
-                           : "no such device — plugged in? (lsusb)");
+  int rc;
+  if (by_fd) {
+    rc = libusb_wrap_sys_device(ctx, intptr_t(spec.fd), &handle);
+    if (rc != 0 || !handle) return fail(std::string("libusb_wrap_sys_device: ") + libusb_error_name(rc));
+  } else {
+    libusb_device** list = nullptr;
+    ssize_t n = libusb_get_device_list(ctx, &list);
+    if (n < 0) return fail("libusb_get_device_list failed");
+    libusb_device* match = nullptr;
+    int candidates = 0;
+    for (ssize_t i = 0; i < n; i++) {
+      libusb_device_descriptor d{};
+      if (libusb_get_device_descriptor(list[i], &d) != 0) continue;
+      if (d.idVendor != spec.vid || d.idProduct != spec.pid) continue;
+      candidates++;
+      if (spec.bus >= 0 && libusb_get_bus_number(list[i]) != spec.bus) continue;
+      if (!spec.port.empty() && port_path(list[i]) != spec.port) continue;
+      if (!match) match = list[i];
+    }
+    rc = match ? libusb_open(match, &handle) : LIBUSB_ERROR_NOT_FOUND;
+    libusb_free_device_list(list, 1);
+    if (!match) {
+      return fail(candidates ? "no device at that bus/port (" + std::to_string(candidates) +
+                                   " with this VID:PID elsewhere)"
+                             : "no such device — plugged in? (lsusb)");
+    }
+    if (rc != 0 || !handle)
+      return fail(std::string("libusb_open: ") + libusb_error_name(rc) + " (permissions? run as root)");
   }
-  if (rc != 0 || !handle)
-    return fail(std::string("libusb_open: ") + libusb_error_name(rc) + " (permissions? run as root)");
 
   std::shared_ptr<devourer::UsbDeviceLock> lock;
-  rc = devourer::claim_interface_reset_reopen(ctx, handle, logger, /*do_reset=*/true, lock);
+  rc = devourer::claim_interface_reset_reopen(ctx, handle, logger, /*do_reset=*/!by_fd, lock);
   im.session.adopt_handle(handle, devourer::find_wifi_interface(handle));
   if (rc != 0) {
     return fail(rc == LIBUSB_ERROR_BUSY ? "adapter in use by another process"

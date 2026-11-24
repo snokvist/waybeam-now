@@ -5,6 +5,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <deque>
 #include <string>
 #include <vector>
@@ -39,6 +40,38 @@ inline TunPath classify(const uint8_t* p, size_t n, bool ground) {
   const uint8_t* u = p + ihl + 8;
   const bool crsf_rc = n >= ihl + 8 + 3 && (u[0] == 0xC8 || u[0] == 0xEE || u[0] == 0xEA) && u[2] == 0x16;
   return ground && dst == kTelemetryPort && crsf_rc && n <= kRcMaxPacket ? TunPath::Rc : TunPath::Telemetry;
+}
+
+// D38, --tun-udp: the ground's end of the tunnel without a TUN interface. An
+// app's UDP payload becomes the packet wbn0 would carry, 10.5.0.2:14550 ->
+// 10.5.0.1:14550 (UDP checksum 0, which IPv4 allows), written in front of it.
+constexpr size_t kUdpWrap = 28;  // IPv4 header (no options) + UDP header
+inline void udp_wrap(uint8_t* p, size_t payload) {
+  const size_t total = kUdpWrap + payload;
+  const uint8_t h[kUdpWrap] = {0x45, 0, uint8_t(total >> 8), uint8_t(total), 0, 0, 0x40, 0, 64, 17, 0, 0,
+                               10,   5, 0,                   2,             10, 5, 0,    1,
+                               uint8_t(kTelemetryPort >> 8), uint8_t(kTelemetryPort),
+                               uint8_t(kTelemetryPort >> 8), uint8_t(kTelemetryPort),
+                               uint8_t((payload + 8) >> 8), uint8_t(payload + 8), 0, 0};
+  std::memcpy(p, h, kUdpWrap);
+  uint32_t sum = 0;
+  for (size_t i = 0; i < 20; i += 2) sum += get_be16(p + i);
+  while (sum >> 16) sum = (sum & 0xFFFF) + (sum >> 16);
+  p[10] = uint8_t(~sum >> 8);
+  p[11] = uint8_t(~sum);
+}
+// The camera's packet for the app: the payload of a whole IPv4/UDP packet to
+// 10.5.0.2 from or to port 14550 (its telemetry, whatever port wbn_rc sends
+// to); false for anything else, which has no way to the app.
+inline bool udp_unwrap(const uint8_t* p, size_t n, const uint8_t** payload, size_t* len) {
+  if (n < kUdpWrap || p[0] != 0x45 || p[9] != 17 || ((p[6] & 0x3F) | p[7]) != 0) return false;  // fragments too
+  if (!(p[16] == 10 && p[17] == 5 && p[18] == 0 && p[19] == 2)) return false;
+  const size_t total = get_be16(p + 2);
+  if (total < kUdpWrap || total > n || get_be16(p + 24) != total - 20) return false;
+  if (get_be16(p + 20) != kTelemetryPort && get_be16(p + 22) != kTelemetryPort) return false;
+  *payload = p + kUdpWrap;
+  *len = total - kUdpWrap;
+  return true;
 }
 
 // A token bucket in bytes: `rate_bps` bit/s, `burst` bytes deep, full at start.
