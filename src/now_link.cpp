@@ -5,8 +5,9 @@
 // frame on the air, a DATA frame delivered is one datagram out.
 //
 // Threads (§5.6):
-// - reader: drains the input sockets into the bounded stream queues; a full
-//   queue drops its oldest (D5), so it never stops reading;
+// - reader: drains the input sockets into the bounded stream queues; video
+//   holds while its queue is full (D37), so a backlog waits in the kernel and
+//   stalls the encoder; control drops its oldest (D5);
 // - sender: receipts every 25 ms, then control, then video (blind to the
 //   group address while the link is down, D23). No pacer, no in-flight bound, no rate loop (D20, D6): the send call
 //   is the only backpressure, and the chip expires what waits too long;
@@ -58,7 +59,7 @@ using namespace now;
 namespace {
 
 constexpr uint64_t kReceiptIntervalUs = Link::kReceiptIntervalMs * 1000;
-constexpr int kQlenWant = 256;                   // §7: waybeam_venc's own figure
+constexpr int kVideoQlen = 32;                   // D37: the video socket's depth, ~45 ms at 8 Mbit/s
 constexpr uint64_t kStatementIntervalUs = 100000;  // WIRE §9
 
 struct Opts {
@@ -220,6 +221,7 @@ struct State {
   uint64_t rx_delivered[2] = {}, rx_dup = 0, heard = 0;
   uint64_t in_bad = 0;         // empty or oversize datagrams (WIRE §4), not sent
   uint64_t in_stale = 0;       // queued in the kernel before the reader started, dropped
+  uint64_t in_held = 0;        // times the reader began holding video (D37)
   // The tunnel (D32): packets and bytes from wbn0 to the link and from the
   // link to wbn0; drops at the bulk and port-14550 caps; failed writes.
   struct TunCounters {
@@ -308,17 +310,27 @@ int main(int argc, char** argv) {
   // Sockets before the radio: a bad path fails fast without claiming USB.
   DgramIn in[2];  // by Stream; each unlinks its own socket file on any exit
   const std::string* in_path[2] = {&o.control_in, &o.video_in};
+  // D37: the video socket gets its own depth, the bound on what waits in
+  // the kernel while the reader holds. A socket copies the sysctl when it is
+  // made, so set it around that one socket and put the system value back.
+  int qlen = unix_max_dgram_qlen();
   for (int i = 0; i < 2; i++) {
     std::string err;
-    if (!in_path[i]->empty() && !in[i].bind(*in_path[i], &err)) {
+    if (in_path[i]->empty()) continue;
+    const int sys = qlen;
+    const bool set = Stream(i) == Stream::Video && sys >= 0 && set_unix_max_dgram_qlen(kVideoQlen);
+    const bool bound = in[i].bind(*in_path[i], &err);
+    if (set) {
+      qlen = kVideoQlen;
+      if (!set_unix_max_dgram_qlen(sys)) logger->warn("could not put net.unix.max_dgram_qlen back to {}", sys);
+    } else if (Stream(i) == Stream::Video) {
+      logger->warn("video socket queue left at net.unix.max_dgram_qlen {} (want {})", qlen, kVideoQlen);
+    }
+    if (!bound) {
       std::fprintf(stderr, "%s\n", err.c_str());
       return 64;
     }
   }
-  const int qlen = unix_max_dgram_qlen();
-  if (qlen >= 0 && qlen < kQlenWant)
-    logger->warn("net.unix.max_dgram_qlen is {} (< {}): a burst longer than that waits in the kernel until the reader drains it",
-                 qlen, kQlenWant);
   DgramOut out[2] = {DgramOut(o.control_out), DgramOut(o.video_out)};
   std::deque<DgramOut> stmt_out;  // DgramOut does not move; a deque never moves its elements
   for (const auto& p : o.statement_out) stmt_out.emplace_back(p);
@@ -441,8 +453,10 @@ int main(int argc, char** argv) {
   State st(lc);
   std::atomic<int> exit_code{0};
 
-  // Reader: input sockets -> stream queues. Never held: a full stream drops
-  // its oldest datagram in the queue (D5), so no age waits in the kernel.
+  // Reader: input sockets -> stream queues. Video holds (D37): while its
+  // queue is full the reader leaves the video socket unread, so the backlog
+  // waits in the kernel (kVideoQlen deep) and the encoder stalls behind it.
+  // Control never holds: a full queue drops its oldest (D5).
   std::thread reader;
   if (in[0].fd() >= 0 || in[1].fd() >= 0 || tun_fd >= 0) reader = std::thread([&] {
     std::vector<uint8_t> buf(kMaxPayload + 1);
@@ -482,12 +496,26 @@ int main(int argc, char** argv) {
     auto release = [&](uint64_t t) {
       for (Shaper& sh : cap) sh.release(t, [&](std::vector<uint8_t> pk) { to_link(Stream::Control, std::move(pk), t); });
     };
+    // The video poll entry, if any: left out while video holds (D37).
+    nfds_t video_i = n;
+    for (nfds_t i = 0; i < tun_i; i++)
+      if (which[i] == Stream::Video) video_i = i;
+    bool holding = false;
     while (!g_stop) {
-      // Wake for the next held packet's turn, or every 100 ms.
+      // Wake for the next held packet's turn, or every 100 ms; every 1 ms
+      // while video holds, to see the sender make room.
       int wait_ms = 100;
       const uint64_t t0 = now_us();
       for (const Shaper& sh : cap)
         if (const uint64_t due = sh.due_us()) wait_ms = std::min<int>(wait_ms, due > t0 ? int((due - t0 + 999) / 1000) : 0);
+      if (video_i < n) {
+        std::lock_guard<std::mutex> lk(st.mu);
+        const bool full = st.link.queues().video_full();
+        if (full && !holding) st.in_held++;
+        holding = full;
+        p[video_i].fd = full ? -1 : in[size_t(Stream::Video)].fd();
+      }
+      if (holding) wait_ms = std::min(wait_ms, 1);
       const int pr = poll(p, n, wait_ms);
       const uint64_t t = now_us();
       if (pr > 0 && tun_fd >= 0 && (p[tun_i].revents & POLLIN)) {
@@ -523,6 +551,7 @@ int main(int argc, char** argv) {
           }
           st.link.push(s, std::vector<uint8_t>(buf.begin(), buf.begin() + len), now_us() / 1000);
           st.cv.notify_one();
+          if (s == Stream::Video && st.link.queues().video_full()) break;  // D37: hold; the rest waits in the kernel
         }
       }
     }
@@ -1059,7 +1088,7 @@ int main(int argc, char** argv) {
     std::snprintf(line, sizeof line,
         "{\"ev\":\"sec\",\"t\":%u,\"link_up\":%s,\"mcs\":%u,\"queue_ms\":%u,\"capacity_kbps\":%u,"
         "\"in\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"bad\":%" PRIu64 ",\"stale\":%" PRIu64 ",\"expired_video\":%" PRIu64
-        ",\"expired_control\":%" PRIu64 ",\"overflow_video\":%" PRIu64 ",\"overflow_control\":%" PRIu64 "},"
+        ",\"expired_control\":%" PRIu64 ",\"overflow_video\":%" PRIu64 ",\"overflow_control\":%" PRIu64 ",\"held\":%" PRIu64 "},"
         "\"tx\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"blind\":%" PRIu64 ",\"send_fail\":%" PRIu64
         ",\"delivered\":%" PRIu64 ",\"lost\":%" PRIu64 ",\"retried\":%" PRIu64 ",\"wait_max_ms\":%" PRIu64 ",\"send_max_us\":%" PRIu64 "},"
         "\"rx\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"dup\":%" PRIu64 ",\"heard\":%" PRIu64
@@ -1077,7 +1106,7 @@ int main(int argc, char** argv) {
         "\"rc\":{\"queued\":%" PRIu64 ",\"replaced\":%" PRIu64 ",\"expired\":%" PRIu64 ",\"sent\":%" PRIu64
         ",\"delivered\":%" PRIu64 ",\"lost\":%" PRIu64 ",\"gap_max_ms\":%" PRIu64 "},",
         sec_n, s.link_up ? "true" : "false", l.video_mcs(), s.queue_ms, s.capacity_kbps,
-        qs.queued[1], qs.queued[0], st.in_bad, st.in_stale, qs.expired[1], qs.expired[0], qs.overflow[1], qs.overflow[0],
+        qs.queued[1], qs.queued[0], st.in_bad, st.in_stale, qs.expired[1], qs.expired[0], qs.overflow[1], qs.overflow[0], st.in_held,
         st.sent[1], st.sent[0], st.blind, st.send_fail, st.judged_delivered, st.judged_lost, st.judged_retried, st.sec_video_wait_max_ms, st.sec_video_send_max_us,
         st.rx_delivered[1], st.rx_delivered[0], st.rx_dup, st.heard,
         st.rssi_n ? double(st.rssi_sum) / double(st.rssi_n) : 0.0, rc.rx_fcs_host, rc.rx_unverified, rc.rx_stbc, rx_stale, rc.rx_dropped_q, st.rcpt_send_fail,

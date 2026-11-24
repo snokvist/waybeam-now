@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "check.h"
+#include <deque>
 #include "now/link.h"
 
 using namespace now;
@@ -44,6 +45,9 @@ struct Air {
   bool b_deaf_data = false;           // b hears receipts but not a's DATA (no ACK on air)
   int lose_rcpt_every = 0;            // lose every Nth receipt from b to a (0: none)
   int handover_every = 1;             // the air takes one DATA frame per this many ms (1: unlimited)
+  bool hold = false;                  // D37: a reader that holds; offers wait in a 32-deep kernel queue
+  std::deque<std::vector<uint8_t>> kernel;
+  uint64_t stalled = 0;               // offers the encoder could not make: the kernel queue was full
   uint64_t rcpt_n = 0;
   Statement stmt;                     // a's last statement (every 100 ms)
   uint64_t up_not_cap = 0;            // statements saying anything but the cap while up, 0 while down
@@ -79,7 +83,15 @@ struct Air {
   // that many ms (0: none).
   void step(int video_every = 2, int control_every = 0) {
     t++;
-    if (video_every && t % uint64_t(video_every) == 0) a->push(Stream::Video, dg(t, ++seq), t);
+    if (video_every && t % uint64_t(video_every) == 0) {
+      if (!hold) a->push(Stream::Video, dg(t, ++seq), t);
+      else if (kernel.size() < 32) kernel.push_back(dg(t, ++seq));
+      else stalled++;
+    }
+    while (hold && !kernel.empty() && !a->queues().video_full()) {
+      a->push(Stream::Video, std::move(kernel.front()), t);
+      kernel.pop_front();
+    }
     if (control_every && t % uint64_t(control_every) == 0) a->push(Stream::Control, dg(t, 0, 50), t);
     if (t % Link::kReceiptIntervalMs == 0) {
       const auto ra = a->receipt_frame(), rb = b->receipt_frame();
@@ -261,14 +273,27 @@ int main() {
     CHECK(air.a->sender().link_up(air.t) && air.blind == b1 && air.blind_wrong == 0 && air.up_not_cap == 0);
   }
   // The air carries less than is offered (one frame per 2 ms, 1000/s
-  // offered): video backs up and expires at the 20 ms host deadline; nothing
-  // delivered is older; the statement still says the cap (D7).
+  // offered) and the reader holds (D37): nothing expires or overflows, the
+  // backlog waits in the kernel and the encoder stalls behind it, delivery
+  // stays in order, and no datagram waits longer than the two queues take to
+  // drain (36 at 2 ms). The statement still says the cap (D7).
+  {
+    Air air;
+    air.handover_every = 2;
+    air.hold = true;
+    air.run(3000, 1);
+    const auto& qs = air.a->queues().stats();
+    CHECK(qs.expired[1] == 0 && qs.overflow[1] == 0 && air.stalled > 1000 && air.in_order);
+    CHECK(air.video > 1400 && air.max_age <= 2 * (32 + TxQueues::kCap[1]) + 2);
+    CHECK(air.stmt.link_up && air.stmt.capacity_kbps == 8000 && air.up_not_cap == 0);
+  }
+  // The same air with a reader that never holds (the bound as a guard): the
+  // oldest is dropped, so nothing waits longer than the cap takes to drain.
   {
     Air air;
     air.handover_every = 2;
     air.run(3000, 1);
-    CHECK(air.stmt.queue_ms >= 10 && air.stmt.expired > 0 && air.max_age <= 20);
-    CHECK(air.stmt.link_up && air.stmt.capacity_kbps == 8000 && air.up_not_cap == 0);
+    CHECK(air.a->queues().stats().overflow[1] > 1000 && air.max_age <= 2 * TxQueues::kCap[1] + 2);
   }
   // The receiving end restarts (a new epoch): the sender carries on.
   {
