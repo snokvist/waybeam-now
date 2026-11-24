@@ -1925,3 +1925,16 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 
 - **The RTL8812AU keeps RCR_ADF upstream** (the fork cleared it). It changes nothing measurable here: the listener passed the same 80 frames/s (the two ends' group receipts; 855/s with the filter off, 2026-11-21).
 - **New log line:** the 8812AU says once at bring-up that `be_fast_retry` does not apply to it.
+## 2026-11-24 — D38: an fd adapter and `--tun-udp` (ground on this host)
+
+.142 (CV610, 8733BU camera, `--tun`, 720p100 at 8 Mbit/s) and the ground on the 8812BU (`0bda:b812@6-1`), link 5743 on channel 116, 63 s.
+
+- **The fd path:** a shell opened `/dev/bus/usb/006/006` as fd 5 and ran `now_link --adapter fd:5`.
+  - The `up` event read `fd:5`.
+  - 0 USB resets in the kernel log, against 1 for each VID:PID run the same hour.
+  - Video 1100 packets/s, health GOOD 64/64 s.
+  - Negative control: fd 5 on `/dev/null` refused with `libusb_wrap_sys_device: LIBUSB_ERROR_IO`, exit 2.
+- **`--tun-udp 14550`, with no wbn0 on the host:**
+  - CRSF RC from socket A at 50 Hz, t = 12–32 s: the ground's RC slot sent 50/s, and the camera's `rc.delivered` and `tun.rx_pkts` rose 47–50/s in exactly those seconds.
+  - Socket B, another port, t = 38–48 s: 500 frames counted as `in.bad`; nothing sent, nothing at the camera.
+  - The return path: busybox `tftp` on the camera to 10.5.0.2:14550 reached socket A (7 packets, its retries).

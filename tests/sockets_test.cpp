@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "check.h"
+#include "now/radio.h"
 #include "now/sockets.h"
 
 using namespace now;
@@ -185,5 +186,12 @@ int main() {
 
   unlink(file.c_str());
   rmdir(dir);
+  {  // D38: an adapter by usbfs fd, as Android hands it over.
+    AdapterSpec a;
+    CHECK(parse_adapter_spec("fd:5", &a) && a.fd == 5 && a.vid == 0 && a.pid == 0 && format_adapter_spec(a) == "fd:5");
+    for (const char* bad : {"fd:", "fd:x", "fd:-1", "fd:5@1-2", "fd:5:6", "fd:99999999999"})
+      CHECK(!parse_adapter_spec(bad, &a));
+    CHECK(parse_adapter_spec("1234:5678", &a) && a.fd == -1 && a.vid == 0x1234 && format_adapter_spec(a) == "1234:5678");
+  }
   return check_done("sockets");
 }

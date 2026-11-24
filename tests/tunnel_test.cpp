@@ -130,5 +130,45 @@ int main() {
     w.release(1000, [&](std::vector<uint8_t>) { got++; });
     CHECK(got == 1 && w.held() == 1 && w.due_us() >= 1000 + 50000 && w.due_us() <= 1000 + 50002);
   }
+  {  // D38, --tun-udp: the app's payload as wbn0 would carry it, and back.
+    std::vector<uint8_t> p(kUdpWrap);
+    p.insert(p.end(), rc.begin(), rc.end());
+    udp_wrap(p.data(), rc.size());
+    const std::vector<uint8_t> want = {0x45, 0, 0, 54, 0, 0, 0x40, 0, 64, 17, 0x26, 0xAB, 10, 5, 0, 2, 10, 5, 0, 1,
+                                       0x38, 0xD6, 0x38, 0xD6, 0, 34, 0, 0};  // with its header checksum
+    CHECK(std::vector<uint8_t>(p.begin(), p.begin() + kUdpWrap) == want);
+    CHECK(cls(p) == TunPath::Rc);                // the ground's RC takes the RC slot,
+    CHECK(cls(p, false) == TunPath::Telemetry);  // as from wbn0
+    std::vector<uint8_t> none(kUdpWrap);  // an empty payload is a 28-byte packet
+    udp_wrap(none.data(), 0);
+    CHECK(none[3] == 28 && none[25] == 8);
+
+    // The camera's packet for the app: 10.5.0.1:14550 -> 10.5.0.2:P.
+    auto back = [](std::vector<uint8_t> q) {
+      std::swap_ranges(q.begin() + 12, q.begin() + 16, q.begin() + 16);  // source and destination swap
+      q[22] = 0x9C;  // destination port 40000; the source stays 14550
+      q[23] = 0x40;
+      return q;
+    };
+    const uint8_t* pl = nullptr;
+    size_t pn = 0;
+    std::vector<uint8_t> b = back(p);
+    CHECK(udp_unwrap(b.data(), b.size(), &pl, &pn) && pn == rc.size() && std::memcmp(pl, rc.data(), pn) == 0);
+    auto refused = [&](std::vector<uint8_t> q) { return !udp_unwrap(q.data(), q.size(), &pl, &pn); };
+    auto bad = [&](auto mut) {
+      std::vector<uint8_t> q = b;
+      mut(q);
+      return refused(q);
+    };
+    CHECK(refused(p));                                                  // to the camera, not to this end
+    CHECK(bad([](auto& q) { q[9] = 6; }));                              // TCP
+    CHECK(bad([](auto& q) { q[7] = 1; }));                              // a later fragment
+    CHECK(bad([](auto& q) { q[6] |= 0x20; }));                          // more fragments follow
+    CHECK(bad([](auto& q) { q[20] = q[21] = q[22] = q[23] = 0x01; }));  // neither port 14550
+    CHECK(bad([](auto& q) { q[0] = 0x46; }));                           // IP options
+    CHECK(bad([](auto& q) { q[3] = uint8_t(q.size() + 1); }));          // longer than what arrived
+    CHECK(bad([](auto& q) { q[25] = 9; }));                             // UDP length disagrees
+    CHECK(refused(std::vector<uint8_t>(b.begin(), b.begin() + 27)));  // a runt
+  }
   return check_done("tunnel");
 }

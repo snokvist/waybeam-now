@@ -46,8 +46,11 @@ target_link_libraries(now_bench PRIVATE now_io)
 add_library(now_fec STATIC src/fec.cpp src/rlc.cpp)
 target_include_directories(now_fec PUBLIC include)
 
-add_executable(now_link src/now_link.cpp src/health_http.cpp src/tunnel.cpp src/state.cpp)
-target_link_libraries(now_link PRIVATE now_io now_fec)
+# D38: the link as a call (include/now/now_link.h), and the program around it.
+add_library(now_link_lib STATIC src/now_link.cpp src/health_http.cpp src/tunnel.cpp src/state.cpp)
+target_link_libraries(now_link_lib PUBLIC now_io now_fec)
+add_executable(now_link src/now_link_main.cpp)
+target_link_libraries(now_link PRIVATE now_link_lib)
 
 # The camera's CRSF RC relay (src/rc/) and MSP OSD (src/osd/): C, no
 # devourer, no SDK. src/common/ is what both share.
@@ -91,6 +94,11 @@ add_executable(sockets_test tests/sockets_test.cpp)
 target_link_libraries(sockets_test PRIVATE now_io)
 add_test(NAME sockets COMMAND sockets_test)
 set_tests_properties(sockets PROPERTIES LABELS now)
+# D38: now_link_run runs again in-process and leaves no fd behind.
+add_executable(now_link_test tests/now_link_test.cpp)
+target_link_libraries(now_link_test PRIVATE now_link_lib)
+add_test(NAME now_link COMMAND now_link_test)
+set_tests_properties(now_link PROPERTIES LABELS now)
 # The state directory (D30/D31): headless, files in a temporary directory.
 add_executable(state_test tests/state_test.cpp src/state.cpp)
 add_test(NAME state COMMAND state_test)

@@ -41,6 +41,7 @@ struct AdapterSpec {
   uint16_t vid = 0, pid = 0;
   int bus = -1;      // -1 = any
   std::string port;  // empty = any
+  int fd = -1;       // D38: an open usbfs fd ("fd:N"), e.g. from Android's UsbManager; no VID:PID
 };
 bool parse_adapter_spec(const std::string& s, AdapterSpec* out);
 std::string format_adapter_spec(const AdapterSpec& s);
