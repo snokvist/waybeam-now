@@ -74,7 +74,9 @@ class DgramOut {
 };
 
 // net.unix.max_dgram_qlen (§7): a receiving socket's queue depth, read when
-// the socket is created. -1 if it cannot be read.
+// the socket is created. -1 if it cannot be read; set returns false if it
+// cannot be written (not root, or a read-only /proc).
 int unix_max_dgram_qlen();
+bool set_unix_max_dgram_qlen(int v);
 
 }  // namespace now

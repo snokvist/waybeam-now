@@ -168,4 +168,11 @@ int unix_max_dgram_qlen() {
   return v;
 }
 
+bool set_unix_max_dgram_qlen(int v) {
+  FILE* f = std::fopen("/proc/sys/net/unix/max_dgram_qlen", "w");
+  if (!f) return false;
+  const bool ok = std::fprintf(f, "%d\n", v) > 0;
+  return std::fclose(f) == 0 && ok;
+}
+
 }  // namespace now

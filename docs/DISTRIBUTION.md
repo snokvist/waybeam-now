@@ -240,9 +240,6 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
 - **The default `ARGS`** carry `--psk /etc/waybeam-now/psk --tun`: control
   through the keyed tunnel (camera 10.5.0.1, ground 10.5.0.2).
 - **`S96waybeam-now`** does the following before now_link starts:
-  - raises `net.unix.max_dgram_qlen` to 256. The kernel copies the value into
-    each socket at creation, and the queue that fills is now_link's receiving
-    socket. venc's CV610 init doesn't raise it;
   - loads `tun`, which is a module on CV610;
   - refuses to start while `waybeam_hub` runs;
   - restarts now_link 2 s after it exits;
@@ -319,6 +316,17 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     field per request and restarts for each: about 3 s per field on CV610,
     14.5 s on SSC338Q; fps alone is live on SSC338Q. A preset the sensor
     cannot do is greyed out.
+  - **When the radio cannot keep up** (D37), venc's
+    `outgoing.allowUnixEncoderStall`, one more venc restart:
+    - **Stall drain FPS decimation** (on): the encoder waits for the radio and
+      drops whole frames before encoding them. The frame rate falls; no frame
+      is damaged.
+    - **Frame drop on stall** (off, venc's default): venc waits up to 2 ms
+      per datagram, then drops the rest of the frame. Most waits end in time,
+      so the frame rate still falls; cut frames show as damage.
+
+    Both rest on `now_link` holding its video socket, which it makes 32 deep
+    (about 45 ms at 8 Mbit/s).
   - **Transmit power:** the camera's own, 5 to 100 % of its chip's default
     (90 and 100 % in yellow), saved as `now_link.conf`'s `TXPWR_QDB`
     (10·log10(p/100) dB in quarter dB; 100 % is 0); the link restarts 2 s

@@ -38,7 +38,7 @@ fragmentation, USB batching.
 | D2 | Main goal: low-latency video. (2026-11-20 redesign: nothing adapts automatically; first ruled with link rate and sender throughput adapting. 2026-11-21: one exception, D23.) |
 | D3 | A pure link layer that only states whether it is up and makes no calls into applications. It carries opaque datagrams and knows nothing of the encoder, with one exception on the ground end: before `--video-out` it rebuilds lost video packets from venc's RS parity (coordination `protocols/venc-fec.md`) and forwards video only, never the parity. A stream without parity passes untouched. (Amended 2026-11-21, operator.) Audio rides the video socket and `--video-out` (venc `outgoing.audioPort: 0`; Opus, PT 98, its own SSRC): the filter passes it untouched, so it has the chip's retries but no parity, and it can lead video by up to the filter's hold, about 50 ms. Consumers split audio from video by payload type. (2026-11-22, operator: audio on 5600, no separate audio output.) |
 | D4 | Sender applications are steered by pluggable adaptors, one per application, outside the link. waybeam_venc needs none (2026-11-20). |
-| D5 | Backpressure is not the feedback lever: it causes delay and frame decimation. (Clarified 2026-11-20: backpressure inside the link is allowed; it must not be the way the encoder learns to slow down. 2026-11-20 redesign: a full input queue drops its oldest datagram; the link never holds an application's socket.) |
+| D5 | Backpressure is not the feedback lever: it causes delay and frame decimation. (Clarified 2026-11-20: backpressure inside the link is allowed; it must not be the way the encoder learns to slow down. 2026-11-20 redesign: a full input queue drops its oldest datagram; the link never holds an application's socket. Amended by D37, 2026-11-24: camera video holds.) |
 | D6 | 2026-11-20 redesign: one fixed video rate, the home rate, set by the operator. No rate loop and no trial copies. (First ruled: the fastest rate that works, plus one robustness lever.) |
 | D7 | Publish one capacity figure: the cap while the link is up, 0 while it is down; it never follows the radio (2026-11-20, §6). |
 | D8 | Adaptors are separate processes; the boundary must be lean (low-power embedded). |
@@ -53,8 +53,8 @@ fragmentation, USB batching.
 | D17 | The RTL8812BU is assumed to work as a sender; trials prove or disprove it. (Cells 1–3 passed, `docs/BENCH.md`.) |
 | D18 | Open questions are closed with best guesses so a build can start; the bench decides. |
 | D19 | Transmit power is fixed: one level, set by the operator. |
-| D20 | 2026-11-20 redesign: stale video is bounded inside the chip (AC-queue lifetime and fast retry, §5.2), not by host flow control. The in-flight bound, write-off, tail-loss arithmetic and pacer are removed. The receipt is a liveness and statistics beacon and never holds DATA back while the link is up. |
-| D21 | 2026-11-20 redesign: the video age budget is 20 ms in the host queue plus 68 ms in the chip (first: 60 ms in the host; the chip first 20 ms, raised to 68 ms by the operator on 2026-11-21 after bench: a 20 ms lifetime dropped the tail of every IDR-sized frame, 10.6 % of frames against 0.3 % at 68 ms). Retry limit 16 (operator, 2026-11-20, after bench: 7 dropped frames at near field and bought no latency, since the chip lifetime is now the age bound); the attenuator sweep confirms it. Superseded by D33: 7. |
+| D20 | 2026-11-20 redesign: stale video is bounded inside the chip (AC-queue lifetime and fast retry, §5.2), not by host flow control (D37 adds one: video holds its input socket; still no pacer). The in-flight bound, write-off, tail-loss arithmetic and pacer are removed. The receipt is a liveness and statistics beacon and never holds DATA back while the link is up. |
+| D21 | 2026-11-20 redesign: the video age budget is 20 ms in the host queue plus 68 ms in the chip (first: 60 ms in the host; the chip first 20 ms, raised to 68 ms by the operator on 2026-11-21 after bench: a 20 ms lifetime dropped the tail of every IDR-sized frame, 10.6 % of frames against 0.3 % at 68 ms). Retry limit 16 (operator, 2026-11-20, after bench: 7 dropped frames at near field and bought no latency, since the chip lifetime is now the age bound); the attenuator sweep confirms it. Superseded by D33: 7. The host video deadline is 200 ms since D37 (2026-11-24): the hold bounds the host wait, and a 20 ms deadline dropped datagrams mid-frame. |
 | D22 | 2026-11-21: the ACK timeout is 64 µs, and 64 is also its floor (operator, after bench: 128 → 64 saved 57–72 µs per failed attempt with no loss on a live peer; below 64 nothing more is saved). The link is for short to medium range, up to 500 m; devourer's sizing puts 64 µs at about 1 km one way. |
 | D23 | 2026-11-21: while the link is down, DATA keeps going, addressed to the link's group address: the chip sends each frame once and waits for no ACK, and the peer delivers whatever it hears. Back to the peer address as soon as the link is up. The statement still says 0 while down (D7). It lets video through when the return path (ACKs, receipts) fails first, at the cost of breakup. Blind video goes at the floor rate, MCS2 (operator, 2026-11-21): no retry covers a blind frame, MCS2 has about 6–7 dB more margin than the default MCS4, and it still carries the cap. (First ruled, 2026-11-20: link down stops DATA and flushes the video queue; the operator replaced that.) |
 | D24 | 2026-11-21 (operator): the chip RX filters are on. Control frames are dropped at the MAC (devourer `rx.drop_ctrl`; the MAC still acts on the ACKs for its own frames), and unicast to other addresses too (`rx.own_addr_only`) whenever the ACK responder is armed, since that sets the address the filter matches. Measured on the camera: CPU 155 → 113 ms/s on a busy channel, 135 → 110 on a quiet one; retry share, receipts and loss unchanged (`docs/BENCH.md`, 2026-11-21). |
@@ -70,6 +70,7 @@ fragmentation, USB batching.
 | D34 | 2026-11-22 (operator): **a receipt says whose key its sender holds.** Its last 3 bytes carry a key check, the low 24 bits of SipHash-2-4 under the PSK over the sender's control nonce (WIRE §5). A ground holding a key can tell from a scan, or while it listens without transmitting, whether a camera holds the same key (`km` on `/scan` hits and `/live`: `ours`, `other`, `none`, `unknown`), so an application can prefer control when the keys match and stay video-only when they do not. Control, RC and a jump are not aired to a peer whose check says another key (it would only drop them); they expire in the queue, as with a peer without a key. A build that sends no check is taken on trust. 24 bits over a nonce reveal nothing usable about a key drawn at random (README: 16 bytes from `/dev/urandom`); a guessable key could be tested against it offline, as against any tag. |
 | D35 | 2026-11-23 (operator): **a ground may run one more adapter as an ear** (`now_link --ear`). It is on the link's channel and only receives: it never transmits or ACKs (no ACK responder, so D24's `own_addr_only` does not apply to it). Its frames pass the same receiver rules (WIRE §7), so the frame counter removes copies; `highest`, `unique` and `retried` count either adapter, while `heard` (so `heard_ago`, and link up) counts only the adapter that ACKs. The first copy wins and nothing waits for the other adapter, with one exception: FEC closes a frame at its L only once the ACKing adapter has reached L's counter, whose retries may still fill a gap. With an ear, a video counter below `highest` that neither adapter heard is delivered at once (WIRE §7.6), so the FEC gap fills without waiting for parity. The ear follows every retune. Ground only. One per-ear statistic, `ear_only` (counters only the ear heard), is kept as the proof the ear contributes. |
 | D36 | 2026-11-23 (operator): **a camera reports its link to the OSD.** Each second the camera's `now_link` sends its health verdict's reasons, the mean RSSI of what it heard from the ground and the home channel to `127.0.0.1:14654` (WIRE §12), where `wbn_rc --osd` draws them beside the ground's own figures. A push, not a poll of `/live`: one datagram, no HTTP client in the RC daemon. No flag, so an older service script never hands an older binary an unknown option; nobody listening costs one datagram a second. It only reports (D2). |
+| D37 | 2026-11-24 (operator): **camera video holds instead of dropping.** When the radio cannot keep up, the encoder slows: the reader stops reading the video socket while the video queue holds 4 datagrams, the backlog waits in that socket, made 32 deep (about 45 ms at 8 Mbit/s), and venc's send then blocks or times out. venc's `outgoing.allowUnixEncoderStall` picks the mode, on the camera's settings page: on, the encoder stalls and drops whole frames before encoding (**Stall drain FPS decimation**: fewer fps, no damaged frames); off, venc waits up to 2 ms per datagram and drops the rest of the frame on a timeout (**Frame drop on stall**: most waits end in time, so fps still falls, and cut frames are damaged). Bench: BENCH.md, 2026-11-24 (before: 45 % of frames damaged; stall: none). Amends D5 (video does not drop its oldest), D21 (host video deadline 200 ms) and §7 (the video socket's depth). Control keeps D5. On a chip whose FIFO outlasts its 68 ms lifetime the send rarely blocks, and the chip expires instead; the hold then never engages. |
 
 ## 3. Radio mode and rates
 
@@ -194,11 +195,14 @@ link except datagrams.
 - **The host does not throttle.** There is no pacer and no in-flight bound
   (D20). A frame goes to the radio as soon as it is next in priority order
   and the link is up. The send call blocking (a full chip FIFO) is the only
-  backpressure, and it lands in the host queue, where the deadline applies.
-- **Host deadlines:** video 20 ms, control 200 ms. Older datagrams are
-  dropped and counted (`expired`). Order: receipts, control, video.
-- **The age budget** for a video datagram is therefore about 20 ms in the
-  host, plus 68 ms in the chip, plus at most one retry chain.
+  backpressure. It lands in the host queue, which holds video at 4
+  datagrams; the reader then stops reading, and the backlog waits in the
+  video socket until venc stalls or drops (D37).
+- **Host deadlines:** video and control 200 ms, a backstop. Older datagrams
+  are dropped and counted (`expired`). Order: receipts, control, video.
+- **The age budget** for a video datagram is therefore its wait in the video
+  socket (32 deep, about 45 ms at 8 Mbit/s) and the host queue (4), plus 68
+  ms in the chip, plus at most one retry chain.
 - **The chip does not count its lifetime drops**, so loss is counted at the
   receiver (`highest − unique`, carried in every receipt) and logged by the
   sender. It is never used to decide anything.
@@ -269,12 +273,14 @@ quarter-dB units relative to devourer's default for the chip.
 ### 5.6 Process model
 
 - **Reader thread.** It drains the input sockets into bounded queues:
-  video 128 datagrams, control 32. A full queue **drops its oldest
-  datagram**, counted, and the new one goes in (operator, 2026-11-20). The
-  reader never stops reading a socket, so no age hides in the kernel socket
-  queue (the first design held the stream, and that wait was uncounted). At
-  a static 8 Mbit/s and a 20 ms deadline the video queue holds about 14
-  datagrams, so it rarely fills.
+  video 4 datagrams, control 32. While video is full the reader leaves the
+  video socket unread until the sender, taking video, wakes it (an
+  eventfd), so the backlog waits in the kernel and venc stalls or drops
+  whole frames behind it (D37). The time held is counted (`in.held_ms`);
+  held more than 500 ms of a second is the `host_drops` health reason, as
+  venc's own drops are invisible here. `queue_ms` and `wait_max_ms` do not
+  include the wait in the socket. A full control queue **drops its oldest
+  datagram**, counted, and the new one goes in (D5).
 - **Sender thread.** It sends receipts on their 25 ms timer, then control,
   then video, while the link is up. The send call may block; nothing else
   waits on it.
@@ -327,8 +333,10 @@ status record: nothing acts on it today (no adaptor for waybeam_venc).
   - Counters: `fec.recovered`, `fec.failed_blocks` and `fec.parity` on the
     per-second line and `/health`, `fr`/`ff`/`fp` on `/live`. The health page
     draws them as an FEC chart, an FEC on/off tag and the parity share.
-- **`net.unix.max_dgram_qlen`** bounds a Unix sender's wait. The link warns
-  when it is below 256.
+- **`net.unix.max_dgram_qlen`** bounds a Unix sender's wait. A socket takes
+  the value when it is made, so `now_link` sets 32 for its video socket alone
+  and puts the system value back (D37); the `up` event's `qlen` is the depth
+  the video socket got (the system value without one).
 - **Configuration is command-line flags,** plus the state directory:
   - adapter, role, home rate, TX power, socket names: flags;
   - link id and channel: the files `link_id` and `channel` in `--state DIR`
@@ -439,13 +447,13 @@ vendored commit (`third_party/README.md`).
 | Home rate default | MCS4 | Cell 6 |
 | Retry limit | 16 | Cell 6: a sweep of 3, 7 and 16 near the MCS4 edge, comparing receiver loss with latency p99 |
 | Chip lifetime (video) | 68 ms | A frame larger than 68 ms of airtime at the home rate (its tail is dropped), or latency p99 too high for the operator |
-| Host video deadline | 20 ms | Same, with real waybeam_venc on keyframes |
+| Host video deadline | 200 ms, a backstop (D37) | — |
 | Control deadline | 200 ms | Cell 5 |
 | No pacer | — | Check 4: control p99 over 10 ms with video at the cap (passed at MCS4 only, p99 8.3 ms; a home rate of MCS2 or 3 lengthens a burst to about 9.5 ms and likely fails it) |
 | Receipt interval | 25 ms | Cell 4: receive cost on the SSC338Q too high |
 | Link down | 1 s without a receipt saying the peer hears us | Cell 5 |
-| Queues | video 128, control 32 | Cell 4 |
-| Full input queue | drop the oldest (operator, 2026-11-20) | — |
+| Queues | video 4, control 32; video socket 32 deep | The stall run on .142 (D37) |
+| Full input queue | video holds (D37); control drops the oldest | — |
 | FEC filter backstops | 50 ms stall, 256 datagrams held | A device run where a hold ends on a backstop rather than on order, or a keyframe block larger than the bound |
 | TX power | devourer's default for the chip | A receiver overloaded at the working distance, or RSSI short of the target at the longest |
 | Tunnel: what never goes on the air | multicast (224.0.0.0/4) and broadcast (255.255.255.255, 10.5.0.3) are dropped and counted (`tun.drop_multicast`); a bench host's discovery daemons (SSDP, WS-Discovery, mDNS, IGMP) sent them into wbn0 unasked | An application that needs broadcast or multicast over the tunnel |

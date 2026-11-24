@@ -26,6 +26,15 @@ for (const len of [0, 1, 55, 56, 63, 64, 65, 119, 120, 200]) {  // the hash alon
   const b = new Uint8Array(len).map((_, i) => i * 7 + len);
   n++; if (sha256hex(b) !== require("crypto").createHash("sha256").update(b).digest("hex")) { fail++; console.log("FAIL bytes", len); }
 }
+// The shortfall mode (D37): one restart-class set, only when it changes,
+// after any video steps.
+eval(src.match(/function steps[\s\S]*?\n}\n/)[0]);
+globalThis.venc = {size: "1280x720", fps: 100, mode: 0, stall: false};
+const js = v => JSON.stringify(v);
+n++; if (js(steps(null, true)) !== js([["outgoing.allowUnixEncoderStall", true]])) { fail++; console.log("FAIL stall on"); }
+n++; if (steps(null, false).length || steps(null, null).length) { fail++; console.log("FAIL stall unchanged"); }
+const both = steps({w: 1920, h: 1080, fps: 60, mode: 1}, true);
+n++; if (both.length !== 4 || js(both[3]) !== js(["outgoing.allowUnixEncoderStall", true])) { fail++; console.log("FAIL stall last"); }
 console.log(`${n - fail}/${n} ok`);
 process.exit(fail ? 1 : 0);
 JS

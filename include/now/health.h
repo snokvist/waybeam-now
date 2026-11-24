@@ -23,7 +23,7 @@ struct HealthSample {
   // The chip's TX reports, unicast only:
   uint64_t txr_n = 0, txr_airings = 0, txr_retry_drops = 0, txr_expired = 0;
   // Host-side drops of video before it reached the radio (§5.2):
-  uint64_t expired_video = 0, overflow_video = 0;
+  uint64_t expired_video = 0, overflow_video = 0, held_ms = 0;
   // What this end receives: the receiver's own counters (WIRE §7) and the
   // largest gap between the peer's receipts in the interval.
   uint64_t rx_highest = 0, rx_unique = 0;
@@ -38,7 +38,7 @@ enum HealthReason : uint32_t {
   kHealthTxLost = 1u << 1,      // the peer's receipts count lost frames (over kHealthLossPct)
   kHealthRetries = 1u << 2,     // more than kHealthAiringsMax attempts per frame
   kHealthChipDrops = 1u << 3,   // frames dropped in the chip: retry limit or lifetime
-  kHealthHostDrops = 1u << 4,   // video dropped before the radio: deadline or full queue
+  kHealthHostDrops = 1u << 4,   // video dropped before the radio (deadline or full queue), or held most of the second (D37)
   kHealthRxLost = 1u << 5,      // this end saw gaps in the peer's frame counter (over kHealthLossPct)
   kHealthReceiptGap = 1u << 6,  // a receipt gap longer than kHealthReceiptGapMs
   kHealthScan = 1u << 7,        // this end scanned during the second (D31): down by design
@@ -51,13 +51,17 @@ inline constexpr uint32_t kHealthReceiptGapMs = 100;    // four receipts (WIRE �
 // (operator 2026-11-23): venc's FEC rebuilds them, and a busy channel loses a
 // few every second (ch 64, 2026-11-23: 0.2-0.9 % with clean video).
 inline constexpr uint64_t kHealthLossPct = 1;
+// The reader held video this long in a second (D37): the radio is short and
+// venc is stalling or dropping frames. On .142 at MCS2 (2026-11-24, 720p100 and
+// 1080p60): 863-880 ms/s with 14 Mbit/s offered, 207-287 ms/s at 8 Mbit/s.
+inline constexpr uint64_t kHealthHeldMs = 500;
 
 struct Health {
   enum class Verdict : uint8_t { Good, Degraded, Down };
   Verdict verdict = Verdict::Down;
   uint32_t reasons = 0;
   // Per interval:
-  uint64_t tx_delivered = 0, tx_lost = 0, rx_video = 0, rx_lost = 0, chip_drops = 0, host_drops = 0;
+  uint64_t tx_delivered = 0, tx_lost = 0, rx_video = 0, rx_lost = 0, chip_drops = 0, host_drops = 0, held_ms = 0;
   double airings_per_frame = 0;  // 0: no TX reports in the interval
   double rssi_dbm = 0;           // 0: nothing heard from the peer
 };
@@ -71,6 +75,7 @@ inline Health assess(const HealthSample& a, const HealthSample& b) {
   if (b.rssi_n > a.rssi_n) h.rssi_dbm = double(b.rssi_sum - a.rssi_sum) / double(b.rssi_n - a.rssi_n);
   h.chip_drops = d(a.txr_retry_drops, b.txr_retry_drops) + d(a.txr_expired, b.txr_expired);
   h.host_drops = d(a.expired_video, b.expired_video) + d(a.overflow_video, b.overflow_video);
+  h.held_ms = d(a.held_ms, b.held_ms);
   // The first frame a fresh receiver hears sets `highest` (WIRE §8), and a
   // peer restart resets both: count only between two samples of one run.
   // The health page's graph (src/health_http.cpp, point()) repeats this rule.
@@ -84,7 +89,7 @@ inline Health assess(const HealthSample& a, const HealthSample& b) {
   if (lossy(h.tx_lost, h.tx_delivered + h.tx_lost)) h.reasons |= kHealthTxLost;
   if (h.airings_per_frame > kHealthAiringsMax) h.reasons |= kHealthRetries;
   if (h.chip_drops) h.reasons |= kHealthChipDrops;
-  if (h.host_drops) h.reasons |= kHealthHostDrops;
+  if (h.host_drops || h.held_ms > kHealthHeldMs) h.reasons |= kHealthHostDrops;
   if (lossy(h.rx_lost, d(a.rx_highest, b.rx_highest))) h.reasons |= kHealthRxLost;
   if (b.rcpt_gap_max_ms > kHealthReceiptGapMs) h.reasons |= kHealthReceiptGap;
   h.verdict = !b.link_up ? Health::Verdict::Down : h.reasons ? Health::Verdict::Degraded : Health::Verdict::Good;

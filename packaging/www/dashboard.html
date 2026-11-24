@@ -42,6 +42,9 @@ a{color:var(--acc)}
 <section>
 <h2>Video</h2>
 <div class="row" id="presets"></div>
+<div class="mute">When the radio cannot keep up:</div>
+<div class="row" id="shortfall"></div>
+<div class="mute" id="sfwhat"></div>
 <div class="row"><button class="go" id="apply" disabled>Apply</button><span class="mute" id="vnote"></span></div>
 <div class="mute">The video stops for a few seconds while the encoder restarts.</div>
 </section>
@@ -84,7 +87,12 @@ const PRESETS = [
   {id: "1080p90", w: 1920, h: 1080, fps: 90},
   {id: "720p100", w: 1280, h: 720, fps: 100},
 ];
-let venc = null, chosen = null, busy = false, st = null;
+// What venc does when the link's video socket is full (D37): outgoing.allowUnixEncoderStall.
+const SHORTFALL = [
+  [true, "Stall drain FPS decimation", "The encoder waits for the radio and drops whole frames: fewer fps, no damaged frames."],
+  [false, "Frame drop on stall", "The encoder waits up to 2 ms per datagram, then cuts the frame short on a timeout: fps falls less, and cut frames show as damage."],
+];
+let venc = null, chosen = null, stallChosen = null, busy = false, st = null;
 $("health").href = `http://${location.hostname}:8093/`;
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -116,7 +124,7 @@ async function loadVideo() {
   const [ver, cfg, modes] = await Promise.all([api("/api/v1/version"), api("/api/v1/config"), api("/api/v1/modes")]);
   const c = cfg.config;
   venc = {backend: ver.backend, size: c.video0.size, fps: c.video0.fps, mode: c.sensor?.mode ?? -1,
-          modes: modes.pads?.[0]?.modes || []};
+          stall: !!c.outgoing?.allowUnixEncoderStall, modes: modes.pads?.[0]?.modes || []};
   for (const p of PRESETS) p.mode = pickMode(venc.modes, p);
   $("who").textContent = `${ver.backend} · venc ${ver.app_version} · ${c.video0.size} @ ${c.video0.fps} fps`;
   renderVideo();
@@ -132,21 +140,29 @@ function renderVideo() {
     b.onclick = () => { chosen = p; renderVideo(); };
     return b;
   }));
+  const sf = stallChosen ?? venc.stall;
+  tiles($("shortfall"), SHORTFALL, sf, v => { if (!busy) { stallChosen = v; renderVideo(); } });
+  $("sfwhat").textContent = SHORTFALL.find(([v]) => v === sf)[2];
   if (!busy) $("vnote").textContent = cur ? `now ${cur.id}` : "now custom";
-  $("apply").disabled = busy || !chosen || chosen === cur;
+  $("apply").disabled = busy || !steps(chosen === cur ? null : chosen, stallChosen).length;
 }
 
 // One field per set: venc refuses several restart-class fields at once, and
 // each one restarts it. CV610 refuses a size larger than the mode's, so a
 // smaller size goes before the mode and a larger one after it; fps goes last
-// (a forced mode decides it on CV610, and Star6E clamps it to the mode).
-function steps(p) {
-  const s = [], size = `${p.w}x${p.h}`, [w, h] = venc.size.split("x").map(Number);
-  const shrink = p.w * p.h < w * h;
-  if (venc.size !== size && shrink) s.push(["video0.size", size]);
-  if (venc.mode !== p.mode) s.push(["sensor.mode", p.mode]);
-  if (venc.size !== size && !shrink) s.push(["video0.size", size]);
-  if (venc.fps !== p.fps) s.push(["video0.fps", p.fps]);
+// (a forced mode decides it on CV610, and Star6E clamps it to the mode). The
+// shortfall mode (`stall`, null: unchanged) is one more restart, after them.
+function steps(p, stall) {
+  const s = [];
+  if (p) {
+    const size = `${p.w}x${p.h}`, [w, h] = venc.size.split("x").map(Number);
+    const shrink = p.w * p.h < w * h;
+    if (venc.size !== size && shrink) s.push(["video0.size", size]);
+    if (venc.mode !== p.mode) s.push(["sensor.mode", p.mode]);
+    if (venc.size !== size && !shrink) s.push(["video0.size", size]);
+    if (venc.fps !== p.fps) s.push(["video0.fps", p.fps]);
+  }
+  if (stall !== null && stall !== venc.stall) s.push(["outgoing.allowUnixEncoderStall", stall]);
   return s;
 }
 async function waitVenc() {
@@ -157,12 +173,12 @@ async function waitVenc() {
   throw new Error("venc did not come back within 30 s");
 }
 async function applyPreset() {
-  const p = chosen;
+  const p = chosen, sf = stallChosen;
   let err = "";
   busy = true;
   renderVideo();
   try {
-    for (const [k, v] of steps(p)) {
+    for (const [k, v] of steps(p, sf)) {
       $("vnote").textContent = `setting ${k} = ${v} …`;
       let d;
       for (let t = 0; ; t++) {  // only while venc is restarting from the step before
@@ -171,12 +187,13 @@ async function applyPreset() {
       }
       if (d.reinit_pending) { await sleep(1000); await waitVenc(); }
     }
-    chosen = null;
+    chosen = stallChosen = null;
   } catch (e) { err = e.message; }
   busy = false;
   try { await loadVideo(); } catch (e) { err = err || e.message; }
-  if (err || !isCurrent(p))  // after loadVideo, which rewrites the note
-    $("vnote").innerHTML = `<span class="bad">${esc(p.id)} ${isCurrent(p) ? "applied" : "only partly applied"}${err ? `: ${esc(err)}` : ""}</span>`;
+  const done = (!p || isCurrent(p)) && (sf === null || venc.stall === sf);
+  if (err || !done)  // after loadVideo, which rewrites the note
+    $("vnote").innerHTML = `<span class="bad">${p ? esc(p.id) : "Setting"} ${done ? "applied" : "only partly applied"}${err ? `: ${esc(err)}` : ""}</span>`;
 }
 $("apply").onclick = applyPreset;
 

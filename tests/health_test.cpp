@@ -71,6 +71,12 @@ int main() {
     h = assess(a, b);
     CHECK(h.reasons == kHealthHostDrops && h.host_drops == 4);
 
+    b = next(a);  // D37: held most of the second is a shortfall; a burst's hold is not
+    b.held_ms += kHealthHeldMs + 1;
+    CHECK(assess(a, b).reasons == kHealthHostDrops);
+    b.held_ms -= 2;
+    CHECK(assess(a, b).reasons == 0);
+
     b = next(a);
     b.rx_unique -= 7;  // 7 of the peer's 500 counters never arrived
     h = assess(a, b);

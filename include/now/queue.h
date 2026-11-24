@@ -4,13 +4,14 @@
 // stream. Receipts are not queued; the sender sends them on their timer ahead
 // of both.
 //
-// - Bounds: video 128 datagrams, control 32. A push to a full stream drops
-//   its oldest datagram (D5, operator 2026-11-20), counted in `overflow`
-//   (not `expired`, which WIRE §9 defines as the deadline), so the
-//   reader never stops reading and no age hides in the kernel socket queue.
-// - Deadlines (D21): a video datagram older than 20 ms, a control one older
-//   than 200 ms, is dropped at the next push, pop or age read, counted in
-//   `expired`.
+// - Bounds: video 4 datagrams, control 32. Video holds (D37): the reader
+//   stops reading while video is full, so a radio that cannot keep up
+//   backs up into the kernel socket and stalls the encoder, which drops
+//   whole frames. A push to a full stream still drops its oldest datagram
+//   (D5), counted in `overflow` (not `expired`, which WIRE §9 defines as the
+//   deadline): for control always, for video only as a guard.
+// - Deadlines (D21, D37): a video or control datagram older than 200 ms is
+//   dropped at the next push, pop or age read, counted in `expired`.
 // - The RC stream (D32): a queue of one, so a newer datagram replaces the
 //   waiting one (counted in `overflow`), with a 20 ms deadline. It goes ahead
 //   of both others; the Link paces it.
@@ -42,8 +43,8 @@ struct QueueStats {
 
 class TxQueues {
  public:
-  static constexpr size_t kCap[kStreams] = {32, 128, 1};          // control, video, RC
-  static constexpr uint64_t kDeadlineMs[kStreams] = {200, 20, 20};  // control, video, RC
+  static constexpr size_t kCap[kStreams] = {32, 4, 1};             // control, video, RC
+  static constexpr uint64_t kDeadlineMs[kStreams] = {200, 200, 20};  // control, video, RC
   static constexpr unsigned kAll = bit(Stream::Control) | bit(Stream::Video) | bit(Stream::Rc);
 
   // Queues the datagram, after expiry; a full stream drops its oldest first.
@@ -80,6 +81,7 @@ class TxQueues {
   }
   bool empty() const { return q_[0].empty() && q_[1].empty() && q_[2].empty(); }
   bool video_empty() const { return q_[1].empty(); }
+  bool video_full() const { return q_[1].size() >= kCap[1]; }  // D37: the reader holds
 
   // §6 queue_ms: the age of the oldest video datagram, after expiry.
   uint32_t video_age_ms(uint64_t now_ms) {
