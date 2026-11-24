@@ -114,7 +114,8 @@ bool load_psk(const std::string& path, Psk* k, std::string* err) {
 
 void usage() {
   std::fprintf(stderr,
-               "usage: now_link --adapter VID:PID[@BUS-PORT] --role 0|1 [options]\n"
+               "usage: now_link --adapter VID:PID[@BUS-PORT]|fd:N --role 0|1 [options]\n"
+               "  fd:N                 an open usbfs fd (Android's UsbManager): no discovery, no reset (D38)\n"
                "  --link-id HEX        16-bit link id while the state directory has none (default: the\n"
                "                       camera draws one and keeps it, D30; the ground uses 5742)\n"
                "  --channel N          5 GHz channel, 20 MHz, while the state directory has none (default 36)\n"
@@ -142,7 +143,7 @@ void usage() {
                "                       and chip-drop sensor (default 8; 0 = off)\n"
                "  --mute               bench only: answer no ACKs and send no receipts, so the peer's\n"
                "                       link stays down and its video arrives blind (D23); still delivers\n"
-               "  --ear VID:PID[@BUS-PORT]  ground: a second adapter that only receives (no ACK, never\n"
+               "  --ear VID:PID[@BUS-PORT]|fd:M  ground: a second adapter that only receives (no ACK, never\n"
                "                       sends), on the link's channel; its frames join the link's\n"
                "                       (D35)\n"
                "  -v                   devourer log at info\n");

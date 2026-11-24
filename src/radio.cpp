@@ -268,7 +268,7 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   if (im.evfd < 0) return fail(std::string("eventfd: ") + std::strerror(errno));
 
   // D38: an fd (Android's UsbManager) is wrapped, not found. No discovery,
-  // which libusb sets process-wide (so parse() refuses mixing fd and VID:PID),
+  // which libusb sets process-wide (so now_link refuses mixing fd and VID:PID),
   // and no reset: it re-enumerates the device and orphans the fd.
   const bool by_fd = spec.fd >= 0;
   if (by_fd && libusb_set_option(nullptr, LIBUSB_OPTION_NO_DEVICE_DISCOVERY) != LIBUSB_SUCCESS)
