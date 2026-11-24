@@ -4,9 +4,10 @@
 #include <atomic>
 
 // Runs the link with the command line `argv` (as `now_link --help` lists it)
-// until `stop` turns true, or the link ends by itself (a pick, a lost
-// channel). Returns the exit status the program would give. `stop` must be
-// false at the call. Output stays on stdout and stderr; stats are on the
-// health port (/live). A wedged chip still ends the process (§5.5, _exit):
-// an app runs it in a process of its own. Runs again after it returns.
+// until `stop` turns true or the link ends by itself (a pick, a lost
+// channel); returns the program's exit status. `stop` must be false at the
+// call. Output: stdout, stderr and the health port (/live). It runs again
+// after it returns, with two limits: a wedged chip ends the process (§5.5),
+// so an app runs it in a process of its own; and after an fd: adapter,
+// libusb's device discovery stays off in the process (fd: from then on).
 int now_link_run(int argc, char** argv, std::atomic<bool>& stop);

@@ -150,11 +150,14 @@ int main() {
     std::vector<uint8_t> odd(kUdpWrap + 7, 1);
     udp_wrap(odd.data(), 7);
     CHECK(hdr_ok(odd) && cls(odd) == TunPath::Telemetry);
+    std::vector<uint8_t> none(kUdpWrap);  // an empty payload is a 28-byte packet
+    udp_wrap(none.data(), 0);
+    CHECK(hdr_ok(none) && none[3] == 28 && none[25] == 8);
 
     // The camera's packet for the app: 10.5.0.1:14550 -> 10.5.0.2:P.
     auto back = [](std::vector<uint8_t> q) {
-      std::swap_ranges(q.begin() + 12, q.begin() + 16, q.begin() + 16);
-      q[22] = 0x9C;  // to port 40000
+      std::swap_ranges(q.begin() + 12, q.begin() + 16, q.begin() + 16);  // source and destination swap
+      q[22] = 0x9C;  // destination port 40000; the source stays 14550
       q[23] = 0x40;
       return q;
     };

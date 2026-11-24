@@ -11,7 +11,9 @@
 
 #include <atomic>
 #include <fstream>
+#include <initializer_list>
 #include <string>
+#include <vector>
 
 #include "check.h"
 #include "now/now_link.h"
@@ -62,6 +64,20 @@ int main() {
     CHECK(bind_port(&port));  // the --tun-udp socket was closed
   }
   CHECK(!stop);
+  // Refused before anything opens (usage, 64): --tun-udp is the ground's,
+  // needs the key, excludes --tun, takes a port; fd: and VID:PID never mix.
+  auto refused = [&](std::initializer_list<const char*> extra) {
+    std::vector<const char*> a = {"now_link", "--adapter", "0bad:0bad", "--state", dir};
+    a.insert(a.end(), extra.begin(), extra.end());
+    return now_link_run(int(a.size()), const_cast<char**>(a.data()), stop) == 64;
+  };
+  const char* k = psk.c_str();
+  CHECK(refused({"--role", "0", "--psk", k, "--tun-udp", "14550"}));
+  CHECK(refused({"--role", "1", "--tun-udp", "14550"}));
+  CHECK(refused({"--role", "1", "--psk", k, "--tun", "--tun-udp", "14550"}));
+  for (const char* p : {"0", "65536", "12abc", ""}) CHECK(refused({"--role", "1", "--psk", k, "--tun-udp", p}));
+  CHECK(refused({"--role", "1", "--ear", "fd:4"}));
+  CHECK(open_fds() == fds);
   unlink(psk.c_str());
   rmdir(dir);
   return check_done("now_link");

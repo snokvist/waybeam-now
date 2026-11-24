@@ -271,7 +271,8 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   // which libusb sets process-wide (so parse() refuses mixing fd and VID:PID),
   // and no reset: it re-enumerates the device and orphans the fd.
   const bool by_fd = spec.fd >= 0;
-  if (by_fd) libusb_set_option(nullptr, LIBUSB_OPTION_NO_DEVICE_DISCOVERY);
+  if (by_fd && libusb_set_option(nullptr, LIBUSB_OPTION_NO_DEVICE_DISCOVERY) != LIBUSB_SUCCESS)
+    return fail("libusb cannot turn device discovery off (needs libusb 1.0.24)");
   libusb_context* ctx = nullptr;
   if (libusb_init(&ctx) < 0) return fail("libusb_init failed");
   im.session.adopt_context(ctx);

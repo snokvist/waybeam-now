@@ -133,9 +133,8 @@ void usage() {
                "  --tun                control is an IP tunnel, wbn0: camera 10.5.0.1, ground 10.5.0.2, MTU 1400,\n"
                "                       capped at 500 kbit/s (port 14550: 200); needs --psk, replaces the\n"
                "                       control sockets (D32)\n"
-               "  --tun-udp PORT       ground: the tunnel's UDP without wbn0 or root (D38). A datagram to\n"
-               "                       127.0.0.1:PORT goes to the camera's port 14550 as wbn0 would send it;\n"
-               "                       the camera's 14550 traffic comes back to the last sender\n"
+               "  --tun-udp PORT       ground: the tunnel's UDP without wbn0 or root (D38): 127.0.0.1:PORT\n"
+               "                       to and from the camera's port 14550, for the first local sender only\n"
                "  --statement-out PATH send the capacity statement here every 100 ms (repeatable)\n"
                "  --http-port N        the link health page and /health JSON (default 8093; 0 = off)\n"
                "  --retry N            the chip's retry limit, 1..16 (default 7, D33)\n"
@@ -180,8 +179,9 @@ bool parse(int argc, char** argv, Opts* o) {
     else if (a == "--psk" && (v = val())) o->psk = v;
     else if (a == "--tun") o->tun = true;
     else if (a == "--tun-udp" && (v = val())) {
-      const long port = std::strtol(v, nullptr, 10);
-      if (port < 1 || port > 65535) return false;
+      char* end = nullptr;
+      const long port = std::strtol(v, &end, 10);
+      if (end == v || *end || port < 1 || port > 65535) return false;
       o->tun_udp = uint16_t(port);
     }
     else if (a == "--mute") o->mute = true;
@@ -377,9 +377,10 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   // The tunnel before the radio too (D32): no USB is claimed for a run that
   // cannot open it.
   int tun_fd = -1;
+  CloseFd tun_close;
   if (o.tun) {
     std::string terr;
-    if ((tun_fd = open_tun(o.role, &terr)) < 0) {
+    if ((tun_close.fd = tun_fd = open_tun(o.role, &terr)) < 0) {
       std::fprintf(stderr, "%s\n", terr.c_str());
       return 2;
     }
@@ -389,15 +390,15 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     a.sin_family = AF_INET;
     a.sin_port = htons(o.tun_udp);
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    tun_fd = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    tun_close.fd = tun_fd = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (tun_fd < 0 || bind(tun_fd, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) {
       std::fprintf(stderr, "--tun-udp 127.0.0.1:%u: %s\n", o.tun_udp, std::strerror(errno));
-      if (tun_fd >= 0) close(tun_fd);
       return 2;
     }
   }
-  const CloseFd tun_close{tun_fd};
-  std::atomic<uint16_t> tun_app_port{0};  // D38: the app's port, learnt from what it sends
+  // D38: the app's port, from its first datagram. Only it is served for the
+  // run: another local process cannot take over RC or the telemetry.
+  std::atomic<uint16_t> tun_app_port{0};
 
   RadioCfg cfg;
   cfg.channel = o.channel;
@@ -530,19 +531,27 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     const nfds_t tun_i = n;
     if (tun_fd >= 0) {
       p[n++] = {tun_fd, POLLIN, 0};
-      drain([&] { return read(tun_fd, buf.data(), buf.size()) > 0; });
+      drain([&] { return o.tun_udp ? recv(tun_fd, buf.data(), buf.size(), 0) >= 0 : read(tun_fd, buf.data(), buf.size()) > 0; });
     }
     // D38: with --tun-udp the app's datagram becomes the packet wbn0 would
-    // have read (MSG_TRUNC: an oversize one reads as oversize, not cut short).
+    // have read (MSG_TRUNC: an oversize one stays oversize, not cut short).
     auto tun_read = [&](uint8_t* b, size_t cap) -> long {
       if (!o.tun_udp) return read(tun_fd, b, cap);
-      sockaddr_in from{};
-      socklen_t fl = sizeof from;
-      const long n = recvfrom(tun_fd, b + kUdpWrap, cap - kUdpWrap, MSG_TRUNC, reinterpret_cast<sockaddr*>(&from), &fl);
-      if (n < 0) return n;
-      tun_app_port = ntohs(from.sin_port);
-      udp_wrap(b, size_t(n));
-      return n + long(kUdpWrap);
+      for (;;) {
+        sockaddr_in from{};
+        socklen_t fl = sizeof from;
+        const long n = recvfrom(tun_fd, b + kUdpWrap, cap - kUdpWrap, MSG_TRUNC, reinterpret_cast<sockaddr*>(&from), &fl);
+        if (n < 0) return n;
+        uint16_t want = 0;
+        const uint16_t port = ntohs(from.sin_port);
+        if (!tun_app_port.compare_exchange_strong(want, port) && want != port) {
+          std::lock_guard<std::mutex> lk(st.mu);
+          st.in_bad++;  // not the app's
+          continue;
+        }
+        udp_wrap(b, size_t(n));
+        return n + long(kUdpWrap);
+      }
     };
     Shaper cap[2] = {Shaper(kTunCapBps, kTunBurst), Shaper(kTelemetryCapBps, kTunBurst)};
     auto to_link = [&](Stream s, std::vector<uint8_t> pk, uint64_t t) {
@@ -587,9 +596,9 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         while ((len = tun_read(buf.data(), buf.size())) > 0) {
           const TunPath path = classify(buf.data(), size_t(len), o.role == 1);
           const bool tel = path == TunPath::Telemetry;
-          if (size_t(len) > kMaxControl || path == TunPath::Multicast) {
+          if (size_t(len) > kTunMtu || path == TunPath::Multicast) {  // wbn0's MTU, --tun-udp's too (D32)
             std::lock_guard<std::mutex> lk(st.mu);
-            (size_t(len) > kMaxControl ? st.in_bad : st.tun.drop_mcast)++;
+            (size_t(len) > kTunMtu ? st.in_bad : st.tun.drop_mcast)++;
             continue;
           }
           std::vector<uint8_t> pk(buf.begin(), buf.begin() + len);
@@ -1051,23 +1060,28 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         if (v.video) fec.push(v.payload, v.payload_len, fr.t_us, v.counter);
         else if (tun_fd < 0) out[0].send(v.payload, v.payload_len);
         else {
-          bool ok;
+          const uint8_t* pl = v.payload;
+          size_t pn = v.payload_len;
+          bool ok = true;
+          // D38: only the camera's 14550 traffic to this end has a way to the
+          // app, once it has sent: anything else is dropped, not a failed write.
+          const uint16_t port = o.tun_udp ? tun_app_port.load() : 0;
+          const bool routed = !o.tun_udp || (port && udp_unwrap(v.payload, v.payload_len, &pl, &pn));
           if (!o.tun_udp) {
-            ok = write(tun_fd, v.payload, v.payload_len) == long(v.payload_len);
-          } else {  // D38: the payload to the app's port; nothing else has a way there
-            const uint8_t* pl = nullptr;
-            size_t pn = 0;
+            ok = write(tun_fd, pl, pn) == long(pn);
+          } else if (routed) {
             sockaddr_in to{};
             to.sin_family = AF_INET;
-            to.sin_port = htons(tun_app_port);
+            to.sin_port = htons(port);
             to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-            ok = to.sin_port && udp_unwrap(v.payload, v.payload_len, &pl, &pn) &&
-                 sendto(tun_fd, pl, pn, 0, reinterpret_cast<sockaddr*>(&to), sizeof to) == long(pn);
+            ok = sendto(tun_fd, pl, pn, 0, reinterpret_cast<sockaddr*>(&to), sizeof to) == long(pn);
           }
-          std::lock_guard<std::mutex> lk(st.mu);
-          st.tun.write_fail += !ok;
-          st.tun.rx_pkts += ok;
-          st.tun.rx_bytes += ok ? v.payload_len : 0;
+          if (routed) {
+            std::lock_guard<std::mutex> lk(st.mu);
+            st.tun.write_fail += !ok;
+            st.tun.rx_pkts += ok;
+            st.tun.rx_bytes += ok ? pn : 0;
+          }
         }
       }
       fec.reach(acker_top);  // an ear's L closes once the ACKing adapter has reached it
