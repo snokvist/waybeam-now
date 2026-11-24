@@ -1891,3 +1891,22 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **With D37:** 0 expired, 0 overflow, 0 chip drops.
 - **RTP clock against the encoder's PTS:** −0.01 ms over 45 s while decimating.
 - **Packets per frame (1400 B):** 720p100 14 Mbit/s 14; 1080p60 8 Mbit/s 12; 1080p60 14 Mbit/s 20. The 32-deep video socket therefore holds 2.7 frames at 1080p60 8 Mbit/s, and 1.6 at 14 Mbit/s.
+
+## 2026-11-24 — D37 health: drains against held time (bitrate sweep)
+
+.142, 720p100, 8733BU at MCS2, venc 0.90.4, the video socket 48 deep. Each arm 56 s; "flagged" counts the seconds a rule would mark DEGRADED.
+
+| Mode, offered | venc fps | held ms/s | drains/s (min) | held > 500 flagged | no-drain flagged |
+|---|---|---|---|---|---|
+| stall, 8 Mbit/s | 100.1 | 215 | 156 (100) | 0 | 0 |
+| stall, 9 Mbit/s | 100.1 | 292 | 176 (98) | 0 | 0 |
+| stall, 10 Mbit/s | 100.1 | 406 | 125 (25) | 6 | 0 |
+| stall, 11 Mbit/s | 100.1 | 453 | 124 (68) | 19 | 0 |
+| stall, 12 Mbit/s | 91.6 | 849 | 0.7 (0) | 56 | 54 |
+| stall, 14 Mbit/s | 79.7 | 867 | 0 | 56 | 56 |
+| frame drop, 10 Mbit/s | 100.1 | 484 | 111 (0) | 26 | 1 |
+| frame drop, 14 Mbit/s | 82.7 | 867 | 0 | 56 | 56 |
+
+- **Held time tracks airtime use,** not a shortfall: it flagged up to half the seconds at a rate the radio carried. A second without a drain marks the shortfall alone.
+- **The one frame-drop second at 10 Mbit/s** held 830 ms with a standing backlog (6 retries) and no frame cut.
+- **RTP against PTS:** within 0.01 ms over 45 s in every arm.
