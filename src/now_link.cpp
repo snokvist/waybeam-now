@@ -190,10 +190,6 @@ bool parse(int argc, char** argv, Opts* o) {
     else return false;
   }
   if (o->adapter.empty() || o->role > 1) return false;
-  if (!o->ear.empty() && (o->adapter.rfind("fd:", 0) == 0) != (o->ear.rfind("fd:", 0) == 0)) {
-    std::fprintf(stderr, "--adapter and --ear are both fd:N or both VID:PID (D38)\n");
-    return false;
-  }
   if (!o->ear.empty() && (o->role != 1 || o->ear == o->adapter)) {
     std::fprintf(stderr, "--ear is the ground's (--role 1) second adapter\n");
     return false;
@@ -240,7 +236,7 @@ struct State {
   uint64_t sent[kStreams] = {}, send_fail = 0, blind = 0;  // by Stream
   uint64_t judged_delivered = 0, judged_lost = 0, judged_retried = 0;
   uint64_t rx_delivered[2] = {}, rx_dup = 0, heard = 0;
-  uint64_t in_bad = 0;         // empty or oversize datagrams (WIRE §4), not sent
+  uint64_t in_bad = 0;         // empty or oversize datagrams (WIRE §4), or not the --tun-udp app's; not sent
   uint64_t in_stale = 0;       // queued in the kernel before the reader started, dropped
   uint64_t in_held_us = 0;     // time the reader held video (D37)
   std::atomic<uint64_t> in_drains{0};  // times the reader emptied the video socket (D37)
@@ -322,6 +318,10 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     std::fprintf(stderr, "bad --adapter or --ear\n");
     return 64;
   }
+  if (!o.ear.empty() && (spec.fd >= 0) != (ear_spec.fd >= 0)) {
+    std::fprintf(stderr, "--adapter and --ear are both fd:N or both VID:PID (D38)\n");
+    return 64;
+  }
   auto logger = std::make_shared<Logger>();
   bool id_saved = false;
   const char* id_from = resolve_state(&o, &id_saved, *logger);
@@ -376,22 +376,22 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   if (bad) return 64;
   // The tunnel before the radio too (D32): no USB is claimed for a run that
   // cannot open it.
-  int tun_fd = -1;
   CloseFd tun_close;
+  int& tun_fd = tun_close.fd;
+  sockaddr_in app{};  // D38: bound to 127.0.0.1:PORT; delivery sends to the app's port
   if (o.tun) {
     std::string terr;
-    if ((tun_close.fd = tun_fd = open_tun(o.role, &terr)) < 0) {
+    if ((tun_fd = open_tun(o.role, &terr)) < 0) {
       std::fprintf(stderr, "%s\n", terr.c_str());
       return 2;
     }
   }
   if (o.tun_udp) {  // D38: a loopback UDP socket stands in for wbn0
-    sockaddr_in a{};
-    a.sin_family = AF_INET;
-    a.sin_port = htons(o.tun_udp);
-    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    tun_close.fd = tun_fd = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-    if (tun_fd < 0 || bind(tun_fd, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) {
+    app.sin_family = AF_INET;
+    app.sin_port = htons(o.tun_udp);
+    app.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    tun_fd = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (tun_fd < 0 || bind(tun_fd, reinterpret_cast<sockaddr*>(&app), sizeof app) != 0) {
       std::fprintf(stderr, "--tun-udp 127.0.0.1:%u: %s\n", o.tun_udp, std::strerror(errno));
       return 2;
     }
@@ -531,7 +531,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     const nfds_t tun_i = n;
     if (tun_fd >= 0) {
       p[n++] = {tun_fd, POLLIN, 0};
-      drain([&] { return o.tun_udp ? recv(tun_fd, buf.data(), buf.size(), 0) >= 0 : read(tun_fd, buf.data(), buf.size()) > 0; });
+      drain([&] { return read(tun_fd, buf.data(), buf.size()) >= 0; });
     }
     // D38: with --tun-udp the app's datagram becomes the packet wbn0 would
     // have read (MSG_TRUNC: an oversize one stays oversize, not cut short).
@@ -542,9 +542,9 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         socklen_t fl = sizeof from;
         const long n = recvfrom(tun_fd, b + kUdpWrap, cap - kUdpWrap, MSG_TRUNC, reinterpret_cast<sockaddr*>(&from), &fl);
         if (n < 0) return n;
-        uint16_t want = 0;
         const uint16_t port = ntohs(from.sin_port);
-        if (!tun_app_port.compare_exchange_strong(want, port) && want != port) {
+        if (!tun_app_port) tun_app_port = port;  // the reader is the only writer
+        else if (tun_app_port != port) {
           std::lock_guard<std::mutex> lk(st.mu);
           st.in_bad++;  // not the app's
           continue;
@@ -1062,21 +1062,13 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         else {
           const uint8_t* pl = v.payload;
           size_t pn = v.payload_len;
-          bool ok = true;
           // D38: only the camera's 14550 traffic to this end has a way to the
           // app, once it has sent: anything else is dropped, not a failed write.
-          const uint16_t port = o.tun_udp ? tun_app_port.load() : 0;
-          const bool routed = !o.tun_udp || (port && udp_unwrap(v.payload, v.payload_len, &pl, &pn));
-          if (!o.tun_udp) {
-            ok = write(tun_fd, pl, pn) == long(pn);
-          } else if (routed) {
-            sockaddr_in to{};
-            to.sin_family = AF_INET;
-            to.sin_port = htons(port);
-            to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-            ok = sendto(tun_fd, pl, pn, 0, reinterpret_cast<sockaddr*>(&to), sizeof to) == long(pn);
-          }
-          if (routed) {
+          const uint16_t port = tun_app_port;  // 0 without --tun-udp
+          if (!o.tun_udp || (port && udp_unwrap(v.payload, v.payload_len, &pl, &pn))) {
+            app.sin_port = htons(port);
+            const bool ok = (o.tun_udp ? sendto(tun_fd, pl, pn, 0, reinterpret_cast<sockaddr*>(&app), sizeof app)
+                                       : write(tun_fd, pl, pn)) == long(pn);
             std::lock_guard<std::mutex> lk(st.mu);
             st.tun.write_fail += !ok;
             st.tun.rx_pkts += ok;
