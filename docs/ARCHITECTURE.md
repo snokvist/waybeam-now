@@ -70,7 +70,7 @@ fragmentation, USB batching.
 | D34 | 2026-11-22 (operator): **a receipt says whose key its sender holds.** Its last 3 bytes carry a key check, the low 24 bits of SipHash-2-4 under the PSK over the sender's control nonce (WIRE §5). A ground holding a key can tell from a scan, or while it listens without transmitting, whether a camera holds the same key (`km` on `/scan` hits and `/live`: `ours`, `other`, `none`, `unknown`), so an application can prefer control when the keys match and stay video-only when they do not. Control, RC and a jump are not aired to a peer whose check says another key (it would only drop them); they expire in the queue, as with a peer without a key. A build that sends no check is taken on trust. 24 bits over a nonce reveal nothing usable about a key drawn at random (README: 16 bytes from `/dev/urandom`); a guessable key could be tested against it offline, as against any tag. |
 | D35 | 2026-11-23 (operator): **a ground may run one more adapter as an ear** (`now_link --ear`). It is on the link's channel and only receives: it never transmits or ACKs (no ACK responder, so D24's `own_addr_only` does not apply to it). Its frames pass the same receiver rules (WIRE §7), so the frame counter removes copies; `highest`, `unique` and `retried` count either adapter, while `heard` (so `heard_ago`, and link up) counts only the adapter that ACKs. The first copy wins and nothing waits for the other adapter, with one exception: FEC closes a frame at its L only once the ACKing adapter has reached L's counter, whose retries may still fill a gap. With an ear, a video counter below `highest` that neither adapter heard is delivered at once (WIRE §7.6), so the FEC gap fills without waiting for parity. The ear follows every retune. Ground only. One per-ear statistic, `ear_only` (counters only the ear heard), is kept as the proof the ear contributes. |
 | D36 | 2026-11-23 (operator): **a camera reports its link to the OSD.** Each second the camera's `now_link` sends its health verdict's reasons, the mean RSSI of what it heard from the ground and the home channel to `127.0.0.1:14654` (WIRE §12), where `wbn_rc --osd` draws them beside the ground's own figures. A push, not a poll of `/live`: one datagram, no HTTP client in the RC daemon. No flag, so an older service script never hands an older binary an unknown option; nobody listening costs one datagram a second. It only reports (D2). |
-| D37 | 2026-11-24 (operator): **camera video holds instead of dropping.** When the radio cannot keep up, the encoder slows: the reader stops reading the video socket while the video queue holds 4 datagrams, the backlog waits in that socket, made 32 deep (about 45 ms at 8 Mbit/s), and venc's send then blocks or times out. venc's `outgoing.allowUnixEncoderStall` picks the mode, on the camera's settings page: on, the encoder stalls and drops whole frames before encoding (**Stall drain FPS decimation**: fewer fps, no damaged frames); off, venc waits up to 2 ms per datagram and drops the rest of the frame on a timeout (**Frame drop on stall**: most waits end in time, so fps still falls, and cut frames are damaged). Bench: BENCH.md, 2026-11-24 (before: 45 % of frames damaged; stall: none). Amends D5 (video does not drop its oldest), D21 (host video deadline 200 ms) and §7 (the video socket's depth). Control keeps D5. On a chip whose FIFO outlasts its 68 ms lifetime the send rarely blocks, and the chip expires instead; the hold then never engages. |
+| D37 | 2026-11-24 (operator): **camera video holds instead of dropping.** When the radio cannot keep up, the encoder slows: the reader stops reading the video socket while the video queue holds 4 datagrams, the backlog waits in that socket, made 48 deep (about 65 ms at 8 Mbit/s), and venc's send then blocks or times out. venc's `outgoing.allowUnixEncoderStall` picks the mode, on the camera's settings page: on, the encoder stalls and drops whole frames before encoding (**Stall drain FPS decimation**: fewer fps, no damaged frames); off, venc waits up to 2 ms per datagram and drops the rest of the frame on a timeout (**Frame drop on stall**: most waits end in time, so fps still falls, and cut frames are damaged). Bench: BENCH.md, 2026-11-24 (before: 45 % of frames damaged; stall: none). Amends D5 (video does not drop its oldest), D21 (host video deadline 200 ms) and §7 (the video socket's depth). Control keeps D5. On a chip whose FIFO outlasts its 68 ms lifetime the send rarely blocks, and the chip expires instead; the hold then never engages. |
 
 ## 3. Radio mode and rates
 
@@ -201,7 +201,7 @@ link except datagrams.
 - **Host deadlines:** video and control 200 ms, a backstop. Older datagrams
   are dropped and counted (`expired`). Order: receipts, control, video.
 - **The age budget** for a video datagram is therefore its wait in the video
-  socket (32 deep, about 45 ms at 8 Mbit/s) and the host queue (4), plus 68
+  socket (48 deep, about 65 ms at 8 Mbit/s) and the host queue (4), plus 68
   ms in the chip, plus at most one retry chain.
 - **The chip does not count its lifetime drops**, so loss is counted at the
   receiver (`highest − unique`, carried in every receipt) and logged by the
@@ -276,9 +276,11 @@ quarter-dB units relative to devourer's default for the chip.
   video 4 datagrams, control 32. While video is full the reader leaves the
   video socket unread until the sender, taking video, wakes it (an
   eventfd), so the backlog waits in the kernel and venc stalls or drops
-  whole frames behind it (D37). The time held is counted (`in.held_ms`);
-  held more than 500 ms of a second is the `host_drops` health reason, as
-  venc's own drops are invisible here. `queue_ms` and `wait_max_ms` do not
+  whole frames behind it (D37). The time held (`in.held_ms`) and the times
+  the reader emptied the socket (`in.drains`) are counted. A second of video
+  with no drain is the `host_drops` health reason, as venc's own drops are
+  invisible here: while the radio keeps up the socket empties after every
+  frame, however busy the air. `queue_ms` and `wait_max_ms` do not
   include the wait in the socket. A full control queue **drops its oldest
   datagram**, counted, and the new one goes in (D5).
 - **Sender thread.** It sends receipts on their 25 ms timer, then control,
@@ -452,7 +454,7 @@ vendored commit (`third_party/README.md`).
 | No pacer | — | Check 4: control p99 over 10 ms with video at the cap (passed at MCS4 only, p99 8.3 ms; a home rate of MCS2 or 3 lengthens a burst to about 9.5 ms and likely fails it) |
 | Receipt interval | 25 ms | Cell 4: receive cost on the SSC338Q too high |
 | Link down | 1 s without a receipt saying the peer hears us | Cell 5 |
-| Queues | video 4, control 32; video socket 32 deep | The stall run on .142 (D37) |
+| Queues | video 4, control 32; video socket 48 deep | The stall run on .142 (D37) |
 | Full input queue | video holds (D37); control drops the oldest | — |
 | FEC filter backstops | 50 ms stall, 256 datagrams held | A device run where a hold ends on a backstop rather than on order, or a keyframe block larger than the bound |
 | TX power | devourer's default for the chip | A receiver overloaded at the working distance, or RSSI short of the target at the longest |

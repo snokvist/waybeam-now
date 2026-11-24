@@ -31,6 +31,8 @@ HealthSample next(const HealthSample& a) {
   b.rx_highest += 500;
   b.rx_unique += 500;
   b.rx_video += 500;
+  b.video_in += 900;
+  b.drains += 90;
   b.rssi_sum += -40 * 50;
   b.rssi_n += 50;
   return b;
@@ -71,10 +73,10 @@ int main() {
     h = assess(a, b);
     CHECK(h.reasons == kHealthHostDrops && h.host_drops == 4);
 
-    b = next(a);  // D37: held most of the second is a shortfall; a burst's hold is not
-    b.held_ms += kHealthHeldMs + 1;
+    b = next(a);  // D37: a second of video that never emptied venc's socket is a shortfall
+    b.drains = a.drains;
     CHECK(assess(a, b).reasons == kHealthHostDrops);
-    b.held_ms -= 2;
+    b.video_in = a.video_in;  // no video at all is not one
     CHECK(assess(a, b).reasons == 0);
 
     b = next(a);
