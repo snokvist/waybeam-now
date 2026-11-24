@@ -342,8 +342,8 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   im.stbc = cfg.stbc && caps.tx.stbc_ok;
   logger->info("now: {} ({}) opened, STBC {}", im.chip, format_adapter_spec(spec), im.stbc ? "on" : "off");
   // D10/D20: only these backends program the AC lifetime that bounds stale
-  // video (devourer apply_ac_tx_queue; the 8812A from the fork's Jaguar1
-  // change). Any other chip is ground only.
+  // video (devourer apply_ac_tx_queue, the 8812A included). Any other chip
+  // is ground only.
   static constexpr const char* kSendsVideo[] = {"RTL8733B", "RTL8812A", "RTL8822B", "RTL8822C", "RTL8822E"};
   const bool realtek =
       std::any_of(std::begin(kSendsVideo), std::end(kSendsVideo), [&](const char* c) { return im.chip == c; });

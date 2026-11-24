@@ -13,7 +13,7 @@ below in the same commit.
 **The fork is retired (2026-11-24).** The redesign (`docs/ARCHITECTURE.md`
 D20, D24) needed three AC-queue knobs and two RX filters that upstream lacked,
 so from 2026-11-20 this tree came from the snokvist fork. All of it is now
-upstream (OpenIPC/devourer #595, #598, #600, #601), and this row is plain
+upstream (OpenIPC/devourer #595, #598, #599, #600, #601), and this row is plain
 upstream again.
 
 **History.**
@@ -23,8 +23,11 @@ upstream again.
   `data_on_be` uses did not before); the knobs apply only where the chip
   supports them, and new caps say so (`tx_ac_lifetime_ok`,
   `tx_be_fast_retry_ok`, `rx_mac_filters_ok`); the RTL8812AU keeps RCR_ADF
-  (the fork cleared it), so it may pass other stations' data up, which the
-  link address check drops; it also logs once at bring-up that
+  (the fork cleared it), so `own_addr_only` may no longer drop other
+  stations' unicast there: the link address check still drops it, but it
+  would load the host and the scan's occupancy, which `radio.cpp` labels
+  group-only for this chip. Unmeasured; BENCH.md's 855 → 77 frames/s was
+  taken with ADF cleared. The RTL8812AU also logs once at bring-up that
   `be_fast_retry` does not apply there.
 - **Bumped on 2026-11-21 to `661170f`** (the operator: the RTL8812AU as a camera, its RX filters and TX reports). Only Jaguar1 and the shared `RtlAdapter::send_packet_ep` changed; the other backends are byte-identical. Bench: `docs/BENCH.md`, "RTL8812AU as the camera".
 - **First pin: `182e344`** (2026-10-31, #510), the commit every design-doc
