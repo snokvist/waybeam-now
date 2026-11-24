@@ -141,7 +141,7 @@ function renderVideo() {
     return b;
   }));
   const sf = stallChosen ?? venc.stall;
-  tiles($("shortfall"), SHORTFALL, sf, v => { stallChosen = v; renderVideo(); });
+  tiles($("shortfall"), SHORTFALL, sf, v => { if (!busy) { stallChosen = v; renderVideo(); } });
   $("sfwhat").textContent = SHORTFALL.find(([v]) => v === sf)[2];
   if (!busy) $("vnote").textContent = cur ? `now ${cur.id}` : "now custom";
   $("apply").disabled = busy || !steps(chosen === cur ? null : chosen, stallChosen).length;

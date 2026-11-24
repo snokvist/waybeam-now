@@ -7,12 +7,12 @@
 // (D29) flowing both ways across restarts.
 #include <algorithm>
 #include <cstring>
+#include <deque>
 #include <cstdio>
 #include <memory>
 #include <vector>
 
 #include "check.h"
-#include <deque>
 #include "now/link.h"
 
 using namespace now;

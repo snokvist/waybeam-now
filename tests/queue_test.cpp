@@ -55,14 +55,6 @@ int main() {
     auto last = q.pop(0, TxQueues::kAll);
     CHECK(last && last->data[0] == 200 && !q.pop(0, TxQueues::kAll));  // the newest stays
   }
-  // Nothing popping (link down or a blocked send): a held queue goes stale
-  // and expires at the next age read, so the reader reads again.
-  {
-    TxQueues q;
-    for (int i = 0; i < 4; i++) q.push(Stream::Video, dg(1), 0);
-    CHECK(q.video_full() && q.video_age_ms(200) == 200);
-    CHECK(q.video_age_ms(201) == 0 && q.stats().expired[1] == 4 && !q.video_full());
-  }
   // A clock read before the push (another thread) is age 0, not a wrap.
   {
     TxQueues q;

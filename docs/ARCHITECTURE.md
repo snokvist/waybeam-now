@@ -274,10 +274,13 @@ quarter-dB units relative to devourer's default for the chip.
 
 - **Reader thread.** It drains the input sockets into bounded queues:
   video 4 datagrams, control 32. While video is full the reader leaves the
-  video socket unread and polls every 1 ms for room, so the backlog waits in
-  the kernel and venc stalls or drops whole frames behind it (D37); each
-  start of a hold is counted (`in.held`). A full control queue **drops its
-  oldest datagram**, counted, and the new one goes in (D5).
+  video socket unread until the sender, taking video, wakes it (an
+  eventfd), so the backlog waits in the kernel and venc stalls or drops
+  whole frames behind it (D37). The time held is counted (`in.held_ms`);
+  held more than 900 ms of a second is the `host_drops` health reason, as
+  venc's own drops are invisible here. `queue_ms` and `wait_max_ms` do not
+  include the wait in the socket. A full control queue **drops its oldest
+  datagram**, counted, and the new one goes in (D5).
 - **Sender thread.** It sends receipts on their 25 ms timer, then control,
   then video, while the link is up. The send call may block; nothing else
   waits on it.
@@ -333,7 +336,7 @@ status record: nothing acts on it today (no adaptor for waybeam_venc).
 - **`net.unix.max_dgram_qlen`** bounds a Unix sender's wait. A socket takes
   the value when it is made, so `now_link` sets 32 for its video socket alone
   and puts the system value back (D37); the `up` event's `qlen` is the depth
-  the video socket got.
+  the video socket got (the system value without one).
 - **Configuration is command-line flags,** plus the state directory:
   - adapter, role, home rate, TX power, socket names: flags;
   - link id and channel: the files `link_id` and `channel` in `--state DIR`
