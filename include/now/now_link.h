@@ -10,4 +10,6 @@
 // after it returns, with two limits: a wedged chip ends the process (§5.5),
 // so an app runs it in a process of its own; and after an fd: adapter,
 // libusb's device discovery stays off in the process (fd: from then on).
+// With --tun-udp, only the first local sender is served: send first, and
+// keep that socket for the run.
 int now_link_run(int argc, char** argv, std::atomic<bool>& stop);
