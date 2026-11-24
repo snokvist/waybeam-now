@@ -24,8 +24,8 @@ add_subdirectory(${NOW_DEVOURER_DIR} ${CMAKE_BINARY_DIR}/devourer EXCLUDE_FROM_A
 # D38 (the ground in an Android app): the Jaguar1 and 8733B sources use
 # std::jthread, which the NDK's libc++ (r27) keeps behind -fexperimental-library.
 if(ANDROID)
-  target_compile_options(devourer PUBLIC -fexperimental-library)
-  target_link_libraries(devourer PUBLIC c++experimental)
+  target_compile_options(devourer PRIVATE -fexperimental-library)
+  target_link_libraries(devourer PRIVATE c++experimental)  # static: still reaches the final link
 endif()
 
 find_package(PkgConfig REQUIRED)
