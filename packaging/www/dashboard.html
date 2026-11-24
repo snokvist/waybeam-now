@@ -84,9 +84,10 @@ const $ = id => document.getElementById(id);
 const CGI = `http://${location.hostname}:8096/cgi-bin/settings`;
 const PRESETS = [
   {id: "1080p60", w: 1920, h: 1080, fps: 60},
-  {id: "1080p90", w: 1920, h: 1080, fps: 90},
   {id: "720p100", w: 1280, h: 720, fps: 100},
 ];
+// Both presets turn on venc's video0.lowLatency (0.91.0, CV610 only: early slice output, VPSS low
+// delay, RTP per slice; about 10 ms at 720p100 and 18 ms at 1080p60). null: venc can't, leave it.
 // What venc does when the link's video socket is full (D37): outgoing.allowUnixEncoderStall.
 const SHORTFALL = [
   [true, "Stall drain FPS decimation", "The encoder waits for the radio and drops whole frames: fewer fps, no damaged frames."],
@@ -118,13 +119,15 @@ function pickMode(modes, p) {
   ok.sort((a, b) => a.width * a.height - b.width * b.height || a.max_fps - b.max_fps);
   return ok.length ? ok[0].index : null;
 }
-const isCurrent = p => venc && venc.size === `${p.w}x${p.h}` && venc.fps === p.fps && venc.mode === p.mode;
+const isCurrent = p => venc && venc.size === `${p.w}x${p.h}` && venc.fps === p.fps && venc.mode === p.mode &&
+  venc.ll !== false;
 
 async function loadVideo() {
   const [ver, cfg, modes] = await Promise.all([api("/api/v1/version"), api("/api/v1/config"), api("/api/v1/modes")]);
   const c = cfg.config;
   venc = {backend: ver.backend, size: c.video0.size, fps: c.video0.fps, mode: c.sensor?.mode ?? -1,
-          stall: !!c.outgoing?.allowUnixEncoderStall, modes: modes.pads?.[0]?.modes || []};
+          stall: !!c.outgoing?.allowUnixEncoderStall, modes: modes.pads?.[0]?.modes || [],
+          ll: ver.backend === "cv610" && typeof c.video0.lowLatency === "boolean" ? c.video0.lowLatency : null};
   for (const p of PRESETS) p.mode = pickMode(venc.modes, p);
   $("who").textContent = `${ver.backend} · venc ${ver.app_version} · ${c.video0.size} @ ${c.video0.fps} fps`;
   renderVideo();
@@ -135,7 +138,7 @@ function renderVideo() {
     const b = document.createElement("button");
     b.textContent = p.id;
     b.disabled = busy || p.mode === null;
-    b.title = p.mode === null ? "this sensor has no mode for it" : `sensor mode ${p.mode}`;
+    b.title = p.mode === null ? "this sensor has no mode for it" : `sensor mode ${p.mode}${venc.ll !== null ? ", low latency" : ""}`;
     b.className = p === (chosen || cur) ? "on" : "";
     b.onclick = () => { chosen = p; renderVideo(); };
     return b;
@@ -150,8 +153,8 @@ function renderVideo() {
 // One field per set: venc refuses several restart-class fields at once, and
 // each one restarts it. CV610 refuses a size larger than the mode's, so a
 // smaller size goes before the mode and a larger one after it; fps goes last
-// (a forced mode decides it on CV610, and Star6E clamps it to the mode). The
-// shortfall mode (`stall`, null: unchanged) is one more restart, after them.
+// (a forced mode decides it on CV610, and Star6E clamps it to the mode), then low latency
+// (restart-only). The shortfall mode (`stall`, null: unchanged) is one more restart, after them.
 function steps(p, stall) {
   const s = [];
   if (p) {
@@ -161,6 +164,7 @@ function steps(p, stall) {
     if (venc.mode !== p.mode) s.push(["sensor.mode", p.mode]);
     if (venc.size !== size && !shrink) s.push(["video0.size", size]);
     if (venc.fps !== p.fps) s.push(["video0.fps", p.fps]);
+    if (venc.ll === false) s.push(["video0.lowLatency", true]);
   }
   if (stall !== null && stall !== venc.stall) s.push(["outgoing.allowUnixEncoderStall", stall]);
   return s;

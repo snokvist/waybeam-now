@@ -35,6 +35,17 @@ n++; if (js(steps(null, true)) !== js([["outgoing.allowUnixEncoderStall", true]]
 n++; if (steps(null, false).length || steps(null, null).length) { fail++; console.log("FAIL stall unchanged"); }
 const both = steps({w: 1920, h: 1080, fps: 60, mode: 1}, true);
 n++; if (both.length !== 4 || js(both[3]) !== js(["outgoing.allowUnixEncoderStall", true])) { fail++; console.log("FAIL stall last"); }
+// Low latency (venc 0.91.0, CV610): set last among the video steps, before the
+// shortfall mode; never where venc can't (ll null) or when already on.
+const p720 = {w: 1280, h: 720, fps: 100, mode: 3};
+globalThis.venc = {size: "1280x720", fps: 100, mode: 3, stall: false, ll: false};
+n++; if (js(steps(p720, null)) !== js([["video0.lowLatency", true]])) { fail++; console.log("FAIL ll on"); }
+const ll = steps({w: 1920, h: 1080, fps: 60, mode: 1}, true);
+n++; if (js(ll.slice(-2)) !== js([["video0.lowLatency", true], ["outgoing.allowUnixEncoderStall", true]])) { fail++; console.log("FAIL ll order"); }
+for (const v of [null, true]) {
+  venc.ll = v;
+  n++; if (steps(p720, null).length) { fail++; console.log("FAIL ll", v); }
+}
 console.log(`${n - fail}/${n} ok`);
 process.exit(fail ? 1 : 0);
 JS
