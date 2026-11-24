@@ -268,7 +268,7 @@ void reply(int c, const char* status, const char* type, const std::string& body)
 
 }  // namespace
 
-bool HealthHttp::start(uint16_t port, std::string* err) {
+bool HealthHttp::start(uint16_t port, bool local, std::string* err) {
   fd_ = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
   if (fd_ < 0) {
     if (err) *err = std::string("socket: ") + std::strerror(errno);
@@ -279,7 +279,7 @@ bool HealthHttp::start(uint16_t port, std::string* err) {
   sockaddr_in a{};
   a.sin_family = AF_INET;
   a.sin_port = htons(port);
-  a.sin_addr.s_addr = htonl(INADDR_ANY);
+  a.sin_addr.s_addr = htonl(local ? INADDR_LOOPBACK : INADDR_ANY);
   if (::bind(fd_, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0 || ::listen(fd_, 4) != 0) {
     if (err) *err = "port " + std::to_string(port) + ": " + std::strerror(errno);
     ::close(fd_);

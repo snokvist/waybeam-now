@@ -2,6 +2,7 @@
 // D38: now_link_run returns and runs again in the same process. A run that
 // fails at the radio (no such adapter) must leave no fd behind, the
 // --tun-udp socket included, which it opens before the radio.
+#include <arpa/inet.h>
 #include <dirent.h>
 #include <netinet/in.h>
 #include <stdlib.h>
@@ -15,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "../src/health_http.h"
 #include "check.h"
 #include "now/now_link.h"
 
@@ -42,7 +44,31 @@ static bool bind_port(uint16_t* port) {
   return ok;
 }
 
+// Whether a TCP connect to addr:port is accepted.
+static bool reaches(const char* addr, uint16_t port) {
+  const int s = socket(AF_INET, SOCK_STREAM, 0);
+  sockaddr_in a{};
+  a.sin_family = AF_INET;
+  a.sin_port = htons(port);
+  inet_pton(AF_INET, addr, &a.sin_addr);
+  const bool ok = s >= 0 && connect(s, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0;
+  if (s >= 0) close(s);
+  return ok;
+}
+
 int main() {
+  // D38 --http-local: 127.0.0.2 is loopback too, but only a page on every
+  // address answers there.
+  for (const bool local : {false, true}) {
+    now::HealthHttp h;
+    std::string err;
+    uint16_t hp = 0;
+    for (uint16_t p = 18093; p < 18193 && !hp; p++)
+      if (h.start(p, local, &err)) hp = p;
+    CHECK(hp != 0);
+    CHECK(reaches("127.0.0.1", hp));
+    CHECK(reaches("127.0.0.2", hp) == !local);
+  }
   char tmpl[] = "/tmp/now_link_test.XXXXXX";
   const char* dir = mkdtemp(tmpl);
   CHECK(dir != nullptr);

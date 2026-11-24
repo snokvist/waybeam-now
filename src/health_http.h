@@ -36,8 +36,9 @@ class HealthHttp {
   HealthHttp& operator=(const HealthHttp&) = delete;
   ~HealthHttp() { stop(); }
 
-  // Listen on 0.0.0.0:port. false + err when the port cannot be bound.
-  bool start(uint16_t port, std::string* err);
+  // Listen on port, on 127.0.0.1 only when local (D38: the page of a link
+  // inside an app), else on every address. false + err when it cannot bind.
+  bool start(uint16_t port, bool local, std::string* err);
   void publish(std::string json);       // /health
   void publish_live(std::string json);  // /live
   void publish_scan(std::string json);  // /scan
