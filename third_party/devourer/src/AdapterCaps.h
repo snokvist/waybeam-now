@@ -350,6 +350,25 @@ struct AdapterCaps {
    * False everywhere else: the bit is ignored and a flagged frame can still
    * be folded into an aggregate at its neighbour's rate. */
   bool tx_no_agg_ok = false;
+  /* DeviceConfig::Rx::drop_ctrl and own_addr_only are applied by this
+   * backend's monitor RX setup. TRUE on Jaguar1, Jaguar2, Jaguar3 and the
+   * RTL8733B (on air: 8812AU, 8812BU, 8812CU, 8812EU, 8733BU, one unit
+   * each). False elsewhere: the knobs are ignored and the host sees every
+   * frame. */
+  bool rx_mac_filters_ok = false;
+  /* DeviceConfig::Tx::ac_lifetime_us reaches DATA (with data_on_be where
+   * DATA does not already ride BE): the MAC ages it out at the lifetime.
+   * TRUE with three bulk-OUT endpoints on the RTL8812A (Jaguar1), RTL8822B
+   * (Jaguar2), RTL8822C and RTL8822E (Jaguar3), and on the RTL8733B (on air:
+   * one 8812AU, 8812BU, 8812CU, 8812EU, 8733BU). False elsewhere, including
+   * the 8814A, 8821A, 8821C and two- or four-endpoint parts: DATA keeps
+   * MGMT, which is never aged. */
+  bool tx_ac_lifetime_ok = false;
+  /* DeviceConfig::Tx::be_fast_retry is applied. TRUE where
+   * tx_ac_lifetime_ok is, except the RTL8812A, which ignores it (it cut
+   * saturated throughput there) and logs that it does; also TRUE on Jaguar3
+   * below three endpoints, where it is written but DATA stays on MGMT. */
+  bool tx_be_fast_retry_ok = false;
 
   /* --- feature flags --- */
   /* Per-packet TX power: a per-frame power trim driven by radiotap

@@ -129,14 +129,22 @@ struct DeviceConfig {
     /* env: DEVOURER_RX_DROP_CTRL — RXFLTMAP1 = 0: control frames (ACK, RTS,
      * CTS, BlockAck, ...) stop at the MAC. The MAC still acts on the ACKs for
      * its own frames; host readers of control frames get none. A beamformee
-     * arm re-opens subtypes 4-5. Jaguar1, Jaguar2, Jaguar3 and the RTL8733B;
-     * silently inert elsewhere. */
+     * arm re-opens subtypes 4-5. The first few frames of a session can
+     * predate the write (1-3 control frames seen on Jaguar3 and the
+     * RTL8733B, admitted during bring-up). On Jaguar1 the knob clears RCR
+     * ACF instead, and BlockAcks still arrive (that MAC passes them with
+     * data frames). Backends with AdapterCaps::rx_mac_filters_ok (Jaguar1,
+     * Jaguar2, Jaguar3, the RTL8733B); ignored elsewhere. */
     bool drop_ctrl = false;
     /* env: DEVOURER_RX_OWN_ADDR_ONLY — RCR AAP off, APM|AM|AB on: only unicast
-     * to the address in MACID (0x0610), plus group frames. The RTL8733B
-     * bring-up programs its EFUSE address there; Jaguar2/3 bring-up does not,
-     * so arm an identity first (SetAckResponder, a station or beacon arm).
-     * Jaguar1, Jaguar2, Jaguar3 and the RTL8733B; silently inert elsewhere. */
+     * to the address in MACID (0x0610), plus group frames. The Jaguar1 and
+     * RTL8733B bring-ups program the EFUSE address there; Jaguar2/3 do not,
+     * so arm an identity first (SetAckResponder, a station or beacon arm);
+     * StartRxLoop warns when MACID is still all-zero. MACID is one address:
+     * a beamformee arm plus an ACK responder on a different address is
+     * refused at bring-up (a later runtime arm is the caller's to keep
+     * consistent). Backends with AdapterCaps::rx_mac_filters_ok;
+     * ignored elsewhere. */
     bool own_addr_only = false;
     /* env: DEVOURER_TX_WITH_RX — Jaguar3 only: keep the RX filters open and
      * enable the RX path during a TX (InitWrite) bring-up so StartRxLoop can
@@ -304,56 +312,51 @@ struct DeviceConfig {
      * retries re-air at the descriptor rate. See the RetryFallback enum for
      * why there is no floor form. */
     RetryFallback retry_fallback = RetryFallback::Default;
-    /* The three AC-queue knobs below (src/AcTxQueue.h) are honoured by the
-     * RTL8733B, Jaguar1, Jaguar2 and Jaguar3 backends (Jaguar1 except
-     * be_fast_retry, which cost it saturated throughput: see
-     * RtlJaguarDevice.cpp); Kestrel and the MT7612U ignore them. All default off: descriptors and registers
-     * byte-identical. Measured on one RTL8733BU and one RTL8812BU, 500 fps
-     * of 1400 B at MCS4, retry 16, 10 s runs, near field; Jaguar3
-     * unmeasured. */
-    /* env: DEVOURER_TX_DATA_BE=1 — RTL8733B, Jaguar1 and Jaguar2: DATA frames
-     * (802.11 type 2) ride the BE queue (descriptor QSEL 0) and its LOW
-     * bulk-OUT endpoint, instead of MGMT (0x12, HIGH); management and
-     * control frames keep MGMT, and a USB-aggregated URB never mixes the two.
-     * Jaguar3 already does this whenever the adapter has three bulk-OUT
-     * endpoints (jaguar3/TxQueueMap.h) and ignores the knob; with fewer it
-     * keeps DATA on MGMT, where ac_lifetime_us cannot reach it. A
-     * SetAmpduMode TID or DEVOURER_TX_QSEL still wins, and on Jaguar2 the
-     * endpoint follows the final QSEL. What it is for: ac_lifetime_us ages
-     * the AC queues only. What it costs on the vendor EDCA, which is why it
-     * comes with be_fast_retry: BE is TXOP-paced on the RTL8733B (about
-     * 310 fps against about 2600 on MGMT without ACKs, src/rtl8733b/
-     * CLAUDE.md), and a frame whose ACKs fail took 95.8 ms (RTL8733BU) and
-     * 63.8 ms (RTL8812BU) over its 17 airings, against 8.4 ms on MGMT, which
-     * re-airs back to back. */
+    /* env: DEVOURER_TX_DATA_BE=1 — DATA frames (802.11 type 2) ride the BE
+     * queue (descriptor QSEL 0) and its LOW bulk-OUT endpoint instead of
+     * MGMT (0x12, HIGH), so ac_lifetime_us can reach them; management and
+     * control frames keep MGMT, and a USB-aggregated URB never mixes the
+     * two. A SetAmpduMode TID or DEVOURER_TX_QSEL still wins, and the
+     * endpoint follows the final QSEL. Applied with three bulk-OUT
+     * endpoints by Jaguar1 on the RTL8812A and Jaguar2 on the RTL8822B,
+     * and by the RTL8733B backend (through its existing QSEL endpoint map);
+     * Jaguar3 already puts DATA on BE whenever it has three endpoints
+     * (jaguar3/TxQueueMap.h). Unmeasured parts sharing that code (8814A,
+     * 8821A, 8821C, two-endpoint adapters) log that it is not applied;
+     * other backends ignore it. AdapterCaps::tx_ac_lifetime_ok says whether
+     * the lifetime reaches DATA on this adapter. Default off: descriptors and endpoints
+     * unchanged. On the RTL8733B, DATA on BE keeps the BE queue's 3 ms TXOP
+     * unless be_fast_retry is also set (a BE frame every ~3.3 ms was
+     * measured there, rtl8733b/Rtl8733bDevice.cpp); the 8733B figures are
+     * for all three knobs on. */
     bool data_on_be = false;
-    /* env: DEVOURER_TX_BE_FAST_RETRY=1 — at TX bring-up, clear the BE
-     * queue's EDCA TXOP limit and pull its CWmax down to its CWmin
+    /* env: DEVOURER_TX_BE_FAST_RETRY=1 — at bring-up, clear the BE queue's
+     * EDCA TXOP limit and pull its CWmax down to its CWmin
      * (REG_EDCA_BE_PARAM 0x0508; AIFS and CWmin kept), so retries on BE
-     * re-air the way MGMT's do. Not the hardware "Fast EDCA" thresholds
-     * (REG_FAST_EDCA_*), which it leaves alone. Measured with the peer not
-     * ACKing: the 17-airing chain fell to 9.2 ms on both parts, every copy at
-     * the descriptor rate; TXOP 0 alone left 64 ms (the window still doubles
-     * to 1023 slots), and CWmax alone, under the RTL8733B's 3 ms TXOP, only
-     * about halved it. Healthy link, ACKing peer: +0.2 ms p50 against MGMT,
-     * 0 lost. The counterpart: BE gives up exponential backoff, as MGMT
-     * already has, so it contends harder than stock BE against other
-     * stations' traffic. On a three-endpoint Jaguar3 adapter, whose DATA is
-     * on BE already, it changes retry timing with no queue change. */
+     * re-air back to back the way MGMT's do instead of doubling the window
+     * up to 1023 slots. Not the hardware "Fast EDCA" thresholds. Applied on
+     * the RTL8822B, RTL8822C, RTL8822E and RTL8733B
+     * (AdapterCaps::tx_be_fast_retry_ok). Not on the RTL8812A, where clearing
+     * its 3 ms BE TXOP cut saturated throughput by up to two thirds and the
+     * lifetime alone holds the bound; it logs that it is ignored there. The
+     * counterpart: BE gives up exponential backoff, as MGMT already has, so
+     * it contends harder than stock BE against other stations' traffic. */
     bool be_fast_retry = false;
     /* env: DEVOURER_TX_AC_LIFETIME_US — the MAC drops a frame from an AC
      * queue (VO/VI/BE/BK) once it has been queued this long, mid retry chain
      * included (REG_LIFETIME_EN 0x0426 bits 0..3, other bits kept;
      * REG_PKT_LIFE_TIME 0x04C0; 256 us units, rounded up, max ~16.8 s).
-     * 0 = off: no register touched. MGMT is never aged — see data_on_be.
-     * Measured at 30000 with data_on_be + be_fast_retry, a peer that hears
-     * but never ACKs: 4863 (RTL8733BU) and 4868 (RTL8812BU) frames delivered
-     * in 10 s, p99 30.8 and 31.3 ms. Stock (MGMT; the caller capping its
-     * frames in flight at 32): 1074 at 147 ms p50 and 1114 at 279 ms; the
-     * same lifetime on MGMT changed nothing. The counterpart: a frame a
-     * slow-to-ACK peer would still have taken is dropped as well, and the
-     * drop is reported nowhere (the RTL8733B's LIFE_DROP_NUM, 0x04EC[31:16],
-     * read 0 while frames expired) — count delivery at the receiver. */
+     * 0 = off: no register touched. MGMT is never aged, so it needs
+     * data_on_be. Applied on the RTL8812A, RTL8822B, RTL8822C, RTL8822E and
+     * RTL8733B (AdapterCaps::tx_ac_lifetime_ok; a Jaguar3 part puts DATA on
+     * BE by itself, see data_on_be).
+     * Measured on one RTL8812AU,
+     * 500 fps of 1400 B at MCS4, retry 16, a peer that hears but never ACKs:
+     * a delivered age max of 68.8-71 ms at 68000 and 21.0 ms at 20000, against
+     * 3-9.5 s stock (the frames wait out every retry). The counterpart: a
+     * frame a slow-to-ACK peer would still have taken is dropped as well,
+     * and the drop is reported nowhere; count delivery at the receiver.
+     * Harness: tests/ac_lifetime_onair.sh. */
     unsigned ac_lifetime_us = 0;
     /* env: DEVOURER_TX_USB_AGG — USB TX aggregation: max frames packed into
      * one bulk-OUT URB by send_packets (0 = off, the default: send_packets

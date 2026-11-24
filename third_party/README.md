@@ -7,18 +7,25 @@ below in the same commit.
 
 | Tree | Upstream | Vendored commit | Local delta |
 |---|---|---|---|
-| `devourer/` | https://github.com/snokvist/devourer, branch `feature/j1-ac-queue-rx-filter` (snokvist/devourer#6, onto `vendor/waybeam-now-c15672a`; a fork of https://github.com/OpenIPC/devourer) | `661170f` (2026-11-21) = upstream `c15672a` + 4 commits | The fork's AC-queue knobs (`1987c10`, `551df91`), plus Jaguar1 (`fd844b9`, `661170f`): `data_on_be` and `ac_lifetime_us` on the RTL8812AU (no `be_fast_retry` there), descriptor BMC from addr1, and the `drop_ctrl` / `own_addr_only` RX filters (RCR_ACF/ADF cleared). Copied without `reference/` and `.gitmodules`. |
+| `devourer/` | https://github.com/OpenIPC/devourer | `d76fb90` (2026-11-24) | None. Copied without `reference/` and `.gitmodules`. |
 | `lodepng/` | https://github.com/lvandeve/lodepng | `7b2893e` (2026-11-02, version 20261102) | None. `lodepng.cpp` renamed `lodepng.c`, as its header says for C; only `lodepng.c`, `lodepng.h` and `LICENSE` copied. Built decode-only (`LODEPNG_NO_COMPILE_ENCODER`) for wbn_osd's font sheet. zlib licence. |
 
-**Why the fork (operator, 2026-11-20).** The redesign (`docs/ARCHITECTURE.md`
-D20) bounds stale video in the chip with those three knobs, measured on all
-four target chips (`docs/BENCH.md`). Fixes go on the fork first, then here as
-a recorded bump. **Nothing goes upstream to OpenIPC/devourer** until the
-whole solution is tested and verified on all four chips and the operator
-says so; it then goes as one complete change, and this row returns to plain
-upstream.
+**The fork is retired (2026-11-24).** The redesign (`docs/ARCHITECTURE.md`
+D20, D24) needed three AC-queue knobs and two RX filters that upstream lacked,
+so from 2026-11-20 this tree came from the snokvist fork. All of it is now
+upstream (OpenIPC/devourer #595, #598, #600, #601), and this row is plain
+upstream again.
 
 **History.**
+- **2026-11-24: plain upstream `d76fb90`.** Against the fork's `661170f`, no
+  API used by `src/radio.cpp` changed. Behaviour that reaches us: each
+  bulk-OUT endpoint gets its `clear_halt` on first use (the BE endpoint that
+  `data_on_be` uses did not before); the knobs apply only where the chip
+  supports them, and new caps say so (`tx_ac_lifetime_ok`,
+  `tx_be_fast_retry_ok`, `rx_mac_filters_ok`); the RTL8812AU keeps RCR_ADF
+  (the fork cleared it), so it may pass other stations' data up, which the
+  link address check drops; it also logs once at bring-up that
+  `be_fast_retry` does not apply there.
 - **Bumped on 2026-11-21 to `661170f`** (the operator: the RTL8812AU as a camera, its RX filters and TX reports). Only Jaguar1 and the shared `RtlAdapter::send_packet_ep` changed; the other backends are byte-identical. Bench: `docs/BENCH.md`, "RTL8812AU as the camera".
 - **First pin: `182e344`** (2026-10-31, #510), the commit every design-doc
   citation was checked against and the one waybeam-p2p's bench proved.
