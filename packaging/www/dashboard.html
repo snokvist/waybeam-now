@@ -84,10 +84,14 @@ const $ = id => document.getElementById(id);
 const CGI = `http://${location.hostname}:8096/cgi-bin/settings`;
 const PRESETS = [
   {id: "1080p60", w: 1920, h: 1080, fps: 60},
+  {id: "1080p94", w: 1920, h: 1080, fps: 94},
+  {id: "720p94", w: 1280, h: 720, fps: 94},
   {id: "720p100", w: 1280, h: 720, fps: 100},
 ];
-// Both presets turn on venc's video0.lowLatency (0.91.0, CV610 only: early slice output, VPSS low
+// Every preset turns on venc's video0.lowLatency (0.91.0, CV610 only: early slice output, VPSS low
 // delay, RTP per slice; about 10 ms at 720p100 and 18 ms at 1080p60). null: venc can't, leave it.
+// 94 is for a 100 Hz VRR ground display, where 100 fps sits at the panel's ceiling and queues
+// frames: venc 0.93.0's IMX662 mode 5, greyed out before that.
 // What venc does when the link's video socket is full (D37): outgoing.allowUnixEncoderStall.
 const SHORTFALL = [
   [true, "Stall drain FPS decimation", "The encoder waits for the radio and drops whole frames: fewer fps, no damaged frames."],
