@@ -46,17 +46,14 @@ for (const v of [null, true]) {
   venc.ll = v;
   n++; if (steps(p720, null).length) { fail++; console.log("FAIL ll", v); }
 }
-// Each preset resolves to its own IMX662 mode (venc 0.93.0's /api/v1/modes):
-// 94 to mode 5, not 95's mode 4 or 100's mode 3; on 0.92.0 (no mode 5) it greys out.
+// Each preset picks its own IMX662 mode; 94 needs mode 5 (greyed out on 0.92.0).
 eval(src.match(/function pickMode[\s\S]*?\n}\n/)[0]);
 eval(src.match(/const PRESETS = [\s\S]*?\];/)[0].replace("const PRESETS", "globalThis.PRESETS"));
 const m = (index, fps) => ({index, width: 1920, height: 1080, min_fps: fps, max_fps: fps});
 const imx662 = [m(0, 30), m(1, 60), m(2, 90), m(3, 100), m(4, 95), m(5, 94)];
 const wantMode = {"1080p60": 1, "1080p94": 5, "720p94": 5, "720p100": 3};
-for (const p of PRESETS) {
-  n++; if (pickMode(imx662, p) !== wantMode[p.id]) { fail++; console.log("FAIL mode", p.id); }
-}
-n++; if (pickMode(imx662.slice(0, 5), PRESETS.find(p => p.fps === 94)) !== null) { fail++; console.log("FAIL 94 on 0.92.0"); }
+for (const p of PRESETS) check(`mode ${p.id}`, pickMode(imx662, p) === wantMode[p.id]);
+check("94 on 0.92.0", pickMode(imx662.slice(0, 5), PRESETS.find(p => p.fps === 94)) === null);
 console.log(`${n - fail}/${n} ok`);
 process.exit(fail ? 1 : 0);
 JS

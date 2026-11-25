@@ -311,9 +311,7 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
   back). It has five cards:
   - **Video:** the presets 1080p60, 1080p94, 720p94 and 720p100, applied
     through venc's own API. 94 fps is for a 100 Hz VRR ground display (venc
-    0.93.0, IMX662 mode 5): last packet to flip p50 4.0 ms at 1080p94 and
-    3.0 ms at 720p94, against about 9 ms at 720p100, where the panel sits at
-    its ceiling. Where venc has `video0.lowLatency` (0.91.0 and later, CV610
+    0.93.0, IMX662 mode 5), where 100 fps sits at the panel's ceiling. Where venc has `video0.lowLatency` (0.91.0 and later, CV610
     only), every preset turns it on: about 18 ms sooner at 1080p60 and 10 ms at
     720p100 (coordination `specs/cross/2026-11-24-cv610-subframe-pipeline/`).
     1080p90 is gone: low latency doesn't help it, and 1080p60 replaces it. The page picks the sensor mode from `/api/v1/modes` (16:9,
