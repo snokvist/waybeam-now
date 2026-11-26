@@ -27,6 +27,17 @@
 #define TCSETS2 _IOW('T', 0x2B, struct termios2)
 #endif
 
+int wbn_inet_parse(const char* s, struct sockaddr_in* a) {
+  char host[64];
+  unsigned port = 0;
+  memset(a, 0, sizeof *a);
+  a->sin_family = AF_INET;
+  if (sscanf(s, "%63[^:]:%5u", host, &port) != 2 || !port || port > 65535 || inet_pton(AF_INET, host, &a->sin_addr) != 1)
+    return -1;
+  a->sin_port = htons((uint16_t)port);
+  return 0;
+}
+
 size_t wbn_http_get(const struct sockaddr_in* to, const char* path, char* b, size_t cap) {
   size_t n = 0;
   char req[256];

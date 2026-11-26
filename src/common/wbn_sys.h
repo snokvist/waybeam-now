@@ -23,6 +23,9 @@ int wbn_uart_open(const char* who, const char* dev, unsigned baud);
 // reason on stderr after `who`.
 int wbn_udp_bind(const char* who, const char* addr, unsigned port);
 
+// "A.B.C.D:PORT" (numeric IPv4, port 1..65535) into *a. 0, or -1 if it is not one.
+int wbn_inet_parse(const char* s, struct sockaddr_in* a);
+
 // GET path from an HTTP/1.0 server (venc) into b (NUL-terminated, possibly
 // truncated): the whole answer, headers included, within 500 ms. The length
 // read; 0 when it did not answer or the request does not fit.

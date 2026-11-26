@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // wbn_venc's rule, without sockets (ARCHITECTURE D40): what venc should be
-// set to, from the capacity statements now_link sends (docs/WIRE.md §9).
-// Plain C; tests/venc_test.cpp.
+// set to, from the capacity statements now_link sends (docs/WIRE.md §9,
+// now/statement.h). Plain C; tests/venc_test.cpp.
 //
 // - video0.bitrate is the link's cap (D14, D39): the camera's stored mode at
 //   start, then the last cap a statement gave. A statement says 0 while the
@@ -19,14 +19,15 @@
 extern "C" {
 #endif
 
-enum { kVencStatementLen = 16, kVencBigPayload = 2200, kVencFecHoldS = 10 /* ARCHITECTURE §9 */ };
+enum { kVencBigPayload = 2200, kVencFecHoldS = 10 /* ARCHITECTURE §9 */ };
 
-// 1 with *up and *cap_kbps filled for a version 1 statement, else 0.
-static inline int venc_statement(const uint8_t* p, size_t n, int* up, uint32_t* cap_kbps) {
-  if (n != kVencStatementLen || p[0] != 0x57 || p[1] != 0x4E || p[2] != 1 || p[3] > 1) return 0;
-  *up = p[3];
-  *cap_kbps = (uint32_t)p[4] | (uint32_t)p[5] << 8 | (uint32_t)p[6] << 16 | (uint32_t)p[7] << 24;
-  return 1;
+// The modes' caps (link.h kModes; venc_test.cpp holds the two together).
+static const uint32_t kVencCaps[] = {8000, 12000};
+// A stored cap as now_link reads it: one of the modes', else the first.
+static inline uint32_t venc_cap(uint32_t stored) {
+  for (size_t i = 0; i < sizeof kVencCaps / sizeof kVencCaps[0]; i++)
+    if (kVencCaps[i] == stored) return stored;
+  return kVencCaps[0];
 }
 
 typedef struct {
@@ -36,10 +37,10 @@ typedef struct {
   uint64_t fec_hold_us;   // how long the link is up before FEC goes off
 } venc_rule;
 
-// `cap_kbps`: the camera's stored mode. `fec_auto`: FEC follows the link;
-// it starts on, since a camera boots blind.
-static inline void venc_rule_init(venc_rule* r, uint32_t cap_kbps, int fec_auto, unsigned fec_hold_s) {
-  r->bitrate_kbps = cap_kbps;
+// `stored_cap`: the state directory's `cap`, 0 without one. `fec_auto`: FEC
+// follows the link; it starts on, since a camera boots blind.
+static inline void venc_rule_init(venc_rule* r, uint32_t stored_cap, int fec_auto, unsigned fec_hold_s) {
+  r->bitrate_kbps = venc_cap(stored_cap);
   r->fec = fec_auto ? 1 : -1;
   r->up_since_us = 0;
   r->fec_hold_us = (uint64_t)fec_hold_s * 1000000u;
@@ -57,7 +58,7 @@ static inline int venc_rule_statement(venc_rule* r, int up, uint32_t cap_kbps, u
 }
 
 // The least outgoing.max_payload_size for this bitrate; 0: venc's own is left alone.
-static inline unsigned venc_payload_min(uint32_t bitrate_kbps) { return bitrate_kbps > 8000 ? kVencBigPayload : 0; }
+static inline unsigned venc_payload_min(uint32_t bitrate_kbps) { return bitrate_kbps > kVencCaps[0] ? kVencBigPayload : 0; }
 
 #ifdef __cplusplus
 }

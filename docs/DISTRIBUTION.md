@@ -321,10 +321,9 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     the 10 s.
   - Its writes are live and not saved, but any later save from the settings
     page saves them with it (venc snapshots its whole running config).
-  - `S96waybeam-now` adds `--statement-out @now-stmt` to a camera's
-    `now_link` while `/usr/bin/wbn_venc` is installed; `now_link.conf` needs
-    no change. Before now_link's first statement the adaptor leaves venc
-    alone. It logs each write to stdout (discarded) and venc going away or
+  - A camera's `now_link` always sends its statement to `@now-stmt`, so
+    `now_link.conf` needs no change. Before now_link's first statement the
+    adaptor leaves venc alone. It logs each write to stdout (discarded) and venc going away or
     refusing to `/tmp/wbn_venc.log`.
 - **The settings page** is the camera's own address: `http://10.5.0.1/`
   through the tunnel, or its LAN address on the bench. The bundle's

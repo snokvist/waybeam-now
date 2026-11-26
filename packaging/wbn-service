@@ -52,19 +52,14 @@ uart_of() { (UART=; [ -f "$DIR/$1.conf" ] && . "$DIR/$1.conf"; echo "$UART"); }
 loop_alive() { p=$(cat "/tmp/$1.loop.pid" 2>/dev/null) && [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
 running() { pidof "$1" >/dev/null 2>&1 || loop_alive "$1"; }
 
-start() {
-	[ -f "$CONF" ] || { echo "$NAME: no $CONF"; return 1; }
-	MSP_UDP=  # wbn_osd only, and absent from a conf installed before it
-	. "$CONF"
-	[ "$NAME" = wbn_osd ] || MSP_UDP=
-	OSD=     # wbn_rc --osd
-	LOCAL=   # wbn_osd --bind 127.0.0.1 --grid 53x20, after ARGS so they win
+# What wbn_rc and wbn_osd run as, from the mode and their confs (UART, OSD,
+# MSP_UDP, LOCAL), and every reason for either not to start. wbn_venc has
+# neither a mode nor a UART and skips it.
+rc_osd_checks() {
 	# shellcheck disable=SC2046 # MODE and a UART path: no spaces
 	set -- $(mode_of)
 	MODE=$1
-	[ "$NAME" = wbn_venc ] && MODE=venc  # neither a mode nor a UART is its business
 	case $MODE/$NAME in
-		venc/*) ;;
 		manual/*) ;;
 		off/* | fc/wbn_rc) echo "$NAME: off in mode $MODE (wbn_mode.conf), not starting"; return 1 ;;
 		fc/wbn_osd) UART=$2 MSP_UDP='' ;;
@@ -82,12 +77,12 @@ start() {
 		echo "$NAME: both UART and MSP_UDP set in $CONF, not starting"
 		return 1
 	fi
-	if [ -z "$UART$MSP_UDP$OSD" ] && [ "$NAME" != wbn_venc ]; then
+	if [ -z "$UART$MSP_UDP$OSD" ]; then
 		[ "$NAME" = wbn_osd ] && echo "$NAME: UART and MSP_UDP unset in $CONF, not starting" ||
 			echo "$NAME: UART unset in $CONF, not starting"
 		return 1
 	fi
-	if [ "$NAME" != wbn_venc ] && pidof waybeam_hub >/dev/null 2>&1; then
+	if pidof waybeam_hub >/dev/null 2>&1; then
 		echo "$NAME: waybeam_hub drives the FC UART and overlay, not starting"
 		return 1
 	fi
@@ -96,6 +91,17 @@ start() {
 		echo "$NAME: $OTHER already uses $UART, not starting"
 		return 1
 	fi
+	return 0
+}
+
+start() {
+	[ -f "$CONF" ] || { echo "$NAME: no $CONF"; return 1; }
+	MSP_UDP=  # wbn_osd only, and absent from a conf installed before it
+	. "$CONF"
+	[ "$NAME" = wbn_osd ] || MSP_UDP=
+	OSD=     # wbn_rc --osd
+	LOCAL=   # wbn_osd --bind 127.0.0.1 --grid 53x20, after ARGS so they win
+	[ "$NAME" = wbn_venc ] || rc_osd_checks || return 1
 	if loop_alive "$NAME"; then
 		# A stop that timed out: the program still has its SIGTERM and will end.
 		[ -f "$STOPFLAG" ] && { echo "$NAME: still stopping (stop failed), not starting"; return 1; }

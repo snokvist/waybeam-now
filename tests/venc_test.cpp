@@ -1,30 +1,20 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// wbn_venc's rule (src/venc/venc_rule.h, ARCHITECTURE D40): the statement it
-// reads is the one now_link writes, the bitrate follows the stated cap and
-// survives a link that is down, and FEC follows the link with its hold-off.
+// wbn_venc's rule (src/venc/venc_rule.h, ARCHITECTURE D40): its caps are the
+// link's modes, the bitrate follows the stated cap and survives a link that
+// is down, and FEC follows the link with its hold-off.
 #include "check.h"
-#include "now/wire.h"
+#include "now/link.h"
 #include "venc_rule.h"
 
 using namespace now;
 
 int main() {
-  // The statement, as now_link encodes it (WIRE §9); anything else is refused.
+  // The caps the adaptor knows are the link's modes; a stored cap that is
+  // not one reads as the first, as now_link reads it (state.cpp parse_cap).
   {
-    Statement s;
-    s.link_up = true;
-    s.capacity_kbps = 12000;
-    uint8_t b[kStatementLen];
-    encode_statement(s, b);
-    int up = 0;
-    uint32_t cap = 0;
-    CHECK(kVencStatementLen == kStatementLen && venc_statement(b, sizeof b, &up, &cap) && up == 1 && cap == 12000);
-    s = Statement{};
-    encode_statement(s, b);
-    CHECK(venc_statement(b, sizeof b, &up, &cap) && up == 0 && cap == 0);
-    CHECK(!venc_statement(b, sizeof b - 1, &up, &cap));
-    b[2] = 2;  // another version
-    CHECK(!venc_statement(b, sizeof b, &up, &cap));
+    CHECK(sizeof kVencCaps / sizeof kVencCaps[0] == kNumModes);
+    for (uint8_t m = 0; m < kNumModes; m++) CHECK(kVencCaps[m] == kModes[m].cap_kbps && venc_cap(kVencCaps[m]) == kVencCaps[m]);
+    CHECK(venc_cap(0) == 8000 && venc_cap(10000) == 8000);
   }
   const uint64_t s = 1000000;
   // The bitrate: the stored mode's cap at start; a statement's 0 (the link is

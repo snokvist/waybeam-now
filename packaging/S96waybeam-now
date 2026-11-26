@@ -2,9 +2,6 @@
 # waybeam-now's now_link at boot (docs/DISTRIBUTION.md §4-5), after S95waybeam.
 #
 # - Loads tun for --tun (a module on CV610).
-# - A camera (ROLE=0) with wbn_venc installed sends it the capacity statement
-#   (--statement-out @now-stmt), whatever ARGS says: now_link.conf is the
-#   operator's and an update never rewrites it.
 # - Refuses while /etc/waybeam-now/now_link.conf names no adapter, and while
 #   another radio owner runs (waybeam_hub with its in-process link).
 # - Restarts now_link 2 s after it exits (an adapter that drops off USB ends
@@ -37,15 +34,13 @@ start() {
 		return 0
 	fi
 	modprobe tun 2>/dev/null
-	STMT=
-	[ "$ROLE" = 0 ] && [ -x /usr/bin/wbn_venc ] && STMT="--statement-out @now-stmt"
 	printf "Starting now_link: "
 	rm -f "$STOPFLAG"
 	(
 		while [ ! -f "$STOPFLAG" ]; do
 			[ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 65536 ] && tail -c 16384 "$LOG" > "$LOG.1" && mv "$LOG.1" "$LOG"
-			# shellcheck disable=SC2086 # ARGS and STMT are lists of options
-			"$DAEMON" --adapter "$ADAPTER" --role "$ROLE" --txpwr-qdb "$TXPWR_QDB" $ARGS $STMT > /dev/null 2>> "$LOG"
+			# shellcheck disable=SC2086 # ARGS is a list of options
+			"$DAEMON" --adapter "$ADAPTER" --role "$ROLE" --txpwr-qdb "$TXPWR_QDB" $ARGS > /dev/null 2>> "$LOG"
 			echo "$(date) now_link exited $?" >> "$LOG"
 			[ -f "$STOPFLAG" ] || sleep 2
 		done

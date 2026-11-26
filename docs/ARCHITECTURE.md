@@ -73,7 +73,7 @@ fragmentation, USB batching.
 | D37 | 2026-11-24 (operator): **camera video holds instead of dropping.** When the radio cannot keep up, the encoder slows: the reader stops reading the video socket while the video queue holds 4 datagrams, the backlog waits in that socket, made 48 deep (about 65 ms at 8 Mbit/s), and venc's send then blocks or times out. venc's `outgoing.allowUnixEncoderStall` picks the mode, on the camera's settings page: on, the encoder stalls and drops whole frames before encoding (**Stall drain FPS decimation**: fewer fps, no damaged frames); off, venc waits up to 2 ms per datagram and drops the rest of the frame on a timeout (**Frame drop on stall**: most waits end in time, so fps still falls, and cut frames are damaged). Bench: BENCH.md, 2026-11-24 (before: 45 % of frames damaged; stall: none). Amends D5 (video does not drop its oldest), D21 (host video deadline 200 ms) and §7 (the video socket's depth). Control keeps D5. On a chip whose FIFO outlasts its 68 ms lifetime the send rarely blocks, and the chip expires instead; the hold then never engages. |
 | D38 | 2026-11-24 (operator): **the ground can run inside an app (Android first).** `now_link_run(argc, argv, stop)` (`include/now/now_link.h`) is the link as a call that returns and runs again; the program is a thin `main()` around it. `--adapter fd:N` (and `--ear fd:M`) takes an open usbfs fd, as Android's UsbManager hands it over: no device discovery, no USB reset (it would orphan the fd). `--tun-udp PORT` is the ground's tunnel without wbn0 or root: a datagram to 127.0.0.1:PORT goes to the camera's port 14550 as wbn0 would carry it (same MTU, caps and RC slot), and the camera's 14550 traffic comes back. Only the first local sender's port is served for the run, so another app cannot take over RC once the link app has sent; the link app sends first and keeps one socket for the run. UDP only: TCP to the camera still needs `--tun`. A wedged chip still ends the process (§5.5): an app runs the link in a process of its own. `--http-local` puts the health page (with its scan, pick and jump) on 127.0.0.1 only, for a link inside an app on a phone that joins other networks; the camera and the desktop ground keep it on every address. |
 | D39 | 2026-11-26 (operator): **a second throughput mode, 12 Mbit/s, switched live.** The link has two modes: 8 Mbit/s, today's and the default, and 12 Mbit/s. A mode is a cap and its video floor, the slowest rate that carries the cap: MCS2 for 8, MCS3 for 12. Video goes at the home rate, never below the floor, and at the floor while blind (D23). Receipts, control, the RC slot, the retry limit, the tunnel caps and the radio mode (20 MHz, long GI) are the same in both. The camera holds the mode: it keeps it in its state directory (file `cap`), says it in every link header (WIRE §3) and states its cap (§6). The ground changes it with a second link command, MODE (WIRE §4), from the health page (`POST /mode?kbps=`), under a jump's conditions; the camera uses it from its next frame on, with no retune and no restart. The 12 mode's air counts on datagrams of about 2200 bytes (§3). Amends D14 (the cap), D6 and D15 (a home rate of MCS2 is sent at MCS3 in the 12 mode), D23 (blind video at MCS3 there) and D32 (two commands). Not benched: §3's 12 mode figures are estimates (§9; BENCH.md, the 12 mode's cells). |
-| D40 | 2026-11-26 (operator): **waybeam_venc gets an adaptor, `wbn_venc`.** A separate process on the camera (D4, D8) reads the capacity statement and sets venc through venc's HTTP API; `now_link` only sends the statement and knows nothing of venc (D3). The adaptor owns venc's `video0.bitrate`: always the link's cap (venc counts its FEC parity inside that figure, so the cap is what goes on the air). In the 12 mode it keeps venc's payload ceiling at 2200 bytes or more. When asked (`FEC=auto`; off by default until BENCH cell B3), venc's FEC follows the link: on while it is down, where blind video has no retries, and off once it has been up 10 s without a break, so a link that flaps faster keeps FEC on. That is a second thing that adapts by itself (D2), outside the link: the link still acts on nothing. Known and accepted: the second before the link is declared down has neither working retries nor parity. Amends D4 ("waybeam_venc needs none"). §14. |
+| D40 | 2026-11-26 (operator): **waybeam_venc gets an adaptor, `wbn_venc`.** A separate process on the camera (D4, D8) reads the capacity statement and sets venc through venc's HTTP API; `now_link` only sends the statement and knows nothing of venc (D3). A camera's `now_link` always sends it to the abstract socket `@now-stmt`, with no flag, as it sends D36's report: nobody listening costs one datagram every 100 ms. The adaptor owns venc's `video0.bitrate`: always the link's cap (venc counts its FEC parity inside that figure, so the cap is what goes on the air). In the 12 mode it keeps venc's payload ceiling at 2200 bytes or more. When asked (`FEC=auto`; off by default until BENCH cell B3), venc's FEC follows the link: on while it is down, where blind video has no retries, and off once it has been up 10 s without a break, so a link that flaps faster keeps FEC on. That is a second thing that adapts by itself (D2), outside the link: the link still acts on nothing. Known and accepted: the second before the link is declared down has neither working retries nor parity. Amends D4 ("waybeam_venc needs none"). §14. |
 
 ## 3. Radio mode and rates
 
@@ -86,7 +86,7 @@ characterised could not be decoded when transmitting on 2.4 GHz.
 
 **Video goes at the home rate, one of MCS2 to MCS5, default MCS4** (D6,
 D15), while the link is up; blind video, while it is down, at MCS2 (D23). Receipts and control go at MCS2 (D16). Every rate in the list carries
-the cap with room to spare. Measured saturated, 1400-byte unicast, near
+the 8 Mbit/s cap with room to spare; the 12 Mbit/s mode, below, sends no video under MCS3. Measured saturated, 1400-byte unicast, near
 field (`docs/BENCH.md`):
 
 | Rate | Per packet (estimate) | Measured saturated | Air used at 8 Mbit/s |
@@ -156,7 +156,7 @@ link except datagrams.
 - **RECEIPT:** group-addressed, one airing, never ACKed. It is a beacon
   (§5.3).
 - **Header:** 12 bytes: version, type, stream bit, trial flag (reserved
-  since the redesign), epoch, and a per-direction frame counter stamped when
+  since the redesign), the sender's mode (D39), epoch, and a per-direction frame counter stamped when
   the frame is handed to the radio. Field by field in `docs/WIRE.md`.
 - **One datagram is one frame.** At most 3800 bytes (D27); larger is
   rejected and counted. waybeam_venc sends at most 1412 by default
@@ -227,7 +227,7 @@ link except datagrams.
 - **Host deadlines:** video and control 200 ms, a backstop. Older datagrams
   are dropped and counted (`expired`). Order: receipts, control, video.
 - **The age budget** for a video datagram is therefore its wait in the video
-  socket (48 deep, about 65 ms at 8 Mbit/s) and the host queue (4), plus 68
+  socket (48 deep, about 65 ms at 8 Mbit/s; about 70 ms of 2200-byte datagrams at 12) and the host queue (4), plus 68
   ms in the chip, plus at most one retry chain.
 - **The chip does not count its lifetime drops**, so loss is counted at the
   receiver (`highest − unique`, carried in every receipt) and logged by the
@@ -283,7 +283,7 @@ quarter-dB units relative to devourer's default for the chip.
   down, it must say `heard_ago` 1 or less, so a receipt that sat in the
   peer's chip through a fade cannot raise the link.
 - **Down:** otherwise. The statement says 0 and receipts keep going. DATA
-  keeps going too, to the group address (D23): sent once at MCS2, no ACK,
+  keeps going too, to the group address (D23): sent once at the mode's video floor (MCS2, or MCS3 in the 12 mode), no ACK,
   counted as `blind`. The peer's receiver rules already accept it (WIRE §7, step 1).
   A unicast frame flagged NOACK in the radiotap would not do: devourer's
   descriptors take the retry count from the config, not from that flag.
@@ -321,7 +321,8 @@ quarter-dB units relative to devourer's default for the chip.
 
 ## 6. The capacity statement
 
-One fixed, versioned record, sent as a datagram to configured names every
+One fixed, versioned record, sent as a datagram to configured names
+(`--statement-out`), and by a camera always to `@now-stmt` (D40), every
 100 ms (WIRE §9). A reader that is absent or full misses one. It is a
 status record: the link acts on nothing. The camera's venc adaptor,
 `wbn_venc`, reads it (D40, §14).
@@ -379,8 +380,10 @@ status record: the link acts on nothing. The camera's venc adaptor,
     ground's MODE command changes the mode; `wbn_venc` reads it at start.
 - **The mode** (D39) is `POST /mode?kbps=8000|12000` on the ground's health
   page (the Cameras panel's "Set the camera's video cap"). Like a jump it
-  needs the link up with the key on both ends, and one of a scan, a jump and
-  a mode change runs at a time. `/live` shows `cap`: a camera's own, and on
+  needs the link up with the key on both ends, and is refused while a scan
+  or a jump runs; it holds nothing itself, so a jump asked for within its
+  500 ms of repeats takes them over. `/scan` lists the caps (`caps`) the
+  page offers. `/live` shows `cap`: a camera's own, and on
   a ground the one its camera's link headers say (no key before the first of
   them). The camera does not answer the command: the ground's `cap` is the
   confirmation, and a camera on a build without the modes stays at 8000.
@@ -517,7 +520,7 @@ vendored commit (`third_party/README.md`).
 
 - Let the chip deliver and expire. The host orders, prioritises, watches
   liveness and counts; it does not model the air or throttle on feedback.
-- One fixed rate per stream. No negotiation and no per-chip path in the
+- One fixed rate per stream, in each mode (D39: the user changes the mode; nothing in the link does). No negotiation and no per-chip path in the
   core.
 - One beacon, which never gates DATA while the link is up.
 - Two streams in strict priority and no scheduler beyond that.

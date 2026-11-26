@@ -138,7 +138,8 @@ void usage() {
                "                       control sockets (D32)\n"
                "  --tun-udp PORT       ground: the tunnel's UDP without wbn0 or root (D38): 127.0.0.1:PORT\n"
                "                       to and from the camera's port 14550, for the first local sender only\n"
-               "  --statement-out PATH send the capacity statement here every 100 ms (repeatable)\n"
+               "  --statement-out PATH send the capacity statement here every 100 ms (repeatable); a camera\n"
+               "                       always sends it to " NOW_STATEMENT_SOCKET " as well, for wbn_venc\n"
                "  --http-port N        the link health page and /health JSON (default 8093; 0 = off)\n"
                "  --http-local         the health page on 127.0.0.1 only, not every network (D38)\n"
                "  --retry N            the chip's retry limit, 1..16 (default 7, D33)\n"
@@ -195,6 +196,10 @@ bool parse(int argc, char** argv, Opts* o) {
     else return false;
   }
   if (o->adapter.empty() || o->role > 1) return false;
+  // D40: a camera's statement always goes to wbn_venc's socket, flag or not
+  // (as D36's report: nobody listening costs one datagram).
+  if (o->role == 0 && std::find(o->statement_out.begin(), o->statement_out.end(), NOW_STATEMENT_SOCKET) == o->statement_out.end())
+    o->statement_out.push_back(NOW_STATEMENT_SOCKET);
   if (!o->ear.empty() && (o->role != 1 || o->ear == o->adapter)) {
     std::fprintf(stderr, "--ear is the ground's (--role 1) second adapter\n");
     return false;
@@ -444,21 +449,24 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   // the HTTP thread (one request at a time) leaves Idle, for a scan, a jump or
   // a mode the page asks for; the main thread runs it and returns to Idle.
   // The sender is quiet during a scan.
-  enum : int { kIdle, kScanReq, kScan, kJumpReq, kJump, kModeReq, kMode };
+  enum : int { kIdle, kScanReq, kScan, kJumpReq, kJump, kModeReq };
   std::atomic<int> owner{kIdle};
   std::atomic<int> jump_to{0}, home_ch{o.channel};  // the channel a jump asks for; the stored one
   std::atomic<int> mode_to{0};                      // the mode a /mode asks for
-  std::atomic<bool> can_jump{false};  // link up, the key on both ends (a jump, a mode): published four times a second
+  std::atomic<bool> can_cmd{false};  // link up, the key on both ends (a jump, a mode): published four times a second
   HealthHttp http;
   // The channels a scan steps through and a jump may go to, for the page (kChannels).
+  // And the modes' caps a /mode may ask for (kModes, D39).
   std::string chs = "\"chs\":[";
   for (size_t k = 0; k < kNumChannels; k++) chs += (k ? "," : "") + std::to_string(kChannels[k]);
+  chs += "],\"caps\":[";
+  for (size_t k = 0; k < kNumModes; k++) chs += (k ? "," : "") + std::to_string(kModes[k].cap_kbps);
   chs += "]";
   http.publish_scan("{\"state\":\"idle\",\"hits\":[],\"fail\":[]," + chs + "}");
   if (o.role == 1) http.on_post([&](const std::string& t) -> HttpReply {
     const bool mode = t.rfind("/mode?", 0) == 0;
     if (t != "/scan" && t.rfind("/pick?", 0) != 0 && t.rfind("/jump?", 0) != 0 && !mode) return {};
-    if (owner != kIdle) return {"409 Conflict", "a scan, a jump or a mode change is under way\n"};
+    if (owner != kIdle) return {"409 Conflict", "a scan or a jump is under way\n"};
     if (t == "/scan") {
       owner = kScanReq;
       return {"202 Accepted", "scanning\n"};
@@ -471,7 +479,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     if (mode) {  // D39: the camera changes; nothing is written here
       const auto m = parse_cap(arg("kbps="));
       if (!m) return {"400 Bad Request", "need kbps=N, a mode's cap\n"};
-      if (!can_jump) return {"409 Conflict", "needs the link up with the key on both ends\n"};
+      if (!can_cmd) return {"409 Conflict", "needs the link up with the key on both ends\n"};
       mode_to = *m;
       owner = kModeReq;
       return {"202 Accepted", "asking the camera\n"};
@@ -480,7 +488,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     if (t.rfind("/jump?", 0) == 0) {  // both ends move; nothing is written until it holds
       if (!ch) return {"400 Bad Request", "need channel=N, a 5 GHz 20 MHz channel\n"};
       if (*ch == home_ch) return {"409 Conflict", "already on that channel\n"};
-      if (!can_jump) return {"409 Conflict", "needs the link up with the key on both ends\n"};
+      if (!can_cmd) return {"409 Conflict", "needs the link up with the key on both ends\n"};
       jump_to = *ch;
       owner = kJumpReq;
       return {"202 Accepted", "jumping\n"};
@@ -499,11 +507,11 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   const uint32_t epoch = draw_epoch();
   std::printf("{\"ev\":\"up\",\"chip\":\"%s\",\"adapter\":\"%s\",\"role\":%u,\"link_id\":\"%04x\",\"channel\":%u,"
               "\"home\":%u,\"stbc\":%s,\"mute\":%s,\"txpwr_qdb\":%d,\"qlen\":%d,\"state\":\"%s\",\"id_from\":\"%s\","
-              "\"id_saved\":%s,\"retry\":%u,\"ear\":\"%s\",\"cap\":%u}\n",
+              "\"id_saved\":%s,\"retry\":%u,\"ear\":\"%s\"%s}\n",
               ad->chip_name(), format_adapter_spec(spec).c_str(), o.role, o.link_id, o.channel, o.home,
               ad->stbc() ? "true" : "false", o.mute ? "true" : "false", o.txpwr_qdb.value_or(0), qlen, o.state.c_str(),
               id_from, id_saved ? "true" : "false", o.retry, ear ? format_adapter_spec(ear_spec).c_str() : "",
-              kModes[o.mode].cap_kbps);
+              o.role == 0 ? (",\"cap\":" + std::to_string(kModes[o.mode].cap_kbps)).c_str() : "");  // D39: a camera's mode
   std::fflush(stdout);
 
   LinkConfig lc;
@@ -984,23 +992,20 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     else if (owner.load(std::memory_order_relaxed) == kJump) owner = kIdle;
   };
   // D39: the page's mode (ground). The MODE command repeats for the jump's
-  // announce window; the camera's link headers then say what it took.
-  uint64_t mode_until = 0;
+  // announce window; the camera's link headers then say what it took. It
+  // holds nothing: a jump or a scan asked for meanwhile takes over.
   auto mode_tick = [&](uint64_t now) {
-    const int w = owner.load(std::memory_order_relaxed);
-    if (w == kMode && now >= mode_until) owner = kIdle;
-    if (w != kModeReq) return;
+    if (owner.load(std::memory_order_relaxed) != kModeReq) return;
     const uint8_t m = uint8_t(mode_to.load());
     bool ok;
     {
       std::lock_guard<std::mutex> lk(st.mu);
       if ((ok = st.link.sender().link_up(now / 1000) && st.link.keyed())) {
-        mode_until = now + SyncedJump::kAnnounceUs;
-        st.link.announce_mode(m, mode_until / 1000);
+        st.link.announce_mode(m, (now + SyncedJump::kAnnounceUs) / 1000);
         st.cv.notify_one();
       }
     }
-    owner = ok ? kMode : kIdle;
+    owner = kIdle;
     std::printf("{\"ev\":\"mode\",\"what\":\"%s\",\"cap\":%u}\n", ok ? "announce" : "refused", kModes[m].cap_kbps);
     std::fflush(stdout);
   };
@@ -1169,7 +1174,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       TunRc u;
       KeyMatch km;
       uint64_t late, ear_only;
-      std::optional<uint8_t> cam_mode;  // D39: a camera's own, a ground's camera's
+      uint32_t cam_cap;  // D39: a camera's own, a ground's camera's (0: not known)
       {
         std::lock_guard<std::mutex> lk(st.mu);
         s = st.link.statement(now / 1000);
@@ -1180,11 +1185,11 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         km = st.link.peer_key();
         late = st.link.receiver().late();
         ear_only = st.link.receiver().ear_only();
-        can_jump = o.role == 1 && s.link_up && st.link.keyed();
-        cam_mode = o.role == 0 ? st.link.mode() : st.link.peer_mode();
+        can_cmd = o.role == 1 && s.link_up && st.link.keyed();
+        cam_cap = o.role == 0 ? st.link.cap_kbps() : st.link.peer_cap_kbps();
       }
       char cap_key[24] = "";
-      if (cam_mode && *cam_mode < kNumModes) std::snprintf(cap_key, sizeof cap_key, ",\"cap\":%u", kModes[*cam_mode].cap_kbps);
+      if (cam_cap) std::snprintf(cap_key, sizeof cap_key, ",\"cap\":%u", cam_cap);
       static const char* const kJumpName[] = {"idle", "armed", "trial"};
       char live[1280];
       std::snprintf(live, sizeof live,
@@ -1200,7 +1205,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
           fec.failed_blocks, fec.parity_pkts, kHealthAiringsMax,
           kHealthReceiptGapMs, ctl_status, tun_fd >= 0, u.tx_bytes, u.rx_bytes, u.drop_cap, u.drop_tel, u.rc_sent,
           u.rc_replaced, u.rc_expired, u.rc_delivered, u.rc_lost, u.rc_gap_ms, o.role, o.link_id, o.channel,
-          scan.running() ? 1 : 0, kJumpName[int(jump.state())], unsigned(jump.channel()), can_jump ? 1 : 0, key_match_name(km), bp, bt, ear ? 1 : 0, ear_only, late, cap_key);
+          scan.running() ? 1 : 0, kJumpName[int(jump.state())], unsigned(jump.channel()), can_cmd ? 1 : 0, key_match_name(km), bp, bt, ear ? 1 : 0, ear_only, late, cap_key);
       http.publish_live(live);
     }
     if (now < next_sec) continue;

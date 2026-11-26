@@ -156,19 +156,13 @@ int main(int argc, char** argv) {
   }
   int vw = 0, vh = 0;
   struct sockaddr_in venc;
-  memset(&venc, 0, sizeof venc);
-  venc.sin_family = AF_INET;
-  char vhost[64];
-  unsigned vport = 0;
   if ((!udp_port == !uart) || udp_port > 65535 || (!font_path[0] && !font_path[1]) || !baud || hz < 4 || hz > 50 || !stats_s || cols < 1 ||
       rows < 1 || cols > DP_COLS_MAX || rows > DP_ROWS_MAX || max_k < 0 ||
       (video && (sscanf(video, "%5dx%5d", &vw, &vh) != 2 || !size_ok(vw, vh))) ||
-      sscanf(venc_arg, "%63[^:]:%u", vhost, &vport) != 2 || !vport || vport > 65535 ||
-      inet_pton(AF_INET, vhost, &venc.sin_addr) != 1 || (keepalive && !uart)) {
+      wbn_inet_parse(venc_arg, &venc) || (keepalive && !uart)) {
     usage();
     return 2;
   }
-  venc.sin_port = htons((uint16_t)vport);
 
   sigset_t wait_mask;
   wbn_signals(&wait_mask);

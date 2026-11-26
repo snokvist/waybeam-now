@@ -11,8 +11,9 @@ cp "$PKG/wbn_osd.conf" "$PKG/wbn_rc.conf" "$T/etc/"
 : > "$T/font.png"
 sed -i "s|^FONT=.*|FONT=$T/font.png|; s|^ARGS=.*|ARGS=\"--grid 60x22\"|" "$T/etc/wbn_osd.conf"
 sed -i 's|^ARGS=.*|ARGS="--bind 10.5.0.1"|' "$T/etc/wbn_rc.conf"
-for n in wbn_rc wbn_osd; do printf '#!/bin/sh\necho "%s $*" >> %s/args\nexit 2\n' "$n" "$T" > "$T/bin/$n"; chmod 755 "$T/bin/$n"; done
-for s in S97wbn-rc S98wbn-osd; do
+cp "$PKG/wbn_venc.conf" "$T/etc/"
+for n in wbn_rc wbn_osd wbn_venc; do printf '#!/bin/sh\necho "%s $*" >> %s/args\nexit 2\n' "$n" "$T" > "$T/bin/$n"; chmod 755 "$T/bin/$n"; done
+for s in S97wbn-rc S98wbn-osd S97wbn-venc; do
 	sed -e "s|\([=\"]\)/tmp/|\1$T/tmp/|g" "$PKG/wbn-service" | sed -e "s|^DIR=.*|DIR=$T/etc|" -e "s|^DAEMON=.*|DAEMON=$T/bin/\$NAME|" > "$T/$s"
 done
 fail=0
@@ -57,9 +58,6 @@ mode wbnow ""
 expect "a mode overrides the confs' own UART lines" 2 \
 	"wbn_osd --msp-udp 14653 --font T/font.png --grid 60x22 --bind 127.0.0.1 --grid 53x20|wbn_rc --osd --bind 10.5.0.1|"
 # wbn_venc (D40): in every mode, off included; --fec-auto only when its conf says so.
-cp "$PKG/wbn_venc.conf" "$T/etc/"
-printf '#!/bin/sh\necho "wbn_venc $*" >> %s/args\nexit 2\n' "$T" > "$T/bin/wbn_venc"; chmod 755 "$T/bin/wbn_venc"
-sed -e "s|\([=\"]\)/tmp/|\1$T/tmp/|g" "$PKG/wbn-service" | sed -e "s|^DIR=.*|DIR=$T/etc|" -e "s|^DAEMON=.*|DAEMON=$T/bin/\$NAME|" > "$T/S97wbn-venc"
 venc() {
 	rm -f "$T/args" "$T"/tmp/*
 	sh "$T/S97wbn-venc" start > /dev/null

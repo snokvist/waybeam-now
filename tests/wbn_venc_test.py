@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
 """wbn_venc against a stand-in venc and hand-sent statements (no radio, no
-camera): what it writes at start, on a mode change, as the link goes up and
-down, and after venc was away. Usage: wbn_venc_test.py <path to wbn_venc>."""
+camera): what only the process shows. Its rule is tests/venc_test.cpp.
+Usage: wbn_venc_test.py <path to wbn_venc>."""
 import http.server
 import os
 import socket
@@ -85,7 +85,7 @@ def main():
 
     try:
         # No statement: no now_link, and venc is left alone.
-        time.sleep(0.5)
+        time.sleep(0.2)
         check("no statement: nothing written", not sets)
         # The first statement, the link down (a camera boots blind): the stored
         # mode's bitrate and its payload ceiling; FEC is already on, so not written.
@@ -93,22 +93,12 @@ def main():
               until(lambda: statement(0, 0) or
                     venc["video0.bitrate"] == 12000 and venc["outgoing.max_payload_size"] == 2200) and
               len(sets) == 1 and "outgoing.fec" not in sets[0])
-        for _ in range(5):
-            statement(0, 0)
-            time.sleep(0.05)
-        check("down: a cap of 0 changes nothing", len(sets) == 1 and venc["video0.bitrate"] == 12000)
-        # Up in the 8 mode: the bitrate at once, the payload left, FEC off after the hold-off.
-        t0 = time.time()
+        # Up in the 8 mode: the bitrate alone (the payload ceiling is never
+        # lowered, FEC waits out its hold-off), then FEC off, and on again when down.
         check("a mode change: the bitrate, alone",
               until(lambda: statement(1, 8000) or venc["video0.bitrate"] == 8000) and sets[-1] == "video0.bitrate=8000" and
               venc["outgoing.max_payload_size"] == 2200 and venc["outgoing.fec"] is True)
-        check("up for the hold-off: FEC off, not before",
-              until(lambda: statement(1, 8000) or venc["outgoing.fec"] is False) and time.time() - t0 >= 0.9)
-        n = len(sets)
-        for _ in range(10):
-            statement(1, 8000)
-            time.sleep(0.05)
-        check("nothing to change: nothing written", len(sets) == n)
+        check("up for the hold-off: FEC off", until(lambda: statement(1, 8000) or venc["outgoing.fec"] is False))
         check("down: FEC on at once", until(lambda: statement(0, 0) or venc["outgoing.fec"] is True, 1.0))
         # venc away while a change is wanted: written once it answers again.
         answering = False

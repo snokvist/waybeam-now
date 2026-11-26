@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "now/siphash.h"
+#include "now/statement.h"
 
 namespace now {
 
@@ -25,7 +26,7 @@ constexpr size_t kMaxPayload = 3800; // WIRE §4 (D27: the MT7612U RX MAC ceilin
 constexpr size_t kTagLen = 8;        // WIRE §4: the control tag (D29)
 constexpr size_t kMaxControl = kMaxPayload - kTagLen;  // a control datagram, so the MPDU stays within 3836
 constexpr size_t kReceiptLen = 24;   // WIRE §5
-constexpr size_t kStatementLen = 16; // WIRE §9
+constexpr size_t kStatementLen = NOW_STATEMENT_LEN;  // WIRE §9
 constexpr size_t kFcsLen = 4;
 
 constexpr uint8_t kMagic = 0x4E;
@@ -285,13 +286,9 @@ inline void encode_statement(const Statement& s, uint8_t* out) {
 }
 
 inline std::optional<Statement> decode_statement(const uint8_t* p, size_t len) {
-  if (len != kStatementLen || p[0] != 0x57 || p[1] != 0x4E || p[2] != 1 || p[3] > 1) return std::nullopt;
-  Statement s;
-  s.link_up = p[3] == 1;
-  s.capacity_kbps = get_le32(p + 4);
-  s.queue_ms = get_le32(p + 8);
-  s.expired = get_le32(p + 12);
-  return s;
+  now_statement c;  // the one reader, shared with wbn_venc (now/statement.h)
+  if (!now_statement_decode(p, len, &c)) return std::nullopt;
+  return Statement{c.link_up == 1, c.capacity_kbps, c.queue_ms, c.expired};
 }
 
 // ---- D32, D39: the link commands (WIRE §4) -----------------------------------
@@ -318,6 +315,7 @@ inline std::optional<JumpCmd> decode_jump(const uint8_t* p, size_t len) {
 // The ground asks; the camera applies it to its next frame.
 constexpr uint8_t kCmdMode = 0x02;
 constexpr size_t kModeCmdLen = 2;
+constexpr size_t kCmdMaxLen = kJumpLen;  // the longest command payload
 inline void encode_mode_cmd(uint8_t mode, uint8_t* out) {
   out[0] = kCmdMode;
   out[1] = mode;

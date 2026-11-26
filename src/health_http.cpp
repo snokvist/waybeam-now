@@ -87,7 +87,7 @@ font-size:11px;max-height:45vh;color:var(--fg)}
  <div class="row" id="mv" style="display:none;margin-top:6px"><span class="meta">Move the link (both ends) to</span>
   <select id="mvch"></select><button class="btn" id="mvbtn">Move</button><span class="meta" id="mvst"></span></div>
  <div class="row" id="md" style="display:none;margin-top:6px"><span class="meta">Set the camera's video cap to</span>
-  <select id="mdk"><option value="8000">8 Mbit/s</option><option value="12000">12 Mbit/s</option></select><button class="btn" id="mdbtn">Set</button><span class="meta" id="mdst"></span></div></div>
+  <select id="mdk"></select><button class="btn" id="mdbtn">Set</button><span class="meta" id="mdst"></span></div></div>
 <div class="sh"><span class="t">Health</span><span class="key"><i class="good"></i>good <i class="degraded"></i>degraded <i class="down"></i>down</span></div>
 <canvas id="strip"></canvas>
 <div id="charts"></div>
@@ -254,8 +254,9 @@ let mdMsg="",mdUntil=0;   // the last /mode answer, shown for 2 s; then what the
 document.getElementById("mdbtn").onclick=async()=>{
  try{const r=await fetch(`/mode?kbps=${document.getElementById("mdk").value}`,{method:"POST"});mdMsg=await r.text();}catch(x){mdMsg="no reply";}
  mdUntil=Date.now()+2000;};
-fetch("/scan",{cache:"no-store"}).then(r=>r.json()).then(r=>{   // the channels, from the link (kChannels)
- document.getElementById("mvch").innerHTML=(r.chs||[]).map(c=>`<option>${+c}</option>`).join("");}).catch(()=>{});
+fetch("/scan",{cache:"no-store"}).then(r=>r.json()).then(r=>{   // the channels and the modes' caps, from the link (kChannels, kModes)
+ document.getElementById("mvch").innerHTML=(r.chs||[]).map(c=>`<option>${+c}</option>`).join("");
+ document.getElementById("mdk").innerHTML=(r.caps||[]).map(c=>`<option value="${+c}">${c/1000} Mbit/s</option>`).join("");}).catch(()=>{});
 window.addEventListener("resize",draw);
 poll();
 </script></body></html>

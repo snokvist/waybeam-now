@@ -10,8 +10,8 @@ low-latency, and it doesn't care which application is sending.
   lifetime and fast retry). The host never throttles on feedback.
 - **One fixed video rate**, MCS2–5 set by the operator (default MCS4): one
   stream, 20 MHz, 5 GHz. Every rate carries the 8 Mbit/s cap. A second
-  mode, switched live from the ground, caps at 12 Mbit/s and sends video at
-  MCS3 or above (not benched yet).
+  mode, switched live from the ground, caps at 12 Mbit/s and sends no video
+  below MCS3, which carries that cap (not benched yet).
 - **A receipt every 25 ms** is the peer's beacon. It carries link up/down and
   statistics, and never gates data.
 - **A capacity statement** gives the cap while the link is up and 0 while it

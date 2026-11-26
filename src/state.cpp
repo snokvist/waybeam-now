@@ -124,7 +124,9 @@ std::optional<uint8_t> parse_channel(const std::string& text) {
 std::optional<uint8_t> parse_cap(const std::string& text) {
   const auto t = value_of(text);
   const auto v = t ? whole_number(*t, 10) : std::nullopt;
-  return v ? mode_of_cap(*v) : std::nullopt;
+  for (uint8_t m = 0; v && m < kNumModes; m++)
+    if (kModes[m].cap_kbps == *v) return m;
+  return std::nullopt;
 }
 
 std::optional<uint16_t> read_link_id(const std::string& dir, bool* bad) {

@@ -16,7 +16,6 @@
 // - Until the first statement it does nothing: without a running now_link
 //   venc is left as it is.
 #define _GNU_SOURCE  // ppoll
-#include <arpa/inet.h>
 #include <errno.h>
 #include <inttypes.h>
 #include <netinet/in.h>
@@ -30,6 +29,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "now/statement.h"
 #include "venc_rule.h"
 #include "wbn_sys.h"
 
@@ -60,10 +60,10 @@ static int venc_sync(const struct sockaddr_in* venc, const venc_rule* r) {
   const size_t q0 = strlen(q);
   size_t n = q0;
   const unsigned payload_min = venc_payload_min(r->bitrate_kbps);
-  const long bitrate = venc_value(venc, "video0.bitrate");
-  const long fec = r->fec < 0 ? 0 : venc_value(venc, "outgoing.fec");
-  const long payload = payload_min ? venc_value(venc, "outgoing.max_payload_size") : 0;
-  if (bitrate < 0 || fec < 0 || payload < 0) return 0;
+  long bitrate, fec = 0, payload = 0;  // the first read that fails ends it: a venc that is away is asked once
+  if ((bitrate = venc_value(venc, "video0.bitrate")) < 0) return 0;
+  if (r->fec >= 0 && (fec = venc_value(venc, "outgoing.fec")) < 0) return 0;
+  if (payload_min && (payload = venc_value(venc, "outgoing.max_payload_size")) < 0) return 0;
   if ((uint32_t)bitrate != r->bitrate_kbps)
     n += (size_t)snprintf(q + n, sizeof q - n, "video0.bitrate=%" PRIu32 "&", r->bitrate_kbps);
   if (r->fec >= 0 && fec != r->fec) n += (size_t)snprintf(q + n, sizeof q - n, "outgoing.fec=%s&", r->fec ? "true" : "false");
@@ -78,7 +78,7 @@ static int venc_sync(const struct sockaddr_in* venc, const venc_rule* r) {
   return ok;
 }
 
-// The stored mode's cap (the state directory's `cap`, kept by now_link); 8000
+// The state directory's `cap`, kept by now_link: the stored mode's cap; 0
 // without the file.
 static uint32_t stored_cap(const char* dir) {
   char path[256];
@@ -89,7 +89,7 @@ static uint32_t stored_cap(const char* dir) {
     if (fscanf(f, "%6u", &v) != 1) v = 0;
     fclose(f);
   }
-  return v ? v : 8000;
+  return v;
 }
 
 static void usage(void) {
@@ -98,13 +98,13 @@ static void usage(void) {
           "  --fec-auto         venc's FEC follows the link: on while it is down, off once it has been up\n"
           "                     without a break for --fec-hold-s (default: FEC is left as venc has it)\n"
           "  --fec-hold-s N     that hold-off, 1..3600 s (default 10)\n"
-          "  --statement @NAME  the abstract socket now_link's --statement-out sends to (default @now-stmt)\n"
+          "  --statement @NAME  the abstract socket now_link sends its statement to (default " NOW_STATEMENT_SOCKET ")\n"
           "  --venc ADDR:PORT   venc's HTTP API (default 127.0.0.1:80)\n"
           "  --state DIR        now_link's state directory (default /etc/waybeam-now/state)\n");
 }
 
 int main(int argc, char** argv) {
-  const char *name = "@now-stmt", *venc_arg = "127.0.0.1:80", *state = "/etc/waybeam-now/state";
+  const char *name = NOW_STATEMENT_SOCKET, *venc_arg = "127.0.0.1:80", *state = "/etc/waybeam-now/state";
   int fec_auto = 0;
   unsigned fec_hold_s = kVencFecHoldS;
   for (int i = 1; i < argc; i++) {
@@ -121,14 +121,7 @@ int main(int argc, char** argv) {
     else return usage(), 2;
   }
   struct sockaddr_in venc;
-  memset(&venc, 0, sizeof venc);
-  venc.sin_family = AF_INET;
-  char host[32];
-  unsigned port = 0;
-  if (sscanf(venc_arg, "%31[^:]:%5u", host, &port) != 2 || !port || port > 65535 ||
-      inet_pton(AF_INET, host, &venc.sin_addr) != 1)
-    return usage(), 2;
-  venc.sin_port = htons((uint16_t)port);
+  if (wbn_inet_parse(venc_arg, &venc)) return usage(), 2;
   struct sockaddr_un un;
   const size_t nl = strlen(name);
   if (name[0] != '@' || nl < 2 || nl >= sizeof un.sun_path || !fec_hold_s || fec_hold_s > 3600) return usage(), 2;
@@ -158,10 +151,10 @@ int main(int argc, char** argv) {
       const int ok = venc_sync(&venc, &r);
       if (ok != synced) fprintf(stderr, "wbn_venc: venc at %s %s\n", venc_arg, ok ? "answers again" : "does not answer or refuses");
       synced = ok;
-      next = now + (ok ? kCheckUs : kRetryUs);
+      next = wbn_now_us() + (ok ? kCheckUs : kRetryUs);  // from the sync's end: a venc that hangs is not asked back to back
     }
     struct pollfd p = {fd, POLLIN, 0};
-    const uint64_t wait = heard ? next - now : kRetryUs;
+    const uint64_t t = wbn_now_us(), wait = !heard ? kRetryUs : next > t ? next - t : 0;
     const struct timespec ts = {(time_t)(wait / 1000000u), (long)(wait % 1000000u) * 1000};
     if (ppoll(&p, 1, &ts, &wait_mask) < 0 && errno != EINTR) {
       fprintf(stderr, "wbn_venc: ppoll: %s\n", strerror(errno));
@@ -170,10 +163,9 @@ int main(int argc, char** argv) {
     wbn_stop_pending();
     uint8_t b[64];
     for (ssize_t n; (n = recv(fd, b, sizeof b, 0)) > 0;) {
-      int up;
-      uint32_t cap;
-      if (!venc_statement(b, (size_t)n, &up, &cap)) continue;
-      if (venc_rule_statement(&r, up, cap, wbn_now_us())) next = 0;
+      now_statement s;
+      if (!now_statement_decode(b, (size_t)n, &s)) continue;
+      if (venc_rule_statement(&r, s.link_up, s.capacity_kbps, wbn_now_us())) next = 0;
       heard = 1;
     }
   }

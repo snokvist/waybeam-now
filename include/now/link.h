@@ -26,6 +26,7 @@
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include <iterator>
 #include <optional>
 #include <vector>
 
@@ -49,12 +50,7 @@ struct Mode {
   uint8_t video_floor;
 };
 inline constexpr Mode kModes[] = {{8000, 2}, {12000, 3}};
-inline constexpr uint8_t kNumModes = sizeof kModes / sizeof kModes[0];
-inline std::optional<uint8_t> mode_of_cap(uint32_t cap_kbps) {
-  for (uint8_t m = 0; m < kNumModes; m++)
-    if (kModes[m].cap_kbps == cap_kbps) return m;
-  return std::nullopt;
-}
+inline constexpr uint8_t kNumModes = std::size(kModes);
 
 struct Handover {
   Stream stream = Stream::Video;
@@ -124,9 +120,10 @@ class Link {
     return true;
   }
   uint8_t mode() const { return mode_; }
-  // The mode in the peer's last link header: a camera's; nullopt before any
-  // frame of it. Untagged, like video (D28): it is shown, never acted on.
-  std::optional<uint8_t> peer_mode() const { return peer_mode_; }
+  // The cap of the mode in the peer's last link header, a camera's; 0 before
+  // any frame of it, or for a mode this build has not. Untagged, like video
+  // (D28): it is shown, never acted on.
+  uint32_t peer_cap_kbps() const { return peer_cap_kbps_; }
 
   // What to hand over now, if anything: a due command, then RC (paced,
   // kRcMcs, always to the group address, its own counter), then control at
@@ -137,13 +134,12 @@ class Link {
     const bool up = tx_.link_up(now_ms);
     // A command is built here, not queued: a JUMP's ms_left is the time left at handover.
     const bool cmd = cmd_pending(now_ms) && now_ms >= cmd_next_ms_;
-    uint8_t cb[kJumpLen];
-    size_t cn = kJumpLen;
+    uint8_t cb[kCmdMaxLen];
+    size_t cn = 0;
     std::optional<Datagram> d;
     if (cmd) {
       cmd_next_ms_ = now_ms + kCmdRepeatMs;
-      if (cmd_ == kCmdJump) encode_jump(JumpCmd{cmd_arg_, uint16_t(std::min<uint64_t>(cmd_until_ms_ - now_ms, 0xFFFF))}, cb);
-      else encode_mode_cmd(cmd_arg_, cb), cn = kModeCmdLen;
+      cn = encode_cmd(now_ms, cb);
     } else {
       const unsigned allowed = bit(Stream::Video) | (keyed() ? bit(Stream::Control) : 0) |
                                (keyed() && rc_open(now_ms) ? bit(Stream::Rc) : 0);
@@ -186,7 +182,7 @@ class Link {
     // the next receipt. A really restarted peer rejects the old nonce's tags
     // until its first receipt brings the new one, which costs the same.
     if (r.v.peer_restarted) tx_.on_peer_restart();
-    if (r.v.heard()) peer_mode_ = r.v.mode;
+    if (r.v.heard()) peer_cap_kbps_ = r.v.mode < kNumModes ? kModes[r.v.mode].cap_kbps : 0;
     if (r.v.kind == Verdict::Kind::Receipt) {
       r.j = tx_.on_receipt(r.v.receipt, now_ms);
       peer_nonce_ = r.v.receipt.ctl_nonce;
@@ -246,6 +242,11 @@ class Link {
     cmd_next_ms_ = 0;
   }
   bool cmd_pending(uint64_t now_ms) const { return cmd_ && now_ms < cmd_until_ms_ && keyed(); }
+  // The pending command's payload into `out` (kCmdMaxLen); its length.
+  size_t encode_cmd(uint64_t now_ms, uint8_t* out) const {
+    if (cmd_ == kCmdMode) return encode_mode_cmd(cmd_arg_, out), kModeCmdLen;
+    return encode_jump(JumpCmd{cmd_arg_, uint16_t(std::min<uint64_t>(cmd_until_ms_ - now_ms, 0xFFFF))}, out), kJumpLen;
+  }
   bool rc_open(uint64_t now_ms) const { return !rc_counter_ || now_ms - last_rc_ms_ >= kRcIntervalMs; }
 
   uint32_t rcpt_seq_ = 0;
@@ -256,7 +257,7 @@ class Link {
   uint8_t cmd_ = 0, cmd_arg_ = 0;  // the command announced (kCmdJump, kCmdMode) and its channel or mode; 0: none
   uint64_t cmd_until_ms_ = 0, cmd_next_ms_ = 0;
   uint8_t mode_;  // D39: this end's mode; a ground's stays 0
-  std::optional<uint8_t> peer_mode_;
+  uint32_t peer_cap_kbps_ = 0;
 };
 
 }  // namespace now

@@ -69,6 +69,7 @@ add_executable(wbn_rc src/rc/wbn_rc.c)
 target_link_libraries(wbn_rc PRIVATE wbn_crsf wbn_sys)
 # The camera's venc adaptor (D40): the capacity statement in, venc's API out.
 add_executable(wbn_venc src/venc/wbn_venc.c)
+target_include_directories(wbn_venc PRIVATE include)  # now/statement.h
 target_link_libraries(wbn_venc PRIVATE wbn_sys)
 add_library(wbn_osd_core STATIC src/osd/msp_dp.c src/osd/osd_render.c)
 target_include_directories(wbn_osd_core PUBLIC src/osd)

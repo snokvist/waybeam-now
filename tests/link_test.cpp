@@ -494,8 +494,7 @@ int main() {
     CHECK(n.jumps[0].empty());
   }
   // D39, the 12 mode: the statement says 12000 while up; video goes at the
-  // home rate, blind at MCS3; control stays at the floor. A home rate below
-  // the mode's video floor is sent at that floor.
+  // home rate, blind at MCS3; control stays at the floor.
   {
     Air air(4, 1);
     air.cap = 12000;
@@ -506,17 +505,10 @@ int main() {
     air.run(3000, 2, 100);
     CHECK(!air.stmt.link_up && air.stmt.capacity_kbps == 0 && air.blind > 500);
     CHECK(air.video_not_home == 0 && air.control_not_floor == 0 && air.up_not_cap == 0 && air.blind_wrong == 0);
-    Air low(2, 1);
-    low.cap = 12000;
-    low.video_floor = 3;
-    low.run(1000);
-    CHECK(low.a->video_mcs() == 3 && low.video_not_home == 0 && low.handed[1] > 400);
-    Air eight(2);  // the 8 mode keeps a home of MCS2
-    eight.run(1000);
-    CHECK(eight.a->video_mcs() == 2 && eight.video_not_home == 0 && eight.handed[1] > 400);
   }
   // A live change: from one frame to the next, with nothing lost, held or
-  // reordered across it, and back.
+  // reordered across it, and back. A home rate below the mode's video floor
+  // (MCS2 here) is sent at that floor, and is itself again in the 8 mode.
   {
     Air air(2);
     air.run(1000);
@@ -537,7 +529,7 @@ int main() {
   {
     Duo d(cfg(0, 101), cfg(1, 202));
     d.run(300);
-    CHECK(d.e[1]->peer_mode() == uint8_t(0) && d.e[0]->peer_mode() == uint8_t(0));
+    CHECK(d.e[1]->peer_cap_kbps() == 8000 && d.e[0]->peer_cap_kbps() == 8000);
     const uint64_t ctl0 = d.ctl[0], t0 = d.t;
     d.e[1]->announce_mode(1, d.t + 500);
     CHECK(d.e[1]->cmd_due_ms(d.t) == d.t);
@@ -546,11 +538,11 @@ int main() {
     bool ok = M.size() == 10 && d.modes[1].empty() && M.front() == t0 + 1;
     for (size_t k = 1; k < M.size(); k++) ok = ok && M[k] - M[k - 1] == Link::kCmdRepeatMs;
     CHECK(ok && d.jumps[0].empty() && d.ctl[0] > ctl0 && d.e[1]->cmd_due_ms(d.t) == 0);
-    CHECK(d.e[0]->mode() == 1 && d.e[0]->cap_kbps() == 12000 && d.e[1]->peer_mode() == uint8_t(1));
-    CHECK(d.e[1]->mode() == 0 && d.e[0]->peer_mode() == uint8_t(0));
+    CHECK(d.e[0]->mode() == 1 && d.e[0]->cap_kbps() == 12000 && d.e[1]->peer_cap_kbps() == 12000);
+    CHECK(d.e[1]->mode() == 0 && d.e[0]->peer_cap_kbps() == 8000);
     d.e[1]->announce_mode(0, d.t + 500);  // and back
     d.run(100);
-    CHECK(d.e[0]->mode() == 0 && d.e[1]->peer_mode() == uint8_t(0));
+    CHECK(d.e[0]->mode() == 0 && d.e[1]->peer_cap_kbps() == 8000);
     d.e[1]->announce_jump(44, d.t + 500);  // one command at a time: a jump replaces the mode's repeats
     d.run(700);
     CHECK(d.modes[0].size() == 12 && d.jumps[0].size() == 10);
@@ -564,11 +556,11 @@ int main() {
     CHECK(n.modes[0].empty() && n.e[0]->mode() == 0);
     // A restarted ground learns the camera's mode from its first frame.
     Link g(cfg(1, 505));
-    CHECK(!g.peer_mode());
+    CHECK(g.peer_cap_kbps() == 0);
     Link cam(cfg(0, 606, 4, 1));
     const auto rf = cam.receipt_frame();
     g.on_frame(rf.data(), rf.size(), 1);
-    CHECK(g.peer_mode() == uint8_t(1));
+    CHECK(g.peer_cap_kbps() == 12000);
   }
   return check_done("link");
 }

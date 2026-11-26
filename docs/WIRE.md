@@ -312,8 +312,10 @@ and the control tag. It needs the peer's nonce, and no other key's check, like a
 
 ## 9. The capacity statement
 
-Not on the air: a 16-byte datagram on the local statement socket, every
-100 ms (every fourth receipt interval).
+Not on the air: a 16-byte datagram on the local statement sockets
+(`--statement-out`; a camera's always include the abstract `@now-stmt`,
+ARCHITECTURE D40), every 100 ms (every fourth receipt interval). Its reader
+in plain C is `include/now/statement.h`.
 
 | Offset | Size | Field | Meaning |
 |---|---|---|---|
