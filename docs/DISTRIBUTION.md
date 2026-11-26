@@ -110,12 +110,14 @@ arm-openipc-linux-gnueabihf-strip -o now_link.stripped build-ssc338q/now_link
 - **Don't point the toolchain at `builder/openipc/output/host`**: `builder.sh`
   deletes it on its next run.
 - **`NOW_CAMERA=ON`** (the operator, 2026-11-26) builds the camera binary
-  without the RTL8812BU and MT7612U backends, and with LTO. The MT7612U cannot
+  without the RTL8812BU and MT7612U backends, linked with LTO and
+  `--gc-sections`, and not as PIE (a fixed load address, so no ASLR). The MT7612U cannot
   be the camera anyway (D10); an RTL8812BU camera needs a build without the
   option. The ground build (the default) keeps every backend. CV610 (OpenIPC
   `toolchain.hisilicon-hi3516cv6xx`, GCC 13.3, musl, static libstdc++ and
-  libusb 1.0.27): the stripped now_link drops from 3.62 MB to 2.48 MB (−31 %),
-  still needing only `libc.so`. Not yet run on a camera.
+  libusb 1.0.27): the stripped now_link drops from 3.62 MB to 2.24 MB (−38 %),
+  still needing only `libc.so`. LTO alone gave 2.48 MB, `--gc-sections` a
+  further −168 KB, no PIE about −61 KB. Not yet run on a camera.
 - **Size:** about 3.6 MB stripped (`e91369e`, before `NOW_CAMERA`).
 
 ### now_link, CV610 (musl)
@@ -138,7 +140,7 @@ cmake --build build-cv610 --target now_link
 $WBLINK_CV610_TOOLCHAIN/bin/arm-openipc-linux-musleabi-strip -o now_link.cv610 build-cv610/now_link
 ```
 - **Libraries:** it needs only `libc.so` (musl).
-- **Size:** 2.48 MB stripped with `NOW_CAMERA=ON`, 3.62 MB without (§2,
+- **Size:** 2.24 MB stripped with `NOW_CAMERA=ON`, 3.62 MB without (§2,
   SSC338Q).
 - **Use a fresh build directory:** one reused from another checkout keeps its
   old source path, and the binary comes out stale.

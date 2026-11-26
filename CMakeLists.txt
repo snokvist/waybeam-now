@@ -10,8 +10,9 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # 8822C), RTL8812EU (Jaguar3 8822E), RTL8812AU (Jaguar1); MT7612U as the
 # ground only. Everything else off.
 # NOW_CAMERA (the camera builds, docs/DISTRIBUTION.md §2) drops the 8812BU and
-# the MT7612U, and links with LTO: a smaller binary, the same code paths.
-option(NOW_CAMERA "Camera build: no RTL8812BU or MT7612U backend, LTO" OFF)
+# the MT7612U, and links with LTO, --gc-sections and no PIE: a smaller binary,
+# the same code paths.
+option(NOW_CAMERA "Camera build: no RTL8812BU or MT7612U backend; LTO, gc-sections, no PIE" OFF)
 if(NOW_CAMERA)
   set(_now_ground_chip OFF)
 else()
@@ -35,6 +36,10 @@ if(NOW_CAMERA)
     message(FATAL_ERROR "NOW_CAMERA needs LTO, which this toolchain lacks: ${_now_ipo_err}")
   endif()
   set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
+  # Unused sections out, and a fixed load address (no PIE, so no ASLR): on
+  # the CV610 build, -168 KB and -61 KB. Set here so devourer gets them too.
+  add_compile_options(-ffunction-sections -fdata-sections -fno-pie)
+  add_link_options(-Wl,--gc-sections -no-pie)
 endif()
 add_subdirectory(${NOW_DEVOURER_DIR} ${CMAKE_BINARY_DIR}/devourer EXCLUDE_FROM_ALL)
 # D38 (the ground in an Android app): the Jaguar1 and 8733B sources use
