@@ -9,17 +9,33 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # (D10): RTL8733BU (8733B), RTL8812BU (Jaguar2 8822B), RTL8812CU (Jaguar3
 # 8822C), RTL8812EU (Jaguar3 8822E), RTL8812AU (Jaguar1); MT7612U as the
 # ground only. Everything else off.
+# NOW_CAMERA (the camera builds, docs/DISTRIBUTION.md §2) drops the 8812BU and
+# the MT7612U, and links with LTO: a smaller binary, the same code paths.
+option(NOW_CAMERA "Camera build: no RTL8812BU or MT7612U backend, LTO" OFF)
+if(NOW_CAMERA)
+  set(_now_ground_chip OFF)
+else()
+  set(_now_ground_chip ON)
+endif()
 set(DEVOURER_JAGUAR1        ON  CACHE BOOL "" FORCE)  # RTL8812AU
 set(DEVOURER_8814           OFF CACHE BOOL "" FORCE)
-set(DEVOURER_JAGUAR2_8822B  ON  CACHE BOOL "" FORCE)
+set(DEVOURER_JAGUAR2_8822B  ${_now_ground_chip} CACHE BOOL "" FORCE)  # RTL8812BU, not on the camera build
 set(DEVOURER_JAGUAR2_8821C  OFF CACHE BOOL "" FORCE)
 set(DEVOURER_JAGUAR3_8822C  ON  CACHE BOOL "" FORCE)
 set(DEVOURER_JAGUAR3_8822E  ON  CACHE BOOL "" FORCE)
 set(DEVOURER_8733B          ON  CACHE BOOL "" FORCE)
 set(DEVOURER_KESTREL_8852B  OFF CACHE BOOL "" FORCE)
 set(DEVOURER_KESTREL_8852C  OFF CACHE BOOL "" FORCE)
-set(DEVOURER_MT7612U        ON  CACHE BOOL "" FORCE)  # ground only (radio.cpp refuses it as the camera)
+set(DEVOURER_MT7612U        ${_now_ground_chip} CACHE BOOL "" FORCE)  # ground only (radio.cpp refuses it as the camera)
 set(NOW_DEVOURER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/devourer" CACHE PATH "devourer source tree")
+if(NOW_CAMERA)
+  include(CheckIPOSupported)
+  check_ipo_supported(RESULT _now_ipo OUTPUT _now_ipo_err LANGUAGES C CXX)
+  if(NOT _now_ipo)
+    message(FATAL_ERROR "NOW_CAMERA needs LTO, which this toolchain lacks: ${_now_ipo_err}")
+  endif()
+  set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
+endif()
 add_subdirectory(${NOW_DEVOURER_DIR} ${CMAKE_BINARY_DIR}/devourer EXCLUDE_FROM_ALL)
 # D38 (the ground in an Android app): the Jaguar1 and 8733B sources use
 # std::jthread, which the NDK's libc++ (r27) keeps behind -fexperimental-library.

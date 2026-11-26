@@ -93,7 +93,7 @@ libm from the base.
 ### now_link, SSC338Q (glibc)
 ```
 PKG_CONFIG_LIBDIR=/home/snokvist/dev/waybeam-p2p/pc \
-cmake -S . -B build-ssc338q -DCMAKE_BUILD_TYPE=Release \
+cmake -S . -B build-ssc338q -DCMAKE_BUILD_TYPE=Release -DNOW_CAMERA=ON \
   -DCMAKE_TOOLCHAIN_FILE=/home/snokvist/dev/waybeam-p2p/cmake/toolchain-ssc338q.cmake \
   -DP2P_SSC338Q_TOOLCHAIN=/home/snokvist/dev/waybeam-coordination/waybeam_venc/toolchain/toolchain.sigmastar-infinity6e \
   "-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc"
@@ -109,7 +109,13 @@ arm-openipc-linux-gnueabihf-strip -o now_link.stripped build-ssc338q/now_link
   no libstdc++, and a dynamic now_link exits 127 there.
 - **Don't point the toolchain at `builder/openipc/output/host`**: `builder.sh`
   deletes it on its next run.
-- **Size:** about 3.6 MB stripped (`e91369e`).
+- **`NOW_CAMERA=ON`** (the operator, 2026-11-26) builds the camera binary
+  without the RTL8812BU and MT7612U backends, and with LTO. The MT7612U cannot
+  be the camera anyway (D10); an RTL8812BU camera needs a build without the
+  option. The ground build (the default) keeps every backend. On x86-64 the
+  stripped now_link drops from 3.80 MB to about 2.5 MB; the ARM size is not
+  yet measured.
+- **Size:** about 3.6 MB stripped (`e91369e`, before `NOW_CAMERA`).
 
 ### now_link, CV610 (musl)
 The toolchain is `waybeam_venc/toolchain/arm-openipc-linux-musleabi_sdk-buildroot`,
@@ -125,13 +131,13 @@ cmake --build libusb-cv610
 # pc-cv610/libusb-1.0.pc:
 #   Cflags: -I$WL/third_party/libusb-cmake/libusb/libusb -I$WL/cmake/libusb-include
 #   Libs: -L<abs>/libusb-cv610 -lusb-1.0 -lpthread
-PKG_CONFIG_LIBDIR=$PWD/pc-cv610 cmake -S . -B build-cv610 -DCMAKE_BUILD_TYPE=Release \
+PKG_CONFIG_LIBDIR=$PWD/pc-cv610 cmake -S . -B build-cv610 -DCMAKE_BUILD_TYPE=Release -DNOW_CAMERA=ON \
   -DCMAKE_TOOLCHAIN_FILE=$WL/cmake/toolchain-cv610.cmake
 cmake --build build-cv610 --target now_link
 $WBLINK_CV610_TOOLCHAIN/bin/arm-openipc-linux-musleabi-strip -o now_link.cv610 build-cv610/now_link
 ```
 - **Libraries:** it needs only `libc.so` (musl).
-- **Size:** about 3.6 MB stripped (`e91369e`).
+- **Size:** about 3.6 MB stripped (`e91369e`, before `NOW_CAMERA`).
 - **Use a fresh build directory:** one reused from another checkout keeps its
   old source path, and the binary comes out stale.
 
