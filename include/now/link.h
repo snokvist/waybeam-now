@@ -40,6 +40,22 @@ inline constexpr uint8_t kFloorMcs = 2;  // D16: receipts and control
 inline constexpr uint8_t kTopMcs = 5;    // D15: the home rate is kFloorMcs..kTopMcs
 inline constexpr uint8_t kRcMcs = kFloorMcs - 1;  // D32: the RC slot, one below the floor
 
+// D39: the throughput modes. A mode is a cap and its video floor: the slowest
+// rate that carries the cap, so the rate of blind video (D23) and the least
+// video is sent at whatever the home rate. The camera holds the mode and says
+// it in every link header (WIRE §3); a ground has none and sends 0.
+struct Mode {
+  uint32_t cap_kbps;
+  uint8_t video_floor;
+};
+inline constexpr Mode kModes[] = {{8000, 2}, {12000, 3}};
+inline constexpr uint8_t kNumModes = sizeof kModes / sizeof kModes[0];
+inline std::optional<uint8_t> mode_of_cap(uint32_t cap_kbps) {
+  for (uint8_t m = 0; m < kNumModes; m++)
+    if (kModes[m].cap_kbps == cap_kbps) return m;
+  return std::nullopt;
+}
+
 struct Handover {
   Stream stream = Stream::Video;
   uint32_t counter = 0;
@@ -54,20 +70,21 @@ struct LinkConfig {
   uint8_t role = 0;
   uint32_t epoch = 1;  // WIRE §3: random, never 0
   uint8_t home = 4;    // D6: the video rate, kFloorMcs..kTopMcs
+  uint8_t mode = 0;    // D39: the camera's mode at start, an index into kModes
   std::optional<Psk> psk;  // D29: none = no control either way
   uint32_t ctl_nonce = 1;  // D29: this end's first control nonce, random, never 0
 };
 
 class Link {
  public:
-  static constexpr uint32_t kCapKbps = 8000;      // D14
   static constexpr uint64_t kReceiptIntervalMs = 25;  // WIRE §7: receipt_frame() this often
   static constexpr uint64_t kRcIntervalMs = 4;        // D32: the RC slot at most this often
   enum class Next : uint8_t { None, Frame, Wrap };
 
   explicit Link(const LinkConfig& c)
       : c_(c), own_(node_addr(c.link_id, c.role)), peer_(node_addr(c.link_id, c.role ? 0 : 1)),
-        group_(group_addr(c.link_id)), link_(link_addr(c.link_id)), rx_(c.link_id, c.role, c.psk, c.ctl_nonce), tx_(c.epoch) {}
+        group_(group_addr(c.link_id)), link_(link_addr(c.link_id)), rx_(c.link_id, c.role, c.psk, c.ctl_nonce), tx_(c.epoch),
+        mode_(c.mode < kNumModes ? c.mode : 0) {}
 
   // The RECEIPT for the interval that ends now, with the next sequence
   // number: group-addressed, at the floor rate (D16).
@@ -88,39 +105,51 @@ class Link {
   }
   uint32_t rc_sent() const { return rc_counter_; }
 
-  // D32, the synced jump (ground): "channel `ch` at `deadline_ms`", sent
-  // every kJumpRepeatMs from now until the deadline, ahead of everything
-  // else, each stamped with the time left when handed over. Needs the key;
-  // a new call replaces the last.
-  static constexpr uint64_t kJumpRepeatMs = 50;
-  void announce_jump(uint8_t ch, uint64_t deadline_ms) {
-    jump_ch_ = ch;
-    jump_deadline_ms_ = deadline_ms;
-    jump_next_ms_ = 0;
-  }
-  // When next() will next have a JUMP to hand over; 0: none pending.
-  uint64_t jump_due_ms(uint64_t now_ms) const { return jump_pending(now_ms) ? std::max(jump_next_ms_, now_ms) : 0; }
+  // The link commands (ground, WIRE §4): sent every kCmdRepeatMs from now
+  // until `until_ms`, ahead of everything else. One at a time: a new call
+  // replaces the last. They need the key.
+  // D32, the synced jump: "channel `ch` at `deadline_ms`", each copy stamped
+  // with the time left when handed over.
+  static constexpr uint64_t kCmdRepeatMs = 50;
+  void announce_jump(uint8_t ch, uint64_t deadline_ms) { announce(kCmdJump, ch, deadline_ms); }
+  // D39: "use mode `mode`". Nothing is synced: the camera applies the first copy.
+  void announce_mode(uint8_t mode, uint64_t until_ms) { announce(kCmdMode, mode, until_ms); }
+  // When next() will next have a command to hand over; 0: none pending.
+  uint64_t cmd_due_ms(uint64_t now_ms) const { return cmd_pending(now_ms) ? std::max(cmd_next_ms_, now_ms) : 0; }
 
-  // What to hand over now, if anything: a due JUMP (D32), then RC (paced,
+  // D39 (camera): the mode, from the next frame on. False: not a mode.
+  bool set_mode(uint8_t mode) {
+    if (mode >= kNumModes) return false;
+    mode_ = mode;
+    return true;
+  }
+  uint8_t mode() const { return mode_; }
+  // The mode in the peer's last link header: a camera's; nullopt before any
+  // frame of it. Untagged, like video (D28): it is shown, never acted on.
+  std::optional<uint8_t> peer_mode() const { return peer_mode_; }
+
+  // What to hand over now, if anything: a due command, then RC (paced,
   // kRcMcs, always to the group address, its own counter), then control at
-  // the floor, then video at the home rate. Up: to the peer; down: to the
-  // group address (D23). Wrap: a counter would wrap; the process must exit
-  // and be restarted (WIRE §3).
+  // the floor, then video at video_mcs(), or at the mode's video floor while
+  // blind (D23, D39). Up: to the peer; down: to the group address. Wrap: a
+  // counter would wrap; the process must exit and be restarted (WIRE §3).
   Next next(uint64_t now_ms, Handover* out) {
     const bool up = tx_.link_up(now_ms);
-    // The JUMP is built here, not queued: ms_left is the time left at handover.
-    const bool jump = jump_pending(now_ms) && now_ms >= jump_next_ms_;
-    uint8_t jb[kJumpLen];
+    // A command is built here, not queued: a JUMP's ms_left is the time left at handover.
+    const bool cmd = cmd_pending(now_ms) && now_ms >= cmd_next_ms_;
+    uint8_t cb[kJumpLen];
+    size_t cn = kJumpLen;
     std::optional<Datagram> d;
-    if (jump) {
-      jump_next_ms_ = now_ms + kJumpRepeatMs;
-      encode_jump(JumpCmd{jump_ch_, uint16_t(std::min<uint64_t>(jump_deadline_ms_ - now_ms, 0xFFFF))}, jb);
+    if (cmd) {
+      cmd_next_ms_ = now_ms + kCmdRepeatMs;
+      if (cmd_ == kCmdJump) encode_jump(JumpCmd{cmd_arg_, uint16_t(std::min<uint64_t>(cmd_until_ms_ - now_ms, 0xFFFF))}, cb);
+      else encode_mode_cmd(cmd_arg_, cb), cn = kModeCmdLen;
     } else {
       const unsigned allowed = bit(Stream::Video) | (keyed() ? bit(Stream::Control) : 0) |
                                (keyed() && rc_open(now_ms) ? bit(Stream::Rc) : 0);
       if (!(d = q_.pop(now_ms, allowed))) return Next::None;
     }
-    const Stream s = jump ? Stream::Control : d->stream;
+    const Stream s = cmd ? Stream::Control : d->stream;
     const bool video = s == Stream::Video, rc = s == Stream::Rc;
     uint32_t c;
     if (rc) {
@@ -132,12 +161,12 @@ class Link {
     }
     out->stream = s;
     out->counter = c;
-    out->mcs = rc ? kRcMcs : video && up ? c_.home : kFloorMcs;  // blind video at the floor rate (D23)
+    out->mcs = rc ? kRcMcs : !video ? kFloorMcs : up ? video_mcs() : kModes[mode_].video_floor;
     out->blind = !up && !rc;
-    out->age_ms = jump ? 0 : uint32_t(TxQueues::age(now_ms, d->t_ms));
-    const uint8_t flags = jump ? kFlagCommand : rc ? kFlagRc : video ? kFlagVideo : 0;
-    build_mpdu(up && !rc ? peer_ : group_, own_, link_, header(kTypeData, flags, c), jump ? jb : d->data.data(),
-               jump ? sizeof jb : d->data.size(), &out->mpdu);
+    out->age_ms = cmd ? 0 : uint32_t(TxQueues::age(now_ms, d->t_ms));
+    const uint8_t flags = cmd ? kFlagCommand : rc ? kFlagRc : video ? kFlagVideo : 0;
+    build_mpdu(up && !rc ? peer_ : group_, own_, link_, header(kTypeData, flags, c), cmd ? cb : d->data.data(),
+               cmd ? cn : d->data.size(), &out->mpdu);
     if (!video) append_control_tag(*c_.psk, peer_nonce_, &out->mpdu);  // WIRE §4
     return Next::Frame;
   }
@@ -157,6 +186,7 @@ class Link {
     // the next receipt. A really restarted peer rejects the old nonce's tags
     // until its first receipt brings the new one, which costs the same.
     if (r.v.peer_restarted) tx_.on_peer_restart();
+    if (r.v.heard()) peer_mode_ = r.v.mode;
     if (r.v.kind == Verdict::Kind::Receipt) {
       r.j = tx_.on_receipt(r.v.receipt, now_ms);
       peer_nonce_ = r.v.receipt.ctl_nonce;
@@ -166,23 +196,26 @@ class Link {
   }
 
   // The capacity statement (ARCHITECTURE §6, WIRE §9), every 100 ms: the
-  // cap while the link is up, 0 while it is down; it never follows the
-  // radio (D7). `queue_ms` and `expired` are the video stream's.
+  // mode's cap while the link is up, 0 while it is down; it never follows
+  // the radio (D7). `queue_ms` and `expired` are the video stream's.
   Statement statement(uint64_t now_ms) {
     Statement s;
     s.link_up = tx_.link_up(now_ms);
-    s.capacity_kbps = s.link_up ? kCapKbps : 0;
+    s.capacity_kbps = s.link_up ? cap_kbps() : 0;
     s.queue_ms = q_.video_age_ms(now_ms);
     s.expired = uint32_t(q_.stats().expired[1]);
     return s;
   }
 
-  uint8_t video_mcs() const { return c_.home; }
+  uint32_t cap_kbps() const { return kModes[mode_].cap_kbps; }  // D14, D39
+  // The video rate while up: the home rate, or the mode's video floor where
+  // the home rate is below it (D15: a rate that cannot carry the cap is cut).
+  uint8_t video_mcs() const { return std::max(c_.home, kModes[mode_].video_floor); }
   uint32_t peer_nonce() const { return peer_nonce_; }  // 0: unknown, or the peer holds no PSK
   // Whose key the peer holds, from its last receipt (D34); Unknown before
   // one, or from a build without the check.
   KeyMatch peer_key() const { return peer_km_; }
-  // Control, RC and a jump can reach the peer: both ends hold a key, and its
+  // Control, RC and a command can reach the peer: both ends hold a key, and its
   // receipts do not say another one (D29, D34; a build without the check is
   // taken on trust).
   bool keyed() const { return c_.psk && peer_nonce_ && peer_km_ != KeyMatch::Other; }
@@ -195,6 +228,7 @@ class Link {
     LinkHeader h;
     h.type = type;
     h.flags = flags;
+    h.mode = mode_;
     h.epoch = c_.epoch;
     h.counter = counter;
     return h;
@@ -205,7 +239,13 @@ class Link {
   Receiver rx_;
   Sender tx_;
   TxQueues q_;
-  bool jump_pending(uint64_t now_ms) const { return jump_ch_ && now_ms < jump_deadline_ms_ && keyed(); }
+  void announce(uint8_t cmd, uint8_t arg, uint64_t until_ms) {
+    cmd_ = cmd;
+    cmd_arg_ = arg;
+    cmd_until_ms_ = until_ms;
+    cmd_next_ms_ = 0;
+  }
+  bool cmd_pending(uint64_t now_ms) const { return cmd_ && now_ms < cmd_until_ms_ && keyed(); }
   bool rc_open(uint64_t now_ms) const { return !rc_counter_ || now_ms - last_rc_ms_ >= kRcIntervalMs; }
 
   uint32_t rcpt_seq_ = 0;
@@ -213,8 +253,10 @@ class Link {
   KeyMatch peer_km_ = KeyMatch::Unknown;
   uint32_t rc_counter_ = 0;  // RC's own counter (WIRE §3); also how many were sent
   uint64_t last_rc_ms_ = 0;
-  uint8_t jump_ch_ = 0;  // 0: no jump announced
-  uint64_t jump_deadline_ms_ = 0, jump_next_ms_ = 0;
+  uint8_t cmd_ = 0, cmd_arg_ = 0;  // the command announced (kCmdJump, kCmdMode) and its channel or mode; 0: none
+  uint64_t cmd_until_ms_ = 0, cmd_next_ms_ = 0;
+  uint8_t mode_;  // D39: this end's mode; a ground's stays 0
+  std::optional<uint8_t> peer_mode_;
 };
 
 }  // namespace now

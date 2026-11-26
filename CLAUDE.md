@@ -36,12 +36,17 @@ Design history before this repo: waybeam-p2p PR #23.
   `src/tunnel.h` and `src/tunnel.cpp` are the IP tunnel's glue (D32): the
   TUN interface, the packet classifier (RC slot, port 14550, bulk) and the
   rate caps. `src/state.h` and `src/state.cpp` are the state directory
-  (D30/D31: the link id and channel files, the channel list, a pick);
+  (D30/D31: the link id and channel files, the channel list, a pick; D39: a
+  camera's mode, the `cap` file);
   `src/scan.h` is the ground's scan without the radio (D31: the dwell
   schedule, the settle window, one row per camera); `src/jump.h` is the
   synced jump without the radio (D32: arming, commit or revert).
   `include/now/health.h` is its health verdict (D25); `src/health_http.cpp`
   serves it and the page on :8093.
+- `src/venc/` is `wbn_venc`, the camera's venc adaptor (D40): it reads the
+  capacity statement and sets venc's bitrate, payload ceiling and FEC over
+  venc's HTTP API. Its rule is `src/venc/venc_rule.h`, without sockets. It
+  is outside the link and outside the core.
 - `include/now/fec.h` and `src/fec.cpp` are the ground's venc FEC filter
   (D3, coordination `protocols/venc-fec.md`); `src/rlc.cpp` is its RS codec,
   copied from waybeam-link (`now_fec`, outside the core).

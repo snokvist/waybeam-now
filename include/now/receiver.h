@@ -48,6 +48,7 @@ struct Verdict {
   Drop drop = Drop::None;
   bool peer_restarted = false;  // §7.4: tell the sender side (Sender::on_peer_restart)
   bool retry_bit = false;       // the 802.11 Retry bit of THIS copy (any copy, for cell 1)
+  uint8_t mode = 0;             // the peer's throughput mode, link header byte 3 (D39); valid while heard()
   // Deliver: the datagram and its stream.
   bool video = false;
   bool rc = false;  // from the peer's RC slot (D32)
@@ -93,6 +94,7 @@ class Receiver {
       return drop(v, Drop::Malformed);
     }
     v.retry_bit = f->retry();
+    v.mode = h.mode;
     // §7.4
     if (!has_peer_ || h.epoch != peer_epoch_) {
       has_peer_ = true;

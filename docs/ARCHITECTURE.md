@@ -35,20 +35,20 @@ fragmentation, USB batching.
 | # | Decision |
 |---|---|
 | D1 | Strictly 1:1. |
-| D2 | Main goal: low-latency video. (2026-11-20 redesign: nothing adapts automatically; first ruled with link rate and sender throughput adapting. 2026-11-21: one exception, D23.) |
+| D2 | Main goal: low-latency video. (2026-11-20 redesign: nothing adapts automatically; first ruled with link rate and sender throughput adapting. 2026-11-21: one exception, D23. 2026-11-26: outside the link, venc's FEC may follow the link state, D40.) |
 | D3 | A pure link layer that only states whether it is up and makes no calls into applications. It carries opaque datagrams and knows nothing of the encoder, with one exception on the ground end: before `--video-out` it rebuilds lost video packets from venc's RS parity (coordination `protocols/venc-fec.md`) and forwards video only, never the parity. A stream without parity passes untouched. (Amended 2026-11-21, operator.) Audio rides the video socket and `--video-out` (venc `outgoing.audioPort: 0`; Opus, PT 98, its own SSRC): the filter passes it untouched, so it has the chip's retries but no parity, and it can lead video by up to the filter's hold, about 50 ms. Consumers split audio from video by payload type. (2026-11-22, operator: audio on 5600, no separate audio output.) |
-| D4 | Sender applications are steered by pluggable adaptors, one per application, outside the link. waybeam_venc needs none (2026-11-20). |
+| D4 | Sender applications are steered by pluggable adaptors, one per application, outside the link. waybeam_venc needs none (2026-11-20). 2026-11-26: it has one, `wbn_venc` (D40). |
 | D5 | Backpressure is not the feedback lever: it causes delay and frame decimation. (Clarified 2026-11-20: backpressure inside the link is allowed; it must not be the way the encoder learns to slow down. 2026-11-20 redesign: a full input queue drops its oldest datagram; the link never holds an application's socket. Amended by D37, 2026-11-24: camera video holds.) |
-| D6 | 2026-11-20 redesign: one fixed video rate, the home rate, set by the operator. No rate loop and no trial copies. (First ruled: the fastest rate that works, plus one robustness lever.) |
-| D7 | Publish one capacity figure: the cap while the link is up, 0 while it is down; it never follows the radio (2026-11-20, §6). |
+| D6 | 2026-11-20 redesign: one fixed video rate, the home rate, set by the operator. No rate loop and no trial copies. (First ruled: the fastest rate that works, plus one robustness lever.) 2026-11-26: in the 12 Mbit/s mode a home rate of MCS2 is sent at MCS3 (D39). |
+| D7 | Publish one capacity figure: the cap while the link is up, 0 while it is down; it never follows the radio (2026-11-20, §6). The cap is the mode's (D39). |
 | D8 | Adaptors are separate processes; the boundary must be lean (low-power embedded). |
 | D9 | Its own repository, `snokvist/waybeam-now` (2026-11-19). |
 | D10 | Target adapters: RTL8733BU, RTL8812BU, RTL8812CU, RTL8812EU. The protocol works on their lowest common denominator. 2026-11-21 (operator): plus the RTL8812AU, on either end, and the MT7612U, **ground only**. Only the RTL8733B, 8812A, 8822B, 8822C and 8822E backends program the chip lifetime (devourer reports it as `tx_ac_lifetime_ok`, which also needs the 8812A's or 8822B's 3 bulk-OUT endpoints), so `now_link` refuses any other adapter on the end that sends video. The RTL8812AU needed devourer Jaguar1 work (data on BE, lifetime, RX filters, TX-report BMC; upstream since 2026-11-24); it skips BE fast retry, which cost it half its saturated throughput, while the lifetime alone still bounds stale video (`docs/BENCH.md`). The MT7612U has no chip lifetime, so it cannot bound stale video (D20), and `now_link` refuses it on the end that sends video. Its ACK timeout is fixed by the chip (D22), and it has no RX filters (D24) and no TX reports (D25). None of these touch the ground's role: video flows camera → ground, and receipts go to the group address and air once. Its MAC strips the FCS, so every frame counts as `unverified` (§7.1). |
 | D11 | Not a range link: low to medium range with robustness, low latency and versatility. |
 | D12 | The local interface is Unix datagram sockets. No shared memory in the link. (2026-11-20, for now: an output may also be UDP, `udp://A.B.C.D:PORT`. Inputs stay Unix.) |
 | D13 | Two streams, video and one control stream, strict priority, control first. |
-| D14 | Throughput is capped at 8 Mbit/s, as an architecture limit. |
-| D15 | Rates that cannot carry the cap are cut: the home rate is one of MCS2 to MCS5, and selects only overhead and latency, not throughput. |
+| D14 | Throughput is capped at 8 Mbit/s, as an architecture limit. 2026-11-26 (operator): or at 12 Mbit/s, in the second mode (D39). |
+| D15 | Rates that cannot carry the cap are cut: the home rate is one of MCS2 to MCS5, and selects only overhead and latency, not throughput. 2026-11-26: in the 12 Mbit/s mode MCS2 cannot carry the cap, so video is never sent below MCS3 there (D39). |
 | D16 | Receipts and control always go at the floor rate, MCS2. |
 | D17 | The RTL8812BU is assumed to work as a sender; trials prove or disprove it. (Cells 1–3 passed, `docs/BENCH.md`.) |
 | D18 | Open questions are closed with best guesses so a build can start; the bench decides. |
@@ -56,7 +56,7 @@ fragmentation, USB batching.
 | D20 | 2026-11-20 redesign: stale video is bounded inside the chip (AC-queue lifetime and fast retry, §5.2), not by host flow control (D37 adds one: video holds its input socket; still no pacer). The in-flight bound, write-off, tail-loss arithmetic and pacer are removed. The receipt is a liveness and statistics beacon and never holds DATA back while the link is up. |
 | D21 | 2026-11-20 redesign: the video age budget is 20 ms in the host queue plus 68 ms in the chip (first: 60 ms in the host; the chip first 20 ms, raised to 68 ms by the operator on 2026-11-21 after bench: a 20 ms lifetime dropped the tail of every IDR-sized frame, 10.6 % of frames against 0.3 % at 68 ms). Retry limit 16 (operator, 2026-11-20, after bench: 7 dropped frames at near field and bought no latency, since the chip lifetime is now the age bound); the attenuator sweep confirms it. Superseded by D33: 7. The host video deadline is 200 ms since D37 (2026-11-24): the hold bounds the host wait, and a 20 ms deadline dropped datagrams mid-frame. |
 | D22 | 2026-11-21: the ACK timeout is 64 µs, and 64 is also its floor (operator, after bench: 128 → 64 saved 57–72 µs per failed attempt with no loss on a live peer; below 64 nothing more is saved). The link is for short to medium range, up to 500 m; devourer's sizing puts 64 µs at about 1 km one way. |
-| D23 | 2026-11-21: while the link is down, DATA keeps going, addressed to the link's group address: the chip sends each frame once and waits for no ACK, and the peer delivers whatever it hears. Back to the peer address as soon as the link is up. The statement still says 0 while down (D7). It lets video through when the return path (ACKs, receipts) fails first, at the cost of breakup. Blind video goes at the floor rate, MCS2 (operator, 2026-11-21): no retry covers a blind frame, MCS2 has about 6–7 dB more margin than the default MCS4, and it still carries the cap. (First ruled, 2026-11-20: link down stops DATA and flushes the video queue; the operator replaced that.) |
+| D23 | 2026-11-21: while the link is down, DATA keeps going, addressed to the link's group address: the chip sends each frame once and waits for no ACK, and the peer delivers whatever it hears. Back to the peer address as soon as the link is up. The statement still says 0 while down (D7). It lets video through when the return path (ACKs, receipts) fails first, at the cost of breakup. Blind video goes at the floor rate, MCS2 (operator, 2026-11-21): no retry covers a blind frame, MCS2 has about 6–7 dB more margin than the default MCS4, and it still carries the cap. (First ruled, 2026-11-20: link down stops DATA and flushes the video queue; the operator replaced that.) 2026-11-26: at MCS3 in the 12 Mbit/s mode, whose cap MCS2 cannot carry (D39). |
 | D24 | 2026-11-21 (operator): the chip RX filters are on. Control frames are dropped at the MAC (devourer `rx.drop_ctrl`; the MAC still acts on the ACKs for its own frames), and unicast to other addresses too (`rx.own_addr_only`) whenever the ACK responder is armed, since that sets the address the filter matches. Measured on the camera: CPU 155 → 113 ms/s on a busy channel, 135 → 110 on a quiet one; retry share, receipts and loss unchanged (`docs/BENCH.md`, 2026-11-21). |
 | D25 | 2026-11-21 (operator): a link health report. Each second `now_link` judges good, degraded or down from the peer's receipts, its own receiver counters and the chip's TX reports (one frame in 8; `--tx-report N`, 0 = off, the airings and chip-drop reasons then never fire), with the reasons, and serves it as JSON (`GET /health`), a 250 ms live snapshot (`GET /live`) and one phone-sized page with graphs (`GET /`) on TCP 8093 (`--http-port`, 0 = off). It only reports: nothing in the link acts on it (D2). Rules and thresholds: `include/now/health.h`. 2026-11-23 (operator): lost frames, sent or received, are a reason only above 1 % of the second's frames (`kHealthLossPct`); the counts are still reported. |
 | D26 | 2026-11-21 (operator): STBC on every frame from a sender with two TX chains (RTL8812BU, CU, EU), in both link states. The RTL8733BU has one and sends without, but receives STBC: STBC needs two antennas only at the sender. All four chips verified (BENCH 2026-11-21). `RadioCfg::stbc`; `now_bench --no-stbc` for an A/B. |
@@ -65,13 +65,15 @@ fragmentation, USB batching.
 | D29 | 2026-11-22 (operator): **control needs the PSK at both ends.** Each end may hold one 128-bit pre-shared key (`--psk FILE`). Every control DATA frame ends in an 8-byte SipHash-2-4 tag keyed to the receiver's control nonce, which each end announces in its receipts (WIRE §4, §5). A receiver delivers control only when the tag verifies and the control replay state passes; only verified frames change that state, and a verified frame from a new sender epoch moves the receiver to a new nonce instead of being delivered, so nothing recorded earlier verifies again (WIRE §7, step 6). An end without a PSK neither sends nor accepts control. No encryption. |
 | D30 | 2026-11-22 (operator): **the camera's link id is its own.** On its first start a camera draws a random 16-bit link id (never 0) and keeps it in its state directory (`--state DIR`, default `/etc/waybeam-now/state`, file `link_id`); from then on it is stable, and it differs between cameras. `--link-id` only seeds a camera without the file. On a 1-in-65,536 collision the user changes one camera's id. Random, not from the factory MAC: devourer reads the MAC only after bring-up, and cheap boards may share one. |
 | D31 | 2026-11-22 (operator): **scanning is a user action on the ground, from the health page.** The scan button makes the running ground mute its TX and listen about 150 ms on each 5 GHz 20 MHz channel (36–48, 52–64, 100–144, 149–165: 25, DFS included), then return to its own. It lists every camera whose receipts it heard: channel, link id, RSSI, whether a ground is linked (the receipt's `heard_ago`) and whether it has a key. The user picks one; the ground writes that channel and link id to its state directory and exits, and the service's restart loop starts it on the pick. The ground never scans or changes channel by itself. This amends §1 "not in scope: channel switching" for these user actions only. |
-| D32 | 2026-11-22 (operator): **control is an IP tunnel inside `now_link`; one link command, the synced jump.** With a PSK and `--tun`, `now_link` opens a TUN interface (camera 10.5.0.1, ground 10.5.0.2, MTU 1400, IPv6 off) and every IP packet is one control datagram, capped at 500 kbit/s with a 4 KiB burst; UDP to port 14550 has its own 200 kbit/s cap. RC and telemetry are plain UDP over it to the hub's CRSF/telemetry port, 14550. The ground's CRSF RC frames take a newest-wins RC slot, aired once to the group address at one MCS below the floor (amends D16 for that slot). `now_link` carries exactly one command of its own, the synced jump: no claim, no CSA negotiation, no other commands. (Amends D8 for the tunnel: it is in-process, not an adaptor.) The jump (2026-11-22, as proposed): the ground announces JUMP every 50 ms for 500 ms (WIRE §4); both ends retune with `SetMonitorChannel` at the deadline; each keeps the new channel in its state directory only after a receipt captured after the retune says the peer hears it (`heard_ago` ≤ 1) and the link has then stayed up 2 s, else it goes back to the stored channel 10 s after the retune. A scan, a pick or a jump starts only while nothing else runs; the jump needs the link up with the key on both ends. |
+| D32 | 2026-11-22 (operator): **control is an IP tunnel inside `now_link`; one link command, the synced jump.** With a PSK and `--tun`, `now_link` opens a TUN interface (camera 10.5.0.1, ground 10.5.0.2, MTU 1400, IPv6 off) and every IP packet is one control datagram, capped at 500 kbit/s with a 4 KiB burst; UDP to port 14550 has its own 200 kbit/s cap. RC and telemetry are plain UDP over it to the hub's CRSF/telemetry port, 14550. The ground's CRSF RC frames take a newest-wins RC slot, aired once to the group address at one MCS below the floor (amends D16 for that slot). `now_link` carries exactly one command of its own, the synced jump: no claim, no CSA negotiation, no other commands. (Amends D8 for the tunnel: it is in-process, not an adaptor.) The jump (2026-11-22, as proposed): the ground announces JUMP every 50 ms for 500 ms (WIRE §4); both ends retune with `SetMonitorChannel` at the deadline; each keeps the new channel in its state directory only after a receipt captured after the retune says the peer hears it (`heard_ago` ≤ 1) and the link has then stayed up 2 s, else it goes back to the stored channel 10 s after the retune. A scan, a pick or a jump starts only while nothing else runs; the jump needs the link up with the key on both ends. 2026-11-26: a second command, MODE (D39). |
 | D33 | 2026-11-22 (operator): **the retry limit A/B with FEC.** D21's retry limit 16 is re-tested at 5–7 against 16, both ends, on each adapter, with venc FEC on, judged on FEC failed blocks, control and tunnel loss, and RC delay; the operator rules on the numbers. `--retry N` (1–16) runs it; arms in `BENCH.md` 2026-11-22 "D33". **Ruled 2026-11-22 (operator): 7.** With FEC on, 6 against 16 cost frames only on the lossiest pairing (ch 100, RTL8812CU ground: 38 lost, 34 rebuilt by FEC); RC, ping and the tunnel did not move. 7 itself was not run. |
 | D34 | 2026-11-22 (operator): **a receipt says whose key its sender holds.** Its last 3 bytes carry a key check, the low 24 bits of SipHash-2-4 under the PSK over the sender's control nonce (WIRE §5). A ground holding a key can tell from a scan, or while it listens without transmitting, whether a camera holds the same key (`km` on `/scan` hits and `/live`: `ours`, `other`, `none`, `unknown`), so an application can prefer control when the keys match and stay video-only when they do not. Control, RC and a jump are not aired to a peer whose check says another key (it would only drop them); they expire in the queue, as with a peer without a key. A build that sends no check is taken on trust. 24 bits over a nonce reveal nothing usable about a key drawn at random (README: 16 bytes from `/dev/urandom`); a guessable key could be tested against it offline, as against any tag. |
 | D35 | 2026-11-23 (operator): **a ground may run one more adapter as an ear** (`now_link --ear`). It is on the link's channel and only receives: it never transmits or ACKs (no ACK responder, so D24's `own_addr_only` does not apply to it). Its frames pass the same receiver rules (WIRE §7), so the frame counter removes copies; `highest`, `unique` and `retried` count either adapter, while `heard` (so `heard_ago`, and link up) counts only the adapter that ACKs. The first copy wins and nothing waits for the other adapter, with one exception: FEC closes a frame at its L only once the ACKing adapter has reached L's counter, whose retries may still fill a gap. With an ear, a video counter below `highest` that neither adapter heard is delivered at once (WIRE §7.6), so the FEC gap fills without waiting for parity. The ear follows every retune. Ground only. One per-ear statistic, `ear_only` (counters only the ear heard), is kept as the proof the ear contributes. |
 | D36 | 2026-11-23 (operator): **a camera reports its link to the OSD.** Each second the camera's `now_link` sends its health verdict's reasons, the mean RSSI of what it heard from the ground and the home channel to `127.0.0.1:14654` (WIRE §12), where `wbn_rc --osd` draws them beside the ground's own figures. A push, not a poll of `/live`: one datagram, no HTTP client in the RC daemon. No flag, so an older service script never hands an older binary an unknown option; nobody listening costs one datagram a second. It only reports (D2). |
 | D37 | 2026-11-24 (operator): **camera video holds instead of dropping.** When the radio cannot keep up, the encoder slows: the reader stops reading the video socket while the video queue holds 4 datagrams, the backlog waits in that socket, made 48 deep (about 65 ms at 8 Mbit/s), and venc's send then blocks or times out. venc's `outgoing.allowUnixEncoderStall` picks the mode, on the camera's settings page: on, the encoder stalls and drops whole frames before encoding (**Stall drain FPS decimation**: fewer fps, no damaged frames); off, venc waits up to 2 ms per datagram and drops the rest of the frame on a timeout (**Frame drop on stall**: most waits end in time, so fps still falls, and cut frames are damaged). Bench: BENCH.md, 2026-11-24 (before: 45 % of frames damaged; stall: none). Amends D5 (video does not drop its oldest), D21 (host video deadline 200 ms) and §7 (the video socket's depth). Control keeps D5. On a chip whose FIFO outlasts its 68 ms lifetime the send rarely blocks, and the chip expires instead; the hold then never engages. |
 | D38 | 2026-11-24 (operator): **the ground can run inside an app (Android first).** `now_link_run(argc, argv, stop)` (`include/now/now_link.h`) is the link as a call that returns and runs again; the program is a thin `main()` around it. `--adapter fd:N` (and `--ear fd:M`) takes an open usbfs fd, as Android's UsbManager hands it over: no device discovery, no USB reset (it would orphan the fd). `--tun-udp PORT` is the ground's tunnel without wbn0 or root: a datagram to 127.0.0.1:PORT goes to the camera's port 14550 as wbn0 would carry it (same MTU, caps and RC slot), and the camera's 14550 traffic comes back. Only the first local sender's port is served for the run, so another app cannot take over RC once the link app has sent; the link app sends first and keeps one socket for the run. UDP only: TCP to the camera still needs `--tun`. A wedged chip still ends the process (§5.5): an app runs the link in a process of its own. `--http-local` puts the health page (with its scan, pick and jump) on 127.0.0.1 only, for a link inside an app on a phone that joins other networks; the camera and the desktop ground keep it on every address. |
+| D39 | 2026-11-26 (operator): **a second throughput mode, 12 Mbit/s, switched live.** The link has two modes: 8 Mbit/s, today's and the default, and 12 Mbit/s. A mode is a cap and its video floor, the slowest rate that carries the cap: MCS2 for 8, MCS3 for 12. Video goes at the home rate, never below the floor, and at the floor while blind (D23). Receipts, control, the RC slot, the retry limit, the tunnel caps and the radio mode (20 MHz, long GI) are the same in both. The camera holds the mode: it keeps it in its state directory (file `cap`), says it in every link header (WIRE §3) and states its cap (§6). The ground changes it with a second link command, MODE (WIRE §4), from the health page (`POST /mode?kbps=`), under a jump's conditions; the camera uses it from its next frame on, with no retune and no restart. The 12 mode's air counts on datagrams of about 2200 bytes (§3). Amends D14 (the cap), D6 and D15 (a home rate of MCS2 is sent at MCS3 in the 12 mode), D23 (blind video at MCS3 there) and D32 (two commands). Not benched: §3's 12 mode figures are estimates (§9; BENCH.md, the 12 mode's cells). |
+| D40 | 2026-11-26 (operator): **waybeam_venc gets an adaptor, `wbn_venc`.** A separate process on the camera (D4, D8) reads the capacity statement and sets venc through venc's HTTP API; `now_link` only sends the statement and knows nothing of venc (D3). The adaptor owns venc's `video0.bitrate`: always the link's cap (venc counts its FEC parity inside that figure, so the cap is what goes on the air). In the 12 mode it keeps venc's payload ceiling at 2200 bytes or more. When asked (`FEC=auto`; off by default until BENCH cell B3), venc's FEC follows the link: on while it is down, where blind video has no retries, and off once it has been up 10 s without a break, so a link that flaps faster keeps FEC on. That is a second thing that adapts by itself (D2), outside the link: the link still acts on nothing. Known and accepted: the second before the link is declared down has neither working retries nor parity. Amends D4 ("waybeam_venc needs none"). §14. |
 
 ## 3. Radio mode and rates
 
@@ -103,6 +105,29 @@ rate drains a frame faster and uses less air, for less signal margin.
 | MCS3 | ~5.1 ms | ~3 dB |
 | MCS4 | ~3.9 ms | ~7 dB |
 | MCS5 | ~3.4 ms | ~11 dB |
+
+**Two throughput modes** (D39), 8 Mbit/s by default:
+
+| Mode | Cap | Video floor: blind video, and the least a home rate is sent at |
+|---|---|---|
+| 8 Mbit/s | 8000 kbit/s | MCS2 |
+| 12 Mbit/s | 12000 kbit/s | MCS3 |
+
+The 12 mode's figures are **estimates, not measurements.** The table above
+gives about 0.19 ms of fixed cost per packet (preamble, ACK, backoff); a
+2200-byte datagram spreads it over 1.6 times the payload of a 1400-byte one.
+
+| Rate | Saturated at 2200 B (estimate) | Air used at 12 Mbit/s |
+|---|---|---|
+| MCS2 | ~15.6 Mbit/s | ~77 % |
+| MCS3 | ~19.8 | ~61 % |
+| MCS4 | ~27 | ~44 % |
+| MCS5 | ~34 | ~35 % |
+
+MCS2 is over the 70 % of air a listed rate may use, so it is out of the
+12 mode. Counterparts: with 1400-byte datagrams the 12 mode would use about
+69 % at MCS3 and 51 % at MCS4; blind video at MCS3 has about 3 dB less
+margin than at MCS2; and none of this is benched (BENCH.md cell B1).
 
 A link that cannot hold its home rate breaks up rather than slows down
 (D11). If the attenuator (cell 6) shows a useful band where MCS4 fails and
@@ -298,12 +323,13 @@ quarter-dB units relative to devourer's default for the chip.
 
 One fixed, versioned record, sent as a datagram to configured names every
 100 ms (WIRE §9). A reader that is absent or full misses one. It is a
-status record: nothing acts on it today (no adaptor for waybeam_venc).
+status record: the link acts on nothing. The camera's venc adaptor,
+`wbn_venc`, reads it (D40, §14).
 
 | Field | Meaning |
 |---|---|
 | link | up or down |
-| capacity_kbps | the cap while up, 0 while down (D7) |
+| capacity_kbps | the mode's cap while up (8000 or 12000, D39), 0 while down (D7) |
 | queue_ms | age of the oldest datagram in the video queue |
 | expired | cumulative video datagrams dropped at the deadline |
 
@@ -347,7 +373,17 @@ status record: nothing acts on it today (no adaptor for waybeam_venc).
     (default `/etc/waybeam-now/state`), each written atomically. The flags
     `--link-id` and `--channel` are only the defaults while a file is
     absent. A camera writes its drawn id (D30); a ground's files come from a
-    pick (D31).
+    pick (D31);
+  - a camera's throughput mode (D39): the file `cap` there, its cap in
+    kbit/s (`8000` or `12000`; absent: 8000). The camera writes it when the
+    ground's MODE command changes the mode; `wbn_venc` reads it at start.
+- **The mode** (D39) is `POST /mode?kbps=8000|12000` on the ground's health
+  page (the Cameras panel's "Set the camera's video cap"). Like a jump it
+  needs the link up with the key on both ends, and one of a scan, a jump and
+  a mode change runs at a time. `/live` shows `cap`: a camera's own, and on
+  a ground the one its camera's link headers say (no key before the first of
+  them). The camera does not answer the command: the ground's `cap` is the
+  confirmation, and a camera on a build without the modes stays at 8000.
 - **The synced jump** (D32) is `POST /jump?channel=N` on the ground's
   health page (the Cameras panel's "Move the link"). It needs the link up
   with the key on both ends; `/live` shows `jp` (`idle`, `armed`, `trial`),
@@ -463,6 +499,12 @@ vendored commit (`third_party/README.md`).
 | One row per camera, its strongest channel | A camera is on one channel, and D30 ids are unique. Bench 2026-11-22: the RTL8812EU camera near the ground was also heard 25-30 dB weaker at +60 MHz (channel 112 for 100) by both the MT7612U and the RTL8812CU ground, so the scan lists the camera once, on its strongest channel, and names the others (`also`) | Two cameras sharing an id, or a weak far camera whose real channel reads weaker than a leak elsewhere |
 | Scan dwell: 150 ms, the first 10 ms dropped | A camera sends a receipt every 25 ms, so a dwell hears about 5 of a camera on that channel even at 10 % loss; the whole scan is 25 dwells plus 25 retunes: 3.9 s without video on an RTL8812CU ground (retune at most 24 ms), but 24.7 s on the MT7612U, whose backend has no fast retune (each one a full channel set, up to 0.85 s) | A chip whose retune takes so long the dwell misses receipts, or a camera that misses no ground and sends fewer receipts |
 | Upgrade: a camera's first start draws a new id | A camera that ran with the shared default 5742 gets a random id at its first start on this build; its grounds find it by a scan and a pick. `--link-id 5742` in the camera's config, once, keeps the old id instead | Many deployed pairs to move at once |
+| The 12 mode's air (D39) | §3's estimates: MCS3 about 61 %, MCS4 about 44 %, at 2200-byte datagrams | BENCH cell B1: 12 Mbit/s needs over 70 % of the air at MCS3 |
+| The 12 mode's swap is clean | from one frame to the next, nothing lost or reordered (`tests/link_test.cpp`: no radio) | BENCH cell B2: a swap damages a frame other than through the IDR it causes, or control p99 passes 10 ms at home MCS4 |
+| venc's FEC following the link (D40) | off by default (`FEC=keep`); the images ship with FEC on, and D33 was ruled with it on | BENCH cell B3: `auto` shows more broken frames than always-on beyond run-to-run spread |
+| FEC hold-off | 10 s up without a break (`--fec-hold-s`) | A link that flaps slower than the hold-off, at an IDR per toggle on Star6E and Maruko |
+| `wbn_venc` reads venc back | every 10 s, and before each write; every 1 s while venc is away | A restarted venc at the wrong bitrate for too long, or the reads costing the camera too much |
+| The 12 mode's payload ceiling | at least 2200 bytes, set by `wbn_venc`; never lowered again | BENCH cell B1, or a range run where longer frames cost more than the overhead they save (BENCH 2026-11-21, D27's counterpart) |
 | RC slot: what qualifies | UDP to port 14550, at most 128 bytes, first frame CRSF RC channels (address 0xC8, 0xEE or 0xEA; type 0x16); everything else to 14550 is telemetry | An RC source that batches several frames per datagram past 128 bytes, or another RC framing |
 
 **Not shown by any of this:**
@@ -528,11 +570,12 @@ Hardware ACK as the only delivery mechanism, with no association: ESP-NOW.
 Bounding queue age instead of queue length: CoDel's sojourn time, and
 802.11's own MSDU lifetime.
 
-## 14. The camera's RC relay and OSD (wbn_rc, wbn_osd)
+## 14. The camera's RC relay, OSD and venc adaptor (wbn_rc, wbn_osd, wbn_venc)
 
-Two small C programs beside now_link, moved out of waybeam-hub (69f98d6,
-relicensed GPL by its author), each without LVGL or SDK headers. Neither
-touches the radio: they ride the tunnel like any other IP traffic.
+Three small C programs beside now_link. The first two were moved out of
+waybeam-hub (69f98d6, relicensed GPL by its author), each without LVGL or
+SDK headers; they ride the tunnel like any other IP traffic. None touches
+the radio.
 
 - **`wbn_rc`** (`src/rc/`) forwards CRSF RC frames from UDP 14550 to the
   flight controller's UART at 420000 baud, verbatim: only address `0xC8`,
@@ -550,5 +593,20 @@ touches the radio: they ride the tunnel like any other IP traffic.
     Only changed cells are copied, 5 times a second by default (`--hz`).
   - A full-screen change (the FC's menu, its stats screen) costs the encoder
     one large frame, a burst on the link. It is not capped (operator choice).
+- **`wbn_venc`** (`src/venc/`, D40) reads the capacity statement on the
+  abstract socket `@now-stmt` and keeps venc where the link needs it,
+  through venc's API on 127.0.0.1:80. The rule is `src/venc/venc_rule.h`:
+  - `video0.bitrate` is the cap: the stored mode's at start (the state
+    directory's `cap`), then the last cap a statement gave. A statement
+    says 0 while the link is down, which changes nothing.
+  - `outgoing.max_payload_size` is at least 2200 in the 12 mode.
+  - `outgoing.fec`, with `--fec-auto` only: on while the link is down, off
+    once it has been up for the hold-off.
+  - It writes with `/api/v1/live/set` (applied at once, never saved), only
+    the fields that differ from what venc has, read back before each write
+    and every 10 s: a restarted venc is put right, and an unchanged value is
+    not written again (a bitrate write is an IDR on Star6E).
+  - Before the first statement it does nothing: without a running now_link
+    venc is left alone.
 - **One UART, one program.** A camera with one FC UART runs one of them; the
   init scripts refuse a shared UART (DISTRIBUTION.md §4).

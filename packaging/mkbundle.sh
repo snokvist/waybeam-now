@@ -1,8 +1,8 @@
 #!/bin/sh
 # Builds the install bundle (docs/DISTRIBUTION.md §5):
 #   packaging/mkbundle.sh <bin dir> <out dir> <BUILD_PLATFORM>...
-# <bin dir> holds the stripped now_link, and wbn_rc and wbn_osd when the
-# bundle carries them (each with its init script and conf). It writes
+# <bin dir> holds the stripped now_link, and wbn_rc, wbn_osd and wbn_venc
+# when the bundle carries them (each with its init script and conf). It writes
 # <out dir>/waybeam-now-<version>-<first platform>.tar, holding
 # install.sh, MANIFEST and files/ at their camera paths. The camera's busybox
 # tar has no -z, so the tar is plain.
@@ -34,6 +34,11 @@ if [ -f "$BIN/wbn_osd" ]; then
 	install -D -m 0755 "$BIN/wbn_osd" "$ROOT/files/usr/bin/wbn_osd"
 	install -D -m 0755 "$PKG/wbn-service" "$ROOT/files/etc/init.d/S98wbn-osd"
 	install -D -m 0644 "$PKG/wbn_osd.conf" "$ROOT/files/etc/waybeam-now/wbn_osd.conf"
+fi
+if [ -f "$BIN/wbn_venc" ]; then
+	install -D -m 0755 "$BIN/wbn_venc" "$ROOT/files/usr/bin/wbn_venc"
+	install -D -m 0755 "$PKG/wbn-service" "$ROOT/files/etc/init.d/S97wbn-venc"
+	install -D -m 0644 "$PKG/wbn_venc.conf" "$ROOT/files/etc/waybeam-now/wbn_venc.conf"
 fi
 # The camera control mode both read (MODE=manual: their confs decide).
 if [ -f "$BIN/wbn_rc" ] || [ -f "$BIN/wbn_osd" ]; then

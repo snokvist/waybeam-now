@@ -65,6 +65,37 @@ Not runnable yet: needs the control stream.
 
 Not runnable yet: needs the rate loop and an attenuator.
 
+### The 12 mode (D39, D40): cells B1 to B3
+
+Not run. ARCHITECTURE §3's 12 mode figures are estimates until B1.
+
+- **B1: saturated 2200-byte unicast.** Cell 2 with `--len 2200`, at MCS3, 4
+  and 5 (and MCS2 for the record), each sender chip toward each responder.
+  Records goodput against §3's estimates, airings per frame and the worst
+  retry chain. Counterpart in the same session: the same rates at
+  `--len 1400`.
+  Kill line: MCS3 under 17.2 Mbit/s saturated (12 Mbit/s would need over
+  70 % of the air) → the 12 mode's floor is MCS4, or the mode goes.
+- **B2: the live swap.** `now_link` both ends with the key, real venc on
+  .232 at home MCS4, `wbn_venc` running (or venc set by hand through
+  `/api/v1/live/set`). `POST /mode?kbps=12000`, 20 s, `kbps=8000`, 20 s, ten
+  times, with control at 50/s the other way. Records, per swap: the time
+  from the POST to the camera's `mode` event and to venc's bitrate, frames
+  lost or broken around it (the pcap of `--video-out`), and control p99 in
+  the 12 phases.
+  Kill line: a swap damages a frame other than through the one IDR it
+  causes, takes over 1 s to reach venc, or control p99 passes 10 ms.
+- **B3: FEC following the link.** `wbn_venc` with `FEC=auto` against
+  `FEC=keep` with venc's FEC on, link up, retry 7, the lossiest pairing of
+  D33's runs, both modes, the same scene motion. Records broken frames
+  after the FEC filter, lost and rebuilt datagrams, and the FEC toggles and
+  IDRs when the ground is muted (`--mute`) for 2 s every 30 s.
+  Kill line: `auto` shows more broken frames than always-on beyond the
+  spread between two runs of the same arm → the default stays `keep`.
+
+Not shown by these: the 3 dB that blind video gives up at MCS3 (near field
+cannot show it; cell 6's attenuator can).
+
 ## Results
 
 <!-- One entry per pair and cell:

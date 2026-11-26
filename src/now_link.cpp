@@ -75,6 +75,7 @@ struct Opts {
   uint8_t channel = 36;
   std::string state = kStateDir;       // D30/D31: link_id and channel kept here
   uint8_t home = 4;
+  uint8_t mode = 0;  // D39: a camera's throughput mode, from the state directory (kModes)
   std::optional<int> txpwr_qdb;
   std::string video_in, control_in, video_out, control_out;
   std::vector<std::string> statement_out;
@@ -120,7 +121,7 @@ void usage() {
                "  --link-id HEX        16-bit link id while the state directory has none (default: the\n"
                "                       camera draws one and keeps it, D30; the ground uses 5742)\n"
                "  --channel N          5 GHz channel, 20 MHz, while the state directory has none (default 36)\n"
-               "  --state DIR          where the link id and channel are kept (default /etc/waybeam-now/state)\n"
+               "  --state DIR          where the link id, the channel and a camera's mode are kept (default /etc/waybeam-now/state)\n"
                "  --home 2..5          the video rate (D6; default 4)\n"
                "  --txpwr-qdb N        TX power offset, quarter dB, relative to the chip default\n"
                "  --video-in PATH      bind: datagrams to send on the video stream\n"
@@ -228,7 +229,9 @@ bool parse(int argc, char** argv, Opts* o) {
 // the last second's longest RC gap in ms; D30/D31: ro role, id link id, ch
 // channel, sc 1 while a scan runs; bp the home channel's busy % (ground
 // only, -1 none) and bt 1 when this radio sent in those windows; the ear:
-// ea 1 while one runs, eo Receiver::ear_only, lt Receiver::late.
+// ea 1 while one runs, eo Receiver::ear_only, lt Receiver::late; D39: cap the
+// camera's throughput mode as its cap in kbit/s (a camera's own; on a ground
+// the one its camera's frames say, and no key before the first of them).
 constexpr uint64_t kLiveIntervalUs = 250000;
 
 // Everything the three threads share, under one mutex.
@@ -288,6 +291,9 @@ const char* resolve_state(Opts* o, bool* saved, Logger& lg) {
     o->channel = *ch;
   }
   if (bad) lg.warn("{}/channel is not a 5 GHz 20 MHz channel; using {}", o->state, o->channel);
+  bad = false;
+  if (o->role == 0) o->mode = read_mode(o->state, &bad).value_or(0);  // D39: a ground has none
+  if (bad) lg.warn("{}/cap is not a mode's cap; using {}", o->state, kModes[o->mode].cap_kbps);
   bad = false;
   *saved = false;
   if (const auto id = read_link_id(o->state, &bad)) {
@@ -434,13 +440,15 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     if ((ear = Adapter::open(ear_spec, ec, logger, &err)) && !ear->bring_up(&err)) ear.reset();
     if (!ear) logger->error("ear {}: {}; running without it", o.ear, err);
   }
-  // D31, D32: who has the radio's channel. Only the HTTP thread (one request
-  // at a time) leaves Idle, for a scan or a jump the page asks for; the main
-  // thread runs it and returns to Idle. The sender is quiet during a scan.
-  enum : int { kIdle, kScanReq, kScan, kJumpReq, kJump };
+  // D31, D32, D39: who has the radio's channel or the link's command. Only
+  // the HTTP thread (one request at a time) leaves Idle, for a scan, a jump or
+  // a mode the page asks for; the main thread runs it and returns to Idle.
+  // The sender is quiet during a scan.
+  enum : int { kIdle, kScanReq, kScan, kJumpReq, kJump, kModeReq, kMode };
   std::atomic<int> owner{kIdle};
   std::atomic<int> jump_to{0}, home_ch{o.channel};  // the channel a jump asks for; the stored one
-  std::atomic<bool> can_jump{false};  // link up, the key on both ends: published four times a second
+  std::atomic<int> mode_to{0};                      // the mode a /mode asks for
+  std::atomic<bool> can_jump{false};  // link up, the key on both ends (a jump, a mode): published four times a second
   HealthHttp http;
   // The channels a scan steps through and a jump may go to, for the page (kChannels).
   std::string chs = "\"chs\":[";
@@ -448,8 +456,9 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   chs += "]";
   http.publish_scan("{\"state\":\"idle\",\"hits\":[],\"fail\":[]," + chs + "}");
   if (o.role == 1) http.on_post([&](const std::string& t) -> HttpReply {
-    if (t != "/scan" && t.rfind("/pick?", 0) != 0 && t.rfind("/jump?", 0) != 0) return {};
-    if (owner != kIdle) return {"409 Conflict", "a scan or a jump is under way\n"};
+    const bool mode = t.rfind("/mode?", 0) == 0;
+    if (t != "/scan" && t.rfind("/pick?", 0) != 0 && t.rfind("/jump?", 0) != 0 && !mode) return {};
+    if (owner != kIdle) return {"409 Conflict", "a scan, a jump or a mode change is under way\n"};
     if (t == "/scan") {
       owner = kScanReq;
       return {"202 Accepted", "scanning\n"};
@@ -459,6 +468,14 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       const size_t p = t.find(k);
       return p == std::string::npos ? std::string() : t.substr(p + std::strlen(k), t.find('&', p) - p - std::strlen(k));
     };
+    if (mode) {  // D39: the camera changes; nothing is written here
+      const auto m = parse_cap(arg("kbps="));
+      if (!m) return {"400 Bad Request", "need kbps=N, a mode's cap\n"};
+      if (!can_jump) return {"409 Conflict", "needs the link up with the key on both ends\n"};
+      mode_to = *m;
+      owner = kModeReq;
+      return {"202 Accepted", "asking the camera\n"};
+    }
     const auto ch = parse_channel(arg("channel="));
     if (t.rfind("/jump?", 0) == 0) {  // both ends move; nothing is written until it holds
       if (!ch) return {"400 Bad Request", "need channel=N, a 5 GHz 20 MHz channel\n"};
@@ -482,10 +499,11 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   const uint32_t epoch = draw_epoch();
   std::printf("{\"ev\":\"up\",\"chip\":\"%s\",\"adapter\":\"%s\",\"role\":%u,\"link_id\":\"%04x\",\"channel\":%u,"
               "\"home\":%u,\"stbc\":%s,\"mute\":%s,\"txpwr_qdb\":%d,\"qlen\":%d,\"state\":\"%s\",\"id_from\":\"%s\","
-              "\"id_saved\":%s,\"retry\":%u,\"ear\":\"%s\"}\n",
+              "\"id_saved\":%s,\"retry\":%u,\"ear\":\"%s\",\"cap\":%u}\n",
               ad->chip_name(), format_adapter_spec(spec).c_str(), o.role, o.link_id, o.channel, o.home,
               ad->stbc() ? "true" : "false", o.mute ? "true" : "false", o.txpwr_qdb.value_or(0), qlen, o.state.c_str(),
-              id_from, id_saved ? "true" : "false", o.retry, ear ? format_adapter_spec(ear_spec).c_str() : "");
+              id_from, id_saved ? "true" : "false", o.retry, ear ? format_adapter_spec(ear_spec).c_str() : "",
+              kModes[o.mode].cap_kbps);
   std::fflush(stdout);
 
   LinkConfig lc;
@@ -493,6 +511,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   lc.role = o.role;
   lc.epoch = epoch;
   lc.home = o.home;
+  lc.mode = o.mode;
   lc.psk = psk;
   lc.ctl_nonce = draw_epoch();  // random, never 0 (D29)
   State st(lc);
@@ -687,8 +706,8 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
           // Nothing to send: sleep to the next receipt,
           // or until a push or a receipt wakes us.
           uint64_t wait = next_rcpt > now ? next_rcpt - now : 50;
-          // RC waits out its interval; the next JUMP repeat (D32).
-          for (const uint64_t due : {st.link.rc_due_ms(now / 1000), st.link.jump_due_ms(now / 1000)})
+          // RC waits out its interval; a command's next repeat (D32, D39).
+          for (const uint64_t due : {st.link.rc_due_ms(now / 1000), st.link.cmd_due_ms(now / 1000)})
             if (due) wait = std::min(wait, due * 1000 > now ? due * 1000 - now : 50);
           st.cv.wait_for(lk, std::chrono::microseconds(wait));
           continue;
@@ -964,6 +983,27 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     if (jump.state() != SyncedJump::State::Idle) moved_this_sec |= kHealthJump;
     else if (owner.load(std::memory_order_relaxed) == kJump) owner = kIdle;
   };
+  // D39: the page's mode (ground). The MODE command repeats for the jump's
+  // announce window; the camera's link headers then say what it took.
+  uint64_t mode_until = 0;
+  auto mode_tick = [&](uint64_t now) {
+    const int w = owner.load(std::memory_order_relaxed);
+    if (w == kMode && now >= mode_until) owner = kIdle;
+    if (w != kModeReq) return;
+    const uint8_t m = uint8_t(mode_to.load());
+    bool ok;
+    {
+      std::lock_guard<std::mutex> lk(st.mu);
+      if ((ok = st.link.sender().link_up(now / 1000) && st.link.keyed())) {
+        mode_until = now + SyncedJump::kAnnounceUs;
+        st.link.announce_mode(m, mode_until / 1000);
+        st.cv.notify_one();
+      }
+    }
+    owner = ok ? kMode : kIdle;
+    std::printf("{\"ev\":\"mode\",\"what\":\"%s\",\"cap\":%u}\n", ok ? "announce" : "refused", kModes[m].cap_kbps);
+    std::fflush(stdout);
+  };
   // What the radio queued before this loop is stale: the RTL8812EU hands up
   // frames it buffered during InitWrite, about 1.2 s older than the live
   // stream behind them (BENCH 2026-11-22). Dropped once and counted, as the
@@ -1003,6 +1043,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     scan_tick();
     const uint64_t t_pass = now_us();
     jump_tick(t_pass);
+    mode_tick(t_pass);
     busy_tick(t_pass);
     const uint64_t wait_us = jump.wait_us(t_pass, scan.wait_us(t_pass, std::min<uint64_t>(20000, fec.due_us(t_pass))));
     bool got = pop(int((wait_us + 999) / 1000));
@@ -1011,6 +1052,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     if (got) {
       Verdict v;
       uint8_t armed = 0;  // D32: the channel a JUMP armed, logged after the lock
+      std::optional<uint8_t> mode_set;  // D39: the mode a MODE changed to, kept and logged after the lock
       uint32_t acker_top;
       {
         std::lock_guard<std::mutex> lk(st.mu);
@@ -1048,6 +1090,10 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
               c && o.role == 0 && valid_channel(c->ch) && c->ms_left <= SyncedJump::kAnnounceUs / 1000 &&
               jump.heard(c->ch, c->ms_left, fr.t_us))
             armed = c->ch;
+          // D39: a MODE from the ground (camera): from the next frame on. Its repeats change nothing.
+          if (const auto m = decode_mode_cmd(v.payload, v.payload_len);
+              m && o.role == 0 && *m != st.link.mode() && st.link.set_mode(*m))
+            mode_set = *m;
         } else if (v.kind == Verdict::Kind::Deliver && v.rc) {
           if (st.last_rc_us && fr.t_us > st.last_rc_us)
             st.sec_rc_gap_max_us = std::max(st.sec_rc_gap_max_us, fr.t_us - st.last_rc_us);
@@ -1059,6 +1105,13 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         }
       }
       if (armed) jump_log("armed", armed);
+      if (mode_set) {
+        std::string e;
+        // Not kept: the mode holds until a restart, which starts in the stored one.
+        if (!write_mode(o.state, *mode_set, &e)) logger->error("mode: {}/cap cannot be kept ({})", o.state, e);
+        std::printf("{\"ev\":\"mode\",\"what\":\"set\",\"cap\":%u}\n", kModes[*mode_set].cap_kbps);
+        std::fflush(stdout);
+      }
       // Outside the lock, never blocking (§5.6); the payload lives in `fr`.
       if (v.kind == Verdict::Kind::Deliver) {
         if (v.video) fec.push(v.payload, v.payload_len, fr.t_us, v.counter);
@@ -1116,6 +1169,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       TunRc u;
       KeyMatch km;
       uint64_t late, ear_only;
+      std::optional<uint8_t> cam_mode;  // D39: a camera's own, a ground's camera's
       {
         std::lock_guard<std::mutex> lk(st.mu);
         s = st.link.statement(now / 1000);
@@ -1127,7 +1181,10 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         late = st.link.receiver().late();
         ear_only = st.link.receiver().ear_only();
         can_jump = o.role == 1 && s.link_up && st.link.keyed();
+        cam_mode = o.role == 0 ? st.link.mode() : st.link.peer_mode();
       }
+      char cap_key[24] = "";
+      if (cam_mode && *cam_mode < kNumModes) std::snprintf(cap_key, sizeof cap_key, ",\"cap\":%u", kModes[*cam_mode].cap_kbps);
       static const char* const kJumpName[] = {"idle", "armed", "trial"};
       char live[1280];
       std::snprintf(live, sizeof live,
@@ -1136,14 +1193,14 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
           ",\"rh\":%" PRIu64 ",\"ru\":%" PRIu64 ",\"rs\":%" PRId64 ",\"rn\":%" PRIu64 ",\"ra\":%" PRIu64
           ",\"fr\":%" PRIu64 ",\"ff\":%" PRIu64 ",\"fp\":%" PRIu64 ",\"am\":%.2f,\"gm\":%u,\"cs\":\"%s\",\"un\":%d,\"ut\":%" PRIu64 ",\"ur\":%" PRIu64
           ",\"ub\":%" PRIu64 ",\"uc\":%" PRIu64 ",\"ks\":%" PRIu64 ",\"kr\":%" PRIu64 ",\"ke\":%" PRIu64
-          ",\"kd\":%" PRIu64 ",\"kl\":%" PRIu64 ",\"kg\":%" PRIu64 ",\"ro\":%u,\"id\":\"%04x\",\"ch\":%u,\"sc\":%d,\"jp\":\"%s\",\"jc\":%u,\"cj\":%d,\"km\":\"%s\",\"bp\":%d,\"bt\":%d,\"ea\":%d,\"eo\":%" PRIu64 ",\"lt\":%" PRIu64 "}",
+          ",\"kd\":%" PRIu64 ",\"kl\":%" PRIu64 ",\"kg\":%" PRIu64 ",\"ro\":%u,\"id\":\"%04x\",\"ch\":%u,\"sc\":%d,\"jp\":\"%s\",\"jc\":%u,\"cj\":%d,\"km\":\"%s\",\"bp\":%d,\"bt\":%d,\"ea\":%d,\"eo\":%" PRIu64 ",\"lt\":%" PRIu64 "%s}",
           (now - t0) / 1000, s.link_up ? "true" : "false", verdict.c_str(), s.queue_ms, hs.delivered, hs.lost, blind,
           hs.txr_n, hs.txr_airings, hs.txr_retry_drops + hs.txr_expired, hs.expired_video + hs.overflow_video,
           hs.rx_video, hs.rx_highest, hs.rx_unique, hs.rssi_sum, hs.rssi_n, rcpt_age_ms, fec.recovered,
           fec.failed_blocks, fec.parity_pkts, kHealthAiringsMax,
           kHealthReceiptGapMs, ctl_status, tun_fd >= 0, u.tx_bytes, u.rx_bytes, u.drop_cap, u.drop_tel, u.rc_sent,
           u.rc_replaced, u.rc_expired, u.rc_delivered, u.rc_lost, u.rc_gap_ms, o.role, o.link_id, o.channel,
-          scan.running() ? 1 : 0, kJumpName[int(jump.state())], unsigned(jump.channel()), can_jump ? 1 : 0, key_match_name(km), bp, bt, ear ? 1 : 0, ear_only, late);
+          scan.running() ? 1 : 0, kJumpName[int(jump.state())], unsigned(jump.channel()), can_jump ? 1 : 0, key_match_name(km), bp, bt, ear ? 1 : 0, ear_only, late, cap_key);
       http.publish_live(live);
     }
     if (now < next_sec) continue;

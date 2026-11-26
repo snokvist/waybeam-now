@@ -32,9 +32,9 @@ constexpr uint8_t kMagic = 0x4E;
 constexpr uint8_t kVersion = 3;
 enum : uint8_t { kTypeData = 0, kTypeReceipt = 1 };
 // DATA flags byte (WIRE §3). Trial: reserved, sent as 0. Command: a control
-// frame carrying the link's one command, the synced jump; never delivered to
-// the control output (D32). Rc: a control frame from the RC stream, on its
-// own counter (D32).
+// frame carrying a link command, JUMP (D32) or MODE (D39); never delivered to
+// the control output. Rc: a control frame from the RC stream, on its own
+// counter (D32).
 enum : uint8_t { kFlagVideo = 0x01, kFlagTrial = 0x02, kFlagCommand = 0x04, kFlagRc = 0x08 };
 constexpr uint8_t kFcRetry = 0x08;  // frame control byte 1, bit 3
 
@@ -91,6 +91,7 @@ struct LinkHeader {
   uint8_t version = kVersion;
   uint8_t type = kTypeData;
   uint8_t flags = 0;       // DATA: kFlagVideo | kFlagTrial; RECEIPT: 0
+  uint8_t mode = 0;        // D39: the sender's throughput mode (link.h kModes); a ground sends 0
   uint32_t epoch = 0;
   uint32_t counter = 0;    // DATA: frame counter; RECEIPT: receipt sequence
 };
@@ -110,7 +111,7 @@ inline void encode_headers(const Mac& addr1, const Mac& addr2, const Mac& addr3,
   l[0] = h.magic;
   l[1] = uint8_t((h.version << 4) | (h.type & 0x0F));
   l[2] = h.flags;
-  l[3] = 0;
+  l[3] = h.mode;
   put_le32(l + 4, h.epoch);
   put_le32(l + 8, h.counter);
 }
@@ -155,6 +156,7 @@ inline std::optional<FrameView> view_mpdu(const uint8_t* d, size_t len) {
   v.hdr.version = uint8_t(l[1] >> 4);
   v.hdr.type = uint8_t(l[1] & 0x0F);
   v.hdr.flags = l[2];
+  v.hdr.mode = l[3];
   v.hdr.epoch = get_le32(l + 4);
   v.hdr.counter = get_le32(l + 8);
   v.payload = d + kHdrsLen;
@@ -292,7 +294,7 @@ inline std::optional<Statement> decode_statement(const uint8_t* p, size_t len) {
   return s;
 }
 
-// ---- D32: the synced jump (WIRE §4) ------------------------------------------
+// ---- D32, D39: the link commands (WIRE §4) -----------------------------------
 
 // JUMP, the payload of a command frame: "channel `ch` in `ms_left` ms".
 // ms_left is stamped when the frame is handed to the radio.
@@ -310,6 +312,19 @@ inline void encode_jump(const JumpCmd& j, uint8_t* out) {
 inline std::optional<JumpCmd> decode_jump(const uint8_t* p, size_t len) {
   if (len != kJumpLen || p[0] != kCmdJump) return std::nullopt;
   return JumpCmd{p[1], get_le16(p + 2)};
+}
+
+// MODE, the payload of a command frame: "use throughput mode `mode`" (D39).
+// The ground asks; the camera applies it to its next frame.
+constexpr uint8_t kCmdMode = 0x02;
+constexpr size_t kModeCmdLen = 2;
+inline void encode_mode_cmd(uint8_t mode, uint8_t* out) {
+  out[0] = kCmdMode;
+  out[1] = mode;
+}
+inline std::optional<uint8_t> decode_mode_cmd(const uint8_t* p, size_t len) {
+  if (len != kModeCmdLen || p[0] != kCmdMode) return std::nullopt;
+  return p[1];
 }
 
 // ---- D31: a camera heard by the scan ---------------------------------------

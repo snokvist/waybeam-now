@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// What wbn_rc and wbn_osd share: the monotonic clock, a raw UART at any
-// baud (termios2 + BOTHER), and stop/stats signals that cannot be missed
-// around ppoll().
+// What wbn_rc, wbn_osd and wbn_venc share: the monotonic clock, a raw UART
+// at any baud (termios2 + BOTHER), a GET to venc's API, and stop/stats
+// signals that cannot be missed around ppoll().
 #pragma once
+#include <netinet/in.h>
 #include <signal.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -20,6 +22,11 @@ int wbn_uart_open(const char* who, const char* dev, unsigned baud);
 // an IPv4 address (a usage error), -1 when the socket or bind failed; the
 // reason on stderr after `who`.
 int wbn_udp_bind(const char* who, const char* addr, unsigned port);
+
+// GET path from an HTTP/1.0 server (venc) into b (NUL-terminated, possibly
+// truncated): the whole answer, headers included, within 500 ms. The length
+// read; 0 when it did not answer or the request does not fit.
+size_t wbn_http_get(const struct sockaddr_in* to, const char* path, char* b, size_t cap);
 
 // Set by TERM/INT/HUP/QUIT and by USR1.
 extern volatile sig_atomic_t wbn_stop, wbn_stats;

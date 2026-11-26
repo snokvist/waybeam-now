@@ -85,7 +85,9 @@ font-size:11px;max-height:45vh;color:var(--fg)}
  <div class="row"><button class="btn" id="scbtn">Scan channels</button><span class="meta">no video while it runs: about 4 s (25 s on an MT7612U)</span></div>
  <table id="sctab"></table>
  <div class="row" id="mv" style="display:none;margin-top:6px"><span class="meta">Move the link (both ends) to</span>
-  <select id="mvch"></select><button class="btn" id="mvbtn">Move</button><span class="meta" id="mvst"></span></div></div>
+  <select id="mvch"></select><button class="btn" id="mvbtn">Move</button><span class="meta" id="mvst"></span></div>
+ <div class="row" id="md" style="display:none;margin-top:6px"><span class="meta">Set the camera's video cap to</span>
+  <select id="mdk"><option value="8000">8 Mbit/s</option><option value="12000">12 Mbit/s</option></select><button class="btn" id="mdbtn">Set</button><span class="meta" id="mdst"></span></div></div>
 <div class="sh"><span class="t">Health</span><span class="key"><i class="good"></i>good <i class="degraded"></i>degraded <i class="down"></i>down</span></div>
 <canvas id="strip"></canvas>
 <div id="charts"></div>
@@ -184,12 +186,14 @@ function head(s){
  const u=document.getElementById("tun");u.textContent=s.un?"tunnel on":"tunnel off";u.className="tag"+(s.un?" on":"");
  CH.forEach((ch,i)=>{if(ch.opt)document.getElementById("cv"+i).parentElement.style.display=s[ch.opt]?"":"none";});
  document.getElementById("why").textContent=stale?"":(s.r.length?s.r.join(", "):(s.up?"link up":"link down"));
- document.getElementById("meta").textContent=`ch ${s.ch} · id ${s.id} · up ${Math.floor(s.t/1000)} s · rcpt ${s.ra} ms · q ${s.q} ms`;
+ document.getElementById("meta").textContent=`ch ${s.ch} · id ${s.id} · up ${Math.floor(s.t/1000)} s · rcpt ${s.ra} ms · q ${s.q} ms${s.cap?` · cap ${s.cap/1000} Mbit/s`:""}`;
  if(s.sc){pill.textContent="scanning";pill.className="pill";if(!scanLoop)scanShow();}
  if(s.jp!=="idle"){pill.textContent=`moving to ${s.jc}`;pill.className="pill";}
  if(s.ro===1){document.getElementById("mv").style.display="";
   document.getElementById("mvbtn").disabled=!s.cj;
-  document.getElementById("mvst").textContent=s.jp==="armed"?`announced: ${s.jc}`:s.jp==="trial"?`on ${s.jc}, keeping it once the link holds 2 s`:s.cj?"":"needs the link up with the key on both ends";}
+  document.getElementById("mvst").textContent=s.jp==="armed"?`announced: ${s.jc}`:s.jp==="trial"?`on ${s.jc}, keeping it once the link holds 2 s`:s.cj?"":"needs the link up with the key on both ends";
+  document.getElementById("md").style.display="";document.getElementById("mdbtn").disabled=!s.cj;   // D39
+  document.getElementById("mdst").textContent=Date.now()<mdUntil?mdMsg:s.cap?`camera at ${s.cap/1000} Mbit/s`:"the camera does not say";}
  const sp=document.getElementById("scan");if(s.ro===1&&sp.style.display){sp.style.display="";scanShow();}
  cur={ch:s.ch,id:s.id};
 }
@@ -246,6 +250,10 @@ document.getElementById("mvbtn").onclick=async e=>{const b=e.target,ch=document.
  b.textContent="Move";
  try{const r=await fetch(`/jump?channel=${encodeURIComponent(ch)}`,{method:"POST"});
   document.getElementById("mvst").textContent=await r.text();}catch(x){}};
+let mdMsg="",mdUntil=0;   // the last /mode answer, shown for 2 s; then what the camera's frames say
+document.getElementById("mdbtn").onclick=async()=>{
+ try{const r=await fetch(`/mode?kbps=${document.getElementById("mdk").value}`,{method:"POST"});mdMsg=await r.text();}catch(x){mdMsg="no reply";}
+ mdUntil=Date.now()+2000;};
 fetch("/scan",{cache:"no-store"}).then(r=>r.json()).then(r=>{   // the channels, from the link (kChannels)
  document.getElementById("mvch").innerHTML=(r.chs||[]).map(c=>`<option>${+c}</option>`).join("");}).catch(()=>{});
 window.addEventListener("resize",draw);

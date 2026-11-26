@@ -39,6 +39,12 @@ receiver of an older build's receipts knows it cannot tell.
 Same version, 2026-11-23 (D36): a camera also sends a link report on a local
 socket (section 12). No air byte changed.
 
+Same version, 2026-11-26 (D39, operator): the link header's reserved byte
+carries the sender's throughput mode (section 3), and the link has a second
+command, `MODE` (section 4). The statement's capacity is the mode's cap
+(section 9). A build before this sends 0 there, the 8 Mbit/s mode, and
+ignores the command.
+
 ## 1. Addresses
 
 Both ends are configured with the same 16-bit `link_id` and with different
@@ -82,7 +88,7 @@ solicits an ACK and a group addr1 never does (devourer
 | 0 | 1 | magic | `4E` |
 | 1 | 1 | version and type | high nibble: version, 3. Low nibble: type, 0 = DATA, 1 = RECEIPT |
 | 2 | 1 | flags | bit 0: stream, 0 = control, 1 = video. Bit 1: trial copy (reserved since 2026-11-20: sent as 0). Bit 2: the link command (section 4), on a control frame only. Bit 3: RC slot, on a control frame only (section 8). DATA only. Other bits are sent as 0 and ignored on receipt |
-| 3 | 1 | reserved | sent as 0, ignored on receipt |
+| 3 | 1 | mode | the sender's throughput mode (ARCHITECTURE D39): 0 = 8 Mbit/s, 1 = 12 Mbit/s. A camera's is the link's; a ground has none and sends 0. Shown, never acted on: on a video frame or a receipt it is under no tag (D28). Other values are reserved |
 | 4 | 4 | epoch | the sender's epoch: random, never 0, drawn once at process start and never changed |
 | 8 | 4 | counter | DATA: the frame counter. RECEIPT: the receipt's own sequence number |
 
@@ -123,9 +129,12 @@ operator's ceiling (D27): devourer's MT7612U RX MAC silently drops an MPDU
 over 3836 bytes without the FCS, and 24 + 12 + 3800 = 3836. The Realtek chips
 take about 3992.
 
-**The link command** (ARCHITECTURE D32) is a control frame, tagged and
+**A link command** (ARCHITECTURE D32, D39) is a control frame, tagged and
 replay-checked like any other, with flag bit 2 set. Its payload is never
-delivered to the control output. There is one command, `JUMP`:
+delivered to the control output. There are two, `JUMP` and `MODE`; the
+ground sends one at a time, and a new one replaces the one still repeating.
+
+`JUMP`:
 
 | Offset | Size | Field | Meaning |
 |---|---|---|---|
@@ -137,8 +146,22 @@ The ground sends it on the control counter, at the floor rate, every 50 ms
 from the user's request until 500 ms later, counting down, ahead of all other
 traffic; the camera does not answer. A receiver keeps the earliest deadline
 any copy implies (capture time plus `ms_left`), since a delayed copy only
-ever implies a later one. Any other command value, or a length other than 4,
-is ignored.
+ever implies a later one.
+
+`MODE`:
+
+| Offset | Size | Field | Meaning |
+|---|---|---|---|
+| 0 | 1 | command | 0x02 = MODE |
+| 1 | 1 | mode | the throughput mode the camera is to use, as in the link header (section 3) |
+
+The ground sends it like a JUMP, every 50 ms for 500 ms. Nothing is synced:
+the camera takes the first copy, uses the mode from its next frame on, and
+keeps it in its state directory; the later copies change nothing. It does
+not answer: the mode byte of its link headers tells the ground. A mode the
+camera's build does not know is ignored.
+
+Any other command value, or a length other than its command's, is ignored.
 
 A trial copy is a DATA frame with the trial flag set and addr1 = the group
 address. It is handed to the radio directly after the frame it copies, so it
@@ -172,7 +195,7 @@ set at bring-up; STBC when the sender has two TX chains (ARCHITECTURE D26). Powe
 
 | Frame | Rate |
 |---|---|
-| DATA, video stream | the home rate, set by the operator: MCS2, 3, 4 or 5; MCS2 while the link is down (blind, ARCHITECTURE D23) |
+| DATA, video stream | the home rate, set by the operator: MCS2, 3, 4 or 5, and never below the mode's video floor; that floor while the link is down (blind, ARCHITECTURE D23). The floor is MCS2 in the 8 Mbit/s mode and MCS3 in the 12 Mbit/s mode (D39) |
 | DATA, control stream | MCS2 (with its tag) |
 | DATA, RC slot | MCS1 (one below the floor; D32), always to the group address, with its tag |
 | RECEIPT | MCS2 |
@@ -297,7 +320,7 @@ Not on the air: a 16-byte datagram on the local statement socket, every
 | 0 | 2 | magic | `57 4E` |
 | 2 | 1 | version | 1 |
 | 3 | 1 | link | 0 = down, 1 = up |
-| 4 | 4 | capacity_kbps | video capacity in kbit/s: 8000 (the cap) while the link is up, 0 while it is down |
+| 4 | 4 | capacity_kbps | video capacity in kbit/s: the mode's cap (8000 or 12000, D39) while the link is up, 0 while it is down |
 | 8 | 4 | queue_ms | age in ms of the oldest datagram in the video queue |
 | 12 | 4 | expired | video datagrams dropped at their deadline since start |
 

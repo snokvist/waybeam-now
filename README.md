@@ -9,11 +9,14 @@ low-latency, and it doesn't care which application is sending.
   frame's own rate. **The chip expires stale frames** (a 68 ms AC-queue
   lifetime and fast retry). The host never throttles on feedback.
 - **One fixed video rate**, MCS2–5 set by the operator (default MCS4): one
-  stream, 20 MHz, 5 GHz. Every rate carries the 8 Mbit/s cap.
+  stream, 20 MHz, 5 GHz. Every rate carries the 8 Mbit/s cap. A second
+  mode, switched live from the ground, caps at 12 Mbit/s and sends video at
+  MCS3 or above (not benched yet).
 - **A receipt every 25 ms** is the peer's beacon. It carries link up/down and
   statistics, and never gates data.
 - **A capacity statement** gives the cap while the link is up and 0 while it
-  is down. The link never calls into an application.
+  is down. The link never calls into an application; on the camera a small
+  adaptor, `wbn_venc`, reads the statement and sets the encoder's bitrate.
 - **Received frames are checked on the host:** the FCS is recomputed, and USB
   zero-copy RX stays off. On ARM cameras, the chip's CRC bit alone was not
   enough (`docs/BENCH.md`, 2026-11-20 and 2026-11-21).

@@ -1,5 +1,5 @@
 #!/bin/sh
-# packaging/wbn-service (S97wbn-rc, S98wbn-osd) against a scratch directory
+# packaging/wbn-service (S97wbn-rc, S98wbn-osd, S97wbn-venc) against a scratch directory
 # and stand-in programs that record their arguments: what each camera control
 # mode (wbn_mode.conf) starts, and MODE=manual / no file as before the modes.
 set -u
@@ -56,4 +56,20 @@ expect "manual: each conf as before the modes" 2 \
 mode wbnow ""
 expect "a mode overrides the confs' own UART lines" 2 \
 	"wbn_osd --msp-udp 14653 --font T/font.png --grid 60x22 --bind 127.0.0.1 --grid 53x20|wbn_rc --osd --bind 10.5.0.1|"
+# wbn_venc (D40): in every mode, off included; --fec-auto only when its conf says so.
+cp "$PKG/wbn_venc.conf" "$T/etc/"
+printf '#!/bin/sh\necho "wbn_venc $*" >> %s/args\nexit 2\n' "$T" > "$T/bin/wbn_venc"; chmod 755 "$T/bin/wbn_venc"
+sed -e "s|\([=\"]\)/tmp/|\1$T/tmp/|g" "$PKG/wbn-service" | sed -e "s|^DIR=.*|DIR=$T/etc|" -e "s|^DAEMON=.*|DAEMON=$T/bin/\$NAME|" > "$T/S97wbn-venc"
+venc() {
+	rm -f "$T/args" "$T"/tmp/*
+	sh "$T/S97wbn-venc" start > /dev/null
+	i=0
+	while [ $i -lt 20 ] && [ ! -s "$T/args" ]; do sleep 0.1; i=$((i + 1)); done
+	got=$(tr '\n' '|' < "$T/args" 2>/dev/null)
+	if [ "$got" = "$2" ]; then echo "ok   $1"; else echo "FAIL $1: $got"; fail=1; fi
+}
+mode off ""
+venc "wbn_venc in mode off, FEC=keep: no option" "wbn_venc |"
+sed -i 's|^FEC=.*|FEC="auto"|; s|^ARGS=.*|ARGS="--fec-hold-s 20"|' "$T/etc/wbn_venc.conf"
+venc "wbn_venc, FEC=auto: --fec-auto, then ARGS" "wbn_venc --fec-auto --fec-hold-s 20|"
 exit $fail

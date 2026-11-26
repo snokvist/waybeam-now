@@ -51,6 +51,17 @@ int main() {
   put(dir + "/channel", "13\n");
   CHECK(!read_channel(dir, &bad) && bad);
 
+  // D39: a camera's mode, kept as its cap in kbit/s; anything else is not a mode.
+  CHECK(parse_cap("8000\n") == uint8_t(0) && parse_cap("12000") == uint8_t(1));
+  CHECK(!parse_cap("16000") && !parse_cap("") && !parse_cap("12000 ") && !parse_cap("1"));
+  bad = false;
+  CHECK(!read_mode(dir, &bad) && !bad);
+  CHECK(write_mode(dir, 1, &err) && read_mode(dir, &bad) == uint8_t(1) && !bad);
+  CHECK(write_mode(dir, 0, &err) && read_mode(dir, &bad) == uint8_t(0) && !bad);
+  put(dir + "/cap", "9000\n");
+  CHECK(!read_mode(dir, &bad) && bad);
+  bad = false;
+
   // A pick whose channel cannot be written puts the old id back: never mixed.
   CHECK(write_pick(dir, 36, 0x1111, &err) && read_link_id(dir, &bad) == uint16_t(0x1111));
   CHECK(mkdir((dir + "/.channel.tmp").c_str(), 0755) == 0);  // the channel's temporary file cannot be opened
