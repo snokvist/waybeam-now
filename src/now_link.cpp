@@ -86,7 +86,7 @@ struct Opts {
   unsigned retry = RadioCfg{}.retry_limit;  // the chip's retry limit (D33)
   bool mute = false;       // bench: no ACKs, no receipts, so the peer stays down and sends blind (D23)
   bool mute_usr1 = false;  // bench: SIGUSR1 toggles the receipts at run time (B3)
-  bool usb_agg = false;    // D41: up to 3 queued frames per USB transfer
+  int8_t usb_agg = -1;     // D41: 1 on, 0 off, -1 on for an RTL8733B camera (RadioCfg)
   bool verbose = false;
   std::string psk;         // D29: the PSK file; empty = no control
   bool tun = false;        // D32: control is the IP tunnel wbn0
@@ -152,8 +152,9 @@ void usage() {
                "                       link stays down and its video arrives blind (D23); still delivers\n"
                "  --mute-usr1          bench only: SIGUSR1 turns this end's receipts off, the next one on\n"
                "                       again (BENCH B3); ACKs are still answered\n"
-               "  --usb-agg            up to 3 queued frames per USB transfer (D41; bench until cell B4 rules;\n"
-               "                       RTL8733B/8822B/8822C/8822E only)\n"
+               "  --usb-agg on|off     up to 3 queued frames per USB transfer (D41). Default: on for a camera\n"
+               "                       on an RTL8733B (BENCH B4), else off; on is refused other than on an\n"
+               "                       RTL8733B/8822B/8822C/8822E\n"
                "  --ear VID:PID[@BUS-PORT]|fd:M  ground: a second adapter that only receives (no ACK, never\n"
                "                       sends), on the link's channel; its frames join the link's\n"
                "                       (D35)\n"
@@ -199,7 +200,10 @@ bool parse(int argc, char** argv, Opts* o) {
     }
     else if (a == "--mute") o->mute = true;
     else if (a == "--mute-usr1") o->mute_usr1 = true;
-    else if (a == "--usb-agg") o->usb_agg = true;
+    else if (a == "--usb-agg" && (v = val())) {
+      if (std::strcmp(v, "on") && std::strcmp(v, "off")) return false;
+      o->usb_agg = !std::strcmp(v, "on");
+    }
     else if (a == "--ear" && (v = val())) o->ear = v;
     else if (a == "-v") o->verbose = true;
     else return false;
@@ -453,7 +457,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     ec.ack_addr.reset();
     ec.lifetime_us = 0;
     ec.tx_report = 0;
-    ec.usb_agg = false;  // it never sends
+    ec.usb_agg = 0;  // it never sends
     if ((ear = Adapter::open(ear_spec, ec, logger, &err)) && !ear->bring_up(&err)) ear.reset();
     if (!ear) logger->error("ear {}: {}; running without it", o.ear, err);
   }
@@ -729,7 +733,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         // D41: video already queued behind it rides the same USB transfer; never
         // waited for, and a batch ends at the first frame that is not video. A
         // later pop that is not a Frame drops nothing (a Wrap comes back).
-        while (o.usb_agg && k && k < kUsbAggMax && h[k - 1].stream == Stream::Video &&
+        while (ad->usb_agg() && k && k < kUsbAggMax && h[k - 1].stream == Stream::Video &&
                st.link.next(now / 1000, &h[k]) == Link::Next::Frame)
           k++;
         uint64_t room = 0;

@@ -25,6 +25,7 @@
 #include "DeviceConfig.h"
 #include "DeviceSession.h"  // examples/common: the teardown-order holder
 #include "IRadio.h"
+#include "rtl8733b/Rtl8733bUsbIds.h"
 #include "RadiotapBuilder.h"
 #include "RxPacket.h"
 #include "SelectedChannel.h"
@@ -202,6 +203,7 @@ struct Adapter::Impl {
   devourer::DeviceSession session;  // device, lock, handle, context — dies in that order
   IRadio* dev = nullptr;
   bool stbc = false;  // D26: set on every frame sent
+  bool usb_agg = false;  // D41: devourer packs send_batch's frames
   RadioCfg cfg;
   AdapterSpec spec;
   Mac link{};
@@ -339,7 +341,10 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   dc.tx.ack_timeout_us = int(cfg.ack_timeout_us);
   dc.tx.report = int(cfg.tx_report);
   dc.tx.no_cancel_multipkt = true;                            // §5.6
-  dc.tx.usb_agg_max = cfg.usb_agg ? unsigned(kUsbAggMax) : 0;  // D41
+  libusb_device_descriptor ud{};
+  libusb_get_device_descriptor(libusb_get_device(handle), &ud);
+  im.usb_agg = cfg.usb_agg > 0 || (cfg.usb_agg < 0 && cfg.sends_video && rtl8733b::is_usb_id(ud.idVendor, ud.idProduct));
+  dc.tx.usb_agg_max = im.usb_agg ? unsigned(kUsbAggMax) : 0;  // D41
   dc.rx.enable_with_tx = true;
   // devourer's zero-copy RX (usbfs DMA memory) handed up stale 64-byte lines
   // behind a clean CRC bit on the SSC338Q: 275 of 160 000 frames failed a
@@ -374,7 +379,7 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   // D41: packing shown on air (devourer#400, Jaguar2's on-air bench); Jaguar1
   // re-airs or drops packed frames, the others are unproven. By name, not
   // generation: the RTL8821C is Jaguar2 too and was never tried.
-  if (cfg.usb_agg && im.chip != "RTL8733B" && im.chip != "RTL8822B" && im.chip != "RTL8822C" && im.chip != "RTL8822E")
+  if (im.usb_agg && im.chip != "RTL8733B" && im.chip != "RTL8822B" && im.chip != "RTL8822C" && im.chip != "RTL8822E")
     return fail("--usb-agg: " + im.chip + " has not been shown to pack USB transfers on air (D41)");
   if (!lifetime) {
     if (cfg.sends_video)
@@ -642,6 +647,7 @@ size_t Adapter::send_batch(const Tx* f, size_t n) {
   return ok;
 }
 
+bool Adapter::usb_agg() const { return impl_->usb_agg; }
 uint64_t Adapter::usb_frames() const { return impl_->usb_frames.load(std::memory_order_relaxed); }
 
 void Adapter::set_tx_report_sink(std::function<void(const devourer::TxReport&)> sink) {

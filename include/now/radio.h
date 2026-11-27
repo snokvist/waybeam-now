@@ -69,9 +69,11 @@ struct RadioCfg {
   // This end sends video (the camera). An adapter without a chip lifetime
   // (MT7612U: D20 cannot hold) is refused here and runs as the ground only.
   bool sends_video = true;
-  // D41: up to kUsbAggMax frames per USB bulk transfer (send_batch); refused
-  // on a chip where packing was not shown on air.
-  bool usb_agg = false;
+  // D41: up to kUsbAggMax frames per USB bulk transfer (send_batch). 1: on,
+  // refused on a chip where packing was not shown on air; 0: off; -1: on for a
+  // camera whose adapter is an RTL8733B by its USB ID (the chip B4 measured;
+  // the family of any other is only known once the device is made).
+  int8_t usb_agg = 0;
   Logger::Level log_level = Logger::Level::Warn;
 };
 
@@ -156,6 +158,7 @@ class Adapter {
   };
   uint32_t arm_busy(uint32_t window_us);
   bool busy_armed() const;
+  bool usb_agg() const;  // D41: send_batch packs
   bool busy_elapsed(uint64_t now) const;
   std::optional<Busy> read_busy();
   // "clm" (Realtek, receive-side deferral), "chtime" (the MT7612U's channel
