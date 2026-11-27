@@ -28,7 +28,7 @@ the range-first links (p2plink, waybeam-link) and does not replace them.
 Not in scope: range, rate adaptation, RX diversity (except a ground's
 receive-only ear, D35), spectators, FEC, software ARQ, encoder control,
 channel switching (except the user's scan and pick, D31), negotiation,
-fragmentation, USB batching.
+fragmentation.
 
 ## 2. Decisions (operator)
 
@@ -74,6 +74,7 @@ fragmentation, USB batching.
 | D38 | 2026-11-24 (operator): **the ground can run inside an app (Android first).** `now_link_run(argc, argv, stop)` (`include/now/now_link.h`) is the link as a call that returns and runs again; the program is a thin `main()` around it. `--adapter fd:N` (and `--ear fd:M`) takes an open usbfs fd, as Android's UsbManager hands it over: no device discovery, no USB reset (it would orphan the fd). `--tun-udp PORT` is the ground's tunnel without wbn0 or root: a datagram to 127.0.0.1:PORT goes to the camera's port 14550 as wbn0 would carry it (same MTU, caps and RC slot), and the camera's 14550 traffic comes back. Only the first local sender's port is served for the run, so another app cannot take over RC once the link app has sent; the link app sends first and keeps one socket for the run. UDP only: TCP to the camera still needs `--tun`. A wedged chip still ends the process (§5.5): an app runs the link in a process of its own. `--http-local` puts the health page (with its scan, pick and jump) on 127.0.0.1 only, for a link inside an app on a phone that joins other networks; the camera and the desktop ground keep it on every address. |
 | D39 | 2026-11-26 (operator): **a second throughput mode, 12 Mbit/s, switched live.** The link has two modes: 8 Mbit/s, today's and the default, and 12 Mbit/s. A mode is a cap and its video floor, the slowest rate that carries the cap: MCS2 for 8, MCS3 for 12. Video goes at the home rate, never below the floor, and at the floor while blind (D23). Receipts, control, the RC slot, the retry limit, the tunnel caps and the radio mode (20 MHz, long GI) are the same in both. The camera holds the mode: it keeps it in its state directory (file `cap`), says it in every link header (WIRE §3) and states its cap (§6). The ground changes it with a second link command, MODE (WIRE §4), from the health page (`POST /mode?kbps=`), under a jump's conditions; the camera uses it from its next frame on, with no retune and no restart. Each mode has a standard datagram, 1400 bytes for 8 and 2200 for 12, and its air is counted with it (§3); the link does not set the size, `wbn_venc` holds venc's (D40). Amends D14 (the cap), D6 and D15 (a home rate of MCS2 is sent at MCS3 in the 12 mode), D23 (blind video at MCS3 there) and D32 (two commands). Not benched as a mode: §3's figures for it come from cell 2's saturated rates (§9; BENCH.md, the 12 mode's cells). |
 | D40 | 2026-11-26 (operator): **waybeam_venc gets an adaptor, `wbn_venc`.** A separate process on the camera (D4, D8) reads the capacity statement and sets venc through venc's HTTP API; `now_link` only sends the statement and knows nothing of venc (D3). A camera's `now_link` always sends it to the abstract socket `@now-stmt`, with no flag, as it sends D36's report: nobody listening costs one datagram every 100 ms. The adaptor owns venc's `video0.bitrate`: the link's cap, from the first statement that gives one (venc counts its FEC parity inside that figure, so the cap is what goes on the air). Before that, a camera that boots blind runs at venc's own saved bitrate (operator, 2026-11-27: the adaptor does not read the stored mode). It holds venc's `outgoing.maxPayloadSize` at the mode's standard datagram, 1400 bytes in the 8 mode and 2200 in the 12 mode (operator, 2026-11-27): each mode's air is counted with its size, so a value set elsewhere must not stand and break the link (amends D27 for such a camera). When asked (`FEC=auto`), venc's FEC follows the link: on while it is down, where blind video has no retries, and off once it has been up 10 s without a break, so a link that flaps faster keeps FEC on. `FEC=keep` was the default until BENCH cell B3 showed `auto` working; `auto` is the default since (operator, 2026-11-27). That is a second thing that adapts by itself (D2), outside the link: the link still acts on nothing. Known and accepted: the second before the link is declared down has neither working retries nor parity. Amends D4 ("waybeam_venc needs none"). §14. |
+| D41 | 2026-11-27 (operator): **USB TX packing, `--usb-agg`, bench until cell B4 rules.** The sender hands devourer up to 3 video frames that are already queued in one call, and devourer packs them into one USB bulk transfer (`send_packets`, `usb_agg_max` 3): one submission instead of three, the camera's main per-frame cost (~250 µs on the CV610). It never waits for a frame to fill a transfer; a batch ends at the first frame that is not video. It is transport only, not A-MPDU: each frame keeps its own descriptor (D20, D21, D25), preamble, contention and ACK. Only on chips where packing was shown on air (RTL8733B, RTL8822B, RTL8822C, RTL8822E); refused on any other. |
 
 ## 3. Radio mode and rates
 
@@ -507,7 +508,7 @@ vendored commit (`third_party/README.md`).
   frame cost the camera 76 ms/s of CPU at 775 frames/s (113 → 189 ms/s); one
   in 8 costs 19 (113 → 132). All four chips report.
 - **Considered and left out:**
-  - A-MPDU, 40 MHz, USB batching and busy-airtime sensing;
+  - A-MPDU, 40 MHz and busy-airtime sensing (USB batching: D41);
   - carrier sense off (not possible on the 8733BU);
   - per-packet or automatic power.
 
@@ -546,6 +547,7 @@ vendored commit (`third_party/README.md`).
 - None is real video.
 - Control is authenticated (D29) but not encrypted: anyone on the channel
   can read it, and anyone can watch the video (D28).
+| USB TX packing (D41) | off until B4 | Frames per transfer near 1.0 on the camera, a damaged or duplicated frame the unpacked arm does not show, or a `now_link` CPU saving under 10 % |
 
 ## 10. Guardrails
 

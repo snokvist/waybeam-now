@@ -108,6 +108,17 @@ B1 run 2026-11-27 on the RTL8812CU and the camera's RTL8733BU; MCS3 stays (opera
   Kill line: `auto` shows more broken frames than always-on beyond the
   spread between two runs of the same arm → the default stays `keep`.
 
+- **B4: USB TX packing (D41).** .142's 8733BU to an 8812BU or 8812EU
+  ground, a surveyed quiet channel, the 8 mode at 1400 bytes and the 12 mode
+  at 2200; `--usb-agg` off, on, off, on, 60 s each. Records per arm: frames
+  per USB transfer (`tx_urbs` against `tx.video`, exactly 1.00 off), CPU of
+  `now_link` in ms/s and USB interrupts a second (`tools/bench_size_arm.py`),
+  the ground's `rx.dup`, the video's sequence gaps and damaged frames
+  (`tools/rtpcap.py`), `tx.wait_max_ms`, and control RTT p99.
+  Kill line: a damaged or duplicated frame the off arms do not show, RTT p99
+  worse than the off arms' spread, or `now_link` CPU down less than 10 % →
+  it stays off.
+
 Not shown by these: the 3 dB that blind video gives up at MCS3 (near field
 cannot show it; cell 6's attenuator can).
 
