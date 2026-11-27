@@ -2118,3 +2118,24 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 
 ### 2026-11-27 correction to B2's swap run
 - `tools/rtpcap.py` on the complete `swap-video.pcap` (the first reduction read it before `tcpdump` had flushed the end): 42 328 frames over 450 s at 94 fps, 2 sequence gaps (9 packets), **2 damaged frames, none inside a swap window**; keyframes 0.46/s inside the windows, 0.51/s outside. The verdict stands.
+
+### 2026-11-27 cell B1, continued: the RTL8812BU and RTL8812EU, and the channel's share
+- **Setup:** RTL8812EU `0bda:a81a@1-1` and RTL8812BU `0bda:b812@5-1` (USB2) sending with `--tx-report`, the camera's RTL8733BU from the .142 camera (its `now_link` stopped for the runs, `now_bench` from `/tmp`), each into the MT7612U `0e8d:7612@1-3`. −40 qdB, 15 s senders, MCS3, commit `9e7ee11`.
+- **First on ch36, which had filled up:** the receiver counted 400–990 foreign frames a second (90–180 during the 8733BU's earlier ch36 runs). The 8812EU delivered 16.1 and 15.9 Mbit/s at 2200 bytes and 13.3 at 1400; the 8812BU 14.5, 14.3 and 13.9. Expired at the chip lifetime, not lost to retries (airings 1.04–1.07): the senders waited for a busy channel.
+- **A survey,** 8 s on each with the MT7612U: foreign frames a second 688 on ch36, 815 on 40, 444 on 48, 10 on 149, **0 on 157**.
+- **Then on ch157, Mbit/s delivered** (recounted from the per-second lines; the receiver's own windows agree within 0.3 %, per-second minimum 18.0 at 2200):
+
+  | Sender | 2200 B | 1400 B | Air at 12 Mbit/s, 2200 B |
+  |---|---|---|---|
+  | 8812EU | 18.4, 18.4 | 16.1 | 65 % |
+  | 8812BU | 18.4, 18.4 | 16.0 | 65 % |
+  | 8733BU (camera) | 18.4, 18.3 | 16.2 | 65 % |
+
+  - Airings per frame 1.004–1.01 on the two 88x2s; retries at the receiver 1–12 a second; 0 foreign frames.
+  - 2200 over 1400: +14 % on every chip.
+- **Raw logs:** `bench/logs/2026-11-27-B1-eu-bu-mt7612u/` (ch36), `…-B1-chscan/`, `…-B1-eu-bu-mt7612u-ch157/`.
+- **Counterpart:**
+  - On a quiet channel the chip hardly matters: all three put the same 18.3–18.4 Mbit/s on the air. The earlier B1 runs, and the 8733BU's 17.4–17.8, were on ch36 with about 150 foreign frames a second; with 400–990 the 12 mode does not fit MCS3 at all. The air a channel's other users take is the 12 mode's real margin.
+  - The 1400-byte figures (16.0–16.2) stay under cell 2's 17.4 on a quiet channel too: the responder here is the MT7612U, not cell 2's.
+  - The 8812CU was not plugged in for the ch157 runs.
+- **Verdict:** kill line 1 is not crossed by any of the three on a quiet channel (18.3–18.4 against 17.2, 7 % clear); kill line 2 is not crossed (+14 %). MCS3 stays (the operator's ruling above). A busy channel takes the margin: on ch36 at its busiest the 12 mode would not fit.
