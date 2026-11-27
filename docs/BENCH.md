@@ -2041,7 +2041,7 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Setup:**
   - Camera: the CV610 at .142 (not .232, which was not on the bench), RTL8733BU `0bda:f72b`, −40 qdB, ch104 from its state directory, link 5743, `--tun`, home MCS4. PR #73's bundle (`914eaac`) installed with `install.sh` (the camera's key and confs kept); `wbn_venc` with `FEC="keep"`. venc 0.93.0, 720p94, `lowLatency` on, 6 slices, GOP 2 s, venc FEC on.
   - Ground: this host, RTL8812CU `0bda:c812@5-1`, −40 qdB, the camera's key, `--tun`, `--video-out udp://127.0.0.1:5600`.
-  - Driver (scratchpad `b2swap.py`): `POST /mode?kbps=12000`, 20 s, `kbps=8000`, 20 s, ten times. After each POST it polls the camera's `/live` cap and venc's `video0.bitrate` and `outgoing.maxPayloadSize` every ~10 ms for up to 2 s.
+  - Driver (`tools/bench_mode_swap.py`): `POST /mode?kbps=12000`, 20 s, `kbps=8000`, 20 s, ten times. After each POST it polls the camera's `/live` cap and venc's `video0.bitrate` and `outgoing.maxPayloadSize` every ~10 ms for up to 2 s.
   - Control: `ping -D -i 0.02` to 10.5.0.1 over the tunnel, 50/s, ground → camera, for the whole run.
   - Video: `tcpdump` of the ground's output, 64-byte snap; reduced by RTP sequence (PT 97 only; PT 98 is another stream) and timestamp, keyframes by their VPS. A swap's window is 0.5 s before to 2 s after its POST.
 - **Raw logs:** `bench/logs/2026-11-27-B2/` (`swap-driver.ndjson`, `swap-video.pcap`, `swap-ping.txt`, `ground-1.ndjson`).
@@ -2064,7 +2064,7 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - A: the 8 mode, 1400 bytes (`wbn_venc` holding it);
   - B: the 12 mode, 2200 bytes (`wbn_venc` holding it);
   - C: the 12 mode, 1400 bytes (`S97wbn-venc` stopped, `outgoing.maxPayloadSize=1400` set by hand through `/api/v1/live/set`, the bitrate left at 12000).
-  - Sampler (scratchpad `b2arm.py`): the camera's `/proc` (`uptime`, `/proc/stat` `intr` and `ctxt`, the `xhci-hcd:usb1` line, `utime`+`stime` of `now_link` and venc, 100 Hz ticks) over ssh at each end of the arm, and both ends' `/health` once a second.
+  - Sampler (`tools/bench_size_arm.py`): the camera's `/proc` (`uptime`, `/proc/stat` `intr` and `ctxt`, the `xhci-hcd:usb1` line, `utime`+`stime` of `now_link` and venc, 100 Hz ticks) over ssh at each end of the arm, and both ends' `/health` once a second.
 - **Raw logs:** `bench/logs/2026-11-27-B2/arms.ndjson` (every sample and both snapshots per arm), `ground-2.ndjson`.
 - **Numbers**, per second, recounted from the snapshots and the cumulative `/health` counters:
 
@@ -2090,7 +2090,7 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - Camera and ground as in B2 above: CV610 .142, RTL8733BU, −40 qdB, ch104, home MCS4, retry 7. The ground is the 8812CU, D33's lossiest ground, on this host. 720p94, the same static scene, near field.
   - The mute: `now_link --mute-usr1` (new, bench only): SIGUSR1 turns the ground's receipts off, the next one on. ACKs are still answered (devourer sets the responder at start), so this differs from `--mute` only in the second before the camera declares the link down. A run of 95 s mutes the ground 2 s at 15, 45 and 75 s.
   - Arms: `wbn_venc` with `FEC="keep"` and venc's `outgoing.fec` on, against `FEC="auto"` (`--fec-auto`, hold 10 s). The 8 mode, then the 12 mode; two runs per arm.
-  - Driver (scratchpad `b3run.py`): sends the signals, polls venc's `outgoing.fec` every 200 ms, reads the ground's FEC counters at both ends, and captures the ground's `--video-out` (64-byte snap). Reduced with `rtpcap.py` (PT 97), windows from each mute to 4 s after it.
+  - Driver (`tools/bench_fec_mute.py`): sends the signals, polls venc's `outgoing.fec` every 200 ms, reads the ground's FEC counters at both ends, and captures the ground's `--video-out` (64-byte snap). Reduced with `tools/rtpcap.py` (PT 97), windows from each mute to 4 s after it.
 - **Raw logs:** `bench/logs/2026-11-27-B3/` (`<arm>-<mode>-<run>.ndjson` and `.pcap`, `ground.ndjson`).
 - **Numbers**, per 95 s run, about 9 200 frames each at 94 fps:
 
@@ -2107,7 +2107,7 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 
   - Every run's capture also cut its last frame short; that frame is not counted.
   - The toggles, every mute in every `auto` run: FEC on 1.2–1.4 s after the mute (the 1 s without a receipt, then the next statement), off 11.0–11.3 s after it, that is 9–10 s after the receipts resumed plus the link's own second to come back up.
-  - auto 8 a's damaged frame: 2 packets lost 1.55 s into the second mute, 0.33 s **after** `auto` had turned FEC on; the ground counts that block failed. At that moment FEC is on in both arms. The packets led their frame, so `rtpcap.py`'s frame check misses it; the gap and the failed block show it. (The same applies to B2's swap run above: its 3 "broken" frames are 2 at its two gaps plus the capture's cut last frame.)
+  - auto 8 a's damaged frame: 2 packets lost 1.55 s into the second mute, 0.33 s **after** `auto` had turned FEC on; the ground counts that block failed. At that moment FEC is on in both arms. The packets led their frame; `tools/rtpcap.py` counts a frame damaged by any gap that touches it, leading packets included.
   - No mute caused a keyframe: 0.50/s inside the windows and out, the 2 s GOP's.
 - **Counterpart:**
   - Near field: the blind seconds lost almost nothing in either arm (2 packets in 24 mutes), so B3 shows `auto` switching correctly and costing no keyframes, not what FEC is worth at range. Cell 6's attenuator is where that shows.
@@ -2115,3 +2115,6 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - The mute keeps the ground's ACKs.
 - **Verdict:** the kill line (`auto` more broken frames than always-on beyond the spread between two runs of the same arm) is **not crossed** at this bench's resolution: one frame in four `auto` runs, against `auto`'s own run-to-run spread of 0–1, and lost at a moment when FEC was on in both arms. `auto` cut the parity on the air by two thirds (50–55/s against 149–170/s). D40 has `auto` become the default once B3 shows it working; the operator rules.
 - **Ruling (operator, 2026-11-27):** `FEC=auto` is the default; `packaging/wbn_venc.conf` ships it.
+
+### 2026-11-27 correction to B2's swap run
+- `tools/rtpcap.py` on the complete `swap-video.pcap` (the first reduction read it before `tcpdump` had flushed the end): 42 328 frames over 450 s at 94 fps, 2 sequence gaps (9 packets), **2 damaged frames, none inside a swap window**; keyframes 0.46/s inside the windows, 0.51/s outside. The verdict stands.

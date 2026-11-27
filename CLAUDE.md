@@ -54,7 +54,9 @@ Design history before this repo: waybeam-p2p PR #23.
   `--lifetime-us` for the D21 sweep, `--lifetime-us 0` for the stock chip).
 - `tests/` holds the headless unit tests, labelled `now`.
 - `tools/summarize.py` reduces bench NDJSON; `tools/dgram_app.py` is a
-  stand-in application for `now_link`'s sockets.
+  stand-in application for `now_link`'s sockets. `tools/rtpcap.py` reduces a
+  pcap of `--video-out`; `tools/bench_mode_swap.py`, `bench_size_arm.py` and
+  `bench_fec_mute.py` drive BENCH cells B2 and B3 against a camera.
 - `third_party/devourer` is vendored. **Never edit it.** Provenance is in
   `third_party/README.md`.
 
