@@ -26,6 +26,7 @@
 // wbn0, for an app without root; now_link_run (D38) is the link as a call.
 #include <netinet/in.h>
 #include <poll.h>
+#include <signal.h>
 #include <sys/eventfd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -66,6 +67,10 @@ namespace {
 constexpr uint64_t kReceiptIntervalUs = Link::kReceiptIntervalMs * 1000;
 constexpr uint64_t kStatementIntervalUs = 100000;  // WIRE §9
 
+// --mute-usr1 (bench, BENCH cell B3): SIGUSR1 turns the receipts off and on.
+volatile sig_atomic_t g_usr1_muted = 0;
+void on_usr1(int) { g_usr1_muted = !g_usr1_muted; }
+
 struct Opts {
   std::string adapter;
   uint8_t role = 0;
@@ -84,6 +89,7 @@ struct Opts {
   unsigned tx_report = 8;  // a TX report on every Nth frame; 0: none (ARCHITECTURE §8, D25)
   unsigned retry = RadioCfg{}.retry_limit;  // the chip's retry limit (D33)
   bool mute = false;       // bench: no ACKs, no receipts, so the peer stays down and sends blind (D23)
+  bool mute_usr1 = false;  // bench: SIGUSR1 toggles the receipts at run time (B3)
   bool verbose = false;
   std::string psk;         // D29: the PSK file; empty = no control
   bool tun = false;        // D32: control is the IP tunnel wbn0
@@ -147,6 +153,8 @@ void usage() {
                "                       and chip-drop sensor (default 8; 0 = off)\n"
                "  --mute               bench only: answer no ACKs and send no receipts, so the peer's\n"
                "                       link stays down and its video arrives blind (D23); still delivers\n"
+               "  --mute-usr1          bench only: SIGUSR1 turns this end's receipts off, the next one on\n"
+               "                       again (BENCH B3); ACKs are still answered\n"
                "  --ear VID:PID[@BUS-PORT]|fd:M  ground: a second adapter that only receives (no ACK, never\n"
                "                       sends), on the link's channel; its frames join the link's\n"
                "                       (D35)\n"
@@ -191,6 +199,7 @@ bool parse(int argc, char** argv, Opts* o) {
       o->tun_udp = uint16_t(port);
     }
     else if (a == "--mute") o->mute = true;
+    else if (a == "--mute-usr1") o->mute_usr1 = true;
     else if (a == "--ear" && (v = val())) o->ear = v;
     else if (a == "-v") o->verbose = true;
     else return false;
@@ -335,6 +344,10 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   if (!o.ear.empty() && (spec.fd >= 0) != (ear_spec.fd >= 0)) {
     std::fprintf(stderr, "--adapter and --ear are both fd:N or both VID:PID (D38)\n");
     return 64;
+  }
+  if (o.mute_usr1) {
+    g_usr1_muted = 0;
+    signal(SIGUSR1, on_usr1);
   }
   auto logger = std::make_shared<Logger>();
   bool id_saved = false;
@@ -672,8 +685,14 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     auto send = [&](uint8_t mcs, const std::vector<uint8_t>& f) { return ad->send(ht(mcs), f.data(), f.size()); };
     Handover h;
     uint64_t last_rcpt_tx = 0;
+    bool usr1_muted = false;
     while (!stop) {
       const uint64_t now = now_us();
+      if (o.mute_usr1 && bool(g_usr1_muted) != usr1_muted) {
+        usr1_muted = !usr1_muted;
+        std::printf("{\"ev\":\"mute\",\"on\":%s,\"t_us\":%" PRIu64 "}\n", usr1_muted ? "true" : "false", now);
+        std::fflush(stdout);
+      }
       if (const int w = owner.load(std::memory_order_relaxed); w == kScanReq || w == kScan) {  // D31: TX muted
         next_rcpt = now + kReceiptIntervalUs;
         std::unique_lock<std::mutex> lk(st.mu);
@@ -681,7 +700,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         continue;
       }
       if (now >= next_rcpt) {
-        if (o.mute) {  // the return path fails by design
+        if (o.mute || usr1_muted) {  // the return path fails by design
           next_rcpt = now + kReceiptIntervalUs;
           continue;
         }
