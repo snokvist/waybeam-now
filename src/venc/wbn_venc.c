@@ -53,12 +53,14 @@ static int venc_sync(const struct sockaddr_in* venc, const venc_rule* r) {
   char q[160] = "/api/v1/live/set?";
   const size_t q0 = strlen(q);
   size_t n = q0;
-  long bitrate = 0, fec = 0;  // the first read that fails ends it: a venc that is away is asked once
+  long bitrate = 0, fec = 0, payload;  // the first read that fails ends it: a venc that is away is asked once
   if (r->bitrate_kbps && (bitrate = venc_value(venc, "video0.bitrate")) < 0) return 0;
   if (r->fec >= 0 && (fec = venc_value(venc, "outgoing.fec")) < 0) return 0;
+  if ((payload = venc_value(venc, "outgoing.max_payload_size")) < 0) return 0;
   if ((uint32_t)bitrate != r->bitrate_kbps)
     n += (size_t)snprintf(q + n, sizeof q - n, "video0.bitrate=%" PRIu32 "&", r->bitrate_kbps);
   if (r->fec >= 0 && fec != r->fec) n += (size_t)snprintf(q + n, sizeof q - n, "outgoing.fec=%s&", r->fec ? "true" : "false");
+  if (payload != kVencPayload) n += (size_t)snprintf(q + n, sizeof q - n, "outgoing.max_payload_size=%d&", kVencPayload);
   if (n == q0) return 1;
   q[n - 1] = 0;  // the last '&'
   char b[512];

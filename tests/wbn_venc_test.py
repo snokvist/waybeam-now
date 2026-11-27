@@ -13,7 +13,7 @@ import threading
 import time
 import urllib.parse
 
-venc = {"video0.bitrate": 6000, "outgoing.fec": False}  # as its own saved settings left it
+venc = {"video0.bitrate": 6000, "outgoing.fec": False, "outgoing.max_payload_size": 3000}  # as someone left it
 sets = []       # every /live/set query, in order
 answering = True
 
@@ -82,10 +82,12 @@ def main():
         # No statement: no now_link, and venc is left alone.
         time.sleep(0.2)
         check("no statement: nothing written", not sets)
-        # The first statement, the link down (a camera boots blind): FEC on,
-        # and the bitrate left as venc has it, since no cap has been stated.
-        check("the first statement, down: FEC on, alone",
-              until(lambda: statement(0, 0) or venc["outgoing.fec"] is True) and sets == ["outgoing.fec=true"])
+        # The first statement, the link down (a camera boots blind): FEC on and
+        # the standard payload, in one write; the bitrate left as venc has it,
+        # since no cap has been stated.
+        check("the first statement, down: FEC on and the 1400-byte payload",
+              until(lambda: statement(0, 0) or venc["outgoing.fec"] is True) and
+              sets == ["outgoing.fec=true&outgoing.max_payload_size=1400"])
         # Up in the 8 mode: the bitrate alone (FEC waits out its hold-off).
         check("the first cap: the bitrate, alone",
               until(lambda: statement(1, 8000) or venc["video0.bitrate"] == 8000) and sets[-1] == "video0.bitrate=8000" and
