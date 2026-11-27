@@ -88,6 +88,18 @@ Not run. ARCHITECTURE §3's 12 mode figures are estimates until B1.
   the 12 phases.
   Kill line: a swap damages a frame other than through the one IDR it
   causes, takes over 1 s to reach venc, or control p99 passes 10 ms.
+  **And what the datagram size costs the camera** (the operator,
+  2026-11-27: airtime, interrupts and syscalls go by the frame, not only
+  the saturated rate). Three steady arms of 60 s each on the same scene:
+  the 8 mode at 1400 bytes, the 12 mode at 2200, and the 12 mode at 1400
+  (`wbn_venc` stopped, venc set by hand). Records per arm, on the camera:
+  frames a second handed to the radio (`tx.video`), CPU of `now_link` and
+  of venc in ms/s (`/proc/<pid>/stat`), interrupts and context switches a
+  second (`/proc/stat` `intr` and `ctxt`, and the USB controller's line in
+  `/proc/interrupts`), `tx.send_max_us` and `in.held_ms`; on the ground:
+  the home channel's busy share (`bp`) and the retry share.
+  Decides the 12 mode's size with B1: 2200 bytes stays if it is at or under
+  the 8 mode's camera cost and under the 1400-byte arm's airtime.
 - **B3: FEC following the link.** `wbn_venc` with `FEC=auto` against
   `FEC=keep` with venc's FEC on, link up, retry 7, the lossiest pairing of
   D33's runs, both modes, the same scene motion. Records broken frames
