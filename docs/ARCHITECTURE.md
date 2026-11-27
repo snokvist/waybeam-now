@@ -547,7 +547,7 @@ vendored commit (`third_party/README.md`).
 - None is real video.
 - Control is authenticated (D29) but not encrypted: anyone on the channel
   can read it, and anyone can watch the video (D28).
-| USB TX packing (D41) | off until B4 | Frames per transfer near 1.0 on the camera, a damaged or duplicated frame the unpacked arm does not show, or a `now_link` CPU saving under 10 % |
+| USB TX packing (D41) | off until the operator rules; B4 passed (1.5 frames a transfer, `now_link` −11 to −16 %) | Frames per transfer near 1.0 on the camera, a damaged or duplicated frame the unpacked arm does not show, or a `now_link` CPU saving under 10 % |
 
 ## 10. Guardrails
 
