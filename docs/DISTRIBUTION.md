@@ -315,9 +315,10 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     12000 after the ground set the 12 mode (D39) from its health page. A
     bitrate set by hand on a camera that runs it is put back within 10 s,
     once the link has been up. Until then venc's saved bitrate stands.
-  - It holds `outgoing.maxPayloadSize` at the standard 1400 bytes, from
-    now_link's first statement on: another value is put back within 10 s.
-    The 12 mode's air is counted with that size (ARCHITECTURE §3).
+  - It holds `outgoing.maxPayloadSize` at the mode's standard, 1400 bytes
+    in the 8 mode and 2200 in the 12 mode, from now_link's first statement
+    on: another value is put back within 10 s. Each mode's air is counted
+    with its size (ARCHITECTURE §3).
   - `/etc/waybeam-now/wbn_venc.conf`: `FEC="keep"` (the default) leaves
     venc's FEC alone; `FEC="auto"` turns it off once the link has been up
     10 s and on again when it goes down. `ARGS="--fec-hold-s N"` changes

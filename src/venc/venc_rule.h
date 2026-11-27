@@ -6,9 +6,9 @@
 // - video0.bitrate is the link's cap (D14, D39): the last one a statement
 //   gave. A statement says 0 while the link is down, which changes nothing;
 //   before the first cap venc's own bitrate is left alone.
-// - outgoing.max_payload_size is kVencPayload, the standard datagram: the
-//   modes' air is counted with it (ARCHITECTURE §3), so a value set
-//   elsewhere must not stand.
+// - outgoing.max_payload_size is the mode's standard datagram, 1400 bytes
+//   in the 8 mode and 2200 in the 12 mode: each mode's air is counted with
+//   its size (ARCHITECTURE §3), so a value set elsewhere must not stand.
 // - outgoing.fec, only when asked to follow the link: on while the link is
 //   down (blind video has no retries, D23), off once it has been up for the
 //   hold-off without a break. A link that flaps faster keeps FEC on.
@@ -20,7 +20,11 @@
 extern "C" {
 #endif
 
-enum { kVencPayload = 1400, kVencFecHoldS = 10 /* ARCHITECTURE §9 */ };
+enum { kVencFecHoldS = 10 /* ARCHITECTURE §9 */ };
+
+// The standard datagram for this bitrate: the 12 mode's above 8000 kbit/s,
+// else the 8 mode's, which also holds before the first cap.
+static inline int venc_payload(uint32_t bitrate_kbps) { return bitrate_kbps > 8000 ? 2200 : 1400; }
 
 typedef struct {
   uint32_t bitrate_kbps;  // wanted video0.bitrate; 0: venc's own is left alone

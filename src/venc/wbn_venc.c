@@ -60,7 +60,8 @@ static int venc_sync(const struct sockaddr_in* venc, const venc_rule* r) {
   if ((uint32_t)bitrate != r->bitrate_kbps)
     n += (size_t)snprintf(q + n, sizeof q - n, "video0.bitrate=%" PRIu32 "&", r->bitrate_kbps);
   if (r->fec >= 0 && fec != r->fec) n += (size_t)snprintf(q + n, sizeof q - n, "outgoing.fec=%s&", r->fec ? "true" : "false");
-  if (payload != kVencPayload) n += (size_t)snprintf(q + n, sizeof q - n, "outgoing.max_payload_size=%d&", kVencPayload);
+  if (payload != venc_payload(r->bitrate_kbps))
+    n += (size_t)snprintf(q + n, sizeof q - n, "outgoing.max_payload_size=%d&", venc_payload(r->bitrate_kbps));
   if (n == q0) return 1;
   q[n - 1] = 0;  // the last '&'
   char b[512];

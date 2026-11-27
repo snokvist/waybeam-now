@@ -19,6 +19,8 @@ int main() {
     CHECK(venc_rule_statement(&r, 1, 8000, 3 * s) && r.bitrate_kbps == 8000);
     CHECK(!venc_rule_statement(&r, 0, 0, 4 * s) && r.bitrate_kbps == 8000);
     CHECK(venc_rule_statement(&r, 1, 12000, 5 * s) && r.bitrate_kbps == 12000);
+    // The payload: each mode's standard datagram, the 8 mode's before any cap.
+    CHECK(venc_payload(0) == 1400 && venc_payload(8000) == 1400 && venc_payload(12000) == 2200);
     CHECK(r.fec == -1);  // not asked to follow the link: never touched, up for any time
     CHECK(!venc_rule_statement(&r, 1, 12000, 60 * s) && r.fec == -1);
   }

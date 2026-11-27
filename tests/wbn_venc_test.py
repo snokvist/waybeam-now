@@ -85,7 +85,7 @@ def main():
         # The first statement, the link down (a camera boots blind): FEC on and
         # the standard payload, in one write; the bitrate left as venc has it,
         # since no cap has been stated.
-        check("the first statement, down: FEC on and the 1400-byte payload",
+        check("the first statement, down: FEC on and the 8 mode's payload",
               until(lambda: statement(0, 0) or venc["outgoing.fec"] is True) and
               sets == ["outgoing.fec=true&outgoing.max_payload_size=1400"])
         # Up in the 8 mode: the bitrate alone (FEC waits out its hold-off).
@@ -100,8 +100,12 @@ def main():
             time.sleep(0.05)
         check("venc away: nothing written", venc["video0.bitrate"] == 8000)
         answering = True
-        check("venc back: the change is written; up for the hold-off: FEC off",
-              until(lambda: statement(1, 12000) or venc["video0.bitrate"] == 12000 and venc["outgoing.fec"] is False))
+        check("venc back: the 12 mode's bitrate and payload; up for the hold-off: FEC off",
+              until(lambda: statement(1, 12000) or venc["video0.bitrate"] == 12000 and venc["outgoing.fec"] is False) and
+              venc["outgoing.max_payload_size"] == 2200)
+        check("back to the 8 mode: its bitrate and payload, in one write",
+              until(lambda: statement(1, 8000) or venc["video0.bitrate"] == 8000) and
+              sets[-1] == "video0.bitrate=8000&outgoing.max_payload_size=1400")
         check("down: FEC on at once", until(lambda: statement(0, 0) or venc["outgoing.fec"] is True, 1.0))
     finally:
         p.terminate()
