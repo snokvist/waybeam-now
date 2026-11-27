@@ -67,7 +67,7 @@ Not runnable yet: needs the rate loop and an attenuator.
 
 ### The 12 mode (D39, D40): cells B1 to B3
 
-B1 run 2026-11-27 on the RTL8812CU and the camera's RTL8733BU; MCS3 stays (operator). B2 run 2026-11-27 (`## Results`): the swap and the size arms. B3 not run yet.
+B1 run 2026-11-27 on the RTL8812CU and the camera's RTL8733BU; MCS3 stays (operator). B2 and B3 run 2026-11-27 (`## Results`); B3's default is the operator's to rule.
 
 - **B1: saturated 2200-byte unicast.** Cell 2 with `--len 2200`, the 12
   mode's standard datagram, at MCS3, 4 and 5 (and MCS2 for the record), each
@@ -2084,3 +2084,33 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Verdict (with B1):** 2200 bytes stays the 12 mode's size.
   - The 12 mode at 2200 bytes is at or under the 8 mode's camera cost in every column but venc's CPU, which is the bitrate's, and under the 1400-byte arm's air (35.5 % against 37.4 %).
   - At 1400 bytes the 12 mode costs 40 % more `now_link` CPU, 30 % more context switches and 29 % more USB interrupts, and venc's video waits for the link 710 ms of every second.
+
+### 2026-11-27 cell B3: venc's FEC following the link (CV610 .142 → RTL8812CU ground)
+- **Setup:**
+  - Camera and ground as in B2 above: CV610 .142, RTL8733BU, −40 qdB, ch104, home MCS4, retry 7. The ground is the 8812CU, D33's lossiest ground, on this host. 720p94, the same static scene, near field.
+  - The mute: `now_link --mute-usr1` (new, bench only): SIGUSR1 turns the ground's receipts off, the next one on. ACKs are still answered (devourer sets the responder at start), so this differs from `--mute` only in the second before the camera declares the link down. A run of 95 s mutes the ground 2 s at 15, 45 and 75 s.
+  - Arms: `wbn_venc` with `FEC="keep"` and venc's `outgoing.fec` on, against `FEC="auto"` (`--fec-auto`, hold 10 s). The 8 mode, then the 12 mode; two runs per arm.
+  - Driver (scratchpad `b3run.py`): sends the signals, polls venc's `outgoing.fec` every 200 ms, reads the ground's FEC counters at both ends, and captures the ground's `--video-out` (64-byte snap). Reduced with `rtpcap.py` (PT 97), windows from each mute to 4 s after it.
+- **Raw logs:** `bench/logs/2026-11-27-B3/` (`<arm>-<mode>-<run>.ndjson` and `.pcap`, `ground.ndjson`).
+- **Numbers**, per 95 s run, about 9 200 frames each at 94 fps:
+
+  | Run | Damaged frames | Packets lost after the FEC filter | FEC rebuilt / failed blocks | Parity on the air | FEC toggles | Keyframes in / out of the mute windows |
+  |---|---|---|---|---|---|---|
+  | keep 8 a | 0 | 0 | 0 / 0 | 170/s | 0 | 0.50 / 0.50 per s |
+  | keep 8 b | 0 | 0 | 1 / 0 | 166/s | 0 | 0.50 / 0.50 |
+  | auto 8 a | **1** | 2 | 0 / 1 | 55/s | 6 | 0.50 / 0.50 |
+  | auto 8 b | 0 | 0 | 0 / 0 | 55/s | 6 | 0.50 / 0.50 |
+  | keep 12 a | 0 | 0 | 0 / 0 | 149/s | 0 | 0.50 / 0.50 |
+  | keep 12 b | 0 | 0 | 0 / 0 | 152/s | 0 | 0.50 / 0.50 |
+  | auto 12 a | 0 | 0 | 0 / 0 | 53/s | 6 (and one off at the start) | 0.50 / 0.50 |
+  | auto 12 b | 0 | 0 | 0 / 0 | 50/s | 6 | 0.50 / 0.50 |
+
+  - Every run's capture also cut its last frame short; that frame is not counted.
+  - The toggles, every mute in every `auto` run: FEC on 1.2–1.4 s after the mute (the 1 s without a receipt, then the next statement), off 11.0–11.3 s after it, that is 9–10 s after the receipts resumed plus the link's own second to come back up.
+  - auto 8 a's damaged frame: 2 packets lost 1.55 s into the second mute, 0.33 s **after** `auto` had turned FEC on; the ground counts that block failed. At that moment FEC is on in both arms. The packets led their frame, so `rtpcap.py`'s frame check misses it; the gap and the failed block show it. (The same applies to B2's swap run above: its 3 "broken" frames are 2 at its two gaps plus the capture's cut last frame.)
+  - No mute caused a keyframe: 0.50/s inside the windows and out, the 2 s GOP's.
+- **Counterpart:**
+  - Near field: the blind seconds lost almost nothing in either arm (2 packets in 24 mutes), so B3 shows `auto` switching correctly and costing no keyframes, not what FEC is worth at range. Cell 6's attenuator is where that shows.
+  - One camera, one ground, two runs per arm, a static scene.
+  - The mute keeps the ground's ACKs.
+- **Verdict:** the kill line (`auto` more broken frames than always-on beyond the spread between two runs of the same arm) is **not crossed** at this bench's resolution: one frame in four `auto` runs, against `auto`'s own run-to-run spread of 0–1, and lost at a moment when FEC was on in both arms. `auto` cut the parity on the air by two thirds (50–55/s against 149–170/s). D40 has `auto` become the default once B3 shows it working; the operator rules.
