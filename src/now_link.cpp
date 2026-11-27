@@ -1266,7 +1266,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     }
     const TunRc u = tun_rc();
     std::snprintf(line, sizeof line,
-        "{\"ev\":\"sec\",\"t\":%u,\"link_up\":%s,\"mcs\":%u,\"queue_ms\":%u,\"capacity_kbps\":%u,"
+        "{\"ev\":\"sec\",\"t\":%u,\"link_up\":%s,\"mcs\":%u,\"queue_ms\":%u,\"capacity_kbps\":%u,\"mode_kbps\":%u,"
         "\"in\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"bad\":%" PRIu64 ",\"stale\":%" PRIu64 ",\"expired_video\":%" PRIu64
         ",\"expired_control\":%" PRIu64 ",\"overflow_video\":%" PRIu64 ",\"overflow_control\":%" PRIu64 ",\"held_ms\":%" PRIu64 ",\"drains\":%" PRIu64 "},"
         "\"tx\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"blind\":%" PRIu64 ",\"send_fail\":%" PRIu64
@@ -1286,6 +1286,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         "\"rc\":{\"queued\":%" PRIu64 ",\"replaced\":%" PRIu64 ",\"expired\":%" PRIu64 ",\"sent\":%" PRIu64
         ",\"delivered\":%" PRIu64 ",\"lost\":%" PRIu64 ",\"gap_max_ms\":%" PRIu64 "},",
         sec_n, s.link_up ? "true" : "false", l.video_mcs(), s.queue_ms, s.capacity_kbps,
+        o.role == 0 ? l.cap_kbps() : l.peer_cap_kbps(),  // D39: the camera's mode; 0 = a ground not told yet
         qs.queued[1], qs.queued[0], st.in_bad, st.in_stale, qs.expired[1], qs.expired[0], qs.overflow[1], qs.overflow[0], st.in_held_us / 1000, st.in_drains.load(std::memory_order_relaxed),
         st.sent[1], st.sent[0], st.blind, st.send_fail, st.judged_delivered, st.judged_lost, st.judged_retried, st.sec_video_wait_max_ms, st.sec_video_send_max_us,
         st.rx_delivered[1], st.rx_delivered[0], st.rx_dup, st.heard,
