@@ -66,6 +66,9 @@ struct RadioCfg {
   // This end sends video (the camera). An adapter without a chip lifetime
   // (MT7612U: D20 cannot hold) is refused here and runs as the ground only.
   bool sends_video = true;
+  // D41: up to 3 frames per USB bulk transfer (send_batch); refused on a chip
+  // where packing was not shown on air.
+  bool usb_agg = false;
   Logger::Level log_level = Logger::Level::Warn;
 };
 
@@ -99,6 +102,15 @@ class Adapter {
   // Radiotap (no_ack for a group addr1) + `mpdu` -> send_packet under the TX
   // mutex. Returns when the chip's FIFO admits the frame, not when it airs.
   bool send(const devourer::TxMode& mode, const uint8_t* mpdu, size_t len);
+  // D41: `n` frames in one send_packets, under one hold of the TX mutex; with
+  // RadioCfg::usb_agg devourer packs them into shared USB transfers. Returns
+  // how many were submitted: devourer submits in order, so the first ones.
+  struct Tx {
+    devourer::TxMode mode;
+    const uint8_t* mpdu;
+    size_t len;
+  };
+  size_t send_batch(const Tx* f, size_t n);
 
   // With RadioCfg::tx_report, every report is passed to this sink, on the
   // backend's C2H thread, and the valid unicast ones are counted
@@ -158,6 +170,9 @@ class Adapter {
   // failed RX worker (rx_failed) is logged and returns true, for exit code 2.
   bool watchdog() const;
   devourer::TxStats tx_stats();
+  // Frames devourer took (send/send_batch, all streams); against tx_stats().submitted,
+  // its USB bulk transfers, the frames per transfer (D41: 1.00 without usb_agg).
+  uint64_t usb_frames() const;
 
   struct Counters {
     uint64_t rx_frames = 0;     // pushed to the queue

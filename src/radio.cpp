@@ -238,6 +238,7 @@ struct Adapter::Impl {
   std::atomic<bool> stopped{false};
   std::atomic<bool> scan{false};  // D31: pass up every link's frames, not only this one's
   std::atomic<uint64_t> send_started_us{0};  // 0: no send in progress
+  std::atomic<uint64_t> usb_frames{0};       // frames send_packets took
 
   void on_packet(const Packet& p);
   void push(RxFrame&& f);
@@ -338,7 +339,7 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   dc.tx.ack_timeout_us = int(cfg.ack_timeout_us);
   dc.tx.report = int(cfg.tx_report);
   dc.tx.no_cancel_multipkt = true;                            // §5.6
-  dc.tx.usb_agg_max = 0;                                      // §8: no USB batching
+  dc.tx.usb_agg_max = cfg.usb_agg ? 3 : 0;                    // D41 (HalMAC BLK_DESC_NUM)
   dc.rx.enable_with_tx = true;
   // devourer's zero-copy RX (usbfs DMA memory) handed up stale 64-byte lines
   // behind a clean CRC bit on the SSC338Q: 275 of 160 000 frames failed a
@@ -370,6 +371,10 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   using Gen = devourer::ChipGeneration;
   const Gen g = caps.generation;
   im.busy_src = !caps.busy_airtime_ok ? nullptr : g == Gen::Mt7612u ? "chtime" : "clm";
+  // D41: packing shown on air (devourer#400, Jaguar2's on-air bench); Jaguar1
+  // re-airs or drops packed frames, the others are unproven.
+  if (cfg.usb_agg && im.chip != "RTL8733B" && im.chip != "RTL8822B" && im.chip != "RTL8822C" && im.chip != "RTL8822E")
+    return fail("--usb-agg: " + im.chip + " has not been shown to pack USB transfers on air (D41)");
   if (!lifetime) {
     if (cfg.sends_video)
       return fail(im.chip + " has no chip lifetime, so stale video would not expire (D20): ground only (--role 1)");
@@ -595,28 +600,48 @@ std::optional<Adapter::Busy> Adapter::read_busy() {
 }
 
 bool Adapter::send(const devourer::TxMode& mode, const uint8_t* mpdu, size_t len) {
+  const Tx f{mode, mpdu, len};
+  return send_batch(&f, 1) == 1;
+}
+
+size_t Adapter::send_batch(const Tx* f, size_t n) {
   Impl& im = *impl_;
-  if (len < kDot11Len) return false;
   // Stamped before the lock, so the time includes waiting for it (one sender).
   struct Stamp {
     std::atomic<uint64_t>& s;
     explicit Stamp(std::atomic<uint64_t>& a) : s(a) { s = now_us(); }
     ~Stamp() { s = 0; }
   } stamp(im.send_started_us);
-  Mac a1;
-  std::memcpy(a1.data(), mpdu + 4, 6);
-  // Realtek derives "no ACK" from a group addr1 (RadiotapBuilder.h); the flag
-  // keeps the radiotap honest for a backend that reads it.
-  devourer::TxMode m = mode;
-  m.stbc = m.stbc || im.stbc;
-  std::vector<uint8_t> frame = devourer::build_stream_radiotap(m, /*no_ack=*/is_group(a1));
-  const size_t rt = frame.size();
-  frame.resize(rt + len);
-  std::memcpy(frame.data() + rt, mpdu, len);
+  std::vector<uint8_t> frames[3];
+  TxPacketView v[3];
+  n = std::min<size_t>(n, 3);
+  for (size_t i = 0; i < n; i++) {
+    if (f[i].len < kDot11Len) {
+      n = i;  // in order: what follows a refused frame is not sent either
+      break;
+    }
+    Mac a1;
+    std::memcpy(a1.data(), f[i].mpdu + 4, 6);
+    // Realtek derives "no ACK" from a group addr1 (RadiotapBuilder.h); the flag
+    // keeps the radiotap honest for a backend that reads it.
+    devourer::TxMode m = f[i].mode;
+    m.stbc = m.stbc || im.stbc;
+    std::vector<uint8_t>& b = frames[i];
+    b = devourer::build_stream_radiotap(m, /*no_ack=*/is_group(a1));
+    const size_t rt = b.size();
+    b.resize(rt + f[i].len);
+    std::memcpy(b.data() + rt, f[i].mpdu, f[i].len);
+    v[i] = {b.data(), b.size()};
+  }
+  if (!n) return 0;
   std::lock_guard<std::mutex> lk(im.tx_mu);
-  if (!im.up || im.stopped || im.scan) return false;  // D31: TX is muted while the scan listens
-  return im.dev->send_packet(frame.data(), frame.size());
+  if (!im.up || im.stopped || im.scan) return 0;  // D31: TX is muted while the scan listens
+  const size_t ok = im.dev->send_packets(v, n);
+  im.usb_frames.fetch_add(ok, std::memory_order_relaxed);
+  return ok;
 }
+
+uint64_t Adapter::usb_frames() const { return impl_->usb_frames.load(std::memory_order_relaxed); }
 
 void Adapter::set_tx_report_sink(std::function<void(const devourer::TxReport&)> sink) {
   impl_->txr_sink = std::move(sink);
