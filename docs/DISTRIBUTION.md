@@ -158,7 +158,7 @@ so they need only libc and libdl. Strip them as now_link.
 
 ### wbn_venc
 The same build directories again, C only and libc only: `--target wbn_venc`.
-- **Size:** 9.6 KB stripped (CV610, musl, 2026-11-27).
+- **Size:** 13.7 KB stripped (CV610, musl, 2026-11-27).
 
 ### The bundles
 ```
