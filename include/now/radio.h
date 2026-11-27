@@ -46,6 +46,9 @@ struct AdapterSpec {
 bool parse_adapter_spec(const std::string& s, AdapterSpec* out);
 std::string format_adapter_spec(const AdapterSpec& s);
 
+// D41: frames per USB bulk transfer, HalMAC's BLK_DESC_NUM.
+inline constexpr size_t kUsbAggMax = 3;
+
 struct RadioCfg {
   uint8_t channel = 36;
   uint16_t link_id = 0;            // addr3 filter in the RX callback (WIRE §1)
@@ -66,8 +69,8 @@ struct RadioCfg {
   // This end sends video (the camera). An adapter without a chip lifetime
   // (MT7612U: D20 cannot hold) is refused here and runs as the ground only.
   bool sends_video = true;
-  // D41: up to 3 frames per USB bulk transfer (send_batch); refused on a chip
-  // where packing was not shown on air.
+  // D41: up to kUsbAggMax frames per USB bulk transfer (send_batch); refused
+  // on a chip where packing was not shown on air.
   bool usb_agg = false;
   Logger::Level log_level = Logger::Level::Warn;
 };
@@ -170,8 +173,7 @@ class Adapter {
   // failed RX worker (rx_failed) is logged and returns true, for exit code 2.
   bool watchdog() const;
   devourer::TxStats tx_stats();
-  // Frames devourer took (send/send_batch, all streams); against tx_stats().submitted,
-  // its USB bulk transfers, the frames per transfer (D41: 1.00 without usb_agg).
+  // Frames devourer took, all streams; / tx_stats().submitted = frames per USB transfer (D41).
   uint64_t usb_frames() const;
 
   struct Counters {

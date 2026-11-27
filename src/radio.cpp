@@ -339,7 +339,7 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   dc.tx.ack_timeout_us = int(cfg.ack_timeout_us);
   dc.tx.report = int(cfg.tx_report);
   dc.tx.no_cancel_multipkt = true;                            // §5.6
-  dc.tx.usb_agg_max = cfg.usb_agg ? 3 : 0;                    // D41 (HalMAC BLK_DESC_NUM)
+  dc.tx.usb_agg_max = cfg.usb_agg ? unsigned(kUsbAggMax) : 0;  // D41
   dc.rx.enable_with_tx = true;
   // devourer's zero-copy RX (usbfs DMA memory) handed up stale 64-byte lines
   // behind a clean CRC bit on the SSC338Q: 275 of 160 000 frames failed a
@@ -372,7 +372,8 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   const Gen g = caps.generation;
   im.busy_src = !caps.busy_airtime_ok ? nullptr : g == Gen::Mt7612u ? "chtime" : "clm";
   // D41: packing shown on air (devourer#400, Jaguar2's on-air bench); Jaguar1
-  // re-airs or drops packed frames, the others are unproven.
+  // re-airs or drops packed frames, the others are unproven. By name, not
+  // generation: the RTL8821C is Jaguar2 too and was never tried.
   if (cfg.usb_agg && im.chip != "RTL8733B" && im.chip != "RTL8822B" && im.chip != "RTL8822C" && im.chip != "RTL8822E")
     return fail("--usb-agg: " + im.chip + " has not been shown to pack USB transfers on air (D41)");
   if (!lifetime) {
@@ -612,9 +613,9 @@ size_t Adapter::send_batch(const Tx* f, size_t n) {
     explicit Stamp(std::atomic<uint64_t>& a) : s(a) { s = now_us(); }
     ~Stamp() { s = 0; }
   } stamp(im.send_started_us);
-  std::vector<uint8_t> frames[3];
-  TxPacketView v[3];
-  n = std::min<size_t>(n, 3);
+  std::vector<uint8_t> frames[kUsbAggMax];
+  TxPacketView v[kUsbAggMax];
+  n = std::min(n, kUsbAggMax);
   for (size_t i = 0; i < n; i++) {
     if (f[i].len < kDot11Len) {
       n = i;  // in order: what follows a refused frame is not sent either

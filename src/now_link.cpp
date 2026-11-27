@@ -683,7 +683,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   std::thread sender([&] {
     uint64_t next_rcpt = now_us();
     auto send = [&](uint8_t mcs, const std::vector<uint8_t>& f) { return ad->send(ht(mcs), f.data(), f.size()); };
-    Handover h[3];  // D41: one USB transfer's worth
+    Handover h[kUsbAggMax];  // D41: one USB transfer's worth
     uint64_t last_rcpt_tx = 0;
     bool usr1_muted = false;
     while (!stop) {
@@ -725,18 +725,17 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       {
         std::unique_lock<std::mutex> lk(st.mu);
         n = st.link.next(now / 1000, &h[0]);
+        k = n == Link::Next::Frame;
         // D41: video already queued behind it rides the same USB transfer; never
-        // waited for, and a batch ends at the first frame that is not video.
-        if (n == Link::Next::Frame)
-          for (k = 1; o.usb_agg && k < 3 && h[k - 1].stream == Stream::Video &&
-                      (n = st.link.next(now / 1000, &h[k])) == Link::Next::Frame;)
-            k++;
-        for (size_t i = 0; i < k; i++)
-          if (h[i].stream == Stream::Video && st.video_held) {
-            const uint64_t one = 1;
-            (void)!write(room_fd, &one, sizeof one);  // D37: room for the reader
-          }
-        if (n == Link::Next::None && !k) {
+        // waited for, and a batch ends at the first frame that is not video. A
+        // later pop that is not a Frame drops nothing (a Wrap comes back).
+        while (o.usb_agg && k && k < kUsbAggMax && h[k - 1].stream == Stream::Video &&
+               st.link.next(now / 1000, &h[k]) == Link::Next::Frame)
+          k++;
+        uint64_t room = 0;
+        for (size_t i = 0; i < k; i++) room += h[i].stream == Stream::Video;
+        if (room && st.video_held) (void)!write(room_fd, &room, sizeof room);  // D37: room for the reader
+        if (n == Link::Next::None) {
           // Nothing to send: sleep to the next receipt,
           // or until a push or a receipt wakes us.
           uint64_t wait = next_rcpt > now ? next_rcpt - now : 50;
@@ -747,8 +746,14 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
           continue;
         }
       }
-      if (k) {  // before a Wrap too: what was popped is sent
-        Adapter::Tx f[3];
+      if (n == Link::Next::Wrap) {
+        logger->error("frame counter would wrap; exiting for a restart (WIRE §3)");
+        exit_code = 5;
+        stop = true;
+        break;
+      }
+      {
+        Adapter::Tx f[kUsbAggMax];
         for (size_t i = 0; i < k; i++) f[i] = {ht(h[i].mcs), h[i].mpdu.data(), h[i].mpdu.size()};
         const uint64_t t_send = now_us();
         const size_t ok = ad->send_batch(f, k);
@@ -763,12 +768,6 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
           st.blind += h[i].blind;
         }
         st.send_fail += k - ok;
-      }
-      if (n == Link::Next::Wrap) {
-        logger->error("frame counter would wrap; exiting for a restart (WIRE §3)");
-        exit_code = 5;
-        stop = true;
-        break;
       }
     }
   });
