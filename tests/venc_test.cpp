@@ -7,36 +7,30 @@
 
 int main() {
   const uint64_t s = 1000000;
-  // The bitrate: the stored mode's cap at start; a statement's 0 (the link is
-  // down) changes nothing; a cap is taken at once, and kept while down.
+  // The bitrate: nothing wanted before the first cap, whatever a statement's
+  // 0 says (the link is down: a camera boots blind); a cap is taken at once,
+  // and kept while down.
   {
     venc_rule r;
-    venc_rule_init(&r, 12000, 0, kVencFecHoldS);
-    CHECK(r.bitrate_kbps == 12000 && r.fec == -1);
-    venc_rule other;  // no cap file, or one that is not a mode's: the 8 mode
-    venc_rule_init(&other, 0, 0, kVencFecHoldS);
-    CHECK(other.bitrate_kbps == 8000);
-    venc_rule_init(&other, 10000, 0, kVencFecHoldS);
-    CHECK(other.bitrate_kbps == 8000);
-    CHECK(!venc_rule_statement(&r, 0, 0, 1 * s) && r.bitrate_kbps == 12000);
-    CHECK(!venc_rule_statement(&r, 1, 12000, 2 * s));
+    venc_rule_init(&r, 0, kVencFecHoldS);
+    CHECK(r.bitrate_kbps == 0 && r.fec == -1);
+    CHECK(!venc_rule_statement(&r, 0, 0, 1 * s) && r.bitrate_kbps == 0);
+    CHECK(venc_rule_statement(&r, 1, 12000, 2 * s) && r.bitrate_kbps == 12000);
     CHECK(venc_rule_statement(&r, 1, 8000, 3 * s) && r.bitrate_kbps == 8000);
     CHECK(!venc_rule_statement(&r, 0, 0, 4 * s) && r.bitrate_kbps == 8000);
     CHECK(venc_rule_statement(&r, 1, 12000, 5 * s) && r.bitrate_kbps == 12000);
     CHECK(r.fec == -1);  // not asked to follow the link: never touched, up for any time
     CHECK(!venc_rule_statement(&r, 1, 12000, 60 * s) && r.fec == -1);
-    // The payload ceiling: raised for a mode above 8 Mbit/s only.
-    CHECK(venc_payload_min(8000) == 0 && venc_payload_min(12000) == kVencBigPayload);
   }
   // FEC following the link: on at start (a camera boots blind) and while
   // down; off once the link has been up 10 s without a break; on again the
   // moment it goes down.
   {
     venc_rule r;
-    venc_rule_init(&r, 8000, 1, kVencFecHoldS);
+    venc_rule_init(&r, 1, kVencFecHoldS);
     CHECK(r.fec == 1);
     CHECK(!venc_rule_statement(&r, 0, 0, 1 * s) && r.fec == 1);
-    CHECK(!venc_rule_statement(&r, 1, 8000, 2 * s) && r.fec == 1);  // up: the hold-off starts
+    CHECK(venc_rule_statement(&r, 1, 8000, 2 * s) && r.fec == 1);  // up: the first cap, and the hold-off starts
     CHECK(!venc_rule_statement(&r, 1, 8000, 11 * s) && r.fec == 1);
     CHECK(venc_rule_statement(&r, 1, 8000, 12 * s) && r.fec == 0);  // 10 s up
     CHECK(!venc_rule_statement(&r, 1, 8000, 100 * s) && r.fec == 0);

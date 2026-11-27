@@ -67,15 +67,18 @@ Not runnable yet: needs the rate loop and an attenuator.
 
 ### The 12 mode (D39, D40): cells B1 to B3
 
-Not run. ARCHITECTURE §3's 12 mode figures are estimates until B1.
+Not run. ARCHITECTURE §3's 12 mode figures rest on cell 2's saturated
+rates until B1.
 
-- **B1: saturated 2200-byte unicast.** Cell 2 with `--len 2200`, at MCS3, 4
-  and 5 (and MCS2 for the record), each sender chip toward each responder.
-  Records goodput against §3's estimates, airings per frame and the worst
-  retry chain. Counterpart in the same session: the same rates at
-  `--len 1400`.
-  Kill line: MCS3 under 17.2 Mbit/s saturated (12 Mbit/s would need over
-  70 % of the air) → the 12 mode's floor is MCS4, or the mode goes.
+- **B1: saturated unicast for the 12 mode.** Cell 2 at MCS3, 4 and 5 (and
+  MCS2 for the record), each sender chip toward each responder, at
+  `--len 1400` (venc's default, what a camera runs unless its
+  `maxPayloadSize` is raised) and at `--len 2200`. Records goodput against
+  §3, airings per frame and the worst retry chain.
+  Kill line, at 1400 bytes: MCS3 under 17.2 Mbit/s saturated (12 Mbit/s
+  would need over 70 % of the air) → the 12 mode's floor is MCS4, or the
+  mode goes. Cell 2 measured 17.4, one point inside it. The 2200-byte arm
+  decides whether to recommend a larger `maxPayloadSize` for the mode.
 - **B2: the live swap.** `now_link` both ends with the key, real venc on
   .232 at home MCS4, `wbn_venc` running (or venc set by hand through
   `/api/v1/live/set`). `POST /mode?kbps=12000`, 20 s, `kbps=8000`, 20 s, ten

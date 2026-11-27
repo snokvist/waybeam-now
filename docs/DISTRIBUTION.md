@@ -312,9 +312,12 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
 - **The venc adaptor** (`S97wbn-venc`, ARCHITECTURE D40) runs in every mode
   of `wbn_mode.conf`, `off` included, through the same service script.
   - It keeps venc's `video0.bitrate` at the link's cap: 8000 kbit/s, or
-    12000 after the ground set the 12 mode (D39) from its health page. In
-    the 12 mode it also keeps `outgoing.maxPayloadSize` at 2200 or more.
-    A bitrate set by hand on a camera that runs it is put back within 10 s.
+    12000 after the ground set the 12 mode (D39) from its health page. A
+    bitrate set by hand on a camera that runs it is put back within 10 s,
+    once the link has been up. Until then venc's saved bitrate stands.
+  - It leaves `outgoing.maxPayloadSize` alone. At venc's default 1400 the
+    12 mode sits at about 69 % of the air on MCS3; a larger value lowers
+    that (ARCHITECTURE §3) and is the operator's to set.
   - `/etc/waybeam-now/wbn_venc.conf`: `FEC="keep"` (the default) leaves
     venc's FEC alone; `FEC="auto"` turns it off once the link has been up
     10 s and on again when it goes down. `ARGS="--fec-hold-s N"` changes

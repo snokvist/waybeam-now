@@ -53,15 +53,12 @@ static int venc_sync(const struct sockaddr_in* venc, const venc_rule* r) {
   char q[160] = "/api/v1/live/set?";
   const size_t q0 = strlen(q);
   size_t n = q0;
-  const unsigned payload_min = venc_payload_min(r->bitrate_kbps);
-  long bitrate, fec = 0, payload = 0;  // the first read that fails ends it: a venc that is away is asked once
-  if ((bitrate = venc_value(venc, "video0.bitrate")) < 0) return 0;
+  long bitrate = 0, fec = 0;  // the first read that fails ends it: a venc that is away is asked once
+  if (r->bitrate_kbps && (bitrate = venc_value(venc, "video0.bitrate")) < 0) return 0;
   if (r->fec >= 0 && (fec = venc_value(venc, "outgoing.fec")) < 0) return 0;
-  if (payload_min && (payload = venc_value(venc, "outgoing.max_payload_size")) < 0) return 0;
   if ((uint32_t)bitrate != r->bitrate_kbps)
     n += (size_t)snprintf(q + n, sizeof q - n, "video0.bitrate=%" PRIu32 "&", r->bitrate_kbps);
   if (r->fec >= 0 && fec != r->fec) n += (size_t)snprintf(q + n, sizeof q - n, "outgoing.fec=%s&", r->fec ? "true" : "false");
-  if ((unsigned)payload < payload_min) n += (size_t)snprintf(q + n, sizeof q - n, "outgoing.max_payload_size=%u&", payload_min);
   if (n == q0) return 1;
   q[n - 1] = 0;  // the last '&'
   char b[512];
@@ -72,33 +69,18 @@ static int venc_sync(const struct sockaddr_in* venc, const venc_rule* r) {
   return ok;
 }
 
-// The state directory's `cap`, kept by now_link: the stored mode's cap; 0
-// without the file.
-static uint32_t stored_cap(const char* dir) {
-  char path[256];
-  unsigned v = 0;
-  snprintf(path, sizeof path, "%s/cap", dir);
-  FILE* f = fopen(path, "r");
-  if (f) {
-    if (fscanf(f, "%6u", &v) != 1) v = 0;
-    fclose(f);
-  }
-  return v;
-}
-
 static void usage(void) {
   fprintf(stderr,
-          "usage: wbn_venc [--fec-auto [--fec-hold-s N]] [--statement @NAME] [--venc ADDR:PORT] [--state DIR]\n"
+          "usage: wbn_venc [--fec-auto [--fec-hold-s N]] [--statement @NAME] [--venc ADDR:PORT]\n"
           "  --fec-auto         venc's FEC follows the link: on while it is down, off once it has been up\n"
           "                     without a break for --fec-hold-s (default: FEC is left as venc has it)\n"
           "  --fec-hold-s N     that hold-off, 1..3600 s (default 10)\n"
           "  --statement @NAME  the abstract socket now_link sends its statement to (default " NOW_STATEMENT_SOCKET ")\n"
-          "  --venc ADDR:PORT   venc's HTTP API (default 127.0.0.1:80)\n"
-          "  --state DIR        now_link's state directory (default /etc/waybeam-now/state)\n");
+          "  --venc ADDR:PORT   venc's HTTP API (default 127.0.0.1:80)\n");
 }
 
 int main(int argc, char** argv) {
-  const char *name = NOW_STATEMENT_SOCKET, *venc_arg = "127.0.0.1:80", *state = "/etc/waybeam-now/state";
+  const char *name = NOW_STATEMENT_SOCKET, *venc_arg = "127.0.0.1:80";
   int fec_auto = 0;
   unsigned fec_hold_s = kVencFecHoldS;
   for (int i = 1; i < argc; i++) {
@@ -111,7 +93,6 @@ int main(int argc, char** argv) {
     if (!strcmp(a, "--fec-hold-s")) fec_hold_s = (unsigned)strtoul(argv[++i], NULL, 10);
     else if (!strcmp(a, "--statement")) name = argv[++i];
     else if (!strcmp(a, "--venc")) venc_arg = argv[++i];
-    else if (!strcmp(a, "--state")) state = argv[++i];
     else return usage(), 2;
   }
   struct sockaddr_in venc;
@@ -131,9 +112,9 @@ int main(int argc, char** argv) {
     return 1;
   }
   venc_rule r;
-  venc_rule_init(&r, stored_cap(state), fec_auto, fec_hold_s);
-  printf("{\"ev\":\"up\",\"statement\":\"%s\",\"venc\":\"%s\",\"cap\":%" PRIu32 ",\"fec_auto\":%s,\"fec_hold_s\":%u}\n",
-         name, venc_arg, r.bitrate_kbps, fec_auto ? "true" : "false", fec_hold_s);
+  venc_rule_init(&r, fec_auto, fec_hold_s);
+  printf("{\"ev\":\"up\",\"statement\":\"%s\",\"venc\":\"%s\",\"fec_auto\":%s,\"fec_hold_s\":%u}\n", name, venc_arg,
+         fec_auto ? "true" : "false", fec_hold_s);
   fflush(stdout);
 
   uint64_t next = 0;  // when venc is next read back; 0: at once

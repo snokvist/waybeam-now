@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // wbn_venc's rule, without sockets (ARCHITECTURE D40): what venc should be
-// set to, from the capacity statements now_link sends (docs/WIRE.md §9,
-// now/statement.h). Plain C; tests/venc_test.cpp.
+// set to, from the capacity statements now_link sends (docs/WIRE.md §9).
+// Plain C; tests/venc_test.cpp.
 //
-// - video0.bitrate is the link's cap (D14, D39): the camera's stored mode at
-//   start, then the last cap a statement gave. A statement says 0 while the
-//   link is down, and a camera boots blind, so 0 changes nothing.
-// - outgoing.max_payload_size is at least 2200 in a mode above 8 Mbit/s: the
-//   12 mode's air figures count on it (ARCHITECTURE §3). Never lowered.
+// - video0.bitrate is the link's cap (D14, D39): the last one a statement
+//   gave. A statement says 0 while the link is down, which changes nothing;
+//   before the first cap venc's own bitrate is left alone.
 // - outgoing.fec, only when asked to follow the link: on while the link is
 //   down (blind video has no retries, D23), off once it has been up for the
 //   hold-off without a break. A link that flaps faster keeps FEC on.
@@ -15,26 +13,22 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "now/statement.h"
-
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-enum { kVencBigPayload = 2200, kVencFecHoldS = 10 /* ARCHITECTURE §9 */ };
+enum { kVencFecHoldS = 10 /* ARCHITECTURE §9 */ };
 
 typedef struct {
-  uint32_t bitrate_kbps;  // wanted video0.bitrate
+  uint32_t bitrate_kbps;  // wanted video0.bitrate; 0: venc's own is left alone
   int fec;                // wanted outgoing.fec: 1 on, 0 off, -1 venc's own is left alone
   uint64_t up_since_us;   // when the link came up; 0 while it is down
   uint64_t fec_hold_us;   // how long the link is up before FEC goes off
 } venc_rule;
 
-// `stored_cap`: the state directory's `cap`, 0 without one; anything but the
-// 12 mode's is the 8 mode, as now_link reads it. `fec_auto`: FEC follows the
-// link; it starts on, since a camera boots blind.
-static inline void venc_rule_init(venc_rule* r, uint32_t stored_cap, int fec_auto, unsigned fec_hold_s) {
-  r->bitrate_kbps = stored_cap == NOW_CAP_12M_KBPS ? NOW_CAP_12M_KBPS : NOW_CAP_8M_KBPS;
+// `fec_auto`: FEC follows the link; it starts on, since a camera boots blind.
+static inline void venc_rule_init(venc_rule* r, int fec_auto, unsigned fec_hold_s) {
+  r->bitrate_kbps = 0;
   r->fec = fec_auto ? 1 : -1;
   r->up_since_us = 0;
   r->fec_hold_us = (uint64_t)fec_hold_s * 1000000u;
@@ -50,9 +44,6 @@ static inline int venc_rule_statement(venc_rule* r, int up, uint32_t cap_kbps, u
   if (fec >= 0) r->fec = !up || (fec && now_us - r->up_since_us < r->fec_hold_us);
   return r->bitrate_kbps != bitrate || r->fec != fec;
 }
-
-// The least outgoing.max_payload_size for this bitrate; 0: venc's own is left alone.
-static inline unsigned venc_payload_min(uint32_t bitrate_kbps) { return bitrate_kbps > NOW_CAP_8M_KBPS ? kVencBigPayload : 0; }
 
 #ifdef __cplusplus
 }

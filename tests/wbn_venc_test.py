@@ -9,13 +9,11 @@ import socket
 import struct
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import urllib.parse
 
-FIELDS = {"video0.bitrate": 8000, "outgoing.fec": True, "outgoing.max_payload_size": 1400}
-venc = dict(FIELDS)
+venc = {"video0.bitrate": 6000, "outgoing.fec": False}  # as its own saved settings left it
 sets = []       # every /live/set query, in order
 answering = True
 
@@ -68,12 +66,9 @@ def main():
     global answering
     srv = http.server.HTTPServer(("127.0.0.1", 0), Venc)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    state = tempfile.mkdtemp()
-    with open(os.path.join(state, "cap"), "w") as f:
-        f.write("12000\n")
     name = "@wbn-venc-test-%d" % os.getpid()
     p = subprocess.Popen([sys.argv[1], "--fec-auto", "--fec-hold-s", "1", "--statement", name, "--venc",
-                          "127.0.0.1:%d" % srv.server_port, "--state", state],
+                          "127.0.0.1:%d" % srv.server_port],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     tx = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
 
@@ -87,17 +82,14 @@ def main():
         # No statement: no now_link, and venc is left alone.
         time.sleep(0.2)
         check("no statement: nothing written", not sets)
-        # The first statement, the link down (a camera boots blind): the stored
-        # mode's bitrate and its payload ceiling; FEC is already on, so not written.
-        check("the first statement: the stored cap and the 12 mode's payload, in one write",
-              until(lambda: statement(0, 0) or
-                    venc["video0.bitrate"] == 12000 and venc["outgoing.max_payload_size"] == 2200) and
-              len(sets) == 1 and "outgoing.fec" not in sets[0])
-        # Up in the 8 mode: the bitrate alone (the payload ceiling is never
-        # lowered, FEC waits out its hold-off).
-        check("a mode change: the bitrate, alone",
+        # The first statement, the link down (a camera boots blind): FEC on,
+        # and the bitrate left as venc has it, since no cap has been stated.
+        check("the first statement, down: FEC on, alone",
+              until(lambda: statement(0, 0) or venc["outgoing.fec"] is True) and sets == ["outgoing.fec=true"])
+        # Up in the 8 mode: the bitrate alone (FEC waits out its hold-off).
+        check("the first cap: the bitrate, alone",
               until(lambda: statement(1, 8000) or venc["video0.bitrate"] == 8000) and sets[-1] == "video0.bitrate=8000" and
-              venc["outgoing.max_payload_size"] == 2200 and venc["outgoing.fec"] is True)
+              venc["outgoing.fec"] is True)
         # venc away while a change is wanted: written once it answers again.
         # The retry's second runs beside the FEC hold-off, so FEC goes off with it.
         answering = False

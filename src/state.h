@@ -6,7 +6,7 @@
 // --link-id and --channel are only the defaults while a file is absent.
 // A camera without a `link_id` draws one and keeps it here; a ground's
 // files are written by a pick from the scan. `cap` is written when the
-// ground's MODE command changes the mode; wbn_venc reads it too.
+// ground's MODE command changes the mode.
 #pragma once
 #include <cstdint>
 #include <optional>
