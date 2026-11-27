@@ -139,11 +139,20 @@ On the same pair 2200 bytes carries 12–14 % more than 1400 at MCS3, which
 is why the 12 mode has its own size and why the size is held.
 
 The size also sets the camera's work, which goes by the frame: one send
-call, one USB transfer and its interrupts, and one ACK for each. 12 Mbit/s
-in 2200-byte datagrams is about 680 frames a second, a little under the
-8 mode's 714 at 1400 bytes; in 1400-byte datagrams it would be about 1070,
-half as many again. Both figures are arithmetic; the camera's CPU,
-interrupts and airtime at each size are BENCH cell B2's to measure.
+call, one USB transfer and its interrupts, and one ACK for each. Measured
+on the CV610 (BENCH 2026-11-27 B2, 720p94, venc FEC on, one run each):
+
+| Arm | Frames/s to the radio | `now_link` CPU | USB interrupts/s | Context switches/s | Air busy |
+|---|---|---|---|---|---|
+| 8 mode, 1400 B | 1149 | 524 ms/s | 1356 | 9128 | 26 % |
+| 12 mode, 2200 B | 1048 | 520 ms/s | 1247 | 8464 | 36 % |
+| 12 mode, 1400 B | 1380 | 727 ms/s | 1605 | 11 250 | 37 % |
+
+The frame counts are higher than bytes alone give (680, 714 and 1070)
+because venc splits each of its 6 slices a frame evenly and adds FEC
+parity. The 12 mode at 2200 bytes costs the camera no more than the 8 mode
+at 1400; at 1400 bytes it costs 40 % more `now_link` CPU, and venc's video
+waits for the link 710 ms of every second against 110.
 
 Counterparts: blind video at MCS3 has about 3 dB less margin than at MCS2;
 a longer frame is more likely to take a bit error at range (BENCH
@@ -525,7 +534,7 @@ vendored commit (`third_party/README.md`).
 | venc's FEC following the link (D40) | off by default (`FEC=keep`) until it is verified, then `auto`; the images ship with FEC on, and D33 was ruled with it on | BENCH cell B3: `auto` shows more broken frames than always-on beyond run-to-run spread |
 | FEC hold-off | 10 s up without a break (`--fec-hold-s`) | A link that flaps slower than the hold-off, at an IDR per toggle on Star6E and Maruko |
 | `wbn_venc` reads venc back | every 10 s, and before each write; every 1 s while venc is away | A restarted venc at the wrong bitrate for too long, or the reads costing the camera too much |
-| The standard datagrams | 1400 bytes in the 8 mode, 2200 in the 12 mode, held by `wbn_venc` (D40); 1400 before the link has stated a cap | BENCH cell B1's 2200-byte arm not saturating faster than its 1400-byte arm at MCS3; cell B2's size arms showing no saving in the camera's CPU, interrupts or airtime; or a range run where the longer frames cost more than they save (BENCH 2026-11-21, D27's counterpart) |
+| The standard datagrams | 1400 bytes in the 8 mode, 2200 in the 12 mode, held by `wbn_venc` (D40); 1400 before the link has stated a cap. B1 (2200 bytes 13 % faster at MCS3) and B2's size arms (the 12 mode at 2200 bytes costs the camera no more than the 8 mode; at 1400 bytes 40 % more `now_link` CPU) both kept 2200, 2026-11-27 | BENCH cell B1's 2200-byte arm not saturating faster than its 1400-byte arm at MCS3; cell B2's size arms showing no saving in the camera's CPU, interrupts or airtime; or a range run where the longer frames cost more than they save (BENCH 2026-11-21, D27's counterpart) |
 | A camera that boots blind | venc's saved bitrate stands until the link is up and states its cap; a saved 12000 on a camera in the 8 mode is then blind video at MCS2 on about 86 % of the air | A boot where that costs frames the operator cares about |
 | RC slot: what qualifies | UDP to port 14550, at most 128 bytes, first frame CRSF RC channels (address 0xC8, 0xEE or 0xEA; type 0x16); everything else to 14550 is telemetry | An RC source that batches several frames per datagram past 128 bytes, or another RC framing |
 

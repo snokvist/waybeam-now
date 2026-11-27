@@ -67,7 +67,7 @@ Not runnable yet: needs the rate loop and an attenuator.
 
 ### The 12 mode (D39, D40): cells B1 to B3
 
-B1 run 2026-11-27 on the RTL8812CU and the camera's RTL8733BU; MCS3 stays (operator). B2's swap run 2026-11-27 (`## Results`); its size arms and B3 not run yet.
+B1 run 2026-11-27 on the RTL8812CU and the camera's RTL8733BU; MCS3 stays (operator). B2 run 2026-11-27 (`## Results`): the swap and the size arms. B3 not run yet.
 
 - **B1: saturated 2200-byte unicast.** Cell 2 with `--len 2200`, the 12
   mode's standard datagram, at MCS3, 4 and 5 (and MCS2 for the record), each
@@ -2058,3 +2058,29 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - The control figure is a round trip, two legs; its p99 sits 0.1–0.4 ms under the 10 ms line, so the one-way p99 is under 10 ms but this run cannot say by how much.
   - The swap's timing is a poll from the host over Ethernet (about 17 ms a cycle).
 - **Verdict:** none of the kill line's three parts is crossed. No frame damaged by a swap (and no IDR caused), the worst swap reached venc in 125 ms against 1 s, and control's round-trip p99 was 9.9 ms in the 12 phases.
+
+### 2026-11-27 cell B2: what the datagram size costs the camera (CV610 .142 → RTL8812CU)
+- **Setup:** as the swap run above, a fresh ground run (`ground-2.ndjson`). Three steady arms of 60 s on the same static scene, 720p94, venc FEC on:
+  - A: the 8 mode, 1400 bytes (`wbn_venc` holding it);
+  - B: the 12 mode, 2200 bytes (`wbn_venc` holding it);
+  - C: the 12 mode, 1400 bytes (`S97wbn-venc` stopped, `outgoing.maxPayloadSize=1400` set by hand through `/api/v1/live/set`, the bitrate left at 12000).
+  - Sampler (scratchpad `b2arm.py`): the camera's `/proc` (`uptime`, `/proc/stat` `intr` and `ctxt`, the `xhci-hcd:usb1` line, `utime`+`stime` of `now_link` and venc, 100 Hz ticks) over ssh at each end of the arm, and both ends' `/health` once a second.
+- **Raw logs:** `bench/logs/2026-11-27-B2/arms.ndjson` (every sample and both snapshots per arm), `ground-2.ndjson`.
+- **Numbers**, per second, recounted from the snapshots and the cumulative `/health` counters:
+
+  | Arm | `tx.video` | `now_link` CPU | venc CPU | Interrupts | USB IRQ | Context switches | `send_max_us` worst | `in.held_ms` | Retry share | Air busy (`bp`) |
+  |---|---|---|---|---|---|---|---|---|---|---|
+  | A, 8 mode 1400 | 1149 | 524 ms | 546 ms | 5563 | 1356 | 9128 | 7203 | 128 | 0.03 % | 26.2 % |
+  | B, 12 mode 2200 | 1048 | 520 ms | 571 ms | 4958 | 1247 | 8464 | 6539 | 110 | 0.04 % | 35.5 % |
+  | C, 12 mode 1400 | 1380 | 727 ms | 566 ms | 5847 | 1605 | 11 250 | 7178 | 710 | 0.05 % | 37.4 % |
+
+  - The link stayed up through all three; the ground received what the camera sent (1149, 1048 and 1379/s).
+  - `tx.video` includes venc's FEC parity. venc splits each of 6 slices a frame evenly, so the counts are well above bytes ÷ size (714, 680, 1070).
+- **Counterpart:**
+  - One run per arm, one scene, near field: the spread between two runs of an arm is not measured. B against A on `now_link` CPU (520 against 524 ms/s) is inside any plausible spread; C against B (+40 %) is not.
+  - venc's CPU follows the bitrate (546 at 8 Mbit/s, 566–571 at 12), not the size.
+  - The 1 Hz `/health` polls and the two ssh snapshots land on the camera in every arm alike.
+  - The air figure is the ground's `bp`, which counts the camera's video and everything else on ch104.
+- **Verdict (with B1):** 2200 bytes stays the 12 mode's size.
+  - The 12 mode at 2200 bytes is at or under the 8 mode's camera cost in every column but venc's CPU, which is the bitrate's, and under the 1400-byte arm's air (35.5 % against 37.4 %).
+  - At 1400 bytes the 12 mode costs 40 % more `now_link` CPU, 30 % more context switches and 29 % more USB interrupts, and venc's video waits for the link 710 ms of every second.
