@@ -343,7 +343,8 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   dc.tx.no_cancel_multipkt = true;                            // §5.6
   libusb_device_descriptor ud{};
   libusb_get_device_descriptor(libusb_get_device(handle), &ud);
-  im.usb_agg = cfg.usb_agg > 0 || (cfg.usb_agg < 0 && cfg.sends_video && rtl8733b::is_usb_id(ud.idVendor, ud.idProduct));
+  // A ground never batches (only video does): the setting is a camera's.
+  im.usb_agg = cfg.sends_video && (cfg.usb_agg > 0 || (cfg.usb_agg < 0 && rtl8733b::is_usb_id(ud.idVendor, ud.idProduct)));
   dc.tx.usb_agg_max = im.usb_agg ? unsigned(kUsbAggMax) : 0;  // D41
   dc.rx.enable_with_tx = true;
   // devourer's zero-copy RX (usbfs DMA memory) handed up stale 64-byte lines
@@ -376,10 +377,11 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   using Gen = devourer::ChipGeneration;
   const Gen g = caps.generation;
   im.busy_src = !caps.busy_airtime_ok ? nullptr : g == Gen::Mt7612u ? "chtime" : "clm";
-  // D41: packing shown on air (devourer#400, Jaguar2's on-air bench); Jaguar1
-  // re-airs or drops packed frames, the others are unproven. By name, not
-  // generation: the RTL8821C is Jaguar2 too and was never tried.
-  if (im.usb_agg && im.chip != "RTL8733B" && im.chip != "RTL8822B" && im.chip != "RTL8822C" && im.chip != "RTL8822E")
+  // D41: only where packed frames were shown to air once each (distinct
+  // frames counted at a witness): RTL8733B and RTL8822E (devourer#400),
+  // RTL8822B (devourer's Jaguar2 bench). Jaguar1 re-airs or drops them; the
+  // RTL8822C and RTL8821C were never tried, hence by name, not generation.
+  if (im.usb_agg && im.chip != "RTL8733B" && im.chip != "RTL8822B" && im.chip != "RTL8822E")
     return fail("--usb-agg: " + im.chip + " has not been shown to pack USB transfers on air (D41)");
   if (!lifetime) {
     if (cfg.sends_video)
@@ -642,7 +644,8 @@ size_t Adapter::send_batch(const Tx* f, size_t n) {
   if (!n) return 0;
   std::lock_guard<std::mutex> lk(im.tx_mu);
   if (!im.up || im.stopped || im.scan) return 0;  // D31: TX is muted while the scan listens
-  const size_t ok = im.dev->send_packets(v, n);
+  // One frame takes send_packet, the path every chip had before D41.
+  const size_t ok = n == 1 ? size_t(im.dev->send_packet(v[0].data, v[0].len)) : im.dev->send_packets(v, n);
   im.usb_frames.fetch_add(ok, std::memory_order_relaxed);
   return ok;
 }

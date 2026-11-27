@@ -69,10 +69,11 @@ struct RadioCfg {
   // This end sends video (the camera). An adapter without a chip lifetime
   // (MT7612U: D20 cannot hold) is refused here and runs as the ground only.
   bool sends_video = true;
-  // D41: up to kUsbAggMax frames per USB bulk transfer (send_batch). 1: on,
-  // refused on a chip where packing was not shown on air; 0: off; -1: on for a
-  // camera whose adapter is an RTL8733B by its USB ID (the chip B4 measured;
-  // the family of any other is only known once the device is made).
+  // D41, a camera's (ignored with !sends_video): up to kUsbAggMax frames per USB
+  // bulk transfer (send_batch). 1: on, refused on a chip where packing was not
+  // shown on air; 0: off; -1: on when the adapter is an RTL8733B by its USB ID
+  // (the chip B4 measured; any other's family is known only once devourer has
+  // made the device, when the setting is already fixed).
   int8_t usb_agg = 0;
   Logger::Level log_level = Logger::Level::Warn;
 };
@@ -107,9 +108,9 @@ class Adapter {
   // Radiotap (no_ack for a group addr1) + `mpdu` -> send_packet under the TX
   // mutex. Returns when the chip's FIFO admits the frame, not when it airs.
   bool send(const devourer::TxMode& mode, const uint8_t* mpdu, size_t len);
-  // D41: `n` frames in one send_packets, under one hold of the TX mutex; with
-  // RadioCfg::usb_agg devourer packs them into shared USB transfers. Returns
-  // how many were submitted: devourer submits in order, so the first ones.
+  // D41: `n` frames in one send_packets (one: send_packet), under one hold of
+  // the TX mutex; with RadioCfg::usb_agg devourer packs them into shared USB
+  // transfers. Returns how many were submitted, not which.
   struct Tx {
     devourer::TxMode mode;
     const uint8_t* mpdu;
@@ -176,7 +177,9 @@ class Adapter {
   // failed RX worker (rx_failed) is logged and returns true, for exit code 2.
   bool watchdog() const;
   devourer::TxStats tx_stats();
-  // Frames devourer took, all streams; / tx_stats().submitted = frames per USB transfer (D41).
+  // Frames devourer took, all streams. D41: Δusb_frames / Δtx_stats().submitted
+  // is frames per USB transfer in steady state (submitted also counts firmware
+  // and H2C transfers and failed attempts, so totals are not a ratio).
   uint64_t usb_frames() const;
 
   struct Counters {

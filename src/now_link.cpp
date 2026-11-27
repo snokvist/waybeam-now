@@ -154,7 +154,7 @@ void usage() {
                "                       again (BENCH B3); ACKs are still answered\n"
                "  --usb-agg on|off     up to 3 queued frames per USB transfer (D41). Default: on for a camera\n"
                "                       on an RTL8733B (BENCH B4), else off; on is refused other than on an\n"
-               "                       RTL8733B/8822B/8822C/8822E\n"
+               "                       RTL8733B/8822B/8822E; a ground ignores it\n"
                "  --ear VID:PID[@BUS-PORT]|fd:M  ground: a second adapter that only receives (no ACK, never\n"
                "                       sends), on the link's channel; its frames join the link's\n"
                "                       (D35)\n"
@@ -730,10 +730,11 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         std::unique_lock<std::mutex> lk(st.mu);
         n = st.link.next(now / 1000, &h[0]);
         k = n == Link::Next::Frame;
-        // D41: video already queued behind it rides the same USB transfer; never
-        // waited for, and a batch ends at the first frame that is not video. A
-        // later pop that is not a Frame drops nothing (a Wrap comes back).
-        while (ad->usb_agg() && k && k < kUsbAggMax && h[k - 1].stream == Stream::Video &&
+        // D41: video already queued behind a video frame rides the same USB
+        // transfer, never waited for. With one `now`, next() hands out commands,
+        // RC and control first, so what follows video is video. A Wrap here
+        // ends the batch and comes back on the next call (the counter stays spent).
+        while (ad->usb_agg() && k && k < kUsbAggMax && h[0].stream == Stream::Video &&
                st.link.next(now / 1000, &h[k]) == Link::Next::Frame)
           k++;
         uint64_t room = 0;
