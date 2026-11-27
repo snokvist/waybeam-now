@@ -88,6 +88,10 @@ target_link_libraries(wbn_crsf PUBLIC wbn_osd_core)  # msp_frame
 target_include_directories(wbn_crsf PUBLIC src/rc include)  # include: now/report.h
 add_executable(wbn_rc src/rc/wbn_rc.c)
 target_link_libraries(wbn_rc PRIVATE wbn_crsf wbn_sys)
+# The camera's venc adaptor (D40): the capacity statement in, venc's API out.
+add_executable(wbn_venc src/venc/wbn_venc.c)
+target_include_directories(wbn_venc PRIVATE include)  # now/statement.h
+target_link_libraries(wbn_venc PRIVATE wbn_sys)
 add_library(wbn_osd_core STATIC src/osd/msp_dp.c src/osd/osd_render.c)
 target_include_directories(wbn_osd_core PUBLIC src/osd)
 # The font sheet's PNG decoder, decode-only (third_party/README.md).
@@ -128,6 +132,7 @@ add_test(NAME now_link COMMAND now_link_test)
 set_tests_properties(now_link PROPERTIES LABELS now)
 # The state directory (D30/D31): headless, files in a temporary directory.
 add_executable(state_test tests/state_test.cpp src/state.cpp)
+target_link_libraries(state_test PRIVATE now_core)  # state.cpp: the modes (now/link.h)
 add_test(NAME state COMMAND state_test)
 set_tests_properties(state PROPERTIES LABELS now)
 # The synced jump's state machine (D32), without the radio.
@@ -158,6 +163,18 @@ add_test(NAME osd COMMAND osd_test)
 set_tests_properties(osd PROPERTIES LABELS now)
 
 # The settings page's CGI against a scratch root (needs python3 for JSON).
+# wbn_venc's rule (D40), without sockets.
+add_executable(venc_test tests/venc_test.cpp)
+target_include_directories(venc_test PRIVATE src/venc)
+target_link_libraries(venc_test PRIVATE now_core)
+add_test(NAME venc COMMAND venc_test)
+set_tests_properties(venc PROPERTIES LABELS now)
+# wbn_venc itself against a stand-in venc and hand-sent statements.
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+  add_test(NAME wbn_venc COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/wbn_venc_test.py $<TARGET_FILE:wbn_venc>)
+  set_tests_properties(wbn_venc PROPERTIES LABELS now)
+endif()
 add_test(NAME settings_cgi COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/settings_cgi_test.sh)
 add_test(NAME service_modes COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/service_modes_test.sh)
 set_tests_properties(service_modes PROPERTIES LABELS now)

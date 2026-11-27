@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// The state directory (D30, D31): `link_id` (4 hex digits) and `channel`
-// (decimal), one value per file, each written atomically (temporary file,
+// The state directory (D30, D31, D39): `link_id` (4 hex digits), `channel`
+// (decimal) and a camera's `cap` (its throughput mode's cap in kbit/s,
+// decimal), one value per file, each written atomically (temporary file,
 // fsync, rename, fsync of the directory). now_link reads them at start;
 // --link-id and --channel are only the defaults while a file is absent.
 // A camera without a `link_id` draws one and keeps it here; a ground's
-// files are written by a pick from the scan.
+// files are written by a pick from the scan. `cap` is written when the
+// ground's MODE command changes the mode.
 #pragma once
 #include <cstdint>
 #include <optional>
@@ -29,6 +31,9 @@ std::optional<uint8_t> parse_channel(const std::string& text);
 // its content is invalid (then `bad` is set, for a warning).
 std::optional<uint16_t> read_link_id(const std::string& dir, bool* bad);
 std::optional<uint8_t> read_channel(const std::string& dir, bool* bad);
+// "12000\n" -> 1: the mode (link.h kModes) with that cap.
+std::optional<uint8_t> parse_cap(const std::string& text);
+std::optional<uint8_t> read_mode(const std::string& dir, bool* bad);
 
 // Each creates the directory (and its parents) if needed; false + err on
 // failure. A pick writes the id first and the channel last, and on a failed
@@ -36,6 +41,7 @@ std::optional<uint8_t> read_channel(const std::string& dir, bool* bad);
 bool write_link_id(const std::string& dir, uint16_t id, std::string* err);
 bool write_pick(const std::string& dir, uint8_t ch, uint16_t id, std::string* err);
 bool write_channel(const std::string& dir, uint8_t ch, std::string* err);  // a committed jump (D32)
+bool write_mode(const std::string& dir, uint8_t mode, std::string* err);   // a camera's mode change (D39)
 
 uint16_t draw_link_id();  // random, never 0 (D30)
 

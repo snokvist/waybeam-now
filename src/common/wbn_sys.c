@@ -10,6 +10,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -25,6 +26,42 @@
 #ifndef TCSETS2
 #define TCSETS2 _IOW('T', 0x2B, struct termios2)
 #endif
+
+int wbn_inet_parse(const char* s, struct sockaddr_in* a) {
+  char host[64];
+  unsigned port = 0;
+  memset(a, 0, sizeof *a);
+  a->sin_family = AF_INET;
+  if (sscanf(s, "%63[^:]:%5u", host, &port) != 2 || !port || port > 65535 || inet_pton(AF_INET, host, &a->sin_addr) != 1)
+    return -1;
+  a->sin_port = htons((uint16_t)port);
+  return 0;
+}
+
+size_t wbn_http_get(const struct sockaddr_in* to, const char* path, char* b, size_t cap) {
+  size_t n = 0;
+  char req[256];
+  const int rl = snprintf(req, sizeof req, "GET %s HTTP/1.0\r\nHost: localhost\r\n\r\n", path);
+  const int s = rl > 0 && (size_t)rl < sizeof req ? socket(AF_INET, SOCK_STREAM, 0) : -1;
+  if (s >= 0) {
+    const uint64_t until = wbn_now_us() + 500000u;
+    struct timeval tv = {0, 300000};
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+    if (!connect(s, (const struct sockaddr*)to, sizeof *to) && send(s, req, (size_t)rl, MSG_NOSIGNAL) == rl) {
+      for (uint64_t now; n < cap - 1 && (now = wbn_now_us()) < until;) {
+        tv.tv_usec = (suseconds_t)(until - now);  // each read waits only for what is left
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        const ssize_t k = recv(s, b + n, cap - 1 - n, 0);
+        if (k <= 0) break;
+        n += (size_t)k;
+      }
+    }
+    close(s);
+  }
+  b[n] = 0;
+  return n;
+}
 
 uint64_t wbn_now_us(void) {
   struct timespec t;

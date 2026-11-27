@@ -65,6 +65,52 @@ Not runnable yet: needs the control stream.
 
 Not runnable yet: needs the rate loop and an attenuator.
 
+### The 12 mode (D39, D40): cells B1 to B3
+
+B1 run 2026-11-27 on the RTL8812CU and the camera's RTL8733BU; MCS3 stays (operator). B2 and B3 run 2026-11-27 (`## Results`); `FEC=auto` is the default since B3 (operator).
+
+- **B1: saturated 2200-byte unicast.** Cell 2 with `--len 2200`, the 12
+  mode's standard datagram, at MCS3, 4 and 5 (and MCS2 for the record), each
+  sender chip toward each responder. Records goodput against §3's
+  estimates, airings per frame and the worst retry chain. Counterpart in
+  the same session: the same rates at `--len 1400`, where cell 2 measured
+  17.4 Mbit/s at MCS3.
+  Kill line: MCS3 under 17.2 Mbit/s saturated at 2200 bytes (12 Mbit/s would
+  need over 70 % of the air) → the 12 mode's floor is MCS4, or the mode
+  goes. 2200 bytes no faster than 1400 → the 12 mode's size goes back to
+  1400.
+- **B2: the live swap.** `now_link` both ends with the key, real venc on
+  .232 at home MCS4, `wbn_venc` running (or venc set by hand through
+  `/api/v1/live/set`). `POST /mode?kbps=12000`, 20 s, `kbps=8000`, 20 s, ten
+  times, with control at 50/s the other way. Records, per swap: the time
+  from the POST to the camera's `mode` event and to venc's bitrate, frames
+  lost or broken around it (the pcap of `--video-out`), and control p99 in
+  the 12 phases.
+  Kill line: a swap damages a frame other than through the one IDR it
+  causes, takes over 1 s to reach venc, or control p99 passes 10 ms.
+  **And what the datagram size costs the camera** (the operator,
+  2026-11-27: airtime, interrupts and syscalls go by the frame, not only
+  the saturated rate). Three steady arms of 60 s each on the same scene:
+  the 8 mode at 1400 bytes, the 12 mode at 2200, and the 12 mode at 1400
+  (`wbn_venc` stopped, venc set by hand). Records per arm, on the camera:
+  frames a second handed to the radio (`tx.video`), CPU of `now_link` and
+  of venc in ms/s (`/proc/<pid>/stat`), interrupts and context switches a
+  second (`/proc/stat` `intr` and `ctxt`, and the USB controller's line in
+  `/proc/interrupts`), `tx.send_max_us` and `in.held_ms`; on the ground:
+  the home channel's busy share (`bp`) and the retry share.
+  Decides the 12 mode's size with B1: 2200 bytes stays if it is at or under
+  the 8 mode's camera cost and under the 1400-byte arm's airtime.
+- **B3: FEC following the link.** `wbn_venc` with `FEC=auto` against
+  `FEC=keep` with venc's FEC on, link up, retry 7, the lossiest pairing of
+  D33's runs, both modes, the same scene motion. Records broken frames
+  after the FEC filter, lost and rebuilt datagrams, and the FEC toggles and
+  IDRs when the ground is muted (`--mute`) for 2 s every 30 s.
+  Kill line: `auto` shows more broken frames than always-on beyond the
+  spread between two runs of the same arm → the default stays `keep`.
+
+Not shown by these: the 3 dB that blind video gives up at MCS3 (near field
+cannot show it; cell 6's attenuator can).
+
 ## Results
 
 <!-- One entry per pair and cell:
@@ -1938,3 +1984,158 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - CRSF RC from socket A at 50 Hz, t = 12–32 s: the ground's RC slot sent 50/s, and the camera's `rc.delivered` and `tun.rx_pkts` rose 47–50/s in exactly those seconds.
   - Socket B, another port, t = 38–48 s: 500 frames counted as `in.bad`; nothing sent, nothing at the camera.
   - The return path: busybox `tftp` on the camera to 10.5.0.2:14550 reached socket A (7 packets, its retries).
+
+### 2026-11-27 cell B1: the 12 mode's 2200-byte datagram, saturated (RTL8812CU → MT7612U and RTL8812AU)
+- **Adapters:**
+  - sender: RTL8812CU `0bda:c812@5-1` (`--tx-report`);
+  - responders: MT7612U `0e8d:7612@1-3` and RTL8812AU `0bda:8812@2-1`;
+  - and the 8812AU as sender toward the MT7612U at MCS3.
+  - ch36, −40 qdB both ends, 15 s senders, near field, commit `914eaac`. RSSI −29 to −32 dBm at the sender, −52 at the MT7612U, −44 at the 8812AU.
+  - The 8733BU (in the .142 camera), the 8812BU and the 8812EU were not on the host. The three faster MCS3 senders of cell 2 are not measured.
+- **Raw logs:** `bench/logs/2026-11-27-B1-8812cu-8812au/`, `…-8812cu-mt7612u/` and `…-8812cu-mt7612u-seq/`.
+  - The `-seq` directory has one MT7612U receiver for 420 s, with the senders one after another. Its per-second windows agree with the sender's receipts within 1 % in all twelve runs.
+  - The 8812AU's second bring-up failed (`rtw_read(0d44)` `LIBUSB_ERROR_IO`); that pair is in `failed/` and was rerun.
+- **Numbers**, Mbit/s delivered by the sender's receipts (`tools/summarize.py`; MCS3 recounted from the per-second lines). 8812CU → MT7612U:
+
+  | MCS | 1400 B | 2200 B | 2200 over 1400 | Air at 12 Mbit/s, 2200 B |
+  |---|---|---|---|---|
+  | 2 | 12.6 | 13.8 | +9 % | 87 % |
+  | 3 | 15.3, 15.2 | 17.2, 17.4, 17.2 | +13 % | 69–70 % |
+  | 4 | 20.0 | 23.6 | +18 % | 51 % |
+  | 5 | 23.3 | 28.0 (121 lost: bound by the sender's offer) | — | at most 43 % |
+
+  - Every run: airings per frame 1.02–1.03, every frame at its set rate, no retry drops, worst chain 6 (MCS5 at 2200). What was not delivered expired in the chip at the 68 ms lifetime (receiver `lat_us` p50 69 ms).
+  - Per-second MCS3 at 2200: min 16.5, max 18.0.
+  - 8812CU → 8812AU at MCS3: 14.4 at 1400, **16.4 at 2200 (73 % of the air at 12 Mbit/s)**.
+  - 8812AU → MT7612U at MCS3: 17.2 at 1400 and 17.5 at 2200, 0 lost. These are bound by its own submission (1520 and 1000 frames/s offered; no BE fast retry, D10), so they are floors on what MCS3 carries, not saturation.
+  - The fixed cost per packet, from the 8812CU's MCS3 and MCS4 rates: about 0.3 ms (§3 estimated 0.19).
+- **Counterpart:**
+  - The 8812CU was cell 2's slowest MCS2/3 sender (16.6 at 1400 against 17.4 for the other three). Today it did 15.2 at 1400, 9 % under its own 2026-11-20 run toward an 8812BU.
+  - The responder moves MCS3 at 2200 by 1 Mbit/s (MT7612U 17.2–17.4, 8812AU 16.4).
+  - 17.2 is 69.8 % of the air: three of the four MCS3 runs at 2200 sit within 0.2 Mbit/s of the line.
+  - One unit of each, near field, ch36. Three runs at MCS3 2200 (plus one toward the 8812AU), two at 1400, one at every other rate.
+  - The 8733BU, the camera's chip, is not measured.
+- **Verdict:**
+  - Kill line 1, MCS3 under 17.2 Mbit/s at 2200 bytes: **on the line.** Not crossed toward the MT7612U (17.2, 17.4, 17.2), crossed toward the 8812AU (16.4). Neither a pass nor a kill; for the operator.
+  - Kill line 2, 2200 bytes no faster than 1400: **not crossed.** +12 to +14 % at MCS3 on the same pair, +9 to +18 % across MCS2–4.
+  - §3's 2200-byte air estimate is overturned: 61 % at MCS3 estimated, 69–73 % measured; 44 % → 51 % at MCS4. §3 and the §9 row are changed with this entry.
+
+### 2026-11-27 cell B1, continued: the camera's RTL8733BU as sender, and the operator's ruling
+- **Setup:** `now_bench` cross-built for the CV610 (musl, `build-cv610`) and run from `/tmp` on the .142 camera, its RTL8733BU `0bda:f72b` sending; the camera's `now_link` stopped for the runs. Receiver: MT7612U `0e8d:7612@1-3` on this host, one 300 s run. ch36, −40 qdB both ends, 15 s senders, no `--tx-report`. RSSI −37 dBm at the camera, −47 at the MT7612U. Commit `914eaac`.
+- **Raw logs:** `bench/logs/2026-11-27-B1-8733bu-mt7612u/`. The receiver's per-run windows agree with the camera's receipts within 0.3 %.
+- **Numbers**, Mbit/s delivered, recounted from the per-second lines:
+
+  | MCS | 1400 B | 2200 B | Air at 12 Mbit/s, 2200 B |
+  |---|---|---|---|
+  | 3 | 15.4, 15.7 | 17.4, 17.6, 17.8 | 67–69 % |
+  | 4 | — | 22.8 | 53 % |
+
+  - Nothing lost in any run: the camera's send call paces it (p50 0.82 ms at MCS3 2200, 0.56 ms at 1400), so nothing waits in the chip to expire. Its frames a second (986–1012 at 2200, 1372–1407 at 1400) match the 8812CU's air-bound rates, so this is what the camera can put on the air, not a CPU limit.
+  - Retries at the receiver: 1.6–3.3 % of frames heard.
+  - 2200 over 1400 at MCS3: +13 %.
+- **Counterpart:** one unit of each, near field, ch36; the receiver is the MT7612U only (the 8812CU's runs showed the responder moves MCS3 by 1 Mbit/s). The CV610 ran nothing else but venc while `now_bench` sent.
+- **Verdict:** from the camera's own chip, kill line 1 (MCS3 under 17.2 Mbit/s at 2200 bytes) is **not crossed** (17.4–17.8), though by under 4 %. Kill line 2 is not crossed (+13 %).
+- **Ruling (operator, 2026-11-27):** MCS3 stays the 12 mode's floor.
+
+### 2026-11-27 cell B2: the live swap (CV610 .142 → RTL8812CU ground)
+- **Setup:**
+  - Camera: the CV610 at .142 (not .232, which was not on the bench), RTL8733BU `0bda:f72b`, −40 qdB, ch104 from its state directory, link 5743, `--tun`, home MCS4. PR #73's bundle (`914eaac`) installed with `install.sh` (the camera's key and confs kept); `wbn_venc` with `FEC="keep"`. venc 0.93.0, 720p94, `lowLatency` on, 6 slices, GOP 2 s, venc FEC on.
+  - Ground: this host, RTL8812CU `0bda:c812@5-1`, −40 qdB, the camera's key, `--tun`, `--video-out udp://127.0.0.1:5600`.
+  - Driver (`tools/bench_mode_swap.py`): `POST /mode?kbps=12000`, 20 s, `kbps=8000`, 20 s, ten times. After each POST it polls the camera's `/live` cap and venc's `video0.bitrate` and `outgoing.maxPayloadSize` every ~10 ms for up to 2 s.
+  - Control: `ping -D -i 0.02` to 10.5.0.1 over the tunnel, 50/s, ground → camera, for the whole run.
+  - Video: `tcpdump` of the ground's output, 64-byte snap; reduced by RTP sequence (PT 97 only; PT 98 is another stream) and timestamp, keyframes by their VPS. A swap's window is 0.5 s before to 2 s after its POST.
+- **Raw logs:** `bench/logs/2026-11-27-B2/` (`swap-driver.ndjson`, `swap-video.pcap`, `swap-ping.txt`, `ground-1.ndjson`).
+- **Step 3 first:** one POST moved venc to 12000 kbit/s and 2200 bytes, the next back to 8000 and 1400; the camera's `state/cap` followed; `/tmp/wbn_venc.log` stayed empty (no refusal, venc never away).
+- **Numbers (20 swaps, 416 s):**
+  - POST to venc's bitrate: median 34 ms to 12000, 64 ms to 8000; worst 125 ms. The payload size changed within 2 ms of the bitrate every time. The camera's `/live` cap followed in 108–241 ms, but `/live` is published once a second, so that is the tick, not the switch: venc moving first bounds the camera's mode event.
+  - Video: 39 139 frames at 94 fps, 0 timestamp gaps. 2 sequence gaps (9 packets), 3 broken frames, **none inside a swap window**.
+  - Keyframes 0.46/s inside the windows against 0.51/s outside: a swap causes **no** IDR here; the only keyframes are the 2 s GOP's. The first keyframe after a POST came at 1.2–1.5 s, the GOP's next.
+  - Datagram sizes in the 12 mode: p50 1149, p90 1772, max 2212 bytes. venc splits each slice evenly, so at 12 Mbit/s and 6 slices a frame most datagrams are well under 2200.
+  - Control: 20 086 pings, 0 lost. Round trip p50 / p99 / max: 4.6 / 9.9 / 45 ms in the 12 phases, 4.3 / 9.6 / 30 ms in the 8 phases.
+  - Ground over its 1494 s: link down 0 s, FEC rebuilt 1 block and failed 4, receipts lost 63 of 59 809, home channel busy 28 % mean, 37 % max.
+- **Counterpart:**
+  - Near field, one camera and one ground, a static scene.
+  - The control figure is a round trip, two legs; its p99 sits 0.1–0.4 ms under the 10 ms line, so the one-way p99 is under 10 ms but this run cannot say by how much.
+  - The swap's timing is a poll from the host over Ethernet (about 17 ms a cycle).
+- **Verdict:** none of the kill line's three parts is crossed. No frame damaged by a swap (and no IDR caused), the worst swap reached venc in 125 ms against 1 s, and control's round-trip p99 was 9.9 ms in the 12 phases.
+
+### 2026-11-27 cell B2: what the datagram size costs the camera (CV610 .142 → RTL8812CU)
+- **Setup:** as the swap run above, a fresh ground run (`ground-2.ndjson`). Three steady arms of 60 s on the same static scene, 720p94, venc FEC on:
+  - A: the 8 mode, 1400 bytes (`wbn_venc` holding it);
+  - B: the 12 mode, 2200 bytes (`wbn_venc` holding it);
+  - C: the 12 mode, 1400 bytes (`S97wbn-venc` stopped, `outgoing.maxPayloadSize=1400` set by hand through `/api/v1/live/set`, the bitrate left at 12000).
+  - Sampler (`tools/bench_size_arm.py`): the camera's `/proc` (`uptime`, `/proc/stat` `intr` and `ctxt`, the `xhci-hcd:usb1` line, `utime`+`stime` of `now_link` and venc, 100 Hz ticks) over ssh at each end of the arm, and both ends' `/health` once a second.
+- **Raw logs:** `bench/logs/2026-11-27-B2/arms.ndjson` (every sample and both snapshots per arm), `ground-2.ndjson`.
+- **Numbers**, per second, recounted from the snapshots and the cumulative `/health` counters:
+
+  | Arm | `tx.video` | `now_link` CPU | venc CPU | Interrupts | USB IRQ | Context switches | `send_max_us` worst | `in.held_ms` | Retry share | Air busy (`bp`) |
+  |---|---|---|---|---|---|---|---|---|---|---|
+  | A, 8 mode 1400 | 1149 | 524 ms | 546 ms | 5563 | 1356 | 9128 | 7203 | 128 | 0.03 % | 26.2 % |
+  | B, 12 mode 2200 | 1048 | 520 ms | 571 ms | 4958 | 1247 | 8464 | 6539 | 110 | 0.04 % | 35.5 % |
+  | C, 12 mode 1400 | 1380 | 727 ms | 566 ms | 5847 | 1605 | 11 250 | 7178 | 710 | 0.05 % | 37.4 % |
+
+  - The link stayed up through all three; the ground received what the camera sent (1149, 1048 and 1379/s).
+  - `tx.video` includes venc's FEC parity. venc splits each of 6 slices a frame evenly, so the counts are well above bytes ÷ size (714, 680, 1070).
+- **Counterpart:**
+  - One run per arm, one scene, near field: the spread between two runs of an arm is not measured. B against A on `now_link` CPU (520 against 524 ms/s) is inside any plausible spread; C against B (+40 %) is not.
+  - venc's CPU follows the bitrate (546 at 8 Mbit/s, 566–571 at 12), not the size.
+  - The 1 Hz `/health` polls and the two ssh snapshots land on the camera in every arm alike.
+  - The air figure is the ground's `bp`, which counts the camera's video and everything else on ch104.
+- **Verdict (with B1):** 2200 bytes stays the 12 mode's size.
+  - The 12 mode at 2200 bytes is at or under the 8 mode's camera cost in every column but venc's CPU, which is the bitrate's, and under the 1400-byte arm's air (35.5 % against 37.4 %).
+  - At 1400 bytes the 12 mode costs 40 % more `now_link` CPU, 30 % more context switches and 29 % more USB interrupts, and venc's video waits for the link 710 ms of every second.
+
+### 2026-11-27 cell B3: venc's FEC following the link (CV610 .142 → RTL8812CU ground)
+- **Setup:**
+  - Camera and ground as in B2 above: CV610 .142, RTL8733BU, −40 qdB, ch104, home MCS4, retry 7. The ground is the 8812CU, D33's lossiest ground, on this host. 720p94, the same static scene, near field.
+  - The mute: `now_link --mute-usr1` (new, bench only): SIGUSR1 turns the ground's receipts off, the next one on. ACKs are still answered (devourer sets the responder at start), so this differs from `--mute` only in the second before the camera declares the link down. A run of 95 s mutes the ground 2 s at 15, 45 and 75 s.
+  - Arms: `wbn_venc` with `FEC="keep"` and venc's `outgoing.fec` on, against `FEC="auto"` (`--fec-auto`, hold 10 s). The 8 mode, then the 12 mode; two runs per arm.
+  - Driver (`tools/bench_fec_mute.py`): sends the signals, polls venc's `outgoing.fec` every 200 ms, reads the ground's FEC counters at both ends, and captures the ground's `--video-out` (64-byte snap). Reduced with `tools/rtpcap.py` (PT 97), windows from each mute to 4 s after it.
+- **Raw logs:** `bench/logs/2026-11-27-B3/` (`<arm>-<mode>-<run>.ndjson` and `.pcap`, `ground.ndjson`).
+- **Numbers**, per 95 s run, about 9 200 frames each at 94 fps:
+
+  | Run | Damaged frames | Packets lost after the FEC filter | FEC rebuilt / failed blocks | Parity on the air | FEC toggles | Keyframes in / out of the mute windows |
+  |---|---|---|---|---|---|---|
+  | keep 8 a | 0 | 0 | 0 / 0 | 170/s | 0 | 0.50 / 0.50 per s |
+  | keep 8 b | 0 | 0 | 1 / 0 | 166/s | 0 | 0.50 / 0.50 |
+  | auto 8 a | **1** | 2 | 0 / 1 | 55/s | 6 | 0.50 / 0.50 |
+  | auto 8 b | 0 | 0 | 0 / 0 | 55/s | 6 | 0.50 / 0.50 |
+  | keep 12 a | 0 | 0 | 0 / 0 | 149/s | 0 | 0.50 / 0.50 |
+  | keep 12 b | 0 | 0 | 0 / 0 | 152/s | 0 | 0.50 / 0.50 |
+  | auto 12 a | 0 | 0 | 0 / 0 | 53/s | 6 (and one off at the start) | 0.50 / 0.50 |
+  | auto 12 b | 0 | 0 | 0 / 0 | 50/s | 6 | 0.50 / 0.50 |
+
+  - Every run's capture also cut its last frame short; that frame is not counted.
+  - The toggles, every mute in every `auto` run: FEC on 1.2–1.4 s after the mute (the 1 s without a receipt, then the next statement), off 11.0–11.3 s after it, that is 9–10 s after the receipts resumed plus the link's own second to come back up.
+  - auto 8 a's damaged frame: 2 packets lost 1.55 s into the second mute, 0.33 s **after** `auto` had turned FEC on; the ground counts that block failed. At that moment FEC is on in both arms. The packets led their frame; `tools/rtpcap.py` counts a frame damaged by any gap that touches it, leading packets included.
+  - No mute caused a keyframe: 0.50/s inside the windows and out, the 2 s GOP's.
+- **Counterpart:**
+  - Near field: the blind seconds lost almost nothing in either arm (2 packets in 24 mutes), so B3 shows `auto` switching correctly and costing no keyframes, not what FEC is worth at range. Cell 6's attenuator is where that shows.
+  - One camera, one ground, two runs per arm, a static scene.
+  - The mute keeps the ground's ACKs.
+- **Verdict:** the kill line (`auto` more broken frames than always-on beyond the spread between two runs of the same arm) is **not crossed** at this bench's resolution: one frame in four `auto` runs, against `auto`'s own run-to-run spread of 0–1, and lost at a moment when FEC was on in both arms. `auto` cut the parity on the air by two thirds (50–55/s against 149–170/s). D40 has `auto` become the default once B3 shows it working; the operator rules.
+- **Ruling (operator, 2026-11-27):** `FEC=auto` is the default; `packaging/wbn_venc.conf` ships it.
+
+### 2026-11-27 correction to B2's swap run
+- `tools/rtpcap.py` on the complete `swap-video.pcap` (the first reduction read it before `tcpdump` had flushed the end): 42 328 frames over 450 s at 94 fps, 2 sequence gaps (9 packets), **2 damaged frames, none inside a swap window**; keyframes 0.46/s inside the windows, 0.51/s outside. The verdict stands.
+
+### 2026-11-27 cell B1, continued: the RTL8812BU and RTL8812EU, and the channel's share
+- **Setup:** RTL8812EU `0bda:a81a@1-1` and RTL8812BU `0bda:b812@5-1` (USB2) sending with `--tx-report`, the camera's RTL8733BU from the .142 camera (its `now_link` stopped for the runs, `now_bench` from `/tmp`), each into the MT7612U `0e8d:7612@1-3`. −40 qdB, 15 s senders, MCS3, commit `9e7ee11`.
+- **First on ch36, which had filled up:** the receiver counted 400–990 foreign frames a second (90–180 during the 8733BU's earlier ch36 runs). The 8812EU delivered 16.1 and 15.9 Mbit/s at 2200 bytes and 13.3 at 1400; the 8812BU 14.5, 14.3 and 13.9. Expired at the chip lifetime, not lost to retries (airings 1.04–1.07): the senders waited for a busy channel.
+- **A survey,** 8 s on each with the MT7612U: foreign frames a second 688 on ch36, 815 on 40, 444 on 48, 10 on 149, **0 on 157**.
+- **Then on ch157, Mbit/s delivered** (recounted from the per-second lines; the receiver's own windows agree within 0.3 %, per-second minimum 18.0 at 2200):
+
+  | Sender | 2200 B | 1400 B | Air at 12 Mbit/s, 2200 B |
+  |---|---|---|---|
+  | 8812EU | 18.4, 18.4 | 16.1 | 65 % |
+  | 8812BU | 18.4, 18.4 | 16.0 | 65 % |
+  | 8733BU (camera) | 18.4, 18.3 | 16.2 | 65 % |
+
+  - Airings per frame 1.004–1.01 on the two 88x2s; retries at the receiver 1–12 a second; 0 foreign frames.
+  - 2200 over 1400: +14 % on every chip.
+- **Raw logs:** `bench/logs/2026-11-27-B1-eu-bu-mt7612u/` (ch36), `…-B1-chscan/`, `…-B1-eu-bu-mt7612u-ch157/`.
+- **Counterpart:**
+  - On a quiet channel the chip hardly matters: all three put the same 18.3–18.4 Mbit/s on the air. The earlier B1 runs, and the 8733BU's 17.4–17.8, were on ch36 with about 150 foreign frames a second; with 400–990 the 12 mode does not fit MCS3 at all. The air a channel's other users take is the 12 mode's real margin.
+  - The 1400-byte figures (16.0–16.2) stay under cell 2's 17.4 on a quiet channel too: the responder here is the MT7612U, not cell 2's.
+  - The 8812CU was not plugged in for the ch157 runs.
+- **Verdict:** kill line 1 is not crossed by any of the three on a quiet channel (18.3–18.4 against 17.2, 7 % clear); kill line 2 is not crossed (+14 %). MCS3 stays (the operator's ruling above). A busy channel takes the margin: on ch36 at its busiest the 12 mode would not fit.

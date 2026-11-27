@@ -323,5 +323,20 @@ int main() {
     b[0] = 0x02;
     CHECK(!decode_jump(b, sizeof b));
   }
+  // D39: the MODE payload, and the sender's mode in the link header's byte 3.
+  {
+    uint8_t b[kJumpLen];
+    encode_mode_cmd(1, b);
+    CHECK(b[0] == kCmdMode && b[1] == 1 && decode_mode_cmd(b, kModeCmdLen) == uint8_t(1));
+    CHECK(!decode_mode_cmd(b, 1) && !decode_mode_cmd(b, 3) && !decode_jump(b, kModeCmdLen));
+    encode_jump(JumpCmd{36, 1}, b);
+    CHECK(!decode_mode_cmd(b, kModeCmdLen) && !decode_mode_cmd(b, sizeof b));
+    LinkHeader h;
+    h.epoch = 7;
+    h.mode = 1;
+    const auto f = build_mpdu(group_addr(1), node_addr(1, 0), link_addr(1), h, b, 1);
+    const auto v = view_mpdu(f.data(), f.size());
+    CHECK(f[kDot11Len + 3] == 1 && v && v->hdr.mode == 1);
+  }
   return check_done("wire");
 }

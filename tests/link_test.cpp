@@ -19,12 +19,13 @@ using namespace now;
 
 namespace {
 
-LinkConfig cfg(uint8_t role, uint32_t epoch, uint8_t home = 4) {
+LinkConfig cfg(uint8_t role, uint32_t epoch, uint8_t home = 4, uint8_t mode = 0) {
   LinkConfig c;
   c.link_id = 0x5742;
   c.role = role;
   c.epoch = epoch;
   c.home = home;
+  c.mode = mode;
   c.psk = Psk{};  // the same key on both ends (D29); tests that need otherwise reset it
   c.ctl_nonce = epoch ^ 0x5A5A5A5A;
   return c;
@@ -60,8 +61,8 @@ struct Air {
   uint64_t handed[2] = {}, video_not_home = 0, control_not_floor = 0, max_queue_ms = 0;
   uint64_t blind = 0, blind_wrong = 0;  // D23: blind exactly while down, and then group-addressed
 
-  explicit Air(uint8_t home = 4)
-      : a(std::make_unique<Link>(cfg(0, 0xA1, home))), b(std::make_unique<Link>(cfg(1, 0xB1))), home_(home) {}
+  explicit Air(uint8_t home = 4, uint8_t mode = 0)
+      : a(std::make_unique<Link>(cfg(0, 0xA1, home, mode))), b(std::make_unique<Link>(cfg(1, 0xB1))), home_(home) {}
 
   void to_b(const std::vector<uint8_t>& f, bool data) {
     if (!a_to_b || (data && b_deaf_data)) return;
@@ -101,7 +102,7 @@ struct Air {
     }
     if (t % 100 == 0) {
       stmt = a->statement(t);
-      up_not_cap += stmt.link_up ? stmt.capacity_kbps != Link::kCapKbps : stmt.capacity_kbps != 0;
+      up_not_cap += stmt.capacity_kbps != (stmt.link_up ? kModes[a->mode()].cap_kbps : 0);  // D39: the mode's cap
     }
     const bool air_free = handover_every <= 1 || t % uint64_t(handover_every) == 0;
     Handover h;
@@ -111,7 +112,9 @@ struct Air {
       const auto v = view_mpdu(h.mpdu.data(), h.mpdu.size());
       blind_wrong += h.blind == a->sender().link_up(t) || !v ||
                      v->addr1 != (h.blind ? group_addr(0x5742) : node_addr(0x5742, 1));
-      if (h.stream == Stream::Video) video_not_home += h.mcs != (h.blind ? kFloorMcs : home_);  // D23: blind at MCS2
+      // D23, D39: blind at the mode's video floor; up at the home rate, never below that floor.
+      const uint8_t floor = kModes[a->mode()].video_floor;
+      if (h.stream == Stream::Video) video_not_home += h.mcs != (h.blind ? floor : std::max(home_, floor));
       else control_not_floor += h.mcs != kFloorMcs;
       to_b(h.mpdu, true);
       if (handover_every > 1) break;  // one frame per slot on a limited air
@@ -140,6 +143,7 @@ struct Duo {
     JumpCmd j;
   };
   std::vector<Heard> jumps[2];  // JUMP commands delivered at each end
+  std::vector<uint64_t> modes[2];  // when a MODE command was delivered at each end; the camera (e[0]) applies it
   Duo(const LinkConfig& a, const LinkConfig& b) {
     e[0] = std::make_unique<Link>(a);
     e[1] = std::make_unique<Link>(b);
@@ -150,6 +154,10 @@ struct Duo {
     auto r = e[to]->on_frame(f.data(), f.size(), t);
     if (r.v.kind == Verdict::Kind::Command) {
       if (const auto j = decode_jump(r.v.payload, r.v.payload_len)) jumps[to].push_back({t, *j});
+      if (const auto m = decode_mode_cmd(r.v.payload, r.v.payload_len)) {
+        modes[to].push_back(t);
+        if (to == 0) e[0]->set_mode(*m);
+      }
       return;
     }
     if (r.v.kind != Verdict::Kind::Deliver) return;
@@ -458,31 +466,90 @@ int main() {
     const Statement s = l.statement(300);  // control past its 200 ms deadline
     CHECK(l.queues().stats().expired[0] == 1 && s.expired == 0);
   }
-  // D32: the ground's JUMP, every kJumpRepeatMs until the deadline, ahead of
+  // D32: the ground's JUMP, every kCmdRepeatMs until the deadline, ahead of
   // everything, each with the time left at handover; delivered as a command,
-  // never as control. Without the key, none is sent.
+  // never as control. Without the key, no command is sent.
   {
     Duo d(cfg(0, 101), cfg(1, 202));
     d.run(300);
     const uint64_t ctl0 = d.ctl[0], deadline = d.t + 500;
     d.e[1]->announce_jump(44, deadline);
-    CHECK(d.e[1]->jump_due_ms(d.t) == d.t);
+    CHECK(d.e[1]->cmd_due_ms(d.t) == d.t);
     d.run(700);
     const auto& J = d.jumps[0];
     CHECK(J.size() == 10 && d.jumps[1].empty());
     bool ok = true;
     for (size_t k = 0; k < J.size(); k++)
-      ok = ok && J[k].j.ch == 44 && J[k].t + J[k].j.ms_left == deadline && (k == 0 || J[k].t - J[k - 1].t == Link::kJumpRepeatMs);
+      ok = ok && J[k].j.ch == 44 && J[k].t + J[k].j.ms_left == deadline && (k == 0 || J[k].t - J[k - 1].t == Link::kCmdRepeatMs);
     CHECK(ok && !J.empty() && J.front().j.ms_left == 499);
-    CHECK(d.ctl[0] > ctl0 && d.e[1]->jump_due_ms(d.t) == 0);  // control still flowed; the jump is over
+    CHECK(d.ctl[0] > ctl0 && d.e[1]->cmd_due_ms(d.t) == 0);  // control still flowed; the jump is over
     LinkConfig a = cfg(0, 303), b = cfg(1, 404);
     b.psk.reset();
     Duo n(a, b);
     n.run(300);
     n.e[1]->announce_jump(44, n.t + 500);
-    CHECK(n.e[1]->jump_due_ms(n.t) == 0);
+    CHECK(n.e[1]->cmd_due_ms(n.t) == 0);
     n.run(700);
     CHECK(n.jumps[0].empty());
+    n.e[1]->announce_mode(1, n.t + 500);  // nor a MODE (D39)
+    CHECK(n.e[1]->cmd_due_ms(n.t) == 0);
+    n.run(700);
+    CHECK(n.modes[0].empty() && n.e[0]->mode() == 0);
+  }
+  // D39: both modes on one link, changed live. In each the statement says
+  // the mode's cap while up; video goes at the home rate but never below the
+  // mode's video floor (the home here is MCS2), and at that floor while
+  // blind; control stays at the floor. A change takes from one frame to the
+  // next, with nothing lost, held or reordered across it.
+  {
+    CHECK(kModes[0].cap_kbps == 8000 && kModes[0].video_floor == 2 && kModes[1].cap_kbps == 12000 && kModes[1].video_floor == 3);
+    Air air(2);
+    air.run(1000);
+    for (const uint8_t m : {uint8_t(1), uint8_t(0), uint8_t(1)}) {
+      CHECK(air.a->set_mode(m) && air.a->mode() == m);
+      air.run(1000, 2, 100);
+      CHECK(air.stmt.capacity_kbps == kModes[m].cap_kbps && air.a->video_mcs() == kModes[m].video_floor);
+    }
+    CHECK(air.video == air.handed[1] && air.in_order && air.max_queue_ms == 0);
+    air.b_to_a = false;  // the return path fails in the 12 mode: blind, at MCS3
+    air.run(3000, 2, 100);
+    CHECK(!air.stmt.link_up && air.stmt.capacity_kbps == 0 && air.blind > 500);
+    CHECK(air.video_not_home == 0 && air.control_not_floor == 0 && air.up_not_cap == 0 && air.blind_wrong == 0);
+    CHECK(!air.a->set_mode(kNumModes) && air.a->mode() == 1);  // not a mode: unchanged
+    Air four(4, 1);  // started in the 12 mode, a home rate above its floor: the home rate
+    four.run(500);
+    CHECK(four.a->video_mcs() == 4 && four.video_not_home == 0 && four.stmt.capacity_kbps == 12000);
+  }
+  // The ground's MODE command: repeated like a JUMP, never delivered as
+  // control; the camera takes the first copy, and its link headers then tell
+  // the ground. The ground has no mode of its own.
+  {
+    Duo d(cfg(0, 101), cfg(1, 202));
+    d.run(300);
+    CHECK(d.e[1]->peer_cap_kbps() == 8000 && d.e[0]->peer_cap_kbps() == 8000);
+    const uint64_t ctl0 = d.ctl[0], t0 = d.t;
+    d.e[1]->announce_mode(1, d.t + 500);
+    CHECK(d.e[1]->cmd_due_ms(d.t) == d.t);
+    d.run(700);
+    const auto& M = d.modes[0];
+    bool ok = M.size() == 10 && d.modes[1].empty() && M.front() == t0 + 1;
+    for (size_t k = 1; k < M.size(); k++) ok = ok && M[k] - M[k - 1] == Link::kCmdRepeatMs;
+    CHECK(ok && d.jumps[0].empty() && d.ctl[0] > ctl0 && d.e[1]->cmd_due_ms(d.t) == 0);
+    CHECK(d.e[0]->mode() == 1 && d.e[0]->cap_kbps() == 12000 && d.e[1]->peer_cap_kbps() == 12000);
+    CHECK(d.e[1]->mode() == 0 && d.e[0]->peer_cap_kbps() == 8000);
+    d.e[1]->announce_mode(0, d.t + 500);  // and back
+    d.run(100);
+    CHECK(d.e[0]->mode() == 0 && d.e[1]->peer_cap_kbps() == 8000);
+    d.e[1]->announce_jump(44, d.t + 500);  // one command at a time: a jump replaces the mode's repeats
+    d.run(700);
+    CHECK(d.modes[0].size() == 12 && d.jumps[0].size() == 10);
+    // A restarted ground learns the camera's mode from its first frame.
+    Link g(cfg(1, 505));
+    CHECK(g.peer_cap_kbps() == 0);
+    Link cam(cfg(0, 606, 4, 1));
+    const auto rf = cam.receipt_frame();
+    g.on_frame(rf.data(), rf.size(), 1);
+    CHECK(g.peer_cap_kbps() == 12000);
   }
   return check_done("link");
 }

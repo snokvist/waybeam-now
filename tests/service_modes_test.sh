@@ -1,5 +1,5 @@
 #!/bin/sh
-# packaging/wbn-service (S97wbn-rc, S98wbn-osd) against a scratch directory
+# packaging/wbn-service (S97wbn-rc, S98wbn-osd, S97wbn-venc) against a scratch directory
 # and stand-in programs that record their arguments: what each camera control
 # mode (wbn_mode.conf) starts, and MODE=manual / no file as before the modes.
 set -u
@@ -11,15 +11,17 @@ cp "$PKG/wbn_osd.conf" "$PKG/wbn_rc.conf" "$T/etc/"
 : > "$T/font.png"
 sed -i "s|^FONT=.*|FONT=$T/font.png|; s|^ARGS=.*|ARGS=\"--grid 60x22\"|" "$T/etc/wbn_osd.conf"
 sed -i 's|^ARGS=.*|ARGS="--bind 10.5.0.1"|' "$T/etc/wbn_rc.conf"
-for n in wbn_rc wbn_osd; do printf '#!/bin/sh\necho "%s $*" >> %s/args\nexit 2\n' "$n" "$T" > "$T/bin/$n"; chmod 755 "$T/bin/$n"; done
-for s in S97wbn-rc S98wbn-osd; do
+cp "$PKG/wbn_venc.conf" "$T/etc/"
+for n in wbn_rc wbn_osd wbn_venc; do printf '#!/bin/sh\necho "%s $*" >> %s/args\nexit 2\n' "$n" "$T" > "$T/bin/$n"; chmod 755 "$T/bin/$n"; done
+for s in S97wbn-rc S98wbn-osd S97wbn-venc; do
 	sed -e "s|\([=\"]\)/tmp/|\1$T/tmp/|g" "$PKG/wbn-service" | sed -e "s|^DIR=.*|DIR=$T/etc|" -e "s|^DAEMON=.*|DAEMON=$T/bin/\$NAME|" > "$T/$s"
 done
 fail=0
-# Start both; the recorded arguments, sorted, with $T as T.
+SVC="S97wbn-rc S98wbn-osd"
+# Start those; the recorded arguments, sorted, with $T as T.
 run() {
 	rm -f "$T/args" "$T"/tmp/*
-	for s in S97wbn-rc S98wbn-osd; do sh "$T/$s" start > /dev/null; done
+	for s in $SVC; do sh "$T/$s" start > /dev/null; done
 	i=0
 	while [ $i -lt 20 ] && [ "$(cat "$T/args" 2>/dev/null | wc -l)" -lt "$1" ]; do sleep 0.1; i=$((i + 1)); done
 	sleep 0.2
@@ -56,4 +58,14 @@ expect "manual: each conf as before the modes" 2 \
 mode wbnow ""
 expect "a mode overrides the confs' own UART lines" 2 \
 	"wbn_osd --msp-udp 14653 --font T/font.png --grid 60x22 --bind 127.0.0.1 --grid 53x20|wbn_rc --osd --bind 10.5.0.1|"
+# wbn_venc (D40): in every mode, off included; --fec-auto only when its conf says so.
+SVC=S97wbn-venc
+mode off ""
+expect "wbn_venc in mode off, the shipped FEC=auto: --fec-auto" 1 "wbn_venc --fec-auto|"
+sed -i 's|^FEC=.*|FEC="keep"|' "$T/etc/wbn_venc.conf"
+expect "wbn_venc, FEC=keep: no option" 1 "wbn_venc |"
+sed -i 's|^FEC=.*|FEC="on"|' "$T/etc/wbn_venc.conf"
+expect "wbn_venc, FEC=on: refused, not started" 0 ""
+sed -i 's|^FEC=.*|FEC="auto"|; s|^ARGS=.*|ARGS="--fec-hold-s 20"|' "$T/etc/wbn_venc.conf"
+expect "wbn_venc, FEC=auto: --fec-auto, then ARGS" 1 "wbn_venc --fec-auto --fec-hold-s 20|"
 exit $fail

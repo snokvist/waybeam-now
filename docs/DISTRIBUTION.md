@@ -20,7 +20,7 @@ cameras run it.
 | SSC338Q sensor drivers | venc's `drivers/`, built against the image's kernel (`BR2_PACKAGE_WAYBEAM_STAR6E_OWN`) | in the image: `/lib/modules/4.9.84/sigmastar/sensor_imx{335,415}_mipi.ko` |
 | CV610 encoder runtime | venc: `load-cv610-online`, `S95waybeam.cv610`, `open_sys_config_imx662.ko`, `open_pm_stub.ko`, `libsns_imx662.so` | in the image: `/usr/bin`, `/usr/lib/cv610/` |
 | Kernel usbfs fix (SSC338Q) | OpenIPC/linux#280, carried by builder's `infinity6e-usbfs` until it merges (§6) | inside the kernel |
-| waybeam-now | this repo: `now_link`, `wbn_rc`, `wbn_osd`, `packaging/` | the bundle, on the overlay: `/usr/bin/{now_link,wbn_rc,wbn_osd}`, `/etc/init.d/S96waybeam-now`, `S97wbn-rc`, `S98wbn-osd`, `/etc/waybeam-now/` |
+| waybeam-now | this repo: `now_link`, `wbn_rc`, `wbn_osd`, `wbn_venc`, `packaging/` | the bundle, on the overlay: `/usr/bin/{now_link,wbn_rc,wbn_osd,wbn_venc}`, `/etc/init.d/S96waybeam-now`, `S97wbn-rc`, `S97wbn-venc`, `S98wbn-osd`, `/etc/waybeam-now/` |
 | OSD font sheets | msposd's Betaflight sheets (not in the bundle) | copied by hand to `/usr/share/osd/` |
 
 **The sensor driver travels with venc's config.** OpenIPC's stock imx415
@@ -156,14 +156,19 @@ so they need only libc and libdl. Strip them as now_link.
 - **Size:** wbn_rc about 14 KB, wbn_osd about 84 KB (glibc) or 51 KB (musl),
   stripped.
 
+### wbn_venc
+The same build directories again, C only and libc only: `--target wbn_venc`.
+- **Size:** 13.7 KB stripped (CV610, musl, 2026-11-27).
+
 ### The bundles
 ```
 packaging/mkbundle.sh <bin dir> <out dir> <BUILD_PLATFORM>...
 packaging/mkbundle.sh bin-ssc338q out ssc338q_lean
 packaging/mkbundle.sh bin-cv610 out hi3516cv6xx_lean
 ```
-- `<bin dir>` holds the stripped `now_link`, and `wbn_rc` and `wbn_osd`
-  when the bundle should carry them; each comes with its init script and conf.
+- `<bin dir>` holds the stripped `now_link`, and `wbn_rc`, `wbn_osd` and
+  `wbn_venc` when the bundle should carry them; each comes with its init
+  script and conf.
 - Each command writes `waybeam-now-<git describe>-<first platform>.tar`.
 
 ## 3. Flashing a lean camera
@@ -316,6 +321,26 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     running after 10 s. `S96waybeam-now` stops the same way.
   - Their counters go to stdout, which the services discard; run the program
     by hand (`--stats-s 2`) to read them.
+- **The venc adaptor** (`S97wbn-venc`, ARCHITECTURE D40) runs in every mode
+  of `wbn_mode.conf`, `off` included, through the same service script.
+  - It keeps venc's `video0.bitrate` at the link's cap: 8000 kbit/s, or
+    12000 after the ground set the 12 mode (D39) from its health page. A
+    bitrate set by hand on a camera that runs it is put back within 10 s,
+    once the link has been up. Until then venc's saved bitrate stands.
+  - It holds `outgoing.maxPayloadSize` at the mode's standard, 1400 bytes
+    in the 8 mode and 2200 in the 12 mode, from now_link's first statement
+    on: another value is put back within 10 s. Each mode's air is counted
+    with its size (ARCHITECTURE §3).
+  - `/etc/waybeam-now/wbn_venc.conf`: `FEC="auto"` (the default since
+    BENCH B3, operator 2026-11-27) turns venc's FEC off once the link has
+    been up 10 s and on again when it goes down; `FEC="keep"` leaves it
+    alone. `ARGS="--fec-hold-s N"` changes the 10 s. `install.sh` keeps a
+    camera's existing conf, so a camera installed before keeps its `FEC=`
+    line until it is edited.
+  - Its writes are live and not saved, but any later save from the settings
+    page saves them with it (venc snapshots its whole running config).
+  - `now_link.conf` needs no change for it. It logs each write to stdout
+    (discarded), and venc going away or refusing to `/tmp/wbn_venc.log`.
 - **The settings page** is the camera's own address: `http://10.5.0.1/`
   through the tunnel, or its LAN address on the bench. The bundle's
   `/usr/share/www/dashboard.html` replaces venc's built-in page (venc serves

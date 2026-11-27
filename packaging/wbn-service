@@ -1,8 +1,11 @@
 #!/bin/sh
-# The camera's CRSF RC relay, installed as S97wbn-rc, or its MSP OSD,
-# installed as S98wbn-osd: one script, and the name it runs under picks the
-# program (docs/DISTRIBUTION.md §4).
+# The camera's CRSF RC relay, installed as S97wbn-rc, its MSP OSD, installed
+# as S98wbn-osd, or its venc adaptor, installed as S97wbn-venc: one script,
+# and the name it runs under picks the program (docs/DISTRIBUTION.md §4).
 #
+# - wbn_venc (D40) has no mode and no UART: it runs whenever it is installed,
+#   with --fec-auto when wbn_venc.conf says FEC=auto. The points below about
+#   modes, UARTs and waybeam_hub are for the other two.
 # - The mode (wbn_mode.conf, MODE=) decides what each one runs: wbnow (RC
 #   from the ground drawn by wbn_rc, no UART), fc (the FC's OSD on UART, RC
 #   off), mixed (RC to UART, wbn_rc draws it with the UART's telemetry), off.
@@ -30,7 +33,8 @@
 case "$(basename "$0")" in
 	*wbn-rc) NAME=wbn_rc OTHER=wbn_osd ;;
 	*wbn-osd) NAME=wbn_osd OTHER=wbn_rc ;;
-	*) echo "run as S97wbn-rc or S98wbn-osd"; exit 1 ;;
+	*wbn-venc) NAME=wbn_venc OTHER= ;;
+	*) echo "run as S97wbn-rc, S98wbn-osd or S97wbn-venc"; exit 1 ;;
 esac
 DIR=/etc/waybeam-now
 CONF=$DIR/$NAME.conf
@@ -48,13 +52,10 @@ uart_of() { (UART=; [ -f "$DIR/$1.conf" ] && . "$DIR/$1.conf"; echo "$UART"); }
 loop_alive() { p=$(cat "/tmp/$1.loop.pid" 2>/dev/null) && [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
 running() { pidof "$1" >/dev/null 2>&1 || loop_alive "$1"; }
 
-start() {
-	[ -f "$CONF" ] || { echo "$NAME: no $CONF"; return 1; }
-	MSP_UDP=  # wbn_osd only, and absent from a conf installed before it
-	. "$CONF"
-	[ "$NAME" = wbn_osd ] || MSP_UDP=
-	OSD=     # wbn_rc --osd
-	LOCAL=   # wbn_osd --bind 127.0.0.1 --grid 53x20, after ARGS so they win
+# What wbn_rc and wbn_osd run as, from the mode and their confs (UART, OSD,
+# MSP_UDP, LOCAL), and every reason for either not to start. wbn_venc has
+# neither a mode nor a UART and skips it.
+rc_osd_checks() {
 	# shellcheck disable=SC2046 # MODE and a UART path: no spaces
 	set -- $(mode_of)
 	MODE=$1
@@ -90,6 +91,17 @@ start() {
 		echo "$NAME: $OTHER already uses $UART, not starting"
 		return 1
 	fi
+	return 0
+}
+
+start() {
+	[ -f "$CONF" ] || { echo "$NAME: no $CONF"; return 1; }
+	MSP_UDP=  # wbn_osd only, and absent from a conf installed before it
+	. "$CONF"
+	[ "$NAME" = wbn_osd ] || MSP_UDP=
+	OSD=     # wbn_rc --osd
+	LOCAL=   # wbn_osd --bind 127.0.0.1 --grid 53x20, after ARGS so they win
+	[ "$NAME" = wbn_venc ] || rc_osd_checks || return 1
 	if loop_alive "$NAME"; then
 		# A stop that timed out: the program still has its SIGTERM and will end.
 		[ -f "$STOPFLAG" ] && { echo "$NAME: still stopping (stop failed), not starting"; return 1; }
@@ -100,7 +112,14 @@ start() {
 		echo "$NAME: already runs outside its service, not starting"
 		return 1
 	fi
-	if [ "$NAME" = wbn_rc ]; then
+	if [ "$NAME" = wbn_venc ]; then
+		set --
+		case "${FEC:-auto}" in
+			auto) set -- --fec-auto ;;
+			keep) ;;
+			*) echo "$NAME: FEC=\"$FEC\" in $CONF is not auto or keep, not starting"; return 1 ;;
+		esac
+	elif [ "$NAME" = wbn_rc ]; then
 		set --
 		[ -n "$UART" ] && set -- --uart "$UART"
 		[ -n "$OSD" ] && set -- "$@" --osd

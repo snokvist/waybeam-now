@@ -76,33 +76,6 @@ static int font_load(const char* const path[2], int cell_w, int cell_h, osd_font
   return r;
 }
 
-// GET path from venc into b (NUL-terminated, possibly truncated): the whole
-// answer within 500 ms. The length read, 0 when venc did not answer.
-static size_t venc_get(const struct sockaddr_in* venc, const char* path, char* b, size_t cap) {
-  size_t n = 0;
-  const int s = socket(AF_INET, SOCK_STREAM, 0);
-  if (s >= 0) {
-    const uint64_t until = wbn_now_us() + 500000u;
-    struct timeval tv = {0, 300000};
-    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
-    char req[128];
-    const int rl = snprintf(req, sizeof req, "GET %s HTTP/1.0\r\nHost: localhost\r\n\r\n", path);
-    if (!connect(s, (const struct sockaddr*)venc, sizeof *venc) && send(s, req, (size_t)rl, MSG_NOSIGNAL) == rl) {
-      for (uint64_t now; n < cap - 1 && (now = wbn_now_us()) < until;) {
-        tv.tv_usec = (suseconds_t)(until - now);  // each read waits only for what is left
-        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-        const ssize_t k = recv(s, b + n, cap - 1 - n, 0);
-        if (k <= 0) break;
-        n += (size_t)k;
-      }
-    }
-    close(s);
-  }
-  b[n] = 0;
-  return n;
-}
-
 static int size_ok(int w, int h) { return w > 0 && h > 0 && w <= VIDEO_MAX && h <= VIDEO_MAX; }
 
 // The size venc encodes: /api/v1/modes encode_width/encode_height (what the
@@ -112,7 +85,7 @@ static int size_ok(int w, int h) { return w > 0 && h > 0 && w <= VIDEO_MAX && h 
 // REQUESTED and can be larger than what is encoded.
 static int venc_size(const struct sockaddr_in* venc, int* w, int* h) {
   char b[16384];
-  if (venc_get(venc, "/api/v1/modes", b, sizeof b)) {
+  if (wbn_http_get(venc, "/api/v1/modes", b, sizeof b)) {
     static const char kW[] = "\"encode_width\":", kH[] = "\"encode_height\":";
     const char* ew = strstr(b, kW);
     const char* eh = strstr(b, kH);
@@ -121,7 +94,7 @@ static int venc_size(const struct sockaddr_in* venc, int* w, int* h) {
                  ? 0
                  : -1;
   }
-  if (!venc_get(venc, "/api/v1/config", b, sizeof b)) return -1;
+  if (!wbn_http_get(venc, "/api/v1/config", b, sizeof b)) return -1;
   const char* v = strstr(b, "\"video0\"");
   const char* z = v ? strstr(v, "\"size\"") : NULL;
   if (!z || !(z = strchr(z + 6, '"'))) return -1;
@@ -183,19 +156,13 @@ int main(int argc, char** argv) {
   }
   int vw = 0, vh = 0;
   struct sockaddr_in venc;
-  memset(&venc, 0, sizeof venc);
-  venc.sin_family = AF_INET;
-  char vhost[64];
-  unsigned vport = 0;
   if ((!udp_port == !uart) || udp_port > 65535 || (!font_path[0] && !font_path[1]) || !baud || hz < 4 || hz > 50 || !stats_s || cols < 1 ||
       rows < 1 || cols > DP_COLS_MAX || rows > DP_ROWS_MAX || max_k < 0 ||
       (video && (sscanf(video, "%5dx%5d", &vw, &vh) != 2 || !size_ok(vw, vh))) ||
-      sscanf(venc_arg, "%63[^:]:%u", vhost, &vport) != 2 || !vport || vport > 65535 ||
-      inet_pton(AF_INET, vhost, &venc.sin_addr) != 1 || (keepalive && !uart)) {
+      wbn_inet_parse(venc_arg, &venc) || (keepalive && !uart)) {
     usage();
     return 2;
   }
-  venc.sin_port = htons((uint16_t)vport);
 
   sigset_t wait_mask;
   wbn_signals(&wait_mask);

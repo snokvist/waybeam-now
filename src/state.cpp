@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "state.h"
 
+#include "now/link.h"
+
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -119,11 +121,23 @@ std::optional<uint8_t> parse_channel(const std::string& text) {
   return uint8_t(*v);
 }
 
+std::optional<uint8_t> parse_cap(const std::string& text) {
+  const auto t = value_of(text);
+  const auto v = t ? whole_number(*t, 10) : std::nullopt;
+  for (uint8_t m = 0; v && m < kNumModes; m++)
+    if (kModes[m].cap_kbps == *v) return m;
+  return std::nullopt;
+}
+
 std::optional<uint16_t> read_link_id(const std::string& dir, bool* bad) {
   return read_value<uint16_t>(dir, "link_id", parse_link_id, bad);
 }
 std::optional<uint8_t> read_channel(const std::string& dir, bool* bad) {
   return read_value<uint8_t>(dir, "channel", parse_channel, bad);
+}
+
+std::optional<uint8_t> read_mode(const std::string& dir, bool* bad) {
+  return read_value<uint8_t>(dir, "cap", parse_cap, bad);
 }
 
 bool write_link_id(const std::string& dir, uint16_t id, std::string* err) {
@@ -132,6 +146,10 @@ bool write_link_id(const std::string& dir, uint16_t id, std::string* err) {
 
 bool write_channel(const std::string& dir, uint8_t ch, std::string* err) {
   return write_file(dir, "channel", std::to_string(ch) + "\n", err);
+}
+
+bool write_mode(const std::string& dir, uint8_t mode, std::string* err) {
+  return write_file(dir, "cap", std::to_string(kModes[mode].cap_kbps) + "\n", err);
 }
 
 bool write_pick(const std::string& dir, uint8_t ch, uint16_t id, std::string* err) {
