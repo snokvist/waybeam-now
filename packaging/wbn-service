@@ -114,7 +114,7 @@ start() {
 	fi
 	if [ "$NAME" = wbn_venc ]; then
 		set --
-		[ "${FEC:-keep}" = auto ] && set -- --fec-auto
+		[ "${FEC:-auto}" = auto ] && set -- --fec-auto
 	elif [ "$NAME" = wbn_rc ]; then
 		set --
 		[ -n "$UART" ] && set -- --uart "$UART"

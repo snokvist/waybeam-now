@@ -158,7 +158,7 @@ so they need only libc and libdl. Strip them as now_link.
 
 ### wbn_venc
 The same build directories again, C only and libc only: `--target wbn_venc`.
-Not cross-built or sized yet.
+- **Size:** 9.6 KB stripped (CV610, musl, 2026-11-27).
 
 ### The bundles
 ```
@@ -331,10 +331,12 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     in the 8 mode and 2200 in the 12 mode, from now_link's first statement
     on: another value is put back within 10 s. Each mode's air is counted
     with its size (ARCHITECTURE §3).
-  - `/etc/waybeam-now/wbn_venc.conf`: `FEC="keep"` (the default) leaves
-    venc's FEC alone; `FEC="auto"` turns it off once the link has been up
-    10 s and on again when it goes down. `ARGS="--fec-hold-s N"` changes
-    the 10 s.
+  - `/etc/waybeam-now/wbn_venc.conf`: `FEC="auto"` (the default since
+    BENCH B3, operator 2026-11-27) turns venc's FEC off once the link has
+    been up 10 s and on again when it goes down; `FEC="keep"` leaves it
+    alone. `ARGS="--fec-hold-s N"` changes the 10 s. `install.sh` keeps a
+    camera's existing conf, so a camera installed before keeps its `FEC=`
+    line until it is edited.
   - Its writes are live and not saved, but any later save from the settings
     page saves them with it (venc snapshots its whole running config).
   - `now_link.conf` needs no change for it. It logs each write to stdout

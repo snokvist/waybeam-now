@@ -67,7 +67,7 @@ Not runnable yet: needs the rate loop and an attenuator.
 
 ### The 12 mode (D39, D40): cells B1 to B3
 
-B1 run 2026-11-27 on the RTL8812CU and the camera's RTL8733BU; MCS3 stays (operator). B2 and B3 run 2026-11-27 (`## Results`); B3's default is the operator's to rule.
+B1 run 2026-11-27 on the RTL8812CU and the camera's RTL8733BU; MCS3 stays (operator). B2 and B3 run 2026-11-27 (`## Results`); `FEC=auto` is the default since B3 (operator).
 
 - **B1: saturated 2200-byte unicast.** Cell 2 with `--len 2200`, the 12
   mode's standard datagram, at MCS3, 4 and 5 (and MCS2 for the record), each
@@ -2114,3 +2114,4 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - One camera, one ground, two runs per arm, a static scene.
   - The mute keeps the ground's ACKs.
 - **Verdict:** the kill line (`auto` more broken frames than always-on beyond the spread between two runs of the same arm) is **not crossed** at this bench's resolution: one frame in four `auto` runs, against `auto`'s own run-to-run spread of 0–1, and lost at a moment when FEC was on in both arms. `auto` cut the parity on the air by two thirds (50–55/s against 149–170/s). D40 has `auto` become the default once B3 shows it working; the operator rules.
+- **Ruling (operator, 2026-11-27):** `FEC=auto` is the default; `packaging/wbn_venc.conf` ships it.

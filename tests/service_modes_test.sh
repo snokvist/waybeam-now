@@ -61,7 +61,9 @@ expect "a mode overrides the confs' own UART lines" 2 \
 # wbn_venc (D40): in every mode, off included; --fec-auto only when its conf says so.
 SVC=S97wbn-venc
 mode off ""
-expect "wbn_venc in mode off, FEC=keep: no option" 1 "wbn_venc |"
+expect "wbn_venc in mode off, the shipped FEC=auto: --fec-auto" 1 "wbn_venc --fec-auto|"
+sed -i 's|^FEC=.*|FEC="keep"|' "$T/etc/wbn_venc.conf"
+expect "wbn_venc, FEC=keep: no option" 1 "wbn_venc |"
 sed -i 's|^FEC=.*|FEC="auto"|; s|^ARGS=.*|ARGS="--fec-hold-s 20"|' "$T/etc/wbn_venc.conf"
 expect "wbn_venc, FEC=auto: --fec-auto, then ARGS" 1 "wbn_venc --fec-auto --fec-hold-s 20|"
 exit $fail
