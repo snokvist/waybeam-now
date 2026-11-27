@@ -67,7 +67,7 @@ Not runnable yet: needs the rate loop and an attenuator.
 
 ### The 12 mode (D39, D40): cells B1 to B3
 
-Not run. ARCHITECTURE §3's 12 mode figures are estimates until B1.
+B1 run 2026-11-27 on one saturating sender, the RTL8812CU (`## Results`). B2 and B3 not run.
 
 - **B1: saturated 2200-byte unicast.** Cell 2 with `--len 2200`, the 12
   mode's standard datagram, at MCS3, 4 and 5 (and MCS2 for the record), each
@@ -1984,3 +1984,38 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - CRSF RC from socket A at 50 Hz, t = 12–32 s: the ground's RC slot sent 50/s, and the camera's `rc.delivered` and `tun.rx_pkts` rose 47–50/s in exactly those seconds.
   - Socket B, another port, t = 38–48 s: 500 frames counted as `in.bad`; nothing sent, nothing at the camera.
   - The return path: busybox `tftp` on the camera to 10.5.0.2:14550 reached socket A (7 packets, its retries).
+
+### 2026-11-27 cell B1: the 12 mode's 2200-byte datagram, saturated (RTL8812CU → MT7612U and RTL8812AU)
+- **Adapters:**
+  - sender: RTL8812CU `0bda:c812@5-1` (`--tx-report`);
+  - responders: MT7612U `0e8d:7612@1-3` and RTL8812AU `0bda:8812@2-1`;
+  - and the 8812AU as sender toward the MT7612U at MCS3.
+  - ch36, −40 qdB both ends, 15 s senders, near field, commit `914eaac`. RSSI −29 to −32 dBm at the sender, −52 at the MT7612U, −44 at the 8812AU.
+  - The 8733BU (in the .142 camera), the 8812BU and the 8812EU were not on the host. The three faster MCS3 senders of cell 2 are not measured.
+- **Raw logs:** `bench/logs/2026-11-27-B1-8812cu-8812au/`, `…-8812cu-mt7612u/` and `…-8812cu-mt7612u-seq/`.
+  - The `-seq` directory has one MT7612U receiver for 420 s, with the senders one after another. Its per-second windows agree with the sender's receipts within 1 % in all twelve runs.
+  - The 8812AU's second bring-up failed (`rtw_read(0d44)` `LIBUSB_ERROR_IO`); that pair is in `failed/` and was rerun.
+- **Numbers**, Mbit/s delivered by the sender's receipts (`tools/summarize.py`; MCS3 recounted from the per-second lines). 8812CU → MT7612U:
+
+  | MCS | 1400 B | 2200 B | 2200 over 1400 | Air at 12 Mbit/s, 2200 B |
+  |---|---|---|---|---|
+  | 2 | 12.6 | 13.8 | +9 % | 87 % |
+  | 3 | 15.3, 15.2 | 17.2, 17.4, 17.2 | +13 % | 69–70 % |
+  | 4 | 20.0 | 23.6 | +18 % | 51 % |
+  | 5 | 23.3 | 28.0 (121 lost: bound by the sender's offer) | — | at most 43 % |
+
+  - Every run: airings per frame 1.02–1.03, every frame at its set rate, no retry drops, worst chain 6 (MCS5 at 2200). What was not delivered expired in the chip at the 68 ms lifetime (receiver `lat_us` p50 69 ms).
+  - Per-second MCS3 at 2200: min 16.5, max 18.0.
+  - 8812CU → 8812AU at MCS3: 14.4 at 1400, **16.4 at 2200 (73 % of the air at 12 Mbit/s)**.
+  - 8812AU → MT7612U at MCS3: 17.2 at 1400 and 17.5 at 2200, 0 lost. These are bound by its own submission (1520 and 1000 frames/s offered; no BE fast retry, D10), so they are floors on what MCS3 carries, not saturation.
+  - The fixed cost per packet, from the 8812CU's MCS3 and MCS4 rates: about 0.3 ms (§3 estimated 0.19).
+- **Counterpart:**
+  - The 8812CU was cell 2's slowest MCS2/3 sender (16.6 at 1400 against 17.4 for the other three). Today it did 15.2 at 1400, 9 % under its own 2026-11-20 run toward an 8812BU.
+  - The responder moves MCS3 at 2200 by 1 Mbit/s (MT7612U 17.2–17.4, 8812AU 16.4).
+  - 17.2 is 69.8 % of the air: three of the four MCS3 runs at 2200 sit within 0.2 Mbit/s of the line.
+  - One unit of each, near field, ch36. Three runs at MCS3 2200 (plus one toward the 8812AU), two at 1400, one at every other rate.
+  - The 8733BU, the camera's chip, is not measured.
+- **Verdict:**
+  - Kill line 1, MCS3 under 17.2 Mbit/s at 2200 bytes: **on the line.** Not crossed toward the MT7612U (17.2, 17.4, 17.2), crossed toward the 8812AU (16.4). Neither a pass nor a kill; for the operator.
+  - Kill line 2, 2200 bytes no faster than 1400: **not crossed.** +12 to +14 % at MCS3 on the same pair, +9 to +18 % across MCS2–4.
+  - §3's 2200-byte air estimate is overturned: 61 % at MCS3 estimated, 69–73 % measured; 44 % → 51 % at MCS4. §3 and the §9 row are changed with this entry.

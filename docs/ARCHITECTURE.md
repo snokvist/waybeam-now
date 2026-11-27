@@ -114,22 +114,27 @@ rate drains a frame faster and uses less air, for less signal margin.
 | 12 Mbit/s | 12000 kbit/s | MCS3 |
 
 Each mode has a standard datagram: 1400 bytes for 8, 2200 for 12, held on
-the camera by `wbn_venc` (D40). The air the 12 mode uses with its 2200
-bytes is an **estimate, not a measurement:** about 0.19 ms of each packet
-is fixed cost (preamble, ACK, backoff), and a 2200-byte datagram spreads it
-over 1.6 times the payload. The 1400-byte column is from the measured
-saturated rates above.
+the camera by `wbn_venc` (D40). Some of each packet's air is fixed cost
+(preamble, ACK, backoff), and a 2200-byte datagram spreads it over 1.6
+times the payload. Before B1 that cost was estimated at 0.19 ms. BENCH
+cell B1 (2026-11-27) measured the 2200-byte column on one sender, the
+RTL8812CU, the slowest MCS3 sender of cell 2, and found nearer 0.3 ms
+there, so the estimate was optimistic (it gave 77, 61, 44 and 35 % for
+MCS2–5 at 2200 bytes). The last column is the other three chips at 1400
+bytes, from cell 2's saturated rates above.
 
-| Rate | Air used at 12 Mbit/s, 2200 B (estimate) | With 1400 B (measured saturated) |
-|---|---|---|
-| MCS2 | ~77 % | 86 % |
-| MCS3 | ~61 % | 69 % |
-| MCS4 | ~44 % | 51 % |
-| MCS5 | ~35 % | 42 % |
+| Rate | Air used at 12 Mbit/s: 8812CU, 2200 B (B1) | 8812CU, 1400 B (B1) | Other three, 1400 B (cell 2) |
+|---|---|---|---|
+| MCS2 | 87 % | 95 % | 86 % |
+| MCS3 | 69–73 % | 78–83 % | 69 % |
+| MCS4 | 51 % | 60 % | 51 % |
+| MCS5 | at most 43 % (sender-bound) | at most 52 % (sender-bound) | 42 % |
 
 MCS2 is over the 70 % of air a listed rate may use at either size, so it is
-out of the 12 mode. At 1400 bytes MCS3 would be within a point of that
-line, which is why the 12 mode has its own size and why the size is held.
+out of the 12 mode. MCS3 at 2200 bytes is on that line: 69–70 % toward an
+MT7612U, 73 % toward an RTL8812AU (BENCH 2026-11-27 B1, not yet ruled on).
+On the same pair 2200 bytes carries 12–14 % more than 1400 at MCS3, which
+is why the 12 mode has its own size and why the size is held.
 
 The size also sets the camera's work, which goes by the frame: one send
 call, one USB transfer and its interrupts, and one ACK for each. 12 Mbit/s
@@ -140,8 +145,8 @@ interrupts and airtime at each size are BENCH cell B2's to measure.
 
 Counterparts: blind video at MCS3 has about 3 dB less margin than at MCS2;
 a longer frame is more likely to take a bit error at range (BENCH
-2026-11-21, D27's counterpart); and the mode is not benched (BENCH.md cell
-B1).
+2026-11-21, D27's counterpart); and B1 saturated one sender, the 8812CU:
+the 8733BU, 8812BU and 8812EU at 2200 bytes are not measured.
 
 A link that cannot hold its home rate breaks up rather than slows down
 (D11). If the attenuator (cell 6) shows a useful band where MCS4 fails and
@@ -513,7 +518,7 @@ vendored commit (`third_party/README.md`).
 | One row per camera, its strongest channel | A camera is on one channel, and D30 ids are unique. Bench 2026-11-22: the RTL8812EU camera near the ground was also heard 25-30 dB weaker at +60 MHz (channel 112 for 100) by both the MT7612U and the RTL8812CU ground, so the scan lists the camera once, on its strongest channel, and names the others (`also`) | Two cameras sharing an id, or a weak far camera whose real channel reads weaker than a leak elsewhere |
 | Scan dwell: 150 ms, the first 10 ms dropped | A camera sends a receipt every 25 ms, so a dwell hears about 5 of a camera on that channel even at 10 % loss; the whole scan is 25 dwells plus 25 retunes: 3.9 s without video on an RTL8812CU ground (retune at most 24 ms), but 24.7 s on the MT7612U, whose backend has no fast retune (each one a full channel set, up to 0.85 s) | A chip whose retune takes so long the dwell misses receipts, or a camera that misses no ground and sends fewer receipts |
 | Upgrade: a camera's first start draws a new id | A camera that ran with the shared default 5742 gets a random id at its first start on this build; its grounds find it by a scan and a pick. `--link-id 5742` in the camera's config, once, keeps the old id instead | Many deployed pairs to move at once |
-| The 12 mode's air (D39) | §3: about 61 % at MCS3 and 44 % at MCS4 with its 2200-byte datagrams (estimate); 69 % and 51 % at 1400 bytes, from cell 2's saturated rates | BENCH cell B1: 12 Mbit/s needs over 70 % of the air at MCS3 |
+| The 12 mode's air (D39) | §3: 69–73 % at MCS3 and 51 % at MCS4 with its 2200-byte datagrams, measured on the 8812CU (BENCH B1, 2026-11-27; the estimate was 61 % and 44 %); 69 % and 51 % at 1400 bytes, from cell 2's saturated rates | BENCH cell B1: 12 Mbit/s needs over 70 % of the air at MCS3. On the line on 2026-11-27: met toward the 8812AU (73 %), not toward the MT7612U (69–70 %) |
 | The 12 mode's swap is clean | from one frame to the next, nothing lost or reordered (`tests/link_test.cpp`: no radio) | BENCH cell B2: a swap damages a frame other than through the IDR it causes, or control p99 passes 10 ms at home MCS4 |
 | venc's FEC following the link (D40) | off by default (`FEC=keep`) until it is verified, then `auto`; the images ship with FEC on, and D33 was ruled with it on | BENCH cell B3: `auto` shows more broken frames than always-on beyond run-to-run spread |
 | FEC hold-off | 10 s up without a break (`--fec-hold-s`) | A link that flaps slower than the hold-off, at an IDR per toggle on Star6E and Maruko |
