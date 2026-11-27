@@ -3,12 +3,14 @@
 // statement in (docs/WIRE.md §9), venc's HTTP API out; what it wants venc
 // set to is venc_rule.h. It is outside the link (D3, D8).
 //
-// - Until the first statement it does nothing: no now_link, no change.
+// - It acts only while statements come (now_link runs): none yet, or none
+//   for kStaleUs, and venc is left alone.
 // - It reads the fields back before a write and every kCheckUs, and writes
 //   only those that differ, through /api/v1/live/set (applied at once, never
 //   saved). A restarted venc is put right, and a value venc has is not
 //   written again (a bitrate write is an IDR on Star6E).
-// - While venc does not answer, or refuses, it tries again every kRetryUs.
+// - A venc that does not answer is asked again every kRetryUs; a write it
+//   refuses waits for the next read-back, and is logged once.
 #define _GNU_SOURCE  // ppoll
 #include <errno.h>
 #include <inttypes.h>
@@ -29,6 +31,7 @@
 
 #define kCheckUs 10000000u
 #define kRetryUs 1000000u
+#define kStaleUs 1000000u  // ten statements missed (WIRE §9: one every 100 ms)
 
 // The value in venc's answer to /api/v1/get?FIELD, `{"ok":true,"data":
 // {"field":"...","value":V}}`: a number, or true/false as 1/0. -1: no answer,
@@ -47,28 +50,48 @@ static long venc_value(const struct sockaddr_in* venc, const char* field) {
   return end == v || n < 0 ? -1 : n;
 }
 
-// Reads what venc has and writes what differs from the rule. 1: venc has
-// it all now; 0: it did not answer, or refused the write.
+static int refusing;  // a refusal has been logged since venc last had it all
+
+// One /api/v1/live/set of `set` ("a=1&b=2"). 1: taken; 0: refused; -1: no answer.
+static int venc_set(const struct sockaddr_in* venc, const char* set) {
+  char q[160], b[512];
+  snprintf(q, sizeof q, "/api/v1/live/set?%s", set);
+  if (!wbn_http_get(venc, q, b, sizeof b)) return -1;
+  if (strstr(b, "\"ok\":true")) {
+    printf("{\"ev\":\"set\",\"q\":\"%s\"}\n", set);
+    fflush(stdout);
+    return 1;
+  }
+  const char* body = strstr(b, "\r\n\r\n");
+  if (!refusing) fprintf(stderr, "wbn_venc: venc refused %s: %.200s\n", set, body ? body + 4 : b);
+  refusing = 1;
+  return 0;
+}
+
+// Reads what venc has and writes what differs from the rule: the bitrate and
+// payload size in one write, FEC in its own (venc checks a write as a whole,
+// so a refused FEC must not hold back the bitrate). 1: venc has it all;
+// 0: it refused a write; -1: it did not answer (a failed read ends it).
 static int venc_sync(const struct sockaddr_in* venc, const venc_rule* r) {
-  char q[160] = "/api/v1/live/set?";
-  const size_t q0 = strlen(q);
-  size_t n = q0;
-  long bitrate = 0, fec = 0, payload;  // the first read that fails ends it: a venc that is away is asked once
-  if (r->bitrate_kbps && (bitrate = venc_value(venc, "video0.bitrate")) < 0) return 0;
-  if (r->fec >= 0 && (fec = venc_value(venc, "outgoing.fec")) < 0) return 0;
-  if ((payload = venc_value(venc, "outgoing.max_payload_size")) < 0) return 0;
+  char q[128] = "";
+  size_t n = 0;
+  long bitrate = 0, fec, payload;
+  if (r->bitrate_kbps && (bitrate = venc_value(venc, "video0.bitrate")) < 0) return -1;
+  if ((payload = venc_value(venc, "outgoing.max_payload_size")) < 0) return -1;
   if ((uint32_t)bitrate != r->bitrate_kbps)
     n += (size_t)snprintf(q + n, sizeof q - n, "video0.bitrate=%" PRIu32 "&", r->bitrate_kbps);
-  if (r->fec >= 0 && fec != r->fec) n += (size_t)snprintf(q + n, sizeof q - n, "outgoing.fec=%s&", r->fec ? "true" : "false");
   if (payload != venc_payload(r->bitrate_kbps))
     n += (size_t)snprintf(q + n, sizeof q - n, "outgoing.max_payload_size=%d&", venc_payload(r->bitrate_kbps));
-  if (n == q0) return 1;
-  q[n - 1] = 0;  // the last '&'
-  char b[512];
-  const int ok = wbn_http_get(venc, q, b, sizeof b) && strstr(b, "\"ok\":true");
-  if (ok) printf("{\"ev\":\"set\",\"q\":\"%s\"}\n", q + q0);
-  else fprintf(stderr, "wbn_venc: venc refused %s: %.200s\n", q + q0, b);
-  fflush(stdout);
+  if (n) q[n - 1] = 0;  // the last '&'
+  int ok = n ? venc_set(venc, q) : 1;
+  if (ok >= 0 && r->fec >= 0) {
+    if ((fec = venc_value(venc, "outgoing.fec")) < 0) return -1;
+    if (fec != r->fec) {
+      const int f = venc_set(venc, r->fec ? "outgoing.fec=true" : "outgoing.fec=false");
+      if (f < ok) ok = f;
+    }
+  }
+  if (ok == 1) refusing = 0;
   return ok;
 }
 
@@ -84,7 +107,8 @@ static void usage(void) {
 
 int main(int argc, char** argv) {
   const char *name = NOW_STATEMENT_SOCKET, *venc_arg = "127.0.0.1:80";
-  int fec_auto = 0;
+  int fec_auto = 0, hold_given = 0;
+  char* end;
   unsigned fec_hold_s = kVencFecHoldS;
   for (int i = 1; i < argc; i++) {
     const char* a = argv[i];
@@ -93,7 +117,12 @@ int main(int argc, char** argv) {
       continue;
     }
     if (i + 1 >= argc) return usage(), 2;
-    if (!strcmp(a, "--fec-hold-s")) fec_hold_s = (unsigned)strtoul(argv[++i], NULL, 10);
+    if (!strcmp(a, "--fec-hold-s")) {
+      const unsigned long v = strtoul(argv[++i], &end, 10);
+      if (*end || !v || v > 3600) return usage(), 2;
+      fec_hold_s = (unsigned)v;
+      hold_given = 1;
+    }
     else if (!strcmp(a, "--statement")) name = argv[++i];
     else if (!strcmp(a, "--venc")) venc_arg = argv[++i];
     else return usage(), 2;
@@ -102,7 +131,8 @@ int main(int argc, char** argv) {
   if (wbn_inet_parse(venc_arg, &venc)) return usage(), 2;
   struct sockaddr_un un;
   const size_t nl = strlen(name);
-  if (name[0] != '@' || nl < 2 || nl >= sizeof un.sun_path || !fec_hold_s || fec_hold_s > 3600) return usage(), 2;
+  if (name[0] != '@' || nl < 2 || nl >= sizeof un.sun_path || (hold_given && !fec_auto))
+    return usage(), 2;
 
   sigset_t wait_mask;
   wbn_signals(&wait_mask);
@@ -121,18 +151,24 @@ int main(int argc, char** argv) {
   fflush(stdout);
 
   uint64_t next = 0;  // when venc is next read back; 0: at once
-  int heard = 0;      // a statement has come: now_link runs
-  int synced = 1;     // the last read-back reached venc: one log line per outage
+  uint64_t last = 0;  // the last statement
+  int heard = 0;      // a statement within kStaleUs: now_link runs
+  int answered = 1;   // the last read-back reached venc: one log line per outage
   while (!wbn_stop) {
     const uint64_t now = wbn_now_us();
+    if (heard && now - last >= kStaleUs) {
+      heard = 0;
+      fprintf(stderr, "wbn_venc: no statement for %u ms: venc left alone\n", kStaleUs / 1000);
+    }
     if (heard && now >= next) {
       const int ok = venc_sync(&venc, &r);
-      if (ok != synced) fprintf(stderr, "wbn_venc: venc at %s %s\n", venc_arg, ok ? "answers again" : "does not answer or refuses");
-      synced = ok;
-      next = wbn_now_us() + (ok ? kCheckUs : kRetryUs);  // from the sync's end: a venc that hangs is not asked back to back
+      if ((ok >= 0) != answered) fprintf(stderr, "wbn_venc: venc at %s %s\n", venc_arg, ok >= 0 ? "answers again" : "does not answer");
+      answered = ok >= 0;
+      next = wbn_now_us() + (ok < 0 ? kRetryUs : kCheckUs);  // from the sync's end: a venc that hangs is not asked back to back
     }
     struct pollfd p = {fd, POLLIN, 0};
-    const uint64_t t = wbn_now_us(), wait = next > t ? next - t : 0;
+    const uint64_t t = wbn_now_us(), until = next < last + kStaleUs ? next : last + kStaleUs;
+    const uint64_t wait = until > t ? until - t : 0;
     const struct timespec ts = {(time_t)(wait / 1000000u), (long)(wait % 1000000u) * 1000};
     if (ppoll(&p, 1, heard ? &ts : NULL, &wait_mask) < 0 && errno != EINTR) {  // no statement yet: no timer
       fprintf(stderr, "wbn_venc: ppoll: %s\n", strerror(errno));
@@ -143,7 +179,8 @@ int main(int argc, char** argv) {
     for (ssize_t n; (n = recv(fd, b, sizeof b, 0)) > 0;) {
       now_statement s;
       if (!now_statement_decode(b, (size_t)n, &s)) continue;
-      if (venc_rule_statement(&r, s.link_up, s.capacity_kbps, wbn_now_us())) next = 0;
+      last = wbn_now_us();
+      if (venc_rule_statement(&r, s.link_up, s.capacity_kbps, last) || !heard) next = 0;
       heard = 1;
     }
   }

@@ -26,7 +26,6 @@
 // wbn0, for an app without root; now_link_run (D38) is the link as a call.
 #include <netinet/in.h>
 #include <poll.h>
-#include <signal.h>
 #include <sys/eventfd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -67,9 +66,6 @@ namespace {
 constexpr uint64_t kReceiptIntervalUs = Link::kReceiptIntervalMs * 1000;
 constexpr uint64_t kStatementIntervalUs = 100000;  // WIRE §9
 
-// --mute-usr1 (bench, BENCH cell B3): SIGUSR1 turns the receipts off and on.
-volatile sig_atomic_t g_usr1_muted = 0;
-void on_usr1(int) { g_usr1_muted = !g_usr1_muted; }
 
 struct Opts {
   std::string adapter;
@@ -330,6 +326,8 @@ const char* resolve_state(Opts* o, bool* saved, Logger& lg) {
 
 }  // namespace
 
+volatile std::sig_atomic_t now_link_receipts_off = 0;
+
 int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   Opts o;
   if (!parse(argc, argv, &o)) {
@@ -344,10 +342,6 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   if (!o.ear.empty() && (spec.fd >= 0) != (ear_spec.fd >= 0)) {
     std::fprintf(stderr, "--adapter and --ear are both fd:N or both VID:PID (D38)\n");
     return 64;
-  }
-  if (o.mute_usr1) {
-    g_usr1_muted = 0;
-    signal(SIGUSR1, on_usr1);
   }
   auto logger = std::make_shared<Logger>();
   bool id_saved = false;
@@ -688,7 +682,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     bool usr1_muted = false;
     while (!stop) {
       const uint64_t now = now_us();
-      if (o.mute_usr1 && bool(g_usr1_muted) != usr1_muted) {
+      if (o.mute_usr1 && bool(now_link_receipts_off) != usr1_muted) {
         usr1_muted = !usr1_muted;
         std::printf("{\"ev\":\"mute\",\"on\":%s,\"t_us\":%" PRIu64 "}\n", usr1_muted ? "true" : "false", now);
         std::fflush(stdout);
@@ -1131,6 +1125,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       if (mode_set) {
         std::string e;
         // Not kept: the mode holds until a restart, which starts in the stored one.
+        // Its fsync blocks this thread once per MODE, as write_channel's does per jump.
         if (!write_mode(o.state, *mode_set, &e)) logger->error("mode: {}/cap cannot be kept ({})", o.state, e);
         std::printf("{\"ev\":\"mode\",\"what\":\"set\",\"cap\":%u}\n", kModes[*mode_set].cap_kbps);
         std::fflush(stdout);
@@ -1241,8 +1236,8 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     for (size_t i = 0; i < stmt_out.size(); i++) {
       const auto& so = stmt_out[i];
       stmt_sent += so.sent;
-      // D40: nobody listening on a camera's own socket (the last) is not a miss.
-      stmt_missed += (o.role == 0 && i + 1 == stmt_out.size() ? 0 : so.absent) + so.full + so.errors;
+      // D40: on a camera's own socket (the last), no listener or a full queue is not a miss.
+      stmt_missed += (o.role == 0 && i + 1 == stmt_out.size() ? 0 : so.absent + so.full) + so.errors;
     }
     {
     std::lock_guard<std::mutex> lk(st.mu);

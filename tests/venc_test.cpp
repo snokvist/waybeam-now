@@ -21,6 +21,8 @@ int main() {
     CHECK(venc_rule_statement(&r, 1, 12000, 5 * s) && r.bitrate_kbps == 12000);
     // The payload: each mode's standard datagram, the 8 mode's before any cap.
     CHECK(venc_payload(0) == 1400 && venc_payload(8000) == 1400 && venc_payload(12000) == 2200);
+    // Only D39's two caps are taken: anything else on the socket is not now_link's.
+    CHECK(!venc_rule_statement(&r, 1, 4000000, 6 * s) && !venc_rule_statement(&r, 1, 9000, 7 * s) && r.bitrate_kbps == 12000);
     CHECK(r.fec == -1);  // not asked to follow the link: never touched, up for any time
     CHECK(!venc_rule_statement(&r, 1, 12000, 60 * s) && r.fec == -1);
   }
@@ -47,6 +49,14 @@ int main() {
     CHECK(changes == 1 && r.fec == 0);
     // A mode change while up does not restart the hold-off.
     CHECK(venc_rule_statement(&r, 1, 12000, 215 * s) && r.fec == 0 && r.bitrate_kbps == 12000);
+  }
+  // A clock that reads 0 when the link comes up does not skip the hold-off.
+  {
+    venc_rule r;
+    venc_rule_init(&r, 1, kVencFecHoldS);
+    CHECK(venc_rule_statement(&r, 1, 8000, 0) && r.fec == 1);
+    CHECK(!venc_rule_statement(&r, 1, 8000, 9 * s) && r.fec == 1);
+    CHECK(venc_rule_statement(&r, 1, 8000, 11 * s) && r.fec == 0);
   }
   return check_done("venc");
 }

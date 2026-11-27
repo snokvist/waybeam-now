@@ -10,6 +10,8 @@ extern "C" {
 #endif
 
 enum { NOW_STATEMENT_LEN = 16 };
+// D39's two modes' caps: a statement's capacity_kbps while the link is up.
+enum { NOW_CAP_8_KBPS = 8000, NOW_CAP_12_KBPS = 12000 };
 // The abstract socket a camera's now_link always sends its statement to
 // (ARCHITECTURE D40); nobody listening costs one datagram every 100 ms.
 #define NOW_STATEMENT_SOCKET "@now-stmt"

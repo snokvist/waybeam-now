@@ -27,6 +27,8 @@ Design history before this repo: waybeam-p2p PR #23.
   - `receiver.h`: WIRE §7
   - `sender.h`: WIRE §8 + link up/down
   - `queue.h`: the stream queues, control, video and RC (drop-oldest bounds, deadlines, priority)
+  - `statement.h`: the capacity statement's reader (WIRE §9), plain C, shared
+    with `wbn_venc`
   - `link.h`: one end of the link without the radio (all of the above wired
     together; `now_link` and `now_bench` drive it)
 - `include/now/radio.h` and `src/radio.cpp` are the devourer glue, forked from

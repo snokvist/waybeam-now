@@ -114,7 +114,11 @@ start() {
 	fi
 	if [ "$NAME" = wbn_venc ]; then
 		set --
-		[ "${FEC:-auto}" = auto ] && set -- --fec-auto
+		case "${FEC:-auto}" in
+			auto) set -- --fec-auto ;;
+			keep) ;;
+			*) echo "$NAME: FEC=\"$FEC\" in $CONF is not auto or keep, not starting"; return 1 ;;
+		esac
 	elif [ "$NAME" = wbn_rc ]; then
 		set --
 		[ -n "$UART" ] && set -- --uart "$UART"

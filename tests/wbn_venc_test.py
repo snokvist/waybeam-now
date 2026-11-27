@@ -9,6 +9,7 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -16,6 +17,7 @@ import urllib.parse
 venc = {"video0.bitrate": 6000, "outgoing.fec": False, "outgoing.max_payload_size": 3000}  # as someone left it
 sets = []       # every /live/set query, in order
 answering = True
+refuse_fec = False  # venc refuses FEC writes (it does unless the stream is RTP over udp:// or unix://)
 
 
 def js(v):
@@ -35,7 +37,9 @@ class Venc(http.server.BaseHTTPRequestHandler):
             code, body = 200, '{"ok":true,"data":{"field":"%s","value":%s}}' % (q, js(venc[q]))
         elif path == "/api/v1/live/set":
             pairs = urllib.parse.parse_qsl(q)
-            if pairs and all(k in venc for k, _ in pairs):
+            if refuse_fec and any(k == "outgoing.fec" for k, _ in pairs):
+                code, body = 400, '{"ok":false,"error":{"code":"invalid","message":"fec needs rtp"}}'
+            elif pairs and all(k in venc for k, _ in pairs):
                 sets.append(q)
                 for k, v in pairs:
                     venc[k] = v == "true" if isinstance(venc[k], bool) else int(v)
@@ -63,13 +67,18 @@ def until(cond, s=3.0):
 
 
 def main():
-    global answering
+    global answering, refuse_fec
     srv = http.server.HTTPServer(("127.0.0.1", 0), Venc)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     name = "@wbn-venc-test-%d" % os.getpid()
+    err = tempfile.TemporaryFile(mode="w+")
     p = subprocess.Popen([sys.argv[1], "--fec-auto", "--fec-hold-s", "1", "--statement", name, "--venc",
                           "127.0.0.1:%d" % srv.server_port],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                         stdout=subprocess.DEVNULL, stderr=err)
+
+    def log_lines(word):
+        err.seek(0)
+        return sum(word in line for line in err)
     tx = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
 
     def statement(up, cap):
@@ -82,12 +91,12 @@ def main():
         # No statement: no now_link, and venc is left alone.
         time.sleep(0.2)
         check("no statement: nothing written", not sets)
-        # The first statement, the link down (a camera boots blind): FEC on and
-        # the standard payload, in one write; the bitrate left as venc has it,
-        # since no cap has been stated.
-        check("the first statement, down: FEC on and the 8 mode's payload",
+        # The first statement, the link down (a camera boots blind): the
+        # standard payload, then FEC on in a write of its own; the bitrate left
+        # as venc has it, since no cap has been stated.
+        check("the first statement, down: the 8 mode's payload, then FEC on",
               until(lambda: statement(0, 0) or venc["outgoing.fec"] is True) and
-              sets == ["outgoing.fec=true&outgoing.max_payload_size=1400"])
+              sets == ["outgoing.max_payload_size=1400", "outgoing.fec=true"])
         # Up in the 8 mode: the bitrate alone (FEC waits out its hold-off).
         check("the first cap: the bitrate, alone",
               until(lambda: statement(1, 8000) or venc["video0.bitrate"] == 8000) and sets[-1] == "video0.bitrate=8000" and
@@ -107,6 +116,33 @@ def main():
               until(lambda: statement(1, 8000) or venc["video0.bitrate"] == 8000) and
               sets[-1] == "video0.bitrate=8000&outgoing.max_payload_size=1400")
         check("down: FEC on at once", until(lambda: statement(0, 0) or venc["outgoing.fec"] is True, 1.0))
+        # venc refuses FEC: the bitrate and payload still go through, and a
+        # refusal that repeats every retry is logged once.
+        refuse_fec = True
+        check("FEC refused: the 12 mode's bitrate and payload still written",
+              until(lambda: statement(1, 12000) or venc["video0.bitrate"] == 12000) and
+              venc["outgoing.max_payload_size"] == 2200)
+        end = time.time() + 3.0  # up past the 1 s hold-off: FEC off wanted, refused at each 1 s retry
+        while time.time() < end:
+            statement(1, 12000)
+            time.sleep(0.1)
+        check("a repeated refusal is logged once", venc["outgoing.fec"] is True and log_lines("refused") == 1)
+        check("FEC still refused: a mode change reaches venc beside it",
+              until(lambda: statement(1, 8000) or venc["video0.bitrate"] == 8000) and
+              venc["outgoing.max_payload_size"] == 1400 and venc["outgoing.fec"] is True)
+        refuse_fec = False
+        # now_link stops: with no statement for 1 s venc is left alone, so a
+        # value set by hand stays; the next statement puts it right at once.
+        answering = False
+        time.sleep(1.5)
+        venc["video0.bitrate"] = 5000
+        answering = True
+        n = len(sets)
+        time.sleep(2.0)
+        check("no statement: venc left alone", venc["video0.bitrate"] == 5000 and len(sets) == n and
+              log_lines("no statement") == 1)
+        check("statements again: put right at once",
+              until(lambda: statement(1, 8000) or venc["video0.bitrate"] == 8000, 1.0))
     finally:
         p.terminate()
         check("stops on SIGTERM", p.wait(timeout=5) == 0)

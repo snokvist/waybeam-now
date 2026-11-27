@@ -42,7 +42,7 @@ enum class Drop : uint8_t {
 };
 
 struct Verdict {
-  // Command: the link command (D32), for the link itself, never an output.
+  // Command: a link command (WIRE §4: JUMP, D32; MODE, D39), for the link itself, never an output.
   enum class Kind : uint8_t { Drop, Deliver, Command, Receipt, Heard };
   Kind kind = Kind::Drop;
   Drop drop = Drop::None;

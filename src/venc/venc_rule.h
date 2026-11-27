@@ -16,6 +16,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "now/statement.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -24,7 +26,7 @@ enum { kVencFecHoldS = 10 /* ARCHITECTURE §9 */ };
 
 // The standard datagram for this bitrate: the 12 mode's above 8000 kbit/s,
 // else the 8 mode's, which also holds before the first cap.
-static inline int venc_payload(uint32_t bitrate_kbps) { return bitrate_kbps > 8000 ? 2200 : 1400; }
+static inline int venc_payload(uint32_t bitrate_kbps) { return bitrate_kbps > NOW_CAP_8_KBPS ? 2200 : 1400; }
 
 typedef struct {
   uint32_t bitrate_kbps;  // wanted video0.bitrate; 0: venc's own is left alone
@@ -45,10 +47,10 @@ static inline void venc_rule_init(venc_rule* r, int fec_auto, unsigned fec_hold_
 static inline int venc_rule_statement(venc_rule* r, int up, uint32_t cap_kbps, uint64_t now_us) {
   const uint32_t bitrate = r->bitrate_kbps;
   const int fec = r->fec;
-  if (cap_kbps) r->bitrate_kbps = cap_kbps;
+  if (cap_kbps == NOW_CAP_8_KBPS || cap_kbps == NOW_CAP_12_KBPS) r->bitrate_kbps = cap_kbps;  // any other is not now_link's
   if (!up) r->up_since_us = 0;
   else if (!r->up_since_us) r->up_since_us = now_us ? now_us : 1;
-  if (fec >= 0) r->fec = !up || (fec && now_us - r->up_since_us < r->fec_hold_us);
+  if (fec >= 0) r->fec = !up || (fec && (now_us < r->up_since_us || now_us - r->up_since_us < r->fec_hold_us));
   return r->bitrate_kbps != bitrate || r->fec != fec;
 }
 

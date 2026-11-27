@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // now_link as a call (ARCHITECTURE D38): an app runs the link in-process.
 #pragma once
+#include <csignal>
+
 #include <atomic>
 
 // Runs the link with the command line `argv` (as `now_link --help` lists it)
@@ -13,3 +15,8 @@
 // With --tun-udp, only the first local sender is served: send first, and
 // keep that socket for the run.
 int now_link_run(int argc, char** argv, std::atomic<bool>& stop);
+
+// Bench (BENCH B3): with --mute-usr1, this end's receipts are off while it is
+// nonzero. now_link's own main toggles it on SIGUSR1; an in-process caller
+// installs no handler and leaves it 0.
+extern volatile std::sig_atomic_t now_link_receipts_off;
