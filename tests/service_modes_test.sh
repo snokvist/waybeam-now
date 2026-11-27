@@ -17,10 +17,11 @@ for s in S97wbn-rc S98wbn-osd S97wbn-venc; do
 	sed -e "s|\([=\"]\)/tmp/|\1$T/tmp/|g" "$PKG/wbn-service" | sed -e "s|^DIR=.*|DIR=$T/etc|" -e "s|^DAEMON=.*|DAEMON=$T/bin/\$NAME|" > "$T/$s"
 done
 fail=0
-# Start both; the recorded arguments, sorted, with $T as T.
+SVC="S97wbn-rc S98wbn-osd"
+# Start those; the recorded arguments, sorted, with $T as T.
 run() {
 	rm -f "$T/args" "$T"/tmp/*
-	for s in S97wbn-rc S98wbn-osd; do sh "$T/$s" start > /dev/null; done
+	for s in $SVC; do sh "$T/$s" start > /dev/null; done
 	i=0
 	while [ $i -lt 20 ] && [ "$(cat "$T/args" 2>/dev/null | wc -l)" -lt "$1" ]; do sleep 0.1; i=$((i + 1)); done
 	sleep 0.2
@@ -58,16 +59,9 @@ mode wbnow ""
 expect "a mode overrides the confs' own UART lines" 2 \
 	"wbn_osd --msp-udp 14653 --font T/font.png --grid 60x22 --bind 127.0.0.1 --grid 53x20|wbn_rc --osd --bind 10.5.0.1|"
 # wbn_venc (D40): in every mode, off included; --fec-auto only when its conf says so.
-venc() {
-	rm -f "$T/args" "$T"/tmp/*
-	sh "$T/S97wbn-venc" start > /dev/null
-	i=0
-	while [ $i -lt 20 ] && [ ! -s "$T/args" ]; do sleep 0.1; i=$((i + 1)); done
-	got=$(tr '\n' '|' < "$T/args" 2>/dev/null)
-	if [ "$got" = "$2" ]; then echo "ok   $1"; else echo "FAIL $1: $got"; fail=1; fi
-}
+SVC=S97wbn-venc
 mode off ""
-venc "wbn_venc in mode off, FEC=keep: no option" "wbn_venc |"
+expect "wbn_venc in mode off, FEC=keep: no option" 1 "wbn_venc |"
 sed -i 's|^FEC=.*|FEC="auto"|; s|^ARGS=.*|ARGS="--fec-hold-s 20"|' "$T/etc/wbn_venc.conf"
-venc "wbn_venc, FEC=auto: --fec-auto, then ARGS" "wbn_venc --fec-auto --fec-hold-s 20|"
+expect "wbn_venc, FEC=auto: --fec-auto, then ARGS" 1 "wbn_venc --fec-auto --fec-hold-s 20|"
 exit $fail

@@ -1,21 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// wbn_venc's rule (src/venc/venc_rule.h, ARCHITECTURE D40): its caps are the
-// link's modes, the bitrate follows the stated cap and survives a link that
-// is down, and FEC follows the link with its hold-off.
+// wbn_venc's rule (src/venc/venc_rule.h, ARCHITECTURE D40): the bitrate
+// follows the stated cap and survives a link that is down, and FEC follows
+// the link with its hold-off.
 #include "check.h"
-#include "now/link.h"
 #include "venc_rule.h"
 
-using namespace now;
-
 int main() {
-  // The caps the adaptor knows are the link's modes; a stored cap that is
-  // not one reads as the first, as now_link reads it (state.cpp parse_cap).
-  {
-    CHECK(sizeof kVencCaps / sizeof kVencCaps[0] == kNumModes);
-    for (uint8_t m = 0; m < kNumModes; m++) CHECK(kVencCaps[m] == kModes[m].cap_kbps && venc_cap(kVencCaps[m]) == kVencCaps[m]);
-    CHECK(venc_cap(0) == 8000 && venc_cap(10000) == 8000);
-  }
   const uint64_t s = 1000000;
   // The bitrate: the stored mode's cap at start; a statement's 0 (the link is
   // down) changes nothing; a cap is taken at once, and kept while down.
@@ -23,6 +13,11 @@ int main() {
     venc_rule r;
     venc_rule_init(&r, 12000, 0, kVencFecHoldS);
     CHECK(r.bitrate_kbps == 12000 && r.fec == -1);
+    venc_rule other;  // no cap file, or one that is not a mode's: the 8 mode
+    venc_rule_init(&other, 0, 0, kVencFecHoldS);
+    CHECK(other.bitrate_kbps == 8000);
+    venc_rule_init(&other, 10000, 0, kVencFecHoldS);
+    CHECK(other.bitrate_kbps == 8000);
     CHECK(!venc_rule_statement(&r, 0, 0, 1 * s) && r.bitrate_kbps == 12000);
     CHECK(!venc_rule_statement(&r, 1, 12000, 2 * s));
     CHECK(venc_rule_statement(&r, 1, 8000, 3 * s) && r.bitrate_kbps == 8000);

@@ -9,7 +9,9 @@
 extern "C" {
 #endif
 
-enum { NOW_STATEMENT_LEN = 16 };
+// The caps a statement says while the link is up: the throughput modes'
+// (ARCHITECTURE D39; link.h kModes).
+enum { NOW_STATEMENT_LEN = 16, NOW_CAP_8M_KBPS = 8000, NOW_CAP_12M_KBPS = 12000 };
 // The abstract socket a camera's now_link always sends its statement to
 // (ARCHITECTURE D40); nobody listening costs one datagram every 100 ms.
 #define NOW_STATEMENT_SOCKET "@now-stmt"

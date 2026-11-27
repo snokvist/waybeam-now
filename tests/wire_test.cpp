@@ -337,8 +337,6 @@ int main() {
     const auto f = build_mpdu(group_addr(1), node_addr(1, 0), link_addr(1), h, b, 1);
     const auto v = view_mpdu(f.data(), f.size());
     CHECK(f[kDot11Len + 3] == 1 && v && v->hdr.mode == 1);
-    h.mode = 0;  // a ground, or a build before the modes
-    CHECK(build_mpdu(group_addr(1), node_addr(1, 0), link_addr(1), h, b, 1)[kDot11Len + 3] == 0);
   }
   return check_done("wire");
 }

@@ -321,9 +321,8 @@ quarter-dB units relative to devourer's default for the chip.
 
 ## 6. The capacity statement
 
-One fixed, versioned record, sent as a datagram to configured names
-(`--statement-out`), and by a camera always to `@now-stmt` (D40), every
-100 ms (WIRE §9). A reader that is absent or full misses one. It is a
+One fixed, versioned record, sent as a datagram to configured names every
+100 ms (WIRE §9; a camera's always include `@now-stmt`, D40). A reader that is absent or full misses one. It is a
 status record: the link acts on nothing. The camera's venc adaptor,
 `wbn_venc`, reads it (D40, §14).
 
@@ -378,15 +377,13 @@ status record: the link acts on nothing. The camera's venc adaptor,
   - a camera's throughput mode (D39): the file `cap` there, its cap in
     kbit/s (`8000` or `12000`; absent: 8000). The camera writes it when the
     ground's MODE command changes the mode; `wbn_venc` reads it at start.
-- **The mode** (D39) is `POST /mode?kbps=8000|12000` on the ground's health
-  page (the Cameras panel's "Set the camera's video cap"). Like a jump it
-  needs the link up with the key on both ends, and is refused while a scan
-  or a jump runs; it holds nothing itself, so a jump asked for within its
-  500 ms of repeats takes them over. `/scan` lists the caps (`caps`) the
-  page offers. `/live` shows `cap`: a camera's own, and on
-  a ground the one its camera's link headers say (no key before the first of
-  them). The camera does not answer the command: the ground's `cap` is the
-  confirmation, and a camera on a build without the modes stays at 8000.
+- **The mode** (D39; the command is WIRE §4) is `POST /mode?kbps=8000|12000`
+  on the ground's health page (the Cameras panel's "Set the camera's video
+  cap"). Like a jump it needs the link up with the key on both ends, and is
+  refused while a scan or a jump runs. `/scan` lists the caps (`caps`) the
+  page offers. `/live` shows `cap`: a camera's own, and on a ground the one
+  its camera's link headers say (no key before the first of them), which is
+  the confirmation.
 - **The synced jump** (D32) is `POST /jump?channel=N` on the ground's
   health page (the Cameras panel's "Move the link"). It needs the link up
   with the key on both ends; `/live` shows `jp` (`idle`, `armed`, `trial`),
@@ -507,7 +504,7 @@ vendored commit (`third_party/README.md`).
 | venc's FEC following the link (D40) | off by default (`FEC=keep`); the images ship with FEC on, and D33 was ruled with it on | BENCH cell B3: `auto` shows more broken frames than always-on beyond run-to-run spread |
 | FEC hold-off | 10 s up without a break (`--fec-hold-s`) | A link that flaps slower than the hold-off, at an IDR per toggle on Star6E and Maruko |
 | `wbn_venc` reads venc back | every 10 s, and before each write; every 1 s while venc is away | A restarted venc at the wrong bitrate for too long, or the reads costing the camera too much |
-| The 12 mode's payload ceiling | at least 2200 bytes, set by `wbn_venc`; never lowered again | BENCH cell B1, or a range run where longer frames cost more than the overhead they save (BENCH 2026-11-21, D27's counterpart) |
+| The 12 mode's payload ceiling | at least 2200 bytes, set by `wbn_venc`; never lowered again | BENCH cell B1, or a range run where longer frames cost more than the overhead they save (BENCH 2026-11-21, D27's counterpart). Known: after a swap back, the 8 mode runs with 2200-byte datagrams too, which is not benched |
 | RC slot: what qualifies | UDP to port 14550, at most 128 bytes, first frame CRSF RC channels (address 0xC8, 0xEE or 0xEA; type 0x16); everything else to 14550 is telemetry | An RC source that batches several frames per datagram past 128 bytes, or another RC framing |
 
 **Not shown by any of this:**
@@ -597,19 +594,9 @@ the radio.
   - A full-screen change (the FC's menu, its stats screen) costs the encoder
     one large frame, a burst on the link. It is not capped (operator choice).
 - **`wbn_venc`** (`src/venc/`, D40) reads the capacity statement on the
-  abstract socket `@now-stmt` and keeps venc where the link needs it,
-  through venc's API on 127.0.0.1:80. The rule is `src/venc/venc_rule.h`:
-  - `video0.bitrate` is the cap: the stored mode's at start (the state
-    directory's `cap`), then the last cap a statement gave. A statement
-    says 0 while the link is down, which changes nothing.
-  - `outgoing.max_payload_size` is at least 2200 in the 12 mode.
-  - `outgoing.fec`, with `--fec-auto` only: on while the link is down, off
-    once it has been up for the hold-off.
-  - It writes with `/api/v1/live/set` (applied at once, never saved), only
-    the fields that differ from what venc has, read back before each write
-    and every 10 s: a restarted venc is put right, and an unchanged value is
-    not written again (a bitrate write is an IDR on Star6E).
-  - Before the first statement it does nothing: without a running now_link
-    venc is left alone.
+  abstract socket `@now-stmt` and sets venc through its API on
+  127.0.0.1:80. What it sets is D40; the rule itself is
+  `src/venc/venc_rule.h`, and how it writes is the head of
+  `src/venc/wbn_venc.c`.
 - **One UART, one program.** A camera with one FC UART runs one of them; the
   init scripts refuse a shared UART (DISTRIBUTION.md §4).

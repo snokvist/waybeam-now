@@ -198,8 +198,7 @@ bool parse(int argc, char** argv, Opts* o) {
   if (o->adapter.empty() || o->role > 1) return false;
   // D40: a camera's statement always goes to wbn_venc's socket, flag or not
   // (as D36's report: nobody listening costs one datagram).
-  if (o->role == 0 && std::find(o->statement_out.begin(), o->statement_out.end(), NOW_STATEMENT_SOCKET) == o->statement_out.end())
-    o->statement_out.push_back(NOW_STATEMENT_SOCKET);
+  if (o->role == 0) o->statement_out.push_back(NOW_STATEMENT_SOCKET);  // the last one
   if (!o->ear.empty() && (o->role != 1 || o->ear == o->adapter)) {
     std::fprintf(stderr, "--ear is the ground's (--role 1) second adapter\n");
     return false;
@@ -1220,9 +1219,11 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     char line[3584];
     uint8_t report[NOW_REPORT_LEN];
     uint64_t stmt_sent = 0, stmt_missed = 0;
-    for (const auto& so : stmt_out) {
+    for (size_t i = 0; i < stmt_out.size(); i++) {
+      const auto& so = stmt_out[i];
       stmt_sent += so.sent;
-      stmt_missed += so.absent + so.full + so.errors;
+      // D40: nobody listening on a camera's own socket (the last) is not a miss.
+      stmt_missed += (o.role == 0 && i + 1 == stmt_out.size() ? 0 : so.absent) + so.full + so.errors;
     }
     {
     std::lock_guard<std::mutex> lk(st.mu);

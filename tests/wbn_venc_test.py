@@ -94,20 +94,21 @@ def main():
                     venc["video0.bitrate"] == 12000 and venc["outgoing.max_payload_size"] == 2200) and
               len(sets) == 1 and "outgoing.fec" not in sets[0])
         # Up in the 8 mode: the bitrate alone (the payload ceiling is never
-        # lowered, FEC waits out its hold-off), then FEC off, and on again when down.
+        # lowered, FEC waits out its hold-off).
         check("a mode change: the bitrate, alone",
               until(lambda: statement(1, 8000) or venc["video0.bitrate"] == 8000) and sets[-1] == "video0.bitrate=8000" and
               venc["outgoing.max_payload_size"] == 2200 and venc["outgoing.fec"] is True)
-        check("up for the hold-off: FEC off", until(lambda: statement(1, 8000) or venc["outgoing.fec"] is False))
-        check("down: FEC on at once", until(lambda: statement(0, 0) or venc["outgoing.fec"] is True, 1.0))
         # venc away while a change is wanted: written once it answers again.
+        # The retry's second runs beside the FEC hold-off, so FEC goes off with it.
         answering = False
         for _ in range(3):
             statement(1, 12000)
             time.sleep(0.05)
         check("venc away: nothing written", venc["video0.bitrate"] == 8000)
         answering = True
-        check("venc back: the change is written", until(lambda: venc["video0.bitrate"] == 12000, 3.0))
+        check("venc back: the change is written; up for the hold-off: FEC off",
+              until(lambda: statement(1, 12000) or venc["video0.bitrate"] == 12000 and venc["outgoing.fec"] is False))
+        check("down: FEC on at once", until(lambda: statement(0, 0) or venc["outgoing.fec"] is True, 1.0))
     finally:
         p.terminate()
         check("stops on SIGTERM", p.wait(timeout=5) == 0)

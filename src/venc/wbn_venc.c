@@ -1,20 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// wbn_venc: the camera's venc adaptor (ARCHITECTURE D4, D40). It reads the
-// capacity statement now_link sends (docs/WIRE.md §9) and keeps venc's
-// bitrate, payload ceiling and, when asked, FEC where the link needs them
-// (venc_rule.h), through venc's HTTP API. It is outside the link: now_link
-// only sends the statement, to whoever listens (D3, D8).
+// wbn_venc: the camera's venc adaptor (ARCHITECTURE D4, D40). The capacity
+// statement in (docs/WIRE.md §9), venc's HTTP API out; what it wants venc
+// set to is venc_rule.h. It is outside the link (D3, D8).
 //
-// - Writes go to /api/v1/live/set: applied at once, never saved, so a link
-//   that flaps does not wear the flash.
-// - Before a write, and every kCheckUs without one, it reads the fields back
-//   and writes only those that differ. A venc that restarted (each preset
-//   change restarts it) is put right within kCheckUs, and a value venc
-//   already has is never written again (a bitrate write is an IDR on Star6E,
-//   an FEC toggle one on Star6E and Maruko).
+// - Until the first statement it does nothing: no now_link, no change.
+// - It reads the fields back before a write and every kCheckUs, and writes
+//   only those that differ, through /api/v1/live/set (applied at once, never
+//   saved). A restarted venc is put right, and a value venc has is not
+//   written again (a bitrate write is an IDR on Star6E).
 // - While venc does not answer, or refuses, it tries again every kRetryUs.
-// - Until the first statement it does nothing: without a running now_link
-//   venc is left as it is.
 #define _GNU_SOURCE  // ppoll
 #include <errno.h>
 #include <inttypes.h>
@@ -154,9 +148,9 @@ int main(int argc, char** argv) {
       next = wbn_now_us() + (ok ? kCheckUs : kRetryUs);  // from the sync's end: a venc that hangs is not asked back to back
     }
     struct pollfd p = {fd, POLLIN, 0};
-    const uint64_t t = wbn_now_us(), wait = !heard ? kRetryUs : next > t ? next - t : 0;
+    const uint64_t t = wbn_now_us(), wait = next > t ? next - t : 0;
     const struct timespec ts = {(time_t)(wait / 1000000u), (long)(wait % 1000000u) * 1000};
-    if (ppoll(&p, 1, &ts, &wait_mask) < 0 && errno != EINTR) {
+    if (ppoll(&p, 1, heard ? &ts : NULL, &wait_mask) < 0 && errno != EINTR) {  // no statement yet: no timer
       fprintf(stderr, "wbn_venc: ppoll: %s\n", strerror(errno));
       return 1;
     }

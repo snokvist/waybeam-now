@@ -15,20 +15,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "now/statement.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 enum { kVencBigPayload = 2200, kVencFecHoldS = 10 /* ARCHITECTURE §9 */ };
-
-// The modes' caps (link.h kModes; venc_test.cpp holds the two together).
-static const uint32_t kVencCaps[] = {8000, 12000};
-// A stored cap as now_link reads it: one of the modes', else the first.
-static inline uint32_t venc_cap(uint32_t stored) {
-  for (size_t i = 0; i < sizeof kVencCaps / sizeof kVencCaps[0]; i++)
-    if (kVencCaps[i] == stored) return stored;
-  return kVencCaps[0];
-}
 
 typedef struct {
   uint32_t bitrate_kbps;  // wanted video0.bitrate
@@ -37,10 +30,11 @@ typedef struct {
   uint64_t fec_hold_us;   // how long the link is up before FEC goes off
 } venc_rule;
 
-// `stored_cap`: the state directory's `cap`, 0 without one. `fec_auto`: FEC
-// follows the link; it starts on, since a camera boots blind.
+// `stored_cap`: the state directory's `cap`, 0 without one; anything but the
+// 12 mode's is the 8 mode, as now_link reads it. `fec_auto`: FEC follows the
+// link; it starts on, since a camera boots blind.
 static inline void venc_rule_init(venc_rule* r, uint32_t stored_cap, int fec_auto, unsigned fec_hold_s) {
-  r->bitrate_kbps = venc_cap(stored_cap);
+  r->bitrate_kbps = stored_cap == NOW_CAP_12M_KBPS ? NOW_CAP_12M_KBPS : NOW_CAP_8M_KBPS;
   r->fec = fec_auto ? 1 : -1;
   r->up_since_us = 0;
   r->fec_hold_us = (uint64_t)fec_hold_s * 1000000u;
@@ -58,7 +52,7 @@ static inline int venc_rule_statement(venc_rule* r, int up, uint32_t cap_kbps, u
 }
 
 // The least outgoing.max_payload_size for this bitrate; 0: venc's own is left alone.
-static inline unsigned venc_payload_min(uint32_t bitrate_kbps) { return bitrate_kbps > kVencCaps[0] ? kVencBigPayload : 0; }
+static inline unsigned venc_payload_min(uint32_t bitrate_kbps) { return bitrate_kbps > NOW_CAP_8M_KBPS ? kVencBigPayload : 0; }
 
 #ifdef __cplusplus
 }
