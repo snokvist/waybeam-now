@@ -4,7 +4,7 @@
 // stream. Receipts are not queued; the sender sends them on their timer ahead
 // of both.
 //
-// - Bounds: video 4 datagrams, control 32. Video holds (D37): the reader
+// - Bounds: video 4 datagrams, control 32. Video holds (D37): the sender
 //   stops reading while video is full, so a radio that cannot keep up
 //   backs up into the kernel socket and stalls the encoder, which drops
 //   whole frames. A push to a full stream still drops its oldest datagram
@@ -32,7 +32,7 @@ constexpr unsigned bit(Stream s) { return 1u << unsigned(s); }
 struct Datagram {
   Stream stream = Stream::Video;
   std::vector<uint8_t> data;
-  uint64_t t_ms = 0;  // when the reader queued it
+  uint64_t t_ms = 0;  // when it was queued
 };
 
 struct QueueStats {
@@ -82,7 +82,7 @@ class TxQueues {
   }
   bool empty() const { return q_[0].empty() && q_[1].empty() && q_[2].empty(); }
   bool video_empty() const { return q_[1].empty(); }
-  bool video_full() const { return q_[1].size() >= kCap[1]; }  // D37: the reader holds
+  bool video_full() const { return q_[1].size() >= kCap[1]; }  // D37: the sender holds (D42)
 
   // §6 queue_ms: the age of the oldest video datagram, after expiry.
   uint32_t video_age_ms(uint64_t now_ms) {

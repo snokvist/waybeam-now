@@ -5,12 +5,15 @@
 // frame on the air, a DATA frame delivered is one datagram out.
 //
 // Threads (§5.6):
-// - reader: drains the input sockets into the bounded stream queues; video
-//   holds while its queue is full (D37), so a backlog waits in the kernel and
-//   stalls the encoder; control drops its oldest (D5);
-// - sender: receipts every 25 ms, then control, then video (blind to the
-//   group address while the link is down, D23). No pacer, no in-flight bound, no rate loop (D20, D6): the send call
-//   and the video hold it causes (D37) are the only backpressure, and the chip expires what waits too long;
+// - reader: drains the control socket and the tunnel into the bounded stream
+//   queues; control drops its oldest (D5);
+// - sender: reads venc's video socket before each pop (D42); video holds
+//   while its queue is full (D37), so a backlog waits in the kernel and
+//   stalls the encoder. Receipts every 25 ms, then control, then video
+//   (blind to the group address while the link is down, D23). No pacer,
+//   no in-flight bound, no rate loop (D20, D6): the send call and the video
+//   hold it causes (D37) are the only backpressure, and the chip expires
+//   what waits too long;
 // - main: the radio's receive queue, the receiver rules, delivery to the
 //   output sockets without blocking, the once-a-second NDJSON line on stdout.
 //
@@ -34,9 +37,7 @@
 #include <algorithm>
 #include <atomic>
 #include <deque>
-#include <chrono>
 #include <cinttypes>
-#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -254,17 +255,21 @@ constexpr uint64_t kLiveIntervalUs = 250000;
 // Everything the three threads share, under one mutex.
 struct State {
   std::mutex mu;
-  std::condition_variable cv;  // the reader and a receipt wake the sender
+  // Wakes an idle sender (D42): a push by the reader, a receipt, an announce, stop.
+  int wake_fd = -1;
+  void wake() const {
+    const uint64_t one = 1;
+    (void)!write(wake_fd, &one, sizeof one);
+  }
   Link link;
   // Cumulative counters, printed as they stand once a second.
   uint64_t sent[kStreams] = {}, send_fail = 0, blind = 0;  // by Stream
   uint64_t judged_delivered = 0, judged_lost = 0, judged_retried = 0;
   uint64_t rx_delivered[2] = {}, rx_dup = 0, heard = 0;
   uint64_t in_bad = 0;         // empty or oversize datagrams (WIRE §4), or not the --tun-udp app's; not sent
-  uint64_t in_stale = 0;       // queued in the kernel before the reader started, dropped
-  uint64_t in_held_us = 0;     // time the reader held video (D37)
-  std::atomic<uint64_t> in_drains{0};  // times the reader emptied the video socket (D37)
-  bool video_held = false;     // the reader holds video: the sender's next video pop wakes it
+  uint64_t in_stale = 0;       // queued in the kernel before the threads started, dropped
+  uint64_t in_held_us = 0;     // time the sender held video (D37, D42)
+  std::atomic<uint64_t> in_drains{0};  // times the sender emptied the video socket (D37, D42)
   // The tunnel (D32): packets and bytes from wbn0 to the link and from the
   // link to wbn0; drops at the bulk and port-14550 caps; failed writes.
   struct TunCounters {
@@ -372,7 +377,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   DgramIn in[2];  // by Stream; each unlinks its own socket file on any exit
   const std::string* in_path[2] = {&o.control_in, &o.video_in};
   // D37: the video socket gets its own depth, the bound on what waits in
-  // the kernel while the reader holds. A socket copies the sysctl when it is
+  // the kernel while the sender holds. A socket copies the sysctl when it is
   // made, so set it around that one socket and put the system value back.
   int qlen = unix_max_dgram_qlen();
   for (int i = 0; i < 2; i++) {
@@ -545,45 +550,42 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   State st(lc);
   std::atomic<int> exit_code{0};
 
-  // Reader: input sockets -> stream queues. Video holds (D37): while its
-  // queue is full the reader leaves the video socket unread, so the backlog
-  // waits in the kernel (TxQueues::kVideoSocketQlen deep) and the encoder stalls behind it.
-  // Control never holds: a full queue drops its oldest (D5).
-  // D37: the sender wakes a holding reader through this when it takes video.
-  const int room_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-  if (room_fd < 0) {
+  // Reader: the control socket and the tunnel -> stream queues; a full
+  // control queue drops its oldest (D5). The sender reads video itself (D42).
+  st.wake_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+  if (st.wake_fd < 0) {
     std::fprintf(stderr, "eventfd: %s\n", std::strerror(errno));
     return 1;
   }
-  const CloseFd room_close{room_fd};
-  std::thread reader;
-  if (in[0].fd() >= 0 || in[1].fd() >= 0 || tun_fd >= 0) reader = std::thread([&] {
+  const CloseFd wake_close{st.wake_fd};
+  // The inputs were opened before the radio came up: whatever waited in
+  // the kernel meanwhile has an age no deadline saw (D5). Drop it once,
+  // bounded (the kernel holds a bounded queue per socket and interface),
+  // before the reader and the sender read them.
+  {
     std::vector<uint8_t> buf(kMaxPayload + 1);
-    // The inputs were opened before the radio came up: whatever waited in
-    // the kernel meanwhile has an age no deadline saw (D5). Drop it once,
-    // bounded (the kernel holds a bounded queue per socket and interface).
     auto drain = [&](auto got_one) {
       uint64_t stale = 0;
       while (stale < 4096 && got_one()) stale++;
       std::lock_guard<std::mutex> lk(st.mu);
       st.in_stale += stale;
     };
-    pollfd p[4];
-    Stream which[2] = {};
+    for (DgramIn& d : in)
+      if (d.fd() >= 0) drain([&] { return d.recv(buf.data(), buf.size()) >= 0; });
+    if (tun_fd >= 0) drain([&] { return read(tun_fd, buf.data(), buf.size()) >= 0; });
+  }
+  DgramIn& vin = in[size_t(Stream::Video)];
+  DgramIn& cin = in[size_t(Stream::Control)];
+  std::thread reader;
+  if (cin.fd() >= 0 || tun_fd >= 0) reader = std::thread([&] {
+    std::vector<uint8_t> buf(kMaxPayload + 1);
+    pollfd p[2];
     nfds_t n = 0;
-    for (int i = 0; i < 2; i++) {
-      if (in[i].fd() < 0) continue;
-      p[n] = {in[i].fd(), POLLIN, 0};
-      which[n++] = Stream(i);
-      drain([&] { return in[i].recv(buf.data(), buf.size()) >= 0; });
-    }
+    if (cin.fd() >= 0) p[n++] = {cin.fd(), POLLIN, 0};
     // The tunnel (D32): its own poll entry, last. Its two caps queue, then
     // drop: [0] bulk, [1] port 14550.
     const nfds_t tun_i = n;
-    if (tun_fd >= 0) {
-      p[n++] = {tun_fd, POLLIN, 0};
-      drain([&] { return read(tun_fd, buf.data(), buf.size()) >= 0; });
-    }
+    if (tun_fd >= 0) p[n++] = {tun_fd, POLLIN, 0};
     // D38: with --tun-udp the app's datagram becomes the packet wbn0 would
     // have read (MSG_TRUNC: an oversize one stays oversize, not cut short).
     auto tun_read = [&](uint8_t* b, size_t cap) -> long {
@@ -610,38 +612,19 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       st.tun.tx_pkts++;
       st.tun.tx_bytes += pk.size();
       st.link.push(s, std::move(pk), t / 1000);
-      st.cv.notify_one();
+      st.wake();
     };
     auto release = [&](uint64_t t) {
       for (Shaper& sh : cap) sh.release(t, [&](std::vector<uint8_t> pk) { to_link(Stream::Control, std::move(pk), t); });
     };
-    // D37: the video entry is left out of the poll while video holds, and
-    // the sender's eventfd, last, wakes the reader when there is room.
-    nfds_t video_i = n;
-    for (nfds_t i = 0; i < tun_i; i++)
-      if (which[i] == Stream::Video) video_i = i;
-    const nfds_t room_i = n;
-    if (video_i < room_i) p[n++] = {room_fd, POLLIN, 0};
-    uint64_t t_prev = now_us();
     while (!stop) {
       // Wake for the next held packet's turn, or every 100 ms.
       int wait_ms = 100;
       const uint64_t t0 = now_us();
       for (const Shaper& sh : cap)
         if (const uint64_t due = sh.due_us()) wait_ms = std::min<int>(wait_ms, due > t0 ? int((due - t0 + 999) / 1000) : 0);
-      if (video_i < room_i) {
-        std::lock_guard<std::mutex> lk(st.mu);
-        if (st.video_held) st.in_held_us += t0 - t_prev;
-        st.video_held = st.link.queues().video_full();
-        p[video_i].fd = st.video_held ? -1 : in[size_t(Stream::Video)].fd();
-      }
-      t_prev = t0;
       const int pr = poll(p, n, wait_ms);
       const uint64_t t = now_us();
-      if (pr > 0 && room_i < n && (p[room_i].revents & POLLIN)) {
-        uint64_t v;
-        (void)!read(room_fd, &v, sizeof v);
-      }
       if (pr > 0 && tun_fd >= 0 && (p[tun_i].revents & POLLIN)) {
         long len;
         while ((len = tun_read(buf.data(), buf.size())) > 0) {
@@ -662,27 +645,16 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         }
       }
       if (cap[0].held() || cap[1].held()) release(t);
-      if (pr <= 0) continue;
-      for (nfds_t i = 0; i < tun_i; i++) {
-        if (!(p[i].revents & POLLIN)) continue;
-        const Stream s = which[i];
-        long len;
-        while ((len = in[size_t(s)].recv(buf.data(), buf.size())) >= 0) {
-          std::lock_guard<std::mutex> lk(st.mu);
-          if (len == 0 || size_t(len) > (s == Stream::Video ? kMaxPayload : kMaxControl)) {  // WIRE §4
-            st.in_bad++;
-            continue;
-          }
-          st.link.push(s, std::vector<uint8_t>(buf.begin(), buf.begin() + len), now_us() / 1000);
-          st.cv.notify_one();
-          if (s == Stream::Video && st.link.queues().video_full()) break;  // D37: hold; the rest waits in the kernel
+      if (pr <= 0 || cin.fd() < 0 || !(p[0].revents & POLLIN)) continue;
+      long len;
+      while ((len = cin.recv(buf.data(), buf.size())) >= 0) {
+        std::lock_guard<std::mutex> lk(st.mu);
+        if (len == 0 || size_t(len) > kMaxControl) {  // WIRE §4
+          st.in_bad++;
+          continue;
         }
-        // D37: emptied, the radio kept up with what venc sent. A frame's last
-        // datagram often fills the queue and ends the loop on the hold, so
-        // look at the socket then too.
-        pollfd e{p[i].fd, POLLIN, 0};
-        if (s == Stream::Video && (len == DgramIn::kNone || (len >= 0 && ::poll(&e, 1, 0) == 0)))
-          st.in_drains.fetch_add(1, std::memory_order_relaxed);
+        st.link.push(Stream::Control, std::vector<uint8_t>(buf.begin(), buf.begin() + len), now_us() / 1000);
+        st.wake();
       }
     }
   });
@@ -694,7 +666,47 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     Handover h[kUsbAggMax];  // D41: one USB transfer's worth
     uint64_t last_rcpt_tx = 0;
     bool usr1_muted = false;
+    // D42: venc's datagrams, read here before each pop while the video queue
+    // has room. D37: a full queue leaves the rest in the kernel (the hold)
+    // until a pop makes room; the time held is charged at the next look.
+    std::vector<uint8_t> vbuf(kMaxPayload + 1);
+    uint64_t held_since = 0;  // 0: not holding
+    auto ingest = [&] {
+      if (vin.fd() < 0) return;
+      long len = DgramIn::kNone;
+      bool full, got = false;
+      {
+        std::lock_guard<std::mutex> lk(st.mu);
+        const uint64_t t = now_us();
+        while (!(full = st.link.queues().video_full()) && (len = vin.recv(vbuf.data(), vbuf.size())) >= 0) {
+          if (len == 0 || size_t(len) > kMaxPayload) {  // WIRE §4
+            st.in_bad++;
+            continue;
+          }
+          st.link.push(Stream::Video, std::vector<uint8_t>(vbuf.begin(), vbuf.begin() + len), t / 1000);
+          got = true;
+        }
+        if (held_since) st.in_held_us += t - held_since;
+        held_since = full ? t : 0;
+      }
+      // D37: emptied, the radio kept up with what venc sent. A frame's last
+      // datagram often fills the queue and ends the loop on the hold, so
+      // look at the socket then too.
+      pollfd e{vin.fd(), POLLIN, 0};
+      if (got && (len == DgramIn::kNone || (full && ::poll(&e, 1, 0) == 0)))
+        st.in_drains.fetch_add(1, std::memory_order_relaxed);
+    };
+    // Sleep up to `us`, until st.wake(), or, with `video`, until venc sends.
+    auto idle = [&](bool video, uint64_t us) {
+      pollfd p[2] = {{st.wake_fd, POLLIN, 0}, {video ? vin.fd() : -1, POLLIN, 0}};
+      const timespec ts{time_t(us / 1000000), long(us % 1000000) * 1000};
+      if (ppoll(p, 2, &ts, nullptr) > 0 && (p[0].revents & POLLIN)) {
+        uint64_t v;
+        (void)!read(st.wake_fd, &v, sizeof v);
+      }
+    };
     while (!stop) {
+      ingest();
       const uint64_t now = now_us();
       if (o.mute_usr1 && bool(now_link_receipts_off) != usr1_muted) {
         usr1_muted = !usr1_muted;
@@ -703,8 +715,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       }
       if (const int w = owner.load(std::memory_order_relaxed); w == kScanReq || w == kScan) {  // D31: TX muted
         next_rcpt = now + kReceiptIntervalUs;
-        std::unique_lock<std::mutex> lk(st.mu);
-        st.cv.wait_for(lk, std::chrono::milliseconds(5));
+        idle(false, 5000);
         continue;
       }
       if (now >= next_rcpt) {
@@ -741,17 +752,16 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         while (ad->usb_agg() && k && k < kUsbAggMax && h[0].stream == Stream::Video &&
                st.link.next(now / 1000, &h[k]) == Link::Next::Frame)
           k++;
-        uint64_t room = 0;
-        for (size_t i = 0; i < k; i++) room += h[i].stream == Stream::Video;
-        if (room && st.video_held) (void)!write(room_fd, &room, sizeof room);  // D37: room for the reader
         if (n == Link::Next::None) {
-          // Nothing to send: sleep to the next receipt,
-          // or until a push or a receipt wakes us.
+          // Nothing to send: sleep to the next receipt, or until venc,
+          // a push or a receipt wakes us.
           uint64_t wait = next_rcpt > now ? next_rcpt - now : 50;
           // RC waits out its interval; a command's next repeat (D32, D39).
           for (const uint64_t due : {st.link.rc_due_ms(now / 1000), st.link.cmd_due_ms(now / 1000)})
             if (due) wait = std::min(wait, due * 1000 > now ? due * 1000 - now : 50);
-          st.cv.wait_for(lk, std::chrono::microseconds(wait));
+          const bool video = !st.link.queues().video_full();
+          lk.unlock();
+          idle(video, wait);
           continue;
         }
       }
@@ -990,7 +1000,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         {
           std::lock_guard<std::mutex> lk(st.mu);
           st.link.announce_jump(ch, jump.deadline_us() / 1000);
-          st.cv.notify_one();
+          st.wake();
         }
         jump_log("announce", ch);  // after the lock: a stalled stdout must not stall the sender
       } else {
@@ -1042,7 +1052,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       std::lock_guard<std::mutex> lk(st.mu);
       if ((ok = st.link.sender().link_up(now / 1000) && st.link.keyed())) {
         st.link.announce_mode(m, (now + SyncedJump::kAnnounceUs) / 1000);
-        st.cv.notify_one();
+        st.wake();
       }
     }
     owner = kIdle;
@@ -1111,7 +1121,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
           st.rssi_n++;
         }
         if (v.kind == Verdict::Kind::Receipt) {
-          st.cv.notify_one();  // it may have raised the link
+          st.wake();  // it may have raised the link
           jump.receipt(fr.t_us, v.receipt.heard_ago);
           if (st.rcpt_heard && v.receipt_seq > st.last_rcpt_seq) {  // not across a peer restart
             st.rcpt_lost += v.receipt_seq - st.last_rcpt_seq - 1;
@@ -1360,7 +1370,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
 
   {
     ShutdownWatchdog wd(logger, 3000);
-    st.cv.notify_all();
+    st.wake();
     sender.join();
     if (reader.joinable()) reader.join();
     if (ear) ear->stop();

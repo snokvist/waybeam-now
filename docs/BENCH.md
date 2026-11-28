@@ -2262,7 +2262,7 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - Damaged frames 3, 4, 2 on main against 1, 1, 1; RTT p99 within main's.
   - `dup` (the ground's receiver discarding a copy it already had: a retry whose ACK was lost) read 27 in D42 b, against 6–11 on main. A duplicate never reaches the video output (the frame counter removes it, WIRE §7); the other two D42 arms read 6 and 4. On air, not in the change: D42 does not touch what is sent or retried.
   - Held time 16–18 → 20–23 ms/s: the same rule (a look that ends with the queue full, to the next look), now measured by the sender around its own sends rather than by the reader's poll. Not a cost on the air: frames per transfer and video rate are unchanged or better.
-- **Verdict (8 mode only):** no kill line crossed. **Superseded by B8:** in the 12 mode D42 damages about ten times the frames main does, so it is held out.
+- **Verdict (8 mode only):** no kill line crossed. B8 read a 12-mode loss that B9–B12 showed was not D42's.
 
 ### 2026-11-28 cell B8: D42 in the 12 mode and under congestion (CV610 .142 RTL8733BU → RTL8812BU ground)
 - **Why:** B5–B7 ran in the 8 mode only, and the D37 hold barely engaged (held 16–23 ms/s).
@@ -2292,4 +2292,32 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - Saturated, D42 delivers 2.5 % more frames with fewer damaged, and its control RTT is about 0.4 ms higher at p50 (every D42 arm over main's p99).
   - The `host_drops` rule reads the same on both builds: never at 20 Mbit/s, every second at 30.
   - Best guess, not shown: D42 fills transfers fuller (1.8 frames against 1.4), and three 2200-byte frames in one transfer cost losses on air in the 12 mode. B7's 8 mode showed the opposite (3 damaged against 9).
-- **Verdict:** a kill line crossed in the 12 mode, seven pairs. D42 is held out (operator, 2026-11-28) until its cause is found. devourer's events off and the kept TX buffers do not change the air and go in.
+- **Verdict (wrong, kept):** a kill line crossed in the 12 mode, seven pairs. D42 is held out (operator, 2026-11-28) until its cause is found. devourer's events off and the kept TX buffers do not change the air and go in.
+- **Correction (B9–B12):** the same D42 code, re-run in B12, damaged fewer frames than main. Losses in the 12 mode come in episodes, about one a minute in every build, and how deep an episode goes decides an arm's count; seven arms a side did not even that out.
+
+### 2026-11-28 cells B9–B12: the cause of B8's 12-mode loss (CV610 .142 RTL8733BU → RTL8812BU ground)
+- **Setup:** as B8, the 12 mode at the link's rate, 60 s arms in rotated order. "cut" is this PR (main's sender, devourer's events off, kept TX buffers). B11 and B12 used throwaway builds that read one setting from the environment (`WBN_ACK_US`, `WBN_AGG_MAX`), never committed. Logs: `bench/logs/2026-11-28-B9` to `-B12`, `reduced.txt` in each.
+- **B9, packing (3 rounds):** damaged per arm: main 1, 0, 0; cut 0, 4, 6; main with packing off 1, 2, 6; D42 with packing off 0, 1, 0. Cut packs as main does (1.40–1.42 frames per transfer), so fuller packing alone does not explain cut's arms.
+- **B10, devourer's events (cut, `-v` against none, 5 pairs):** with `-v` 0, 9, 2, 0, 0 damaged, 547–572 ms/s, 1.56–1.65 frames per transfer; without 0, 0, 1, 1, 0, 484–512 ms/s, 1.36–1.41. Events off is not what loses frames.
+- **B11, ACK timeout (D22; cut, 3 rounds):**
+
+  | ACK timeout | damaged per arm | control RTT p50 / p99 ms |
+  |---|---|---|
+  | 64 µs | 2, 5, 0 | 4.9–5.0 / 9.7–10.4 |
+  | 96 µs | 2, 1, 0 | 4.8–4.9 / 10.2–11.3 |
+  | 128 µs | 2, 0, 0 | 4.9–5.0 / 9.8–10.0 |
+  | 192 µs | 6, 0, 0 | 4.9 / 9.9–10.1 |
+
+  No trend and no cost; D22 stays at 64 µs.
+- **B12, packing cap (D42 at 3 and at 2 frames per transfer, and main; 4 rounds):**
+
+  | | D42 cap 3 | D42 cap 2 | main |
+  |---|---|---|---|
+  | damaged per arm | 0, 2, 0, 0 | 1, 0, 1, 6 | 5, 0, 1, 0 |
+  | frames per transfer | 1.80–1.81 | 1.59–1.60 | 1.41–1.46 |
+  | `now_link` ms/s | 407–412 | 421–427 | 499–521 |
+  | control RTT p50 / p99 ms | 5.1–5.2 / 10.2–10.6 | 5.1–5.2 / 10.4–10.7 | 4.9–5.0 / 9.6–11.0 |
+
+- **All of the day's 12-mode arms, by build:** loss episodes (lost frames no more than 3 s apart) per arm: main 0.93 (14 arms), D42 1.00 (11), cut 1.09 (11), cut with `-v` 1.20 (5), packing off 0.67–1.00 (3 each). Every build has them; what differs from arm to arm is how many frames an episode takes.
+- **Counterpart:** these episodes are the chip's retry limit (B8: the ground's receipts count them and nothing on the camera fails), with a retry burst in the same seconds (up to 50 retries in a second against a median of 2). Their cause, the 12 mode's longer frames meeting something on ch104 or the link itself, is not shown.
+- **Verdict:** D42 does not lose frames in the 12 mode; B8's crossing was the episodes falling unevenly. What remains is D42's control RTT, 0.1–0.3 ms higher at p50 in every 12-mode arm, and its CPU saving (about 95 ms/s, −19 %). D42 goes back in (operator, 2026-11-28).
