@@ -235,6 +235,9 @@ struct Adapter::Impl {
   std::string rx_error;
 
   std::mutex tx_mu;  // send_packet + control plane
+  // send_batch's frames, under tx_mu, kept across calls: no frame-sized
+  // allocation and zero fill per frame (the radiotap header is still built).
+  std::vector<uint8_t> tx_buf[kUsbAggMax];
   bool up = false;
   bool ack_armed = false;
   std::atomic<bool> stopped{false};
@@ -620,7 +623,8 @@ size_t Adapter::send_batch(const Tx* f, size_t n) {
     explicit Stamp(std::atomic<uint64_t>& a) : s(a) { s = now_us(); }
     ~Stamp() { s = 0; }
   } stamp(im.send_started_us);
-  std::vector<uint8_t> frames[kUsbAggMax];
+  std::lock_guard<std::mutex> lk(im.tx_mu);
+  if (!im.up || im.stopped || im.scan) return 0;  // D31: TX is muted while the scan listens
   TxPacketView v[kUsbAggMax];
   n = std::min(n, kUsbAggMax);
   for (size_t i = 0; i < n; i++) {
@@ -634,16 +638,13 @@ size_t Adapter::send_batch(const Tx* f, size_t n) {
     // keeps the radiotap honest for a backend that reads it.
     devourer::TxMode m = f[i].mode;
     m.stbc = m.stbc || im.stbc;
-    std::vector<uint8_t>& b = frames[i];
-    b = devourer::build_stream_radiotap(m, /*no_ack=*/is_group(a1));
-    const size_t rt = b.size();
-    b.resize(rt + f[i].len);
-    std::memcpy(b.data() + rt, f[i].mpdu, f[i].len);
+    const std::vector<uint8_t> rt = devourer::build_stream_radiotap(m, /*no_ack=*/is_group(a1));
+    std::vector<uint8_t>& b = im.tx_buf[i];
+    b.assign(rt.begin(), rt.end());
+    b.insert(b.end(), f[i].mpdu, f[i].mpdu + f[i].len);
     v[i] = {b.data(), b.size()};
   }
   if (!n) return 0;
-  std::lock_guard<std::mutex> lk(im.tx_mu);
-  if (!im.up || im.stopped || im.scan) return 0;  // D31: TX is muted while the scan listens
   // One frame takes send_packet, the path every chip had before D41.
   const size_t ok = n == 1 ? size_t(im.dev->send_packet(v[0].data, v[0].len)) : im.dev->send_packets(v, n);
   im.usb_frames.fetch_add(ok, std::memory_order_relaxed);
