@@ -58,7 +58,8 @@ Design history before this repo: waybeam-p2p PR #23.
 - `tools/summarize.py` reduces bench NDJSON; `tools/dgram_app.py` is a
   stand-in application for `now_link`'s sockets. `tools/rtpcap.py` reduces a
   pcap of `--video-out`; `tools/bench_mode_swap.py`, `bench_size_arm.py` and
-  `bench_fec_mute.py` drive BENCH cells B2 and B3 against a camera.
+  `bench_fec_mute.py` drive BENCH cells B2 and B3 against a camera;
+  `bench_usb_agg.sh` and `bench_usb_agg_reduce.py` cell B4.
 - `third_party/devourer` is vendored. **Never edit it.** Provenance is in
   `third_party/README.md`.
 

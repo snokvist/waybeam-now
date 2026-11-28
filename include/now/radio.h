@@ -46,6 +46,9 @@ struct AdapterSpec {
 bool parse_adapter_spec(const std::string& s, AdapterSpec* out);
 std::string format_adapter_spec(const AdapterSpec& s);
 
+// D41: frames per USB bulk transfer, HalMAC's BLK_DESC_NUM.
+inline constexpr size_t kUsbAggMax = 3;
+
 struct RadioCfg {
   uint8_t channel = 36;
   uint16_t link_id = 0;            // addr3 filter in the RX callback (WIRE §1)
@@ -66,6 +69,12 @@ struct RadioCfg {
   // This end sends video (the camera). An adapter without a chip lifetime
   // (MT7612U: D20 cannot hold) is refused here and runs as the ground only.
   bool sends_video = true;
+  // D41, a camera's (ignored with !sends_video): up to kUsbAggMax frames per USB
+  // bulk transfer (send_batch). 1: on, refused on a chip where packing was not
+  // shown on air; 0: off; -1: on when the adapter is an RTL8733B by its USB ID
+  // (the chip B4 measured; any other's family is known only once devourer has
+  // made the device, when the setting is already fixed).
+  int8_t usb_agg = 0;
   Logger::Level log_level = Logger::Level::Warn;
 };
 
@@ -99,6 +108,15 @@ class Adapter {
   // Radiotap (no_ack for a group addr1) + `mpdu` -> send_packet under the TX
   // mutex. Returns when the chip's FIFO admits the frame, not when it airs.
   bool send(const devourer::TxMode& mode, const uint8_t* mpdu, size_t len);
+  // D41: `n` frames in one send_packets (one: send_packet), under one hold of
+  // the TX mutex; with RadioCfg::usb_agg devourer packs them into shared USB
+  // transfers. Returns how many were submitted, not which.
+  struct Tx {
+    devourer::TxMode mode;
+    const uint8_t* mpdu;
+    size_t len;
+  };
+  size_t send_batch(const Tx* f, size_t n);
 
   // With RadioCfg::tx_report, every report is passed to this sink, on the
   // backend's C2H thread, and the valid unicast ones are counted
@@ -141,6 +159,7 @@ class Adapter {
   };
   uint32_t arm_busy(uint32_t window_us);
   bool busy_armed() const;
+  bool usb_agg() const;  // D41: send_batch packs
   bool busy_elapsed(uint64_t now) const;
   std::optional<Busy> read_busy();
   // "clm" (Realtek, receive-side deferral), "chtime" (the MT7612U's channel
@@ -158,6 +177,10 @@ class Adapter {
   // failed RX worker (rx_failed) is logged and returns true, for exit code 2.
   bool watchdog() const;
   devourer::TxStats tx_stats();
+  // Frames devourer took, all streams. D41: Δusb_frames / Δtx_stats().submitted
+  // is frames per USB transfer in steady state (submitted also counts firmware
+  // and H2C transfers and failed attempts, so totals are not a ratio).
+  uint64_t usb_frames() const;
 
   struct Counters {
     uint64_t rx_frames = 0;     // pushed to the queue

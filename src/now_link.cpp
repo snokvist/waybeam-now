@@ -86,6 +86,7 @@ struct Opts {
   unsigned retry = RadioCfg{}.retry_limit;  // the chip's retry limit (D33)
   bool mute = false;       // bench: no ACKs, no receipts, so the peer stays down and sends blind (D23)
   bool mute_usr1 = false;  // bench: SIGUSR1 toggles the receipts at run time (B3)
+  int8_t usb_agg = -1;     // D41: 1 on, 0 off, -1 on for an RTL8733B camera (RadioCfg)
   bool verbose = false;
   std::string psk;         // D29: the PSK file; empty = no control
   bool tun = false;        // D32: control is the IP tunnel wbn0
@@ -151,6 +152,9 @@ void usage() {
                "                       link stays down and its video arrives blind (D23); still delivers\n"
                "  --mute-usr1          bench only: SIGUSR1 turns this end's receipts off, the next one on\n"
                "                       again (BENCH B3); ACKs are still answered\n"
+               "  --usb-agg on|off     up to 3 queued frames per USB transfer (D41). Default: on for a camera\n"
+               "                       on an RTL8733B (BENCH B4), else off; on is refused other than on an\n"
+               "                       RTL8733B/8822B/8822E; a ground ignores it\n"
                "  --ear VID:PID[@BUS-PORT]|fd:M  ground: a second adapter that only receives (no ACK, never\n"
                "                       sends), on the link's channel; its frames join the link's\n"
                "                       (D35)\n"
@@ -196,6 +200,10 @@ bool parse(int argc, char** argv, Opts* o) {
     }
     else if (a == "--mute") o->mute = true;
     else if (a == "--mute-usr1") o->mute_usr1 = true;
+    else if (a == "--usb-agg" && (v = val())) {
+      if (std::strcmp(v, "on") && std::strcmp(v, "off")) return false;
+      o->usb_agg = !std::strcmp(v, "on");
+    }
     else if (a == "--ear" && (v = val())) o->ear = v;
     else if (a == "-v") o->verbose = true;
     else return false;
@@ -429,6 +437,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   cfg.tx_report = o.tx_report;
   cfg.retry_limit = uint8_t(o.retry);
   cfg.sends_video = o.role == 0;
+  cfg.usb_agg = o.usb_agg;
   cfg.log_level = o.verbose ? Logger::Level::Info : Logger::Level::Warn;
   std::string err;
   auto ad = Adapter::open(spec, cfg, logger, &err);
@@ -448,6 +457,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     ec.ack_addr.reset();
     ec.lifetime_us = 0;
     ec.tx_report = 0;
+    ec.usb_agg = 0;  // it never sends
     if ((ear = Adapter::open(ear_spec, ec, logger, &err)) && !ear->bring_up(&err)) ear.reset();
     if (!ear) logger->error("ear {}: {}; running without it", o.ear, err);
   }
@@ -677,7 +687,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   std::thread sender([&] {
     uint64_t next_rcpt = now_us();
     auto send = [&](uint8_t mcs, const std::vector<uint8_t>& f) { return ad->send(ht(mcs), f.data(), f.size()); };
-    Handover h;
+    Handover h[kUsbAggMax];  // D41: one USB transfer's worth
     uint64_t last_rcpt_tx = 0;
     bool usr1_muted = false;
     while (!stop) {
@@ -715,13 +725,21 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         continue;
       }
       Link::Next n;
+      size_t k = 0;
       {
         std::unique_lock<std::mutex> lk(st.mu);
-        n = st.link.next(now / 1000, &h);
-        if (n == Link::Next::Frame && h.stream == Stream::Video && st.video_held) {
-          const uint64_t one = 1;
-          (void)!write(room_fd, &one, sizeof one);  // D37: room for the reader
-        }
+        n = st.link.next(now / 1000, &h[0]);
+        k = n == Link::Next::Frame;
+        // D41: video already queued behind a video frame rides the same USB
+        // transfer, never waited for. With one `now`, next() hands out commands,
+        // RC and control first, so what follows video is video. A Wrap here
+        // ends the batch and comes back on the next call (the counter stays spent).
+        while (ad->usb_agg() && k && k < kUsbAggMax && h[0].stream == Stream::Video &&
+               st.link.next(now / 1000, &h[k]) == Link::Next::Frame)
+          k++;
+        uint64_t room = 0;
+        for (size_t i = 0; i < k; i++) room += h[i].stream == Stream::Video;
+        if (room && st.video_held) (void)!write(room_fd, &room, sizeof room);  // D37: room for the reader
         if (n == Link::Next::None) {
           // Nothing to send: sleep to the next receipt,
           // or until a push or a receipt wakes us.
@@ -739,17 +757,23 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         stop = true;
         break;
       }
-      const uint64_t t_send = now_us();
-      const bool ok = send(h.mcs, h.mpdu);
-      const uint64_t send_us = now_us() - t_send;
-      std::lock_guard<std::mutex> lk(st.mu);
-      if (h.stream == Stream::Video) {
-        st.sec_video_wait_max_ms = std::max<uint64_t>(st.sec_video_wait_max_ms, h.age_ms);
-        st.sec_video_send_max_us = std::max(st.sec_video_send_max_us, send_us);
+      {
+        Adapter::Tx f[kUsbAggMax];
+        for (size_t i = 0; i < k; i++) f[i] = {ht(h[i].mcs), h[i].mpdu.data(), h[i].mpdu.size()};
+        const uint64_t t_send = now_us();
+        const size_t ok = ad->send_batch(f, k);
+        const uint64_t send_us = now_us() - t_send;  // the batch's: each of its frames waited all of it
+        std::lock_guard<std::mutex> lk(st.mu);
+        for (size_t i = 0; i < k; i++) {
+          if (h[i].stream == Stream::Video) {
+            st.sec_video_wait_max_ms = std::max<uint64_t>(st.sec_video_wait_max_ms, h[i].age_ms);
+            st.sec_video_send_max_us = std::max(st.sec_video_send_max_us, send_us);
+          }
+          st.sent[size_t(h[i].stream)]++;
+          st.blind += h[i].blind;
+        }
+        st.send_fail += k - ok;
       }
-      st.sent[size_t(h.stream)]++;
-      st.blind += h.blind;
-      st.send_fail += !ok;
     }
   });
 
@@ -1265,7 +1289,8 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         "\"in\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"bad\":%" PRIu64 ",\"stale\":%" PRIu64 ",\"expired_video\":%" PRIu64
         ",\"expired_control\":%" PRIu64 ",\"overflow_video\":%" PRIu64 ",\"overflow_control\":%" PRIu64 ",\"held_ms\":%" PRIu64 ",\"drains\":%" PRIu64 "},"
         "\"tx\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"blind\":%" PRIu64 ",\"send_fail\":%" PRIu64
-        ",\"delivered\":%" PRIu64 ",\"lost\":%" PRIu64 ",\"retried\":%" PRIu64 ",\"wait_max_ms\":%" PRIu64 ",\"send_max_us\":%" PRIu64 "},"
+        ",\"delivered\":%" PRIu64 ",\"lost\":%" PRIu64 ",\"retried\":%" PRIu64 ",\"wait_max_ms\":%" PRIu64 ",\"send_max_us\":%" PRIu64
+        ",\"usb_frames\":%" PRIu64 ",\"usb_urbs\":%" PRIu64 "},"
         "\"rx\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"dup\":%" PRIu64 ",\"heard\":%" PRIu64
         ",\"rssi\":%.1f,\"fcs_host\":%" PRIu64 ",\"unverified\":%" PRIu64 ",\"stbc\":%" PRIu64
         ",\"stale\":%" PRIu64 ",\"queue_full\":%" PRIu64 "},"
@@ -1284,6 +1309,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         o.role == 0 ? l.cap_kbps() : l.peer_cap_kbps(),  // D39: the camera's mode; 0 = a ground not told yet
         qs.queued[1], qs.queued[0], st.in_bad, st.in_stale, qs.expired[1], qs.expired[0], qs.overflow[1], qs.overflow[0], st.in_held_us / 1000, st.in_drains.load(std::memory_order_relaxed),
         st.sent[1], st.sent[0], st.blind, st.send_fail, st.judged_delivered, st.judged_lost, st.judged_retried, st.sec_video_wait_max_ms, st.sec_video_send_max_us,
+        ad->usb_frames(), ad->tx_stats().submitted,  // D41
         st.rx_delivered[1], st.rx_delivered[0], st.rx_dup, st.heard,
         st.rssi_n ? double(st.rssi_sum) / double(st.rssi_n) : 0.0, rc.rx_fcs_host, rc.rx_unverified, rc.rx_stbc, rx_stale, rc.rx_dropped_q, st.rcpt_send_fail,
         st.rcpt_heard, st.rcpt_lost, st.rcpt_late, st.rcpt_rejected, double(st.sec_rcpt_gap_max_us) / 1000.0,

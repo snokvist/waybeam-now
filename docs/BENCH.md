@@ -108,6 +108,17 @@ B1 run 2026-11-27 on the RTL8812CU and the camera's RTL8733BU; MCS3 stays (opera
   Kill line: `auto` shows more broken frames than always-on beyond the
   spread between two runs of the same arm → the default stays `keep`.
 
+- **B4: USB TX packing (D41).** .142's 8733BU to an 8812BU or 8812EU
+  ground, a surveyed quiet channel, the 8 mode at 1400 bytes and the 12 mode
+  at 2200; `--usb-agg` off, on, off, on, 60 s each. Records per arm: frames
+  per USB transfer (Δ`tx.usb_frames` / Δ`tx.usb_urbs`, exactly 1.00 off), CPU of
+  `now_link` in ms/s and USB interrupts a second (`tools/bench_size_arm.py`),
+  the ground's `rx.dup`, the video's sequence gaps and damaged frames
+  (`tools/rtpcap.py`), `tx.wait_max_ms`, and control RTT p99.
+  Kill line: a damaged or duplicated frame the off arms do not show, RTT p99
+  worse than the off arms' spread, or `now_link` CPU down less than 10 % →
+  it stays off.
+
 Not shown by these: the 3 dB that blind video gives up at MCS3 (near field
 cannot show it; cell 6's attenuator can).
 
@@ -2139,3 +2150,54 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - The 1400-byte figures (16.0–16.2) stay under cell 2's 17.4 on a quiet channel too: the responder here is the MT7612U, not cell 2's.
   - The 8812CU was not plugged in for the ch157 runs.
 - **Verdict:** kill line 1 is not crossed by any of the three on a quiet channel (18.3–18.4 against 17.2, 7 % clear); kill line 2 is not crossed (+14 %). MCS3 stays (the operator's ruling above). A busy channel takes the margin: on ch36 at its busiest the 12 mode would not fit.
+
+### 2026-11-27 cell B4: USB TX packing, `--usb-agg` (CV610 .142 RTL8733BU → RTL8812BU ground)
+- **Setup:** camera .142 (RTL8733BU `0bda:f72b`, venc 0.93.0 720p94, `wbn_venc` FEC=auto), its `now_link` run from `/tmp` with the service's arguments ± `--usb-agg`; ground on this host, RTL8812BU `0bda:b812@5-1`; ch104, link 5743, −40 qdB both ends, near field. Commit `c7baaa2`.
+- **Channel:** 8 s listens with the MT7612U, the link stopped: 0 foreign frames a second on ch104, 14 on ch149, 0 on ch157.
+- **Probe first** (throwaway build, not committed): at each pop of a video frame the sender looked for another one already queued. Over 170 s: 61 % of ~1100 pops a second in the 8 mode (39–94 % per second), 66 % in the 12 mode (44–86 %).
+- **Arms:** `tools/bench_usb_agg.sh`, 60 s each, the 12 mode off/on/off/on, then the 8 mode the same; a 50/s ping over the tunnel throughout. Reduced with `tools/bench_usb_agg_reduce.py` (`reduced.txt`):
+
+  | Arm | video/s | frames per transfer | `now_link` ms/s | USB IRQ/s | venc held ms/s | lost | dup | damaged frames | RTT p50 / p99 ms |
+  |---|---|---|---|---|---|---|---|---|---|
+  | 12 off a | 1088 | 1.00 | 617 | 1377 | 353 | 0 | 3 | 0 | 4.8 / 10.0 |
+  | 12 on a | 1099 | 1.52 | 528 | 996 | 28 | 6 | 7 | 5 | 5.0 / 9.7 |
+  | 12 off b | 1099 | 1.00 | 636 | 1387 | 391 | 1 | 6 | 0 | 4.8 / 9.9 |
+  | 12 on b | 1099 | 1.52 | 530 | 993 | 28 | 2 | 9 | 0 | 5.0 / 10.0 |
+  | 8 off a | 1112 | 1.00 | 577 | 1404 | 256 | 2 | 12 | 0 | 4.4 / 9.3 |
+  | 8 on a | 1112 | 1.48 | 513 | 1021 | 20 | 3 | 8 | 2 | 4.4 / 8.9 |
+  | 8 off b | 1112 | 1.00 | 572 | 1403 | 208 | 5 | 14 | 4 | 4.3 / 9.6 |
+  | 8 on b | 1114 | 1.48 | 506 | 1026 | 30 | 3 | 11 | 2 | 4.3 / 9.1 |
+
+  - "lost" is the camera's receipt-judged loss (`tx.lost`); every damaged frame is one of those (gaps = missing packets = damaged frames in every arm). No queue expiry, no overflow, FEC off (auto, link up) in all arms. 2955–2959 ping replies in every arm.
+- **Raw logs:** `bench/logs/2026-11-27-B4-probe/`, `…-B4-chscan/`, `…-B4/`.
+- **Counterpart:**
+  - Packing reaches 1.48–1.52 frames per transfer, not 3: what is queued behind a frame is usually one more.
+  - `now_link` CPU −15.6 % in the 12 mode (626 → 529 ms/s), −11.3 % in the 8 mode (575 → 510); USB interrupts −28 %.
+  - Without packing the sender is the bottleneck: venc is held back (D37) 208–391 ms of every second; with it, 20–30. venc's own CPU rises 2–4 % as it is held less. The datagram rate is the same (it is venc's).
+  - Losses: 14 frames over the four on arms, 8 over the four off arms, from 260 000 frames a side; per arm the ranges overlap (on 2–6, off 0–5), so the sample cannot tell them apart. Duplicates are ordinary retry duplicates (3–14 per arm either way); a chip re-airing packed frames would show thousands. Retries in the 12 mode are 10–15 % higher with packing (154, 164 against 133, 141), not in the 8 mode.
+  - Near field, one camera, one ground chip; the 8812EU and 8822C as packing senders are not tried here.
+- **Verdict (as first written, wrong):** "no kill line crossed", pooling the two modes. Judged per mode as the cell is laid out, the 12 mode crossed it: both its off arms showed 0 damaged frames and arm 12 on a showed 5. Caught by the PR review; see the re-run below. The default is the operator's.
+- **Ruled** (operator, 2026-11-27): on by default for the camera; as built, for a camera on an RTL8733B (the chip measured here, and the only one `now_link` can tell before devourer makes the device).
+
+### 2026-11-27 cell B4, re-run: the 12 mode, four more pairs (after the review)
+- **Why:** the first B4 verdict pooled the modes; per mode, the 12 mode's off arms (0 damaged) did not show what arm 12 on a did (5). Most losses in the first runs fell in an arm's first seconds (5–10 s after link-up), on and off alike; 12 on a had 4 in one second.
+- **Setup:** as above (ch104, 0 foreign frames, .142 → RTL8812BU), `now_link` at commit `c6d6468` (review fixes: the gate keeps RTL8733B/8822B/8822E; one frame takes `send_packet`; a ground ignores the setting). `tools/bench_usb_agg.sh` now passes `--usb-agg on|off` explicitly and settles 15 s after link-up (5 s before). The ground ran the same build **with** `--usb-agg on`: 200 frames in 200 transfers over 5 s (a ground ignores it). The camera with no flag packed by default: 1.36 frames a transfer, 8–18 s after link-up, 8 mode. An MT7612U opened as a camera with `--usb-agg on` was refused at open with the D41 reason.
+- **Arms** (`bench/logs/2026-11-27-B4b/reduced.txt`):
+
+  | Arm | frames per transfer | `now_link` ms/s | USB IRQ/s | venc held ms/s | lost | dup | damaged | RTT p50 / p99 ms |
+  |---|---|---|---|---|---|---|---|---|
+  | 12 off c | 1.00 | 605 | 1389 | 316 | 1 | 9 | 0 | 4.8 / 9.8 |
+  | 12 on c | 1.46 | 518 | 1022 | 28 | 2 | 3 | 0 | 5.0 / 9.5 |
+  | 12 off d | 1.00 | 640 | 1389 | 379 | 9 | 15 | 8 | 4.8 / 9.8 |
+  | 12 on d | 1.49 | 526 | 1007 | 27 | 4 | 12 | 1 | 5.0 / 9.6 |
+  | 12 off e | 1.00 | 610 | 1390 | 316 | 2 | 17 | 1 | 4.8 / 9.3 |
+  | 12 on e | 1.50 | 521 | 1004 | 31 | 2 | 6 | 0 | 5.1 / 10.2 |
+  | 12 off f | 1.00 | 619 | 1390 | 333 | 2 | 13 | 1 | 4.8 / 9.9 |
+  | 12 on f | 1.50 | 524 | 1004 | 30 | 2 | 8 | 1 | 5.1 / 9.4 |
+
+- **Counterpart:**
+  - Damaged frames, all six 12-mode arms a side: off 0, 0, 0, 8, 1, 1 (10); on 5, 0, 0, 1, 0, 1 (7). The first run's 5 is inside what the unpacked path shows. Lost: off 15, on 16.
+  - `now_link` −15 % again (626 → 522 ms/s over the four pairs).
+  - Control RTT p50 is 0.2 ms higher with packing in every 12-mode on arm (4.8 → 5.0–5.1; the 8 mode showed none): a control frame can wait behind one packed transfer (~0.25 ms). p99: on 9.4–10.2, off 9.3–10.0; one on arm is 0.2 ms over the highest off arm.
+  - Retries were higher with packing in the first run (154, 164 against 133, 141) and lower in this one (129–139 against 166–215): no effect.
+- **Verdict:** damaged frames and losses are within the unpacked arms' spread. The kill line on RTT p99 is crossed by one arm in six, by 0.2 ms, and p50 is +0.2 ms in the 12 mode: the latency cost the D41 rule names (one packed transfer), measured. The default stands or falls with the operator, who now has that number.
