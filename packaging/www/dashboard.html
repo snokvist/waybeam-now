@@ -327,7 +327,7 @@ function renderLink() {
   const cur = st.link_kbps, sel = lkChosen ?? cur;
   tiles($("lkm"), LINKM, sel, v => { lkChosen = v; renderLink(); });
   $("lkapply").disabled = sel === cur;
-  $("lkwhat").textContent = LINKM.find(x => x[0] === sel)[2];
+  $("lkwhat").textContent = LINKM.find(x => x[0] === sel)?.[2] ?? "";  // a CGI older than the page: no link_kbps
 }
 $("lkapply").onclick = async () => {
   $("lkapply").disabled = true;
@@ -364,7 +364,7 @@ $("fecapply").onclick = async () => {
   try {
     const r = await cgi({action: "fec", fec: f === "auto" ? "auto" : "keep"});  // wbn_venc first: then it leaves venc alone
     if (r.ok && f !== "auto") await vset("outgoing.fec", f === "on");
-    $("fecnote").textContent = r.msg;
+    $("fecnote").textContent = r.ok ? `FEC: ${FECM.find(x => x[0] === f)[1]}` : r.msg;
     if (r.ok) fecChosen = null;
   } catch (e) { $("fecnote").textContent = e.message; }
   await loadSettings();

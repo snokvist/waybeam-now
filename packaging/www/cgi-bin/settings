@@ -199,9 +199,12 @@ fec)
 	fec=$(field fec)
 	case $fec in auto | keep) ;; *) reply false "fec: auto or keep" ;; esac
 	[ -f "$(conf venc)" ] || reply false "wbn_venc is not installed"
+	[ -n "$ROOT" ] || [ -x "/etc/init.d/$(svc venc)" ] || reply false "$(svc venc) is not installed"
 	conf_plain venc FEC || reply false "wbn_venc.conf: FEC is not in KEY=\"value\" form; edit it by hand"
 	set_line venc FEC "$fec" || reply false "could not write wbn_venc.conf"
-	[ -z "$ROOT" ] && "/etc/init.d/$(svc venc)" restart > /dev/null 2>&1
+	if [ -z "$ROOT" ] && ! out=$("/etc/init.d/$(svc venc)" restart 2>&1); then
+		reply false "FEC saved, but wbn_venc did not restart: $out"
+	fi
 	reply true "FEC: $fec"
 	;;
 *) reply false "action: mode, key, txpwr, linkmode or fec" ;;
