@@ -357,6 +357,9 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     return 64;
   }
   auto logger = std::make_shared<Logger>();
+  // devourer's event lines (a JSON line per USB transfer and per TX report,
+  // flushed each) go to no one here: off, they cost nothing (BENCH B6).
+  logger->events().disable();
   bool id_saved = false;
   const char* id_from = resolve_state(&o, &id_saved, *logger);
   std::optional<Psk> psk;
