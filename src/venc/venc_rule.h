@@ -20,6 +20,8 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <string.h>
 
 #include "now/statement.h"
 
@@ -71,17 +73,37 @@ typedef struct {
   int index, width, height, min_fps, max_fps;
 } venc_mode;
 
-// The mode to run for `fps`: the running one if its range holds it, else the
-// first with the running one's capture size that does; -1: none, or the
-// running one is not listed (leave it).
-static inline int venc_pick_mode(const venc_mode* m, size_t n, int running, unsigned fps) {
+// venc's /api/v1/modes answer: the modes of its selected pad into m (at most
+// cap; a Star6E lists up to four pads), and its running mode (-1: not given).
+// The number kept.
+static inline size_t venc_parse_modes(const char* json, venc_mode* m, size_t cap, int* running) {
+  int pad = 0;
+  *running = -1;
+  const char* p = strstr(json, "\"selected_mode\":");
+  if (p) sscanf(p + 16, "%d", running);
+  if ((p = strstr(json, "\"selected_pad\":"))) sscanf(p + 15, "%d", &pad);
+  char key[32];
+  snprintf(key, sizeof key, "{\"pad\":%d,\"modes\":[", pad);
+  const char* end = (p = strstr(json, key)) ? strchr(p, ']') : NULL;
+  if (!end) return 0;
+  size_t n = 0;
+  while (n < cap && (p = strstr(p + 1, "{\"index\":")) && p < end)
+    n += sscanf(p, "{\"index\":%d,\"width\":%d,\"height\":%d,\"min_fps\":%d,\"max_fps\":%d", &m[n].index,
+                &m[n].width, &m[n].height, &m[n].min_fps, &m[n].max_fps) == 5;
+  return n;
+}
+
+// The range mode's sensor mode from `from`: it if its range holds
+// kVencRangeFps, else the first with its capture size that does; -1: none,
+// or `from` is not listed (leave it).
+static inline int venc_pick_mode(const venc_mode* m, size_t n, int from) {
   const venc_mode* run = NULL;
   for (size_t i = 0; i < n; i++)
-    if (m[i].index == running) run = &m[i];
+    if (m[i].index == from) run = &m[i];
   if (!run) return -1;
-  if (run->min_fps <= (int)fps && (int)fps <= run->max_fps) return running;
+  if (run->min_fps <= kVencRangeFps && kVencRangeFps <= run->max_fps) return from;
   for (size_t i = 0; i < n; i++)
-    if (m[i].width == run->width && m[i].height == run->height && m[i].min_fps <= (int)fps && (int)fps <= m[i].max_fps)
+    if (m[i].width == run->width && m[i].height == run->height && m[i].min_fps <= kVencRangeFps && kVencRangeFps <= m[i].max_fps)
       return m[i].index;
   return -1;
 }

@@ -18,6 +18,7 @@
 //   refuses waits for the next read-back, and is logged once.
 #define _GNU_SOURCE  // ppoll
 #include <errno.h>
+#include <fcntl.h>
 #include <inttypes.h>
 #include <netinet/in.h>
 #include <poll.h>
@@ -74,6 +75,7 @@ static int venc_set(const struct sockaddr_in* venc, const char* api, const char*
   return 0;
 }
 
+static const char* state_dir = NOW_STATE_DIR;
 static char mode_file[256];  // <state>/venc_mode: venc's sensor.mode from before the range mode's pin
 
 // The sensor.mode kept in mode_file; 0: none.
@@ -91,7 +93,11 @@ static int keep_mode(long m) {
   FILE* f = fopen(tmp, "w");
   if (!f) return 0;
   const int ok = fprintf(f, "%ld\n", m) > 0 && fflush(f) == 0 && fsync(fileno(f)) == 0;
-  return fclose(f) == 0 && ok && rename(tmp, mode_file) == 0;
+  if (fclose(f) != 0 || !ok || rename(tmp, mode_file) != 0) return 0;
+  const int d = open(state_dir, O_RDONLY | O_DIRECTORY);  // the rename too, as src/state.cpp
+  const int synced = d >= 0 && fsync(d) == 0;
+  if (d >= 0) close(d);
+  return synced;
 }
 
 // D44: in the range mode, the sensor mode that holds kVencRangeFps, pinned
@@ -115,20 +121,12 @@ static int venc_hold_mode(const struct sockaddr_in* venc, const venc_rule* r) {
   }
   static char b[16384];  // one thread; off the stack
   if (!wbn_http_get(venc, "/api/v1/modes", b, sizeof b) || !strstr(b, "\"ok\":true")) return -1;
-  venc_mode m[32];
-  size_t n = 0;
-  int running = -1, pad = 0;
-  const char* p = strstr(b, "\"selected_mode\":");
-  if (p) sscanf(p + 16, "%d", &running);
-  if ((p = strstr(b, "\"selected_pad\":"))) sscanf(p + 15, "%d", &pad);
-  char key[32];
-  snprintf(key, sizeof key, "{\"pad\":%d,\"modes\":[", pad);  // a Star6E lists up to four pads
-  const char* end = (p = strstr(b, key)) ? strchr(p, ']') : NULL;
-  for (; end && n < sizeof m / sizeof *m && (p = strstr(p, "{\"index\":")) && p < end; p++)
-    n += sscanf(p, "{\"index\":%d,\"width\":%d,\"height\":%d,\"min_fps\":%d,\"max_fps\":%d", &m[n].index,
-                &m[n].width, &m[n].height, &m[n].min_fps, &m[n].max_fps) == 5;
-  const int want = venc_pick_mode(m, n, running, kVencRangeFps);
-  if (want < 0 && !no_mode) fprintf(stderr, "wbn_venc: venc has no sensor mode for %d fps beside mode %d: left as it is\n", kVencRangeFps, running);
+  venc_mode m[16];
+  int running;
+  const size_t n = venc_parse_modes(b, m, sizeof m / sizeof *m, &running);
+  const int from = conf >= 0 ? (int)conf : running;  // venc's running mode lags a pin; its configured one does not
+  const int want = venc_pick_mode(m, n, from);
+  if (want < 0 && !no_mode) fprintf(stderr, "wbn_venc: venc has no sensor mode for %d fps beside mode %d: left as it is\n", kVencRangeFps, from);
   no_mode = want < 0;
   if (want < 0 || conf == want) return 1;
   if (!has && !keep_mode(conf)) {  // no pin it could not undo
@@ -178,11 +176,11 @@ static void usage(void) {
           "  --fec-hold-s N     that hold-off, 1..3600 s (default 10)\n"
           "  --statement @NAME  the abstract socket now_link sends its statement to (default " NOW_STATEMENT_SOCKET ")\n"
           "  --venc ADDR:PORT   venc's HTTP API (default 127.0.0.1:80)\n"
-          "  --state DIR        where venc's sensor mode is kept through the range mode (default /etc/waybeam-now/state)\n");
+          "  --state DIR        where venc's sensor mode is kept through the range mode (default " NOW_STATE_DIR ")\n");
 }
 
 int main(int argc, char** argv) {
-  const char *name = NOW_STATEMENT_SOCKET, *venc_arg = "127.0.0.1:80", *state = "/etc/waybeam-now/state";
+  const char *name = NOW_STATEMENT_SOCKET, *venc_arg = "127.0.0.1:80";
   int fec_auto = 0, hold_given = 0;
   char* end;
   unsigned fec_hold_s = kVencFecHoldS;
@@ -201,7 +199,7 @@ int main(int argc, char** argv) {
     }
     else if (!strcmp(a, "--statement")) name = argv[++i];
     else if (!strcmp(a, "--venc")) venc_arg = argv[++i];
-    else if (!strcmp(a, "--state")) state = argv[++i];
+    else if (!strcmp(a, "--state")) state_dir = argv[++i];
     else return usage(), 2;
   }
   struct sockaddr_in venc;
@@ -209,7 +207,7 @@ int main(int argc, char** argv) {
   struct sockaddr_un un;
   const size_t nl = strlen(name);
   if (name[0] != '@' || nl < 2 || nl >= sizeof un.sun_path || (hold_given && !fec_auto) ||
-      (size_t)snprintf(mode_file, sizeof mode_file, "%s/venc_mode", state) >= sizeof mode_file)
+      (size_t)snprintf(mode_file, sizeof mode_file, "%s/venc_mode", state_dir) >= sizeof mode_file)
     return usage(), 2;
 
   sigset_t wait_mask;

@@ -80,22 +80,41 @@ int main() {
     CHECK(venc_rule_statement(&r, 1, 12000, 2 * s) && !venc_rule_range(&r));
     CHECK(venc_rule_statement(&r, 1, 8000, 3 * s) && !venc_rule_range(&r));
   }
-  // venc_pick_mode against venc 0.94.0's IMX662 table: 50 is mode 6 from the
-  // 94 mode, and back; a rate the running mode holds keeps it; an older
-  // table, another capture size or an unlisted running mode: -1.
+  // venc_pick_mode against venc 0.94.0's IMX662 table: mode 6 from the 94
+  // mode and from itself; an older table, another capture size or an
+  // unlisted mode: -1; a Star6E range that holds 50 keeps its mode.
   {
     const venc_mode imx662[] = {{0, 1920, 1080, 30, 30},   {1, 1920, 1080, 60, 60},  {2, 1920, 1080, 90, 90},
                                 {3, 1920, 1080, 100, 100}, {4, 1920, 1080, 95, 95}, {5, 1920, 1080, 94, 94},
                                 {6, 1920, 1080, 50, 50}};
-    CHECK(venc_pick_mode(imx662, 7, 5, 50) == 6 && venc_pick_mode(imx662, 7, 6, 94) == 5);
-    CHECK(venc_pick_mode(imx662, 7, 6, 100) == 3 && venc_pick_mode(imx662, 7, 6, 60) == 1 && venc_pick_mode(imx662, 7, 6, 50) == 6);
-    CHECK(venc_pick_mode(imx662, 6, 5, 50) == -1);   // venc 0.93.0: no 50
-    CHECK(venc_pick_mode(imx662, 7, 9, 50) == -1);   // running mode not listed
-    CHECK(venc_pick_mode(imx662, 7, 5, 120) == -1);  // no mode for the rate
+    CHECK(venc_pick_mode(imx662, 7, 5) == 6 && venc_pick_mode(imx662, 7, 1) == 6 && venc_pick_mode(imx662, 7, 6) == 6);
+    CHECK(venc_pick_mode(imx662, 6, 5) == -1);  // venc 0.93.0: no 50
+    CHECK(venc_pick_mode(imx662, 7, 9) == -1);  // not listed
     const venc_mode imx335[] = {{0, 2592, 1944, 30, 30}, {1, 2560, 1440, 45, 45}};
-    CHECK(venc_pick_mode(imx335, 2, 0, 50) == -1);
+    CHECK(venc_pick_mode(imx335, 2, 0) == -1);
     const venc_mode imx415[] = {{0, 3840, 2160, 1, 30}, {1, 1920, 1080, 1, 90}};  // Star6E: a range holds 50
-    CHECK(venc_pick_mode(imx415, 2, 1, 50) == 1);
+    CHECK(venc_pick_mode(imx415, 2, 1) == 1 && venc_pick_mode(imx415, 2, 0) == -1);
+  }
+  // venc_parse_modes: venc 0.94.0's CV610 answer as .142 gave it (2026-11-28),
+  // and a Star6E-like one with two pads that reuse indices: the selected pad's only.
+  {
+    const char cv610[] =
+        "{\"ok\":true,\"data\":{\"selected_pad\":0,\"selected_mode\":6,\"encode_width\":1280,\"encode_height\":720,"
+        "\"pads\":[{\"pad\":0,\"modes\":[{\"index\":0,\"width\":1920,\"height\":1080,\"min_fps\":30,\"max_fps\":30,"
+        "\"desc\":\"1080p30 RAW12\",\"selected\":false},{\"index\":5,\"width\":1920,\"height\":1080,\"min_fps\":94,"
+        "\"max_fps\":94,\"desc\":\"1080p94 RAW10\",\"selected\":false},{\"index\":6,\"width\":1920,\"height\":1080,"
+        "\"min_fps\":50,\"max_fps\":50,\"desc\":\"1080p50 RAW10 fast readout\",\"selected\":true}]}]}}";
+    venc_mode m[16];
+    int running = 0;
+    CHECK(venc_parse_modes(cv610, m, 16, &running) == 3 && running == 6 && m[1].index == 5 && m[1].max_fps == 94 &&
+          m[2].min_fps == 50);
+    CHECK(venc_parse_modes(cv610, m, 2, &running) == 2);  // no more than room for
+    const char star6e[] =
+        "{\"ok\":true,\"data\":{\"selected_pad\":1,\"selected_mode\":0,\"pads\":[{\"pad\":0,\"modes\":[{\"index\":0,"
+        "\"width\":3840,\"height\":2160,\"min_fps\":1,\"max_fps\":30}]},{\"pad\":1,\"modes\":[{\"index\":0,"
+        "\"width\":1920,\"height\":1080,\"min_fps\":1,\"max_fps\":90}]}]}}";
+    CHECK(venc_parse_modes(star6e, m, 16, &running) == 1 && running == 0 && m[0].width == 1920);
+    CHECK(venc_parse_modes("{\"ok\":true,\"data\":{}}", m, 16, &running) == 0 && running == -1);
   }
   return check_done("venc");
 }

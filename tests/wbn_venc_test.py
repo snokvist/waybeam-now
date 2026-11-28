@@ -183,7 +183,8 @@ def main():
         check("range: 4000, 900 bytes, FEC on, then sensor mode 6 (pad 0's), last",
               until(lambda: statement(1, 4000) or venc["sensor.mode"] == 6) and sets[-1] == "SET sensor.mode=6" and
               "video0.bitrate=4000&outgoing.max_payload_size=900" in sets[n:] and venc["outgoing.fec"] is True)
-        check("venc's own sensor.mode kept: -1", open(kept).read() == "-1\n")
+        with open(kept) as f:
+            check("venc's own sensor.mode kept: -1", f.read() == "-1\n")
         end = time.time() + 2.5
         while time.time() < end:
             statement(1, 4000)
