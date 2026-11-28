@@ -751,11 +751,13 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
           continue;
         }
         std::vector<uint8_t> f;
+        uint8_t mcs;
         {
           std::lock_guard<std::mutex> lk(st.mu);
           f = st.link.receipt_frame();
+          mcs = st.link.floor_mcs();  // a ground's follows the camera's mode (D44)
         }
-        const bool ok = send(kFloorMcs, f);  // D16
+        const bool ok = send(mcs, f);  // D16
         {
           std::lock_guard<std::mutex> lk(st.mu);
           st.rcpt_send_fail += !ok;

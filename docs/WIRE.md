@@ -45,6 +45,12 @@ command, `MODE` (section 4). The statement's capacity is the mode's cap
 (section 9). A build before this sends 0 there, the 8 Mbit/s mode, and
 ignores the command.
 
+Same version, 2026-11-28 (D44, operator): a third mode, 2, the range mode,
+with rates of its own (section 6); a ground's rates follow the mode in its
+camera's link headers. The statement states the cap while the link is down
+too (section 9). A build before this ignores a MODE of 2 and shows no cap
+for it.
+
 ## 1. Addresses
 
 Both ends are configured with the same 16-bit `link_id` and with different
@@ -88,7 +94,7 @@ solicits an ACK and a group addr1 never does (devourer
 | 0 | 1 | magic | `4E` |
 | 1 | 1 | version and type | high nibble: version, 3. Low nibble: type, 0 = DATA, 1 = RECEIPT |
 | 2 | 1 | flags | bit 0: stream, 0 = control, 1 = video. Bit 1: trial copy (reserved since 2026-11-20: sent as 0). Bit 2: the link command (section 4), on a control frame only. Bit 3: RC slot, on a control frame only (section 8). DATA only. Other bits are sent as 0 and ignored on receipt |
-| 3 | 1 | mode | the sender's throughput mode (ARCHITECTURE D39): 0 = 8 Mbit/s, 1 = 12 Mbit/s. A camera's is the link's; a ground has none and sends 0. Shown, never acted on: on a video frame or a receipt it is under no tag (D28). Other values are reserved |
+| 3 | 1 | mode | the sender's throughput mode (ARCHITECTURE D39, D44): 0 = 8 Mbit/s, 1 = 12 Mbit/s, 2 = 4 Mbit/s range. A camera's is the link's; a ground has none and sends 0. A ground sends at the rates of the mode in its camera's last header (section 6; mode 0's for a value it does not know); on a video frame or a receipt it is under no tag (D28). Other values are reserved |
 | 4 | 4 | epoch | the sender's epoch: random, never 0, drawn once at process start and never changed |
 | 8 | 4 | counter | DATA: the frame counter. RECEIPT: the receipt's own sequence number |
 
@@ -195,10 +201,13 @@ set at bring-up; STBC when the sender has two TX chains (ARCHITECTURE D26). Powe
 
 | Frame | Rate |
 |---|---|
-| DATA, video stream | the home rate, set by the operator: MCS2, 3, 4 or 5, and never below the mode's video floor; that floor while the link is down (blind, ARCHITECTURE D23). The floor is MCS2 in the 8 Mbit/s mode and MCS3 in the 12 Mbit/s mode (D39) |
-| DATA, control stream | MCS2 (with its tag) |
-| DATA, RC slot | MCS1 (one below the floor; D32), always to the group address, with its tag |
-| RECEIPT | MCS2 |
+| DATA, video stream | the home rate, set by the operator: MCS2, 3, 4 or 5, held to the mode's video rates; the lowest of them while the link is down (blind, ARCHITECTURE D23). 8 Mbit/s: MCS2–5; 12 Mbit/s: MCS3–5 (D39); range: MCS1 only (D44) |
+| DATA, control stream | the mode's floor (with its tag): MCS2; MCS1 in the range mode |
+| DATA, RC slot | one below the floor (D32): MCS1; MCS0 in the range mode. Always to the group address, with its tag |
+| RECEIPT | the mode's floor: MCS2; MCS1 in the range mode |
+
+The mode is the camera's own on a camera, and on a ground the one in its
+camera's last link header (section 3).
 
 ## 7. Receiver rules
 
@@ -322,7 +331,7 @@ in plain C is `include/now/statement.h`.
 | 0 | 2 | magic | `57 4E` |
 | 2 | 1 | version | 1 |
 | 3 | 1 | link | 0 = down, 1 = up |
-| 4 | 4 | capacity_kbps | video capacity in kbit/s: the mode's cap (8000 or 12000, D39) while the link is up, 0 while it is down |
+| 4 | 4 | capacity_kbps | video capacity in kbit/s: the mode's cap (8000, 12000 or 4000, D39, D44), whether the link is up or down (before D44: 0 while down) |
 | 8 | 4 | queue_ms | age in ms of the oldest datagram in the video queue |
 | 12 | 4 | expired | video datagrams dropped at their deadline since start |
 

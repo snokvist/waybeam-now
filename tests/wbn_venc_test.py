@@ -14,8 +14,12 @@ import threading
 import time
 import urllib.parse
 
-venc = {"video0.bitrate": 6000, "outgoing.fec": False, "outgoing.max_payload_size": 3000}  # as someone left it
-sets = []       # every /live/set query, in order
+venc = {"video0.bitrate": 6000, "outgoing.fec": False, "outgoing.max_payload_size": 3000,  # as someone left it
+        "video0.fps": 94, "sensor.mode": 5}  # the fps is the saved one: a pinned mode never rewrites it
+# venc 0.94.0's IMX662 modes (index, width, height, min_fps, max_fps)
+MODES = [(0, 1920, 1080, 30, 30), (1, 1920, 1080, 60, 60), (2, 1920, 1080, 90, 90), (3, 1920, 1080, 100, 100),
+         (4, 1920, 1080, 95, 95), (5, 1920, 1080, 94, 94), (6, 1920, 1080, 50, 50)]
+sets = []       # every /live/set query, in order; an /api/v1/set (D44's sensor mode) as "SET <query>"
 answering = True
 refuse_fec = False  # venc refuses FEC writes (it does unless the stream is RTP over udp:// or unix://)
 
@@ -35,6 +39,15 @@ class Venc(http.server.BaseHTTPRequestHandler):
             code, body = 503, '{"ok":false,"error":{"code":"busy","message":"restarting"}}'
         elif path == "/api/v1/get" and q in venc:
             code, body = 200, '{"ok":true,"data":{"field":"%s","value":%s}}' % (q, js(venc[q]))
+        elif path == "/api/v1/modes":
+            ms = ",".join('{"index":%d,"width":%d,"height":%d,"min_fps":%d,"max_fps":%d,"desc":"m","selected":%s}' %
+                          (m + (js(m[0] == venc["sensor.mode"]),)) for m in MODES)
+            code, body = 200, ('{"ok":true,"data":{"selected_pad":0,"selected_mode":%d,"pads":[{"pad":0,"modes":[%s]}]}}' %
+                               (venc["sensor.mode"], ms))
+        elif path == "/api/v1/set" and q.startswith("sensor.mode="):
+            sets.append("SET " + q)
+            venc["sensor.mode"] = int(q.split("=")[1])
+            code, body = 200, '{"ok":true,"data":{"reinit_pending":true}}'
         elif path == "/api/v1/live/set":
             pairs = urllib.parse.parse_qsl(q)
             if refuse_fec and any(k == "outgoing.fec" for k, _ in pairs):
@@ -143,6 +156,35 @@ def main():
               log_lines("no statement") == 1)
         check("statements again: put right at once",
               until(lambda: statement(1, 8000) or venc["video0.bitrate"] == 8000, 1.0))
+        # D44, the range mode: its bitrate and payload and FEC on, live, then
+        # the sensor mode that holds 50 fps, pinned last (a venc restart that
+        # saves the live fields with it); FEC stays on past the hold-off.
+        check("no sensor mode written outside the range mode", not any(x.startswith("SET") for x in sets))
+        n = len(sets)
+        check("range: 4000, 900 bytes, FEC on, then sensor mode 6, last",
+              until(lambda: statement(1, 4000) or venc["sensor.mode"] == 6) and sets[-1] == "SET sensor.mode=6" and
+              "video0.bitrate=4000&outgoing.max_payload_size=900" in sets[n:] and venc["outgoing.fec"] is True)
+        end = time.time() + 2.5
+        while time.time() < end:
+            statement(1, 4000)
+            time.sleep(0.1)
+        check("range: FEC still on past the hold-off, mode pinned once",
+              venc["outgoing.fec"] is True and sum(x.startswith("SET") for x in sets) == 1)
+        # Leaving it while venc restarts: the mode for the saved 94 fps lands
+        # once venc answers again.
+        answering = False
+        for _ in range(5):
+            statement(1, 8000)
+            time.sleep(0.1)
+        answering = True
+        check("leaving range while venc is away: mode 5 once it answers, with the 8 mode's fields",
+              until(lambda: statement(1, 8000) or venc["sensor.mode"] == 5) and sets[-1] == "SET sensor.mode=5" and
+              venc["video0.bitrate"] == 8000 and venc["outgoing.max_payload_size"] == 1400)
+        # A camera switched into the range mode while the link is down (the
+        # statement states the cap, D44): set at once, without waiting for up.
+        check("range while down: set at once",
+              until(lambda: statement(0, 4000) or venc["sensor.mode"] == 6) and venc["video0.bitrate"] == 4000)
+        check("and back", until(lambda: statement(1, 8000) or venc["sensor.mode"] == 5))
     finally:
         p.terminate()
         check("stops on SIGTERM", p.wait(timeout=5) == 0)

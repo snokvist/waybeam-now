@@ -10,7 +10,7 @@
 #        the camera control mode (wbn_mode.conf); uart for fc and mixed
 #   POST action=key&key=<32 hex>   (the page generates a new key itself)
 #   POST action=txpwr&qdb=<-127..0>  the link's TX power (TXPWR_QDB, D19)
-#   POST action=linkmode&kbps=8000|12000  the link's mode (state/cap, D39)
+#   POST action=linkmode&kbps=8000|12000|4000  the link's mode (state/cap, D39, D44)
 #   POST action=fec&fec=auto|keep  wbn_venc's FEC (wbn_venc.conf FEC=, D40);
 #        with keep the page sets venc's own outgoing.fec itself
 #   POST action=record&on=1|0    venc records to the SD card (the first FAT
@@ -63,8 +63,8 @@ conf_plain() {
 svc() { case $1 in rc) echo S97wbn-rc ;; osd) echo S98wbn-osd ;; venc) echo S97wbn-venc ;; esac; }
 # A TX power offset now_link.conf may hold: an integer from -127 to 0 (qdB).
 qdb_ok() { case $1 in 0 | -[1-9] | -[1-9][0-9] | -1[01][0-9] | -12[0-7]) ;; *) return 1 ;; esac; }
-# A link mode's cap (include/now/link.h kModes, D39).
-kbps_ok() { case $1 in 8000 | 12000) ;; *) return 1 ;; esac; }
+# A link mode's cap (include/now/link.h kModes, D39, D44).
+kbps_ok() { case $1 in 8000 | 12000 | 4000) ;; *) return 1 ;; esac; }
 # A request to a program on this camera, its reply or a failure. Under ROOT it
 # reaches nothing unless the test brings its own WGET.
 local_get() {
@@ -224,7 +224,7 @@ txpwr)
 	;;
 linkmode)
 	k=$(field kbps)
-	kbps_ok "$k" || reply false "kbps: 8000 or 12000"
+	kbps_ok "$k" || reply false "kbps: 8000, 12000 or 4000"
 	if ! (mkdir -p "$ETC/state" && echo "$k" > "$ETC/state/cap.new" && mv "$ETC/state/cap.new" "$ETC/state/cap" && sync); then
 		reply false "could not write the mode"
 	fi
