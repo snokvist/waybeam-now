@@ -664,9 +664,17 @@ void Adapter::set_tx_report_sink(std::function<void(const devourer::TxReport&)> 
 const char* Adapter::chip_name() const { return impl_->chip.c_str(); }
 bool Adapter::stbc() const { return impl_->stbc; }
 
-int Adapter::set_txpwr_qdb(int qdb) {
-  std::lock_guard<std::mutex> lk(impl_->tx_mu);
-  return impl_->apply_txpwr(qdb);
+std::optional<int> Adapter::set_txpwr_qdb(int qdb) {
+  Impl& im = *impl_;
+  try {
+    // stop() sets stopped, then takes tx_mu before it lets go of dev.
+    std::lock_guard<std::mutex> lk(im.tx_mu);
+    if (!im.up || im.stopped) return std::nullopt;
+    return im.apply_txpwr(qdb);
+  } catch (const std::exception& e) {
+    im.logger->error("now: TX power offset {} qdB: {}", qdb, e.what());
+    return std::nullopt;
+  }
 }
 
 uint64_t Adapter::send_stuck_us() const {

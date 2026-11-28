@@ -192,7 +192,10 @@ txpwr)
 	[ -f "$(conf now_link)" ] || reply false "now_link.conf is not installed"
 	conf_plain now_link TXPWR_QDB || reply false "now_link.conf: TXPWR_QDB is not in KEY=\"value\" form; edit it by hand"
 	set_line now_link TXPWR_QDB "$q" || reply false "could not write now_link.conf"
-	a=$(live "/txpwr?qdb=$q") && reply_live "TX power applied live (offset $a qdB) and saved"
+	if a=$(live "/txpwr?qdb=$q"); then
+		[ "$a" = "$q" ] && reply_live "TX power applied live (offset $a qdB) and saved"
+		reply_live "TX power saved; the chip took $a qdB of the $q asked (0: it has no runtime power control)"
+	fi
 	restart_link
 	reply true "TX power saved; the link restarts in 2 s"
 	;;

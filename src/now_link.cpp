@@ -508,7 +508,9 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     if (t.rfind("/txpwr?", 0) == 0) {  // D43: either end, live; the conf or flag stays the store (D19)
       const auto q = parse_qdb(arg("qdb="));
       if (!q) return {"400 Bad Request", "need qdb=N, -127..0\n"};
-      return {"200 OK", std::to_string(ad->set_txpwr_qdb(*q)) + "\n"};
+      const auto a = ad->set_txpwr_qdb(*q);
+      if (!a) return {"503 Service Unavailable", "the radio is not up\n"};
+      return {"200 OK", std::to_string(*a) + "\n"};
     }
     const bool mode = t.rfind("/mode?", 0) == 0;
     if (o.role == 0) {  // D43: the camera's own mode, from its next frame (mode_tick)
@@ -1079,17 +1081,18 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   };
   auto mode_tick = [&](uint64_t now) {
     if (owner.load(std::memory_order_relaxed) != kModeReq) return;
-    const uint8_t m = uint8_t(mode_to.load());
     if (o.role == 0) {  // D43: the camera's own page; the ground follows its headers
+      owner = kIdle;    // before the read: a /mode after it is the next pass's
+      const uint8_t m = uint8_t(mode_to.load());
       bool changed;
       {
         std::lock_guard<std::mutex> lk(st.mu);
         changed = m != st.link.mode() && st.link.set_mode(m);
       }
-      owner = kIdle;
       if (changed) keep_mode(m);
       return;
     }
+    const uint8_t m = uint8_t(mode_to.load());
     bool ok;
     {
       std::lock_guard<std::mutex> lk(st.mu);

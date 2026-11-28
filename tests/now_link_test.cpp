@@ -12,6 +12,7 @@
 
 #include <atomic>
 #include <cstring>
+#include <mutex>
 #include <fstream>
 #include <initializer_list>
 #include <string>
@@ -93,7 +94,9 @@ int main() {
   {  // D43: a POST handler learns whether the peer is 127.0.0.1 itself
     now::HealthHttp h;
     std::string err, seen;
-    h.on_post([&seen](const std::string& t, bool loopback) {
+    std::mutex seen_mu;  // written on the server thread
+    h.on_post([&](const std::string& t, bool loopback) {
+      std::lock_guard<std::mutex> lk(seen_mu);
       seen = t + (loopback ? " lo" : " other");
       return now::HttpReply{"200 OK", "ok\n"};
     });
@@ -101,8 +104,9 @@ int main() {
     for (uint16_t p = 18193; p < 18293 && !hp; p++)
       if (h.start(p, false, &err)) hp = p;
     CHECK(hp != 0);
-    CHECK(post_from("127.0.0.1", hp, "/mode?kbps=12000") == "HTTP/1.1 200 OK" && seen == "/mode?kbps=12000 lo");
-    CHECK(post_from("127.0.0.2", hp, "/txpwr?qdb=-40") == "HTTP/1.1 200 OK" && seen == "/txpwr?qdb=-40 other");
+    auto saw = [&] { std::lock_guard<std::mutex> lk(seen_mu); return seen; };  // the reply came after the write
+    CHECK(post_from("127.0.0.1", hp, "/mode?kbps=12000") == "HTTP/1.1 200 OK" && saw() == "/mode?kbps=12000 lo");
+    CHECK(post_from("127.0.0.2", hp, "/txpwr?qdb=-40") == "HTTP/1.1 200 OK" && saw() == "/txpwr?qdb=-40 other");
   }
   char tmpl[] = "/tmp/now_link_test.XXXXXX";
   const char* dir = mkdtemp(tmpl);
