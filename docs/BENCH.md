@@ -2217,7 +2217,7 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 
 - **Counterpart:**
   - X2: the reader thread falls from 116 to 5 ms/s; venc's own CPU from ~550 to ~532 ms/s, as it wakes half as often. Frames gather while a send runs, so transfers carry more.
-  - **Correction:** venc's held time read 25 → 4 ms/s with X2. That was the experiment counting differently (only while the queue was still full after a send), not a gain. D42 keeps main's definition.
+  - **Correction:** venc's held time read 25 → 4 ms/s with X2. That was the experiment counting differently (only while the queue was still full after a send), not a gain. D42 counts from a look that ends full to the next look (B7).
   - X6: all four arms below all four base arms, about −8 ms/s. A microbenchmark on the CV610 gives 6.0 → 4.7 µs per 1424-byte frame (1.4 ms/s at 1100 frames/s); the rest is likely fewer calls into musl's malloc, not shown.
   - X5: no change in CPU or context switches. Dropped.
   - The sender spends about 435 ms of each second inside the synchronous USB send (385 with X2): the case for asynchronous TX in devourer, deferred by the operator.

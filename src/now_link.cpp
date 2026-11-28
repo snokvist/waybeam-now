@@ -159,7 +159,7 @@ void usage() {
                "  --ear VID:PID[@BUS-PORT]|fd:M  ground: a second adapter that only receives (no ACK, never\n"
                "                       sends), on the link's channel; its frames join the link's\n"
                "                       (D35)\n"
-               "  -v                   devourer log at info\n");
+               "  -v                   devourer log at info, and its event lines on stdout\n");
 }
 
 bool parse(int argc, char** argv, Opts* o) {
@@ -357,9 +357,10 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     return 64;
   }
   auto logger = std::make_shared<Logger>();
-  // devourer's event lines (a JSON line per USB transfer and per TX report,
-  // flushed each) go to no one here: off, they cost nothing (BENCH B6).
-  logger->events().disable();
+  // devourer's event lines, a flushed JSON line per USB transfer and per TX
+  // report among its rarer ones (tx.fail, rx.ring), go to no one here: off
+  // unless -v, they cost nothing (BENCH B6).
+  if (!o.verbose) logger->events().disable();
   bool id_saved = false;
   const char* id_from = resolve_state(&o, &id_saved, *logger);
   std::optional<Psk> psk;
@@ -1363,7 +1364,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     }
     report_out.send(report, sizeof report);  // after the lock, like the statement
     http.publish(line);
-    std::printf("%s\n", line);  // one call: devourer's tx.report lines come from another thread
+    std::printf("%s\n", line);  // one call: with -v, devourer's event lines come from other threads
     std::fflush(stdout);
   }
 
