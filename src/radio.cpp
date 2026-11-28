@@ -235,6 +235,12 @@ struct Adapter::Impl {
   std::string rx_error;
 
   std::mutex tx_mu;  // send_packet + control plane
+  // D19/D43: the TX power offset, under tx_mu; the applied qdB.
+  int apply_txpwr(int qdb) {
+    const int applied = dev->SetTxPowerOffsetQdb(qdb);
+    logger->info("now: TX power offset {} qdB requested, {} qdB applied", qdb, applied);
+    return applied;
+  }
   // send_batch's frames, under tx_mu, kept across calls: no frame-sized
   // allocation and zero fill per frame (the radiotap header is still built).
   std::vector<uint8_t> tx_buf[kUsbAggMax];
@@ -500,10 +506,7 @@ bool Adapter::bring_up(std::string* err) {
   try {
     std::lock_guard<std::mutex> lk(im.tx_mu);
     im.dev->InitWrite(make_channel_20(im.cfg.channel));
-    if (im.cfg.txpwr_offset_qdb) {
-      const int applied = im.dev->SetTxPowerOffsetQdb(*im.cfg.txpwr_offset_qdb);
-      im.logger->info("now: TX power offset {} qdB requested, {} qdB applied", *im.cfg.txpwr_offset_qdb, applied);
-    }
+    if (im.cfg.txpwr_offset_qdb) im.apply_txpwr(*im.cfg.txpwr_offset_qdb);
   } catch (const std::exception& e) {
     if (err) *err = std::string("InitWrite: ") + e.what();
     return false;
@@ -660,6 +663,11 @@ void Adapter::set_tx_report_sink(std::function<void(const devourer::TxReport&)> 
 
 const char* Adapter::chip_name() const { return impl_->chip.c_str(); }
 bool Adapter::stbc() const { return impl_->stbc; }
+
+int Adapter::set_txpwr_qdb(int qdb) {
+  std::lock_guard<std::mutex> lk(impl_->tx_mu);
+  return impl_->apply_txpwr(qdb);
+}
 
 uint64_t Adapter::send_stuck_us() const {
   const uint64_t s = impl_->send_started_us.load();  // before `now`: s <= now

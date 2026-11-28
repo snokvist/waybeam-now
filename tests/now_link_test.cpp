@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <cstring>
 #include <fstream>
 #include <initializer_list>
 #include <string>
@@ -56,6 +57,26 @@ static bool reaches(const char* addr, uint16_t port) {
   return ok;
 }
 
+// A POST from src (a loopback address) to 127.0.0.1:port; the reply's first line.
+static std::string post_from(const char* src, uint16_t port, const char* target) {
+  const int s = socket(AF_INET, SOCK_STREAM, 0);
+  sockaddr_in a{};
+  a.sin_family = AF_INET;
+  inet_pton(AF_INET, src, &a.sin_addr);
+  std::string line;
+  if (s >= 0 && bind(s, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0) {
+    a.sin_port = htons(port);
+    inet_pton(AF_INET, "127.0.0.1", &a.sin_addr);
+    const std::string req = std::string("POST ") + target + " HTTP/1.0\r\n\r\n";
+    char buf[256] = {};
+    if (connect(s, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0 && send(s, req.data(), req.size(), 0) > 0 &&
+        recv(s, buf, sizeof buf - 1, MSG_WAITALL) > 0)
+      line = std::string(buf, std::strcspn(buf, "\r\n"));
+  }
+  if (s >= 0) close(s);
+  return line;
+}
+
 int main() {
   // D38 --http-local: 127.0.0.2 is loopback too, but only a page on every
   // address answers there.
@@ -68,6 +89,20 @@ int main() {
     CHECK(hp != 0);
     CHECK(reaches("127.0.0.1", hp));
     CHECK(reaches("127.0.0.2", hp) == !local);
+  }
+  {  // D43: a POST handler learns whether the peer is 127.0.0.1 itself
+    now::HealthHttp h;
+    std::string err, seen;
+    h.on_post([&seen](const std::string& t, bool loopback) {
+      seen = t + (loopback ? " lo" : " other");
+      return now::HttpReply{"200 OK", "ok\n"};
+    });
+    uint16_t hp = 0;
+    for (uint16_t p = 18193; p < 18293 && !hp; p++)
+      if (h.start(p, false, &err)) hp = p;
+    CHECK(hp != 0);
+    CHECK(post_from("127.0.0.1", hp, "/mode?kbps=12000") == "HTTP/1.1 200 OK" && seen == "/mode?kbps=12000 lo");
+    CHECK(post_from("127.0.0.2", hp, "/txpwr?qdb=-40") == "HTTP/1.1 200 OK" && seen == "/txpwr?qdb=-40 other");
   }
   char tmpl[] = "/tmp/now_link_test.XXXXXX";
   const char* dir = mkdtemp(tmpl);

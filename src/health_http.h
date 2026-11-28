@@ -6,9 +6,11 @@
 //                per-second verdict (keys in src/now_link.cpp); the page
 //                takes the differences
 //   GET /scan    the last scan (D31), as JSON
-//   POST ...     handed to the on_post() handler (the ground's scan, pick and jump)
+//   POST ...     handed to the on_post() handler (the ground's scan, pick, jump
+//                and mode; either end's TX power; a camera's own mode, D43)
 //   GET /        one page that polls /live and graphs it
-// No authentication (operator ruling: the page is on the ground's own LAN).
+// No authentication (operator ruling: the page is on the ground's own LAN);
+// a camera takes POSTs from 127.0.0.1 only (D43), its settings CGI's way in.
 // It runs on its own thread, one connection at a time with short timeouts,
 // and reads only the strings last published, so a slow or stuck client
 // cannot stall the radio threads; a POST handler must not block either.
@@ -42,9 +44,9 @@ class HealthHttp {
   void publish(std::string json);       // /health
   void publish_live(std::string json);  // /live
   void publish_scan(std::string json);  // /scan
-  // Called on the server thread with the request target ("/pick?a=1").
-  // Set before start().
-  void on_post(std::function<HttpReply(const std::string& target)> f) { post_ = std::move(f); }
+  // Called on the server thread with the request target ("/pick?a=1") and
+  // whether the peer is 127.0.0.1 itself (D43). Set before start().
+  void on_post(std::function<HttpReply(const std::string& target, bool loopback)> f) { post_ = std::move(f); }
   void stop();
 
  private:
@@ -54,7 +56,7 @@ class HealthHttp {
   std::thread th_;
   std::mutex mu_;
   std::string json_ = "{}", live_ = "{}", scan_ = "{\"state\":\"idle\",\"hits\":[]}";
-  std::function<HttpReply(const std::string&)> post_;
+  std::function<HttpReply(const std::string&, bool)> post_;
 };
 
 }  // namespace now

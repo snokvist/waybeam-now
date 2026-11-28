@@ -370,13 +370,16 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     (about 65 ms at 8 Mbit/s, 2.4-4 frames at 1080p60).
   - **Transmit power:** the camera's own, 5 to 100 % of its chip's default
     (90 and 100 % in yellow), saved as `now_link.conf`'s `TXPWR_QDB`
-    (10·log10(p/100) dB in quarter dB; 100 % is 0); the link restarts 2 s
-    later, as for a key. A hand-set value that is no step shows in dB. The
-    ground sets its own on its side (now-studio's Advanced tab).
+    (10·log10(p/100) dB in quarter dB; 100 % is 0), and applied live through
+    `now_link`'s `POST /txpwr` on 127.0.0.1 (D43); only a `now_link` older
+    than that is restarted instead, 2 s later. A hand-set value that is no
+    step shows in dB. The ground sets its own on its side (now-studio's
+    Advanced tab, or `POST /txpwr` on its health page).
   - **Link mode:** 8 or 12 Mbit/s (D39), saved as `now_link`'s own
-    `state/cap`; the link restarts 2 s later and the ground follows from the
-    camera's link headers. The ground can still switch it live from its
-    health page.
+    `state/cap` and applied live from the next frame (`POST /mode` on
+    127.0.0.1, D43); the ground follows from the camera's link headers. An
+    older `now_link` is restarted instead. The ground can also switch it live
+    from its health page.
   - **Video FEC:** Auto (`wbn_venc.conf` `FEC="auto"`: venc's parity while
     the link is down, off once it has been up 10 s), Always on or Off
     (`FEC="keep"`, then the page sets venc's own `outgoing.fec`). Shown only

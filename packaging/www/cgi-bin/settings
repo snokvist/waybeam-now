@@ -34,6 +34,7 @@ PAGE="http://${HTTP_HOST%:*}"  # the page's origin: venc on port 80
 printf 'Content-Type: application/json\r\nAccess-Control-Allow-Origin: %s\r\nCache-Control: no-store\r\n\r\n' "$PAGE"
 
 reply() { printf '{"ok":%s,"msg":"%s"}\n' "$1" "$(esc "$2")"; exit 0; }
+reply_live() { printf '{"ok":true,"live":true,"msg":"%s"}\n' "$(esc "$1")"; exit 0; }  # no restart: the page reloads at once
 esc() { printf '%s' "$1" | tr '\n\r\t' '   ' | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 safe() { case $1 in *[!A-Za-z0-9\ ._:/=-]*) return 1 ;; esac; }
 
@@ -59,6 +60,14 @@ svc() { case $1 in rc) echo S97wbn-rc ;; osd) echo S98wbn-osd ;; venc) echo S97w
 qdb_ok() { case $1 in 0 | -[1-9] | -[1-9][0-9] | -1[01][0-9] | -12[0-7]) ;; *) return 1 ;; esac; }
 # A link mode's cap (include/now/link.h kModes, D39).
 kbps_ok() { case $1 in 8000 | 12000) ;; *) return 1 ;; esac; }
+# D43: a setting handed to the running now_link on 127.0.0.1 (it takes
+# settings from there only); its reply, or a failure (not running, or a
+# now_link older than D43: the caller restarts the link instead). Under ROOT
+# it reaches no now_link unless the test brings its own WGET.
+live() {
+	[ -z "$ROOT" ] || [ -n "${WGET:-}" ] || return 1
+	"${WGET:-wget}" -q -T 2 -O - --post-data '' "http://127.0.0.1:8093$1" 2> /dev/null
+}
 # The link restarted 2 s after the reply, which it and this page drop with.
 restart_link() { [ -z "$ROOT" ] && (sleep 2; /etc/init.d/S96waybeam-now restart) > /dev/null 2>&1 < /dev/null & }
 
@@ -183,6 +192,7 @@ txpwr)
 	[ -f "$(conf now_link)" ] || reply false "now_link.conf is not installed"
 	conf_plain now_link TXPWR_QDB || reply false "now_link.conf: TXPWR_QDB is not in KEY=\"value\" form; edit it by hand"
 	set_line now_link TXPWR_QDB "$q" || reply false "could not write now_link.conf"
+	a=$(live "/txpwr?qdb=$q") && reply_live "TX power applied live (offset $a qdB) and saved"
 	restart_link
 	reply true "TX power saved; the link restarts in 2 s"
 	;;
@@ -192,7 +202,9 @@ linkmode)
 	if ! (mkdir -p "$ETC/state" && echo "$k" > "$ETC/state/cap.new" && mv "$ETC/state/cap.new" "$ETC/state/cap" && sync); then
 		reply false "could not write the mode"
 	fi
-	restart_link  # the ground follows the camera's headers, wbn_venc its statement
+	# The ground follows the camera's headers, wbn_venc its statement.
+	live "/mode?kbps=$k" > /dev/null && reply_live "link mode $k kb/s: applied live and saved"
+	restart_link
 	reply true "link mode saved; the link restarts in 2 s"
 	;;
 fec)
