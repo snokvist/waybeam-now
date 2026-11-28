@@ -2201,3 +2201,65 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - Control RTT p50 is 0.2 ms higher with packing in every 12-mode on arm (4.8 → 5.0–5.1; the 8 mode showed none): a control frame can wait behind one packed transfer (~0.25 ms). p99: on 9.4–10.2, off 9.3–10.0; one on arm is 0.2 ms over the highest off arm.
   - Retries were higher with packing in the first run (154, 164 against 133, 141) and lower in this one (129–139 against 166–215): no effect.
 - **Verdict:** damaged frames and losses are within the unpacked arms' spread. The kill line on RTT p99 is crossed by one arm in six, by 0.2 ms, and p50 is +0.2 ms in the 12 mode: the latency cost the D41 rule names (one packed transfer), measured. The default stands or falls with the operator, who now has that number.
+
+### 2026-11-27 cell B5: the camera's sender path (CV610 .142 RTL8733BU → RTL8812BU ground)
+- **Why:** a Fable survey of the TX path ranked who reads venc's socket (two threads, two context switches per datagram), the TX report rate, the reader's lock hold and a per-frame allocation in `Adapter::send_batch`. The operator kept about 1000 datagrams/s (1400 B in the 8 mode, 2200 B in the 12): the FEC wants about 10 packets a frame at 100 fps, so bigger datagrams were not tried.
+- **Setup:** ch104 (0 foreign frames, camera silent), 8 mode, 720p94, `--usb-agg` default (on). One experiment binary (branch `exp/sender-path`, not for merge) with switches, so all arms ran the same build: `WBN_X2` the sender reads venc's socket, `--tx-report 32`, `WBN_X5` the reader builds each datagram outside the lock, `WBN_X6` `send_batch` keeps its frame buffers. Four rounds of base / X2 / r32 / X5 / X6, 60 s each after 15 s of settling. Per-thread CPU from `/proc/PID/task/*/stat`. Logs: `bench/logs/2026-11-27-B5/reduced.txt`.
+- **Arms** (ranges over the four arms of each group):
+
+  | Arm | `now_link` ms/s | frames per transfer | venc context switches/s | damaged | RTT p50 / p99 ms |
+  |---|---|---|---|---|---|
+  | base | 504–509 | 1.47–1.48 | 1330–1356 | 5, 0, 0, 9 | 4.5 / 9.5–10.0 |
+  | X2 (sender reads venc) | 404–419 | 1.82–1.83 | 709–719 | 3, 0, 1, 0 | 4.5 / 9.2–9.7 |
+  | r32 (one report in 32) | 466–482 | 1.40–1.46 | 1340–1416 | 2, 0, 3, 0 | 4.3–4.5 / 9.2–9.7 |
+  | X5 (lock hold) | 492–510 | 1.42–1.47 | 1307–1379 | 1, 0, 1, 0 | 4.4–4.5 / 9.8–10.3 |
+  | X6 (kept buffers) | 489–501 | 1.42–1.46 | 1323–1401 | 5, 0, 2, 2 | 4.4–4.5 / 9.5–9.9 |
+
+- **Counterpart:**
+  - X2: the reader thread falls from 116 to 5 ms/s; venc's own CPU from ~550 to ~532 ms/s, as it wakes half as often. Frames gather while a send runs, so transfers carry more.
+  - **Correction:** venc's held time read 25 → 4 ms/s with X2. That was the experiment counting differently (only while the queue was still full after a send), not a gain. D42 keeps main's definition.
+  - X6: all four arms below all four base arms, about −8 ms/s. A microbenchmark on the CV610 gives 6.0 → 4.7 µs per 1424-byte frame (1.4 ms/s at 1100 frames/s); the rest is likely fewer calls into musl's malloc, not shown.
+  - X5: no change in CPU or context switches. Dropped.
+  - The sender spends about 435 ms of each second inside the synchronous USB send (385 with X2): the case for asynchronous TX in devourer, deferred by the operator.
+  - All of X2, r32 and X6, three pairs against base: `now_link` 375–390 against 504–507. One of those arms had 7 damaged frames with 8 lost (its pair's base: 1).
+- **Verdict:** the operator took X2 (D42) and X6, deferred async TX, and asked that the report rate be measured against what the reports are used for (cell B6).
+
+### 2026-11-28 cell B6: the TX report rate against the health rules, and devourer's event lines
+- **Why:** the reports feed two health reasons (`include/now/health.h`): `retries` (airings per frame above 1.5) and `chip_drops` (any retry-limit or lifetime drop). B5 found one in 32 saves CPU; the question was what it costs those reasons. The camera's log also held devourer's own JSON lines: one per packed USB transfer and one per TX report, flushed each, about 750 writes a second. `now_link` never turned devourer's event sink off, and nobody reads it (the service discards stdout).
+- **Setup:** as B5, ch104, X2 and X6 on in every arm, stdout to `/dev/null` as the service has it. Cost: report 1 in 8 or 1 in 32, devourer's events on or off (`WBN_NOEV`), three interleaved rounds, then four more pairs of 1 in 8 on/off after the first events-off group crossed a kill line. Accuracy: one 150 s run with a report on every frame, each logged (`WBN_TXRLOG`), and two ground scans (D31: the ground listens off-channel ~3.75 s, an RF blank by design); `b6acc.py` replays the log at strides 8 and 32, every phase, against stride 1. Logs: `bench/logs/2026-11-28-B6/`.
+- **Cost** (`now_link` ms/s, RX thread ms/s, damaged frames):
+
+  | Arm | arms | `now_link` | RX thread | damaged | RTT p99 ms |
+  |---|---|---|---|---|---|
+  | 1 in 8, events on | 7 | 386–403 | 125–128 | 0, 2, 1, 1, 7, 0, 8 | 8.7–10.2 |
+  | 1 in 8, events off | 7 | 363–375 | 118–120 | 5, 9, 0, 1, 0, 0, 2 | 8.6–9.8 |
+  | 1 in 32, events on | 3 | 361–379 | 103–104 | 1, 1, 1 | 8.6–9.6 |
+  | 1 in 32, events off | 3 | 342–356 | 99–102 | 1, 1, 0 | 8.1–9.7 |
+
+  Damaged frames come with frames lost on air in both events groups (lost 0–10 on, 0–13 off); 19 against 17 over seven arms a side.
+- **Accuracy** (camera health with every frame reported as the reference):
+  - Healthy seconds (140): neither stride raised a false `retries` or `chip_drops`. Airings error per second, p99: 0.10 at 1 in 8, 0.30 at 1 in 32 (margin to 1.5: 0.47).
+  - The two blanks (4 seconds where the reasons fired): `retries` caught in 100 % of the phases at 1 in 8, 98 % at 1 in 32 (the miss: the second the link went down, 3 reports); `chip_drops` in 100 % at both (over 10 drops a second).
+  - Seconds with one drop (4): `chip_drops` caught 12 % at 1 in 8, 3 % at 1 in 32, as sampling gives. The receipts count each of those frames lost either way (below the 1 % loss rule).
+  - Not measured: a partial fade with airings near 1.5. At 1 in 32 the mean rests on about 33 frames a second instead of 130, so `retries` would flicker more near the line. Needs the attenuator or a hand on an antenna.
+- **Verdict:** devourer's events off: −26 ms/s, no effect on the air. One report in 32 saves about 20 ms/s more (the RX thread) and loses nothing on blanks or healthy seconds; it weakens `chip_drops` for isolated drops and `retries` near its threshold. **Ruling (operator, 2026-11-28): one in 8 stays** until a partial-fade test shows the reasons hold at 1 in 32.
+
+### 2026-11-28 cell B7: D42 as merged-to-be, against main (CV610 .142 RTL8733BU → RTL8812BU ground)
+- **Setup:** as B5 (ch104, 8 mode, 720p94, `--usb-agg` default, one report in 8). Two CV610 builds, no switches: main `a6bd326` and this branch (D42, kept TX buffers, devourer's events off); the ground ran this branch. Three interleaved pairs, 60 s each after 15 s of settling. Logs: `bench/logs/2026-11-28-B7/reduced.txt`.
+- **Arms:**
+
+  | Arm | frames per transfer | `now_link` ms/s | `now_link` ctx switches/s | venc ctx switches/s | venc ms/s | held ms/s | lost | dup | damaged | RTT p50 / p99 ms |
+  |---|---|---|---|---|---|---|---|---|---|---|
+  | main a | 1.37 | 485 | 3569 | 1394 | 553 | 16 | 4 | 8 | 3 | 4.4 / 9.7 |
+  | D42 a | 1.72 | 360 | 2261 | 739 | 531 | 22 | 1 | 6 | 1 | 4.4 / 9.5 |
+  | main b | 1.36 | 483 | 3552 | 1380 | 554 | 18 | 7 | 11 | 4 | 4.3 / 9.3 |
+  | D42 b | 1.72 | 362 | 2251 | 731 | 537 | 23 | 4 | 27 | 1 | 4.3 / 8.8 |
+  | main c | 1.40 | 498 | 3540 | 1364 | 556 | 16 | 2 | 6 | 2 | 4.4 / 9.8 |
+  | D42 c | 1.71 | 360 | 2265 | 734 | 531 | 20 | 3 | 4 | 1 | 4.4 / 9.2 |
+
+- **Counterpart:**
+  - `now_link` −25 % (489 → 361 ms/s), venc −21 ms/s; the context switches fall by a third (`now_link`) and by half (venc).
+  - Damaged frames 3, 4, 2 on main against 1, 1, 1; RTT p99 within main's.
+  - `dup` (the ground's receiver discarding a copy it already had: a retry whose ACK was lost) read 27 in D42 b, against 6–11 on main. A duplicate never reaches the video output (the frame counter removes it, WIRE §7); the other two D42 arms read 6 and 4. On air, not in the change: D42 does not touch what is sent or retried.
+  - Held time 16–18 → 20–23 ms/s: the same rule (a look that ends with the queue full, to the next look), now measured by the sender around its own sends rather than by the reader's poll. Not a cost on the air: frames per transfer and video rate are unchanged or better.
+- **Verdict:** D42 holds as built: the B5 saving and then some (devourer's events), no kill line crossed.
