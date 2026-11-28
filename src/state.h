@@ -12,9 +12,11 @@
 #include <optional>
 #include <string>
 
+#include "now/statement.h"
+
 namespace now {
 
-inline constexpr char kStateDir[] = "/etc/waybeam-now/state";
+inline constexpr char kStateDir[] = NOW_STATE_DIR;
 
 // Every 5 GHz 20 MHz channel, DFS included (D31): the scan's order.
 inline constexpr uint8_t kChannels[] = {36,  40,  44,  48,  52,  56,  60,  64,  100, 104, 108, 112, 116,

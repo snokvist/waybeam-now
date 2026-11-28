@@ -54,6 +54,8 @@ check "link mode 12000 saved to state/cap" 'okis "$r" True && [ "$(cat "$C")" = 
 check "GET shows it" '[ "$(get | js "d[\"link_kbps\"]")" = 12000 ]'
 echo 9000 > "$C"
 check "GET: a cap that is not a mode reads 8000" '[ "$(get | js "d[\"link_kbps\"]")" = 8000 ]'
+r=$(post 'action=linkmode&kbps=4000')
+check "link mode 4000 (range, D44) saved and shown" 'okis "$r" True && [ "$(cat "$C")" = 4000 ] && [ "$(get | js "d[\"link_kbps\"]")" = 4000 ]'
 post 'action=linkmode&kbps=8000' > /dev/null
 check "link mode 8000 saved" '[ "$(cat "$C")" = 8000 ] && [ ! -e "$C.new" ]'
 
@@ -168,6 +170,8 @@ for bad in \
 	'action=txpwr&qdb=' \
 	'action=txpwr' \
 	'action=linkmode&kbps=9000' \
+	'action=linkmode&kbps=5000' \
+	'action=linkmode&kbps=04000' \
 	'action=linkmode&kbps=08000' \
 	'action=linkmode&kbps=12000%3Breboot' \
 	'action=linkmode&kbps=12000;reboot' \

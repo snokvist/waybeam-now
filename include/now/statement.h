@@ -10,11 +10,13 @@ extern "C" {
 #endif
 
 enum { NOW_STATEMENT_LEN = 16 };
-// D39's two modes' caps: a statement's capacity_kbps while the link is up.
-enum { NOW_CAP_8_KBPS = 8000, NOW_CAP_12_KBPS = 12000 };
+// The modes' caps (D39, D44): a statement's capacity_kbps.
+enum { NOW_CAP_8_KBPS = 8000, NOW_CAP_12_KBPS = 12000, NOW_CAP_4_KBPS = 4000 };
 // The abstract socket a camera's now_link always sends its statement to
 // (ARCHITECTURE D40); nobody listening costs one datagram every 100 ms.
 #define NOW_STATEMENT_SOCKET "@now-stmt"
+// now_link's state directory (src/state.h); wbn_venc keeps venc's sensor mode there (D44).
+#define NOW_STATE_DIR "/etc/waybeam-now/state"
 
 typedef struct {
   uint8_t link_up;

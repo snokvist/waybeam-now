@@ -258,12 +258,14 @@ int main(int argc, char** argv) {
         if (next_rcpt < now) next_rcpt = now + kReceiptIntervalUs;
         if (!o.mute) {
           std::vector<uint8_t> f;
+          uint8_t mcs;
           {
             std::lock_guard<std::mutex> lk(st.mu);
             f = st.link.receipt_frame();
+            mcs = st.link.floor_mcs();
           }
           uint64_t dur;
-          const bool ok = timed_send(kFloorMcs, f, &dur);  // D16
+          const bool ok = timed_send(mcs, f, &dur);  // D16
           std::lock_guard<std::mutex> lk(st.mu);
           st.sec.receipts_sent++;
           st.sec.rcpt_fail += !ok;

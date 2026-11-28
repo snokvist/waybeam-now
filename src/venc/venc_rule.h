@@ -4,17 +4,24 @@
 // Plain C; tests/venc_test.cpp.
 //
 // - video0.bitrate is the link's cap (D14, D39): the last one a statement
-//   gave. A statement says 0 while the link is down, which changes nothing;
-//   before the first cap venc's own bitrate is left alone.
+//   gave, up or down (D44; an older now_link says 0 while down, which changes
+//   nothing). Before the first cap venc's own bitrate is left alone.
 // - outgoing.max_payload_size is the mode's standard datagram, 1400 bytes
-//   in the 8 mode and 2200 in the 12 mode: each mode's air is counted with
-//   its size (ARCHITECTURE §3), so a value set elsewhere must not stand.
+//   in the 8 mode, 2200 in the 12 mode and 900 in the range mode: each
+//   mode's air is counted with its size (ARCHITECTURE §3), so a value set
+//   elsewhere must not stand.
 // - outgoing.fec, only when asked to follow the link: on while the link is
 //   down (blind video has no retries, D23), off once it has been up for the
-//   hold-off without a break. A link that flaps faster keeps FEC on.
+//   hold-off without a break. A link that flaps faster keeps FEC on. Always
+//   on in the range mode (D44): about 10 datagrams a frame, for FEC.
+// - The range mode's frame rate (D44): venc runs a sensor mode that holds
+//   kVencRangeFps, picked by venc_pick_mode(). wbn_venc pins it last, after
+//   the live fields, and puts venc's own sensor.mode back on leaving.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <string.h>
 
 #include "now/statement.h"
 
@@ -22,11 +29,14 @@
 extern "C" {
 #endif
 
-enum { kVencFecHoldS = 10 /* ARCHITECTURE §9 */ };
+enum { kVencFecHoldS = 10 /* ARCHITECTURE §9 */, kVencRangeFps = 50 /* D44 */ };
 
-// The standard datagram for this bitrate: the 12 mode's above 8000 kbit/s,
-// else the 8 mode's, which also holds before the first cap.
-static inline int venc_payload(uint32_t bitrate_kbps) { return bitrate_kbps > NOW_CAP_8_KBPS ? 2200 : 1400; }
+// The standard datagram for this bitrate: the range mode's at its cap, the
+// 12 mode's above 8000 kbit/s, else the 8 mode's, which also holds before
+// the first cap.
+static inline int venc_payload(uint32_t bitrate_kbps) {
+  return bitrate_kbps == NOW_CAP_4_KBPS ? 900 : bitrate_kbps > NOW_CAP_8_KBPS ? 2200 : 1400;
+}
 
 typedef struct {
   uint32_t bitrate_kbps;  // wanted video0.bitrate; 0: venc's own is left alone
@@ -43,15 +53,59 @@ static inline void venc_rule_init(venc_rule* r, int fec_auto, unsigned fec_hold_
   r->fec_hold_us = (uint64_t)fec_hold_s * 1000000u;
 }
 
+static inline int venc_rule_range(const venc_rule* r) { return r->bitrate_kbps == NOW_CAP_4_KBPS; }
+
 // A statement received at now_us. 1 when a wanted value changed.
 static inline int venc_rule_statement(venc_rule* r, int up, uint32_t cap_kbps, uint64_t now_us) {
   const uint32_t bitrate = r->bitrate_kbps;
   const int fec = r->fec;
-  if (cap_kbps == NOW_CAP_8_KBPS || cap_kbps == NOW_CAP_12_KBPS) r->bitrate_kbps = cap_kbps;  // any other is not now_link's
+  if (cap_kbps == NOW_CAP_8_KBPS || cap_kbps == NOW_CAP_12_KBPS || cap_kbps == NOW_CAP_4_KBPS)
+    r->bitrate_kbps = cap_kbps;  // any other is not now_link's
   if (!up) r->up_since_us = 0;
   else if (!r->up_since_us) r->up_since_us = now_us ? now_us : 1;
-  if (fec >= 0) r->fec = !up || (fec && (now_us < r->up_since_us || now_us - r->up_since_us < r->fec_hold_us));
+  if (fec >= 0)
+    r->fec = !up || venc_rule_range(r) || (fec && (now_us < r->up_since_us || now_us - r->up_since_us < r->fec_hold_us));
   return r->bitrate_kbps != bitrate || r->fec != fec;
+}
+
+// One of venc's sensor modes (/api/v1/modes).
+typedef struct {
+  int index, width, height, min_fps, max_fps;
+} venc_mode;
+
+// venc's /api/v1/modes answer: the modes of its selected pad into m (at most
+// cap; a Star6E lists up to four pads), and its running mode (-1: not given).
+// The number kept.
+static inline size_t venc_parse_modes(const char* json, venc_mode* m, size_t cap, int* running) {
+  int pad = 0;
+  *running = -1;
+  const char* p = strstr(json, "\"selected_mode\":");
+  if (p) sscanf(p + 16, "%d", running);
+  if ((p = strstr(json, "\"selected_pad\":"))) sscanf(p + 15, "%d", &pad);
+  char key[32];
+  snprintf(key, sizeof key, "{\"pad\":%d,\"modes\":[", pad);
+  const char* end = (p = strstr(json, key)) ? strchr(p, ']') : NULL;
+  if (!end) return 0;
+  size_t n = 0;
+  while (n < cap && (p = strstr(p + 1, "{\"index\":")) && p < end)
+    n += sscanf(p, "{\"index\":%d,\"width\":%d,\"height\":%d,\"min_fps\":%d,\"max_fps\":%d", &m[n].index,
+                &m[n].width, &m[n].height, &m[n].min_fps, &m[n].max_fps) == 5;
+  return n;
+}
+
+// The range mode's sensor mode from `from`: it if its range holds
+// kVencRangeFps, else the first with its capture size that does; -1: none,
+// or `from` is not listed (leave it).
+static inline int venc_pick_mode(const venc_mode* m, size_t n, int from) {
+  const venc_mode* run = NULL;
+  for (size_t i = 0; i < n; i++)
+    if (m[i].index == from) run = &m[i];
+  if (!run) return -1;
+  if (run->min_fps <= kVencRangeFps && kVencRangeFps <= run->max_fps) return from;
+  for (size_t i = 0; i < n; i++)
+    if (m[i].width == run->width && m[i].height == run->height && m[i].min_fps <= kVencRangeFps && kVencRangeFps <= m[i].max_fps)
+      return m[i].index;
+  return -1;
 }
 
 #ifdef __cplusplus

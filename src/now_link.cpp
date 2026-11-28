@@ -134,7 +134,7 @@ void usage() {
                "  --link-id HEX        16-bit link id while the state directory has none (default: the\n"
                "                       camera draws one and keeps it, D30; the ground uses 5742)\n"
                "  --channel N          5 GHz channel, 20 MHz, while the state directory has none (default 36)\n"
-               "  --state DIR          where the link id, the channel and a camera's mode are kept (default /etc/waybeam-now/state)\n"
+               "  --state DIR          where the link id, the channel and a camera's mode are kept (default " NOW_STATE_DIR ")\n"
                "  --home 2..5          the video rate (D6; default 4)\n"
                "  --txpwr-qdb N        TX power offset, quarter dB, relative to the chip default\n"
                "  --video-in PATH      bind: datagrams to send on the video stream\n"
@@ -751,11 +751,13 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
           continue;
         }
         std::vector<uint8_t> f;
+        uint8_t mcs;
         {
           std::lock_guard<std::mutex> lk(st.mu);
           f = st.link.receipt_frame();
+          mcs = st.link.floor_mcs();  // a ground's follows the camera's mode (D44)
         }
-        const bool ok = send(kFloorMcs, f);  // D16
+        const bool ok = send(mcs, f);  // D16
         {
           std::lock_guard<std::mutex> lk(st.mu);
           st.rcpt_send_fail += !ok;

@@ -9,10 +9,16 @@
 //   only those that differ, through /api/v1/live/set (applied at once, never
 //   saved). A restarted venc is put right, and a value venc has is not
 //   written again (a bitrate write is an IDR on Star6E).
+// - The range mode's frame rate (D44) is a sensor mode, pinned through
+//   /api/v1/set: a venc restart, and saved with the live fields, so only
+//   once those are in place. venc's own sensor.mode (-1: venc picks) is kept
+//   in <state>/venc_mode before the pin and put back after the mode, from
+//   any start; outside that, the sensor mode is never touched.
 // - A venc that does not answer is asked again every kRetryUs; a write it
 //   refuses waits for the next read-back, and is logged once.
 #define _GNU_SOURCE  // ppoll
 #include <errno.h>
+#include <fcntl.h>
 #include <inttypes.h>
 #include <netinet/in.h>
 #include <poll.h>
@@ -34,28 +40,29 @@
 #define kStaleUs 1000000u  // ten statements missed (WIRE §9: one every 100 ms)
 
 // The value in venc's answer to /api/v1/get?FIELD, `{"ok":true,"data":
-// {"field":"...","value":V}}`: a number, or true/false as 1/0. -1: no answer,
-// an error, or neither.
-static long venc_value(const struct sockaddr_in* venc, const char* field) {
+// {"field":"...","value":V}}`, into *out: a number, or true/false as 1/0.
+// 0: no answer, an error, or neither.
+static int venc_value(const struct sockaddr_in* venc, const char* field, long* out) {
   char path[96], b[512];
   snprintf(path, sizeof path, "/api/v1/get?%s", field);
-  if (!wbn_http_get(venc, path, b, sizeof b) || !strstr(b, "\"ok\":true")) return -1;
+  if (!wbn_http_get(venc, path, b, sizeof b) || !strstr(b, "\"ok\":true")) return 0;
   const char* v = strstr(b, "\"value\":");
-  if (!v) return -1;
+  if (!v) return 0;
   v += 8;
-  if (!strncmp(v, "true", 4)) return 1;
-  if (!strncmp(v, "false", 5)) return 0;
+  if (!strncmp(v, "true", 4)) return *out = 1, 1;
+  if (!strncmp(v, "false", 5)) return *out = 0, 1;
   char* end;
-  const long n = strtol(v, &end, 10);
-  return end == v || n < 0 ? -1 : n;
+  *out = strtol(v, &end, 10);
+  return end != v;
 }
 
 static int refusing;  // a refusal has been logged since venc last had it all
 
-// One /api/v1/live/set of `set` ("a=1&b=2"). 1: taken; 0: refused; -1: no answer.
-static int venc_set(const struct sockaddr_in* venc, const char* set) {
+// One `api` ("/api/v1/live/set", "/api/v1/set") of `set` ("a=1&b=2").
+// 1: taken; 0: refused; -1: no answer.
+static int venc_set(const struct sockaddr_in* venc, const char* api, const char* set) {
   char q[160], b[512];
-  snprintf(q, sizeof q, "/api/v1/live/set?%s", set);
+  snprintf(q, sizeof q, "%s?%s", api, set);
   if (!wbn_http_get(venc, q, b, sizeof b)) return -1;
   if (strstr(b, "\"ok\":true")) {
     printf("{\"ev\":\"set\",\"q\":\"%s\"}\n", set);
@@ -68,41 +75,108 @@ static int venc_set(const struct sockaddr_in* venc, const char* set) {
   return 0;
 }
 
+static const char* state_dir = NOW_STATE_DIR;
+static char mode_file[256];  // <state>/venc_mode: venc's sensor.mode from before the range mode's pin
+
+// The sensor.mode kept in mode_file; 0: none.
+static int kept_mode(long* m) {
+  FILE* f = fopen(mode_file, "r");
+  if (!f) return 0;
+  const int ok = fscanf(f, "%ld", m) == 1;
+  fclose(f);
+  return ok;
+}
+
+static int keep_mode(long m) {
+  char tmp[sizeof mode_file + 4];
+  snprintf(tmp, sizeof tmp, "%s.new", mode_file);
+  FILE* f = fopen(tmp, "w");
+  if (!f) return 0;
+  const int ok = fprintf(f, "%ld\n", m) > 0 && fflush(f) == 0 && fsync(fileno(f)) == 0;
+  if (fclose(f) != 0 || !ok || rename(tmp, mode_file) != 0) return 0;
+  const int d = open(state_dir, O_RDONLY | O_DIRECTORY);  // the rename too, as src/state.cpp
+  const int synced = d >= 0 && fsync(d) == 0;
+  if (d >= 0) close(d);
+  return synced;
+}
+
+// D44: in the range mode, the sensor mode that holds kVencRangeFps, pinned
+// when venc is set to another; outside it, the kept sensor.mode put back.
+// Both are checked against venc's configured sensor.mode, which a pin sets at
+// once, not its running one, which lags through the restart. 1: venc has it,
+// or there is nothing to do (no mode for the rate, logged once); 0: refused;
+// -1: no answer.
+static int venc_hold_mode(const struct sockaddr_in* venc, const venc_rule* r) {
+  static int no_mode, no_file;  // logged since last fine
+  long conf, kept;
+  const int range = venc_rule_range(r), has = kept_mode(&kept);
+  if (!range && !has) return 1;
+  if (!venc_value(venc, "sensor.mode", &conf)) return -1;
+  char q[32];
+  if (!range) {  // put back; venc saves a set before it answers, so the file's work is then done
+    snprintf(q, sizeof q, "sensor.mode=%ld", kept);
+    const int ok = conf == kept ? 1 : venc_set(venc, "/api/v1/set", q);
+    if (ok == 1) unlink(mode_file);
+    return ok;
+  }
+  static char b[16384];  // one thread; off the stack
+  if (!wbn_http_get(venc, "/api/v1/modes", b, sizeof b) || !strstr(b, "\"ok\":true")) return -1;
+  venc_mode m[16];
+  int running;
+  const size_t n = venc_parse_modes(b, m, sizeof m / sizeof *m, &running);
+  const int from = conf >= 0 ? (int)conf : running;  // venc's running mode lags a pin; its configured one does not
+  const int want = venc_pick_mode(m, n, from);
+  if (want < 0 && !no_mode) fprintf(stderr, "wbn_venc: venc has no sensor mode for %d fps beside mode %d: left as it is\n", kVencRangeFps, from);
+  no_mode = want < 0;
+  if (want < 0 || conf == want) return 1;
+  if (!has && !keep_mode(conf)) {  // no pin it could not undo
+    if (!no_file) fprintf(stderr, "wbn_venc: %s: %s: the sensor mode is left as it is\n", mode_file, strerror(errno));
+    no_file = 1;
+    return 1;
+  }
+  no_file = 0;
+  snprintf(q, sizeof q, "sensor.mode=%d", want);
+  return venc_set(venc, "/api/v1/set", q);
+}
+
 // Reads what venc has and writes what differs from the rule: the bitrate and
 // payload size in one write, FEC in its own (venc checks a write as a whole,
-// so a refused FEC must not hold back the bitrate). 1: venc has it all;
-// 0: it refused a write; -1: it did not answer (a failed read ends it).
+// so a refused FEC must not hold back the bitrate), then the sensor mode
+// once venc has the rest (D44). 1: venc has it all; 0: it refused a write;
+// -1: it did not answer (a failed read ends it).
 static int venc_sync(const struct sockaddr_in* venc, const venc_rule* r) {
   char q[128] = "";
   size_t n = 0;
   long bitrate = 0, fec, payload;
-  if (r->bitrate_kbps && (bitrate = venc_value(venc, "video0.bitrate")) < 0) return -1;
-  if ((payload = venc_value(venc, "outgoing.max_payload_size")) < 0) return -1;
+  if (r->bitrate_kbps && !venc_value(venc, "video0.bitrate", &bitrate)) return -1;
+  if (!venc_value(venc, "outgoing.max_payload_size", &payload)) return -1;
   if ((uint32_t)bitrate != r->bitrate_kbps)
     n += (size_t)snprintf(q + n, sizeof q - n, "video0.bitrate=%" PRIu32 "&", r->bitrate_kbps);
   if (payload != venc_payload(r->bitrate_kbps))
     n += (size_t)snprintf(q + n, sizeof q - n, "outgoing.max_payload_size=%d&", venc_payload(r->bitrate_kbps));
   if (n) q[n - 1] = 0;  // the last '&'
-  int ok = n ? venc_set(venc, q) : 1;
+  int ok = n ? venc_set(venc, "/api/v1/live/set", q) : 1;
   if (ok >= 0 && r->fec >= 0) {
-    if ((fec = venc_value(venc, "outgoing.fec")) < 0) return -1;
+    if (!venc_value(venc, "outgoing.fec", &fec)) return -1;
     if (fec != r->fec) {
-      const int f = venc_set(venc, r->fec ? "outgoing.fec=true" : "outgoing.fec=false");
+      const int f = venc_set(venc, "/api/v1/live/set", r->fec ? "outgoing.fec=true" : "outgoing.fec=false");
       if (f < ok) ok = f;
     }
   }
+  if (ok == 1 && (ok = venc_hold_mode(venc, r)) < 0) return -1;
   if (ok == 1) refusing = 0;
   return ok;
 }
 
 static void usage(void) {
   fprintf(stderr,
-          "usage: wbn_venc [--fec-auto [--fec-hold-s N]] [--statement @NAME] [--venc ADDR:PORT]\n"
+          "usage: wbn_venc [--fec-auto [--fec-hold-s N]] [--statement @NAME] [--venc ADDR:PORT] [--state DIR]\n"
           "  --fec-auto         venc's FEC follows the link: on while it is down, off once it has been up\n"
           "                     without a break for --fec-hold-s (default: FEC is left as venc has it)\n"
           "  --fec-hold-s N     that hold-off, 1..3600 s (default 10)\n"
           "  --statement @NAME  the abstract socket now_link sends its statement to (default " NOW_STATEMENT_SOCKET ")\n"
-          "  --venc ADDR:PORT   venc's HTTP API (default 127.0.0.1:80)\n");
+          "  --venc ADDR:PORT   venc's HTTP API (default 127.0.0.1:80)\n"
+          "  --state DIR        where venc's sensor mode is kept through the range mode (default " NOW_STATE_DIR ")\n");
 }
 
 int main(int argc, char** argv) {
@@ -125,13 +199,15 @@ int main(int argc, char** argv) {
     }
     else if (!strcmp(a, "--statement")) name = argv[++i];
     else if (!strcmp(a, "--venc")) venc_arg = argv[++i];
+    else if (!strcmp(a, "--state")) state_dir = argv[++i];
     else return usage(), 2;
   }
   struct sockaddr_in venc;
   if (wbn_inet_parse(venc_arg, &venc)) return usage(), 2;
   struct sockaddr_un un;
   const size_t nl = strlen(name);
-  if (name[0] != '@' || nl < 2 || nl >= sizeof un.sun_path || (hold_given && !fec_auto))
+  if (name[0] != '@' || nl < 2 || nl >= sizeof un.sun_path || (hold_given && !fec_auto) ||
+      (size_t)snprintf(mode_file, sizeof mode_file, "%s/venc_mode", state_dir) >= sizeof mode_file)
     return usage(), 2;
 
   sigset_t wait_mask;

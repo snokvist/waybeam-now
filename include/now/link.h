@@ -22,6 +22,9 @@
 // one) at one MCS below the floor, tagged, on its own counter so receipts'
 // loss figures never see it.
 //
+// The rates are the mode's (D39, D44): a camera's own, a ground's from the
+// camera's last link header.
+//
 // Not thread-safe: the caller serialises every call.
 #pragma once
 #include <algorithm>
@@ -37,19 +40,22 @@
 
 namespace now {
 
-inline constexpr uint8_t kFloorMcs = 2;  // D16: receipts and control
-inline constexpr uint8_t kTopMcs = 5;    // D15: the home rate is kFloorMcs..kTopMcs
-inline constexpr uint8_t kRcMcs = kFloorMcs - 1;  // D32: the RC slot, one below the floor
+inline constexpr uint8_t kFloorMcs = 2;  // D15: the home rate is kFloorMcs..kTopMcs
+inline constexpr uint8_t kTopMcs = 5;
 
-// D39: the throughput modes. A mode is a cap and its video floor: the slowest
-// rate that carries the cap, so the rate of blind video (D23) and the least
-// video is sent at whatever the home rate. The camera holds the mode and says
-// it in every link header (WIRE §3); a ground has none and sends 0.
+// D39, D44: the throughput modes. A mode is a cap and its rates: the floor,
+// for receipts, control and commands (D16), with the RC slot one below it
+// (D32); and video's, the home rate held to video_floor..video_top, and
+// video_floor while blind (D23): the slowest rate that carries the cap. The
+// camera holds the mode and says it in every link header (WIRE §3); a ground
+// has none and sends 0. Appended only: the index is on the wire.
 struct Mode {
   uint32_t cap_kbps;
-  uint8_t video_floor;
+  uint8_t floor, video_floor, video_top;
 };
-inline constexpr Mode kModes[] = {{NOW_CAP_8_KBPS, 2}, {NOW_CAP_12_KBPS, 3}};  // also in packaging/www (settings, dashboard.html)
+inline constexpr Mode kModes[] = {{NOW_CAP_8_KBPS, 2, 2, kTopMcs},
+                                  {NOW_CAP_12_KBPS, 2, 3, kTopMcs},
+                                  {NOW_CAP_4_KBPS, 1, 1, 1}};  // also in packaging/www (settings, dashboard.html)
 inline constexpr uint8_t kNumModes = std::size(kModes);
 
 struct Handover {
@@ -122,13 +128,14 @@ class Link {
   uint8_t mode() const { return mode_; }
   // The cap of the mode in the peer's last link header, a camera's; 0 before
   // any frame of it, or for a mode this build has not. Untagged, like video
-  // (D28): it is shown, never acted on.
-  uint32_t peer_cap_kbps() const { return peer_cap_kbps_; }
+  // (D28): a ground's rates follow it (D44), and a forged header moves them
+  // only until the camera's next frame.
+  uint32_t peer_cap_kbps() const { return peer_mode_ < kNumModes ? kModes[peer_mode_].cap_kbps : 0; }
 
-  // What to hand over now, if anything: a due command, then RC (paced,
-  // kRcMcs, always to the group address, its own counter), then control at
-  // the floor, then video at video_mcs(), or at the mode's video floor while
-  // blind (D23, D39). Up: to the peer; down: to the group address. Wrap: a
+  // What to hand over now, if anything: a due command, then RC (paced, one
+  // below the floor, always to the group address, its own counter), then
+  // control at the floor, then video at video_mcs(), or at the mode's video
+  // floor while blind (D23, D39, D44). Up: to the peer; down: to the group address. Wrap: a
   // counter would wrap; the process must exit and be restarted (WIRE §3).
   Next next(uint64_t now_ms, Handover* out) {
     const bool up = tx_.link_up(now_ms);
@@ -157,7 +164,7 @@ class Link {
     }
     out->stream = s;
     out->counter = c;
-    out->mcs = rc ? kRcMcs : !video ? kFloorMcs : up ? video_mcs() : kModes[mode_].video_floor;
+    out->mcs = rc ? floor_mcs() - 1 : !video ? floor_mcs() : up ? video_mcs() : rates().video_floor;
     out->blind = !up && !rc;
     out->age_ms = cmd ? 0 : uint32_t(TxQueues::age(now_ms, d->t_ms));
     const uint8_t flags = cmd ? kFlagCommand : rc ? kFlagRc : video ? kFlagVideo : 0;
@@ -182,7 +189,7 @@ class Link {
     // the next receipt. A really restarted peer rejects the old nonce's tags
     // until its first receipt brings the new one, which costs the same.
     if (r.v.peer_restarted) tx_.on_peer_restart();
-    if (r.v.heard()) peer_cap_kbps_ = r.v.mode < kNumModes ? kModes[r.v.mode].cap_kbps : 0;
+    if (r.v.heard()) peer_mode_ = r.v.mode;
     if (r.v.kind == Verdict::Kind::Receipt) {
       r.j = tx_.on_receipt(r.v.receipt, now_ms);
       peer_nonce_ = r.v.receipt.ctl_nonce;
@@ -192,21 +199,24 @@ class Link {
   }
 
   // The capacity statement (ARCHITECTURE §6, WIRE §9), every 100 ms: the
-  // mode's cap while the link is up, 0 while it is down; it never follows
-  // the radio (D7). `queue_ms` and `expired` are the video stream's.
+  // mode's cap, up or down (D44: a camera switched while down sets venc for
+  // its mode at once); it never follows the radio (D7). `queue_ms` and
+  // `expired` are the video stream's.
   Statement statement(uint64_t now_ms) {
     Statement s;
     s.link_up = tx_.link_up(now_ms);
-    s.capacity_kbps = s.link_up ? cap_kbps() : 0;
+    s.capacity_kbps = cap_kbps();
     s.queue_ms = q_.video_age_ms(now_ms);
     s.expired = uint32_t(q_.stats().expired[1]);
     return s;
   }
 
   uint32_t cap_kbps() const { return kModes[mode_].cap_kbps; }  // D14, D39
-  // The video rate while up: the home rate, or the mode's video floor where
-  // the home rate is below it (D15: a rate that cannot carry the cap is cut).
-  uint8_t video_mcs() const { return std::max(c_.home, kModes[mode_].video_floor); }
+  // The video rate while up: the home rate, held to the mode's video rates
+  // (D15: a rate that cannot carry the cap is cut; D44: the range mode's one).
+  uint8_t video_mcs() const { return std::clamp(c_.home, rates().video_floor, rates().video_top); }
+  // Receipts, control and commands (D16, D44); the RC slot one below (D32).
+  uint8_t floor_mcs() const { return rates().floor; }
   uint32_t peer_nonce() const { return peer_nonce_; }  // 0: unknown, or the peer holds no PSK
   // Whose key the peer holds, from its last receipt (D34); Unknown before
   // one, or from a build without the check.
@@ -229,6 +239,9 @@ class Link {
     h.counter = counter;
     return h;
   }
+
+  // The mode the rates follow: a camera's own, a ground's camera's (D44).
+  const Mode& rates() const { return kModes[c_.role == 0 ? mode_ : peer_mode_ < kNumModes ? peer_mode_ : 0]; }
 
   LinkConfig c_;
   Mac own_, peer_, group_, link_;
@@ -257,7 +270,7 @@ class Link {
   uint8_t cmd_ = 0, cmd_arg_ = 0;  // the command announced (kCmdJump, kCmdMode) and its channel or mode; 0: none
   uint64_t cmd_until_ms_ = 0, cmd_next_ms_ = 0;
   uint8_t mode_;  // D39: this end's mode; a ground's stays 0
-  uint32_t peer_cap_kbps_ = 0;
+  uint8_t peer_mode_ = 0xFF;  // the mode in the peer's last link header (D39, D44); 0xFF: none heard yet
 };
 
 }  // namespace now

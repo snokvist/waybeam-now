@@ -40,7 +40,7 @@ fragmentation.
 | D4 | Sender applications are steered by pluggable adaptors, one per application, outside the link. waybeam_venc needs none (2026-11-20). 2026-11-26: it has one, `wbn_venc` (D40). |
 | D5 | Backpressure is not the feedback lever: it causes delay and frame decimation. (Clarified 2026-11-20: backpressure inside the link is allowed; it must not be the way the encoder learns to slow down. 2026-11-20 redesign: a full input queue drops its oldest datagram; the link never holds an application's socket. Amended by D37, 2026-11-24: camera video holds.) |
 | D6 | 2026-11-20 redesign: one fixed video rate, the home rate, set by the operator. No rate loop and no trial copies. (First ruled: the fastest rate that works, plus one robustness lever.) 2026-11-26: in the 12 Mbit/s mode a home rate of MCS2 is sent at MCS3 (D39). |
-| D7 | Publish one capacity figure: the cap while the link is up, 0 while it is down; it never follows the radio (2026-11-20, §6). The cap is the mode's (D39). |
+| D7 | Publish one capacity figure: the cap while the link is up, 0 while it is down; it never follows the radio (2026-11-20, §6). The cap is the mode's (D39). 2026-11-28 (operator): the cap while down too; the link byte says down (D44). |
 | D8 | Adaptors are separate processes; the boundary must be lean (low-power embedded). |
 | D9 | Its own repository, `snokvist/waybeam-now` (2026-11-19). |
 | D10 | Target adapters: RTL8733BU, RTL8812BU, RTL8812CU, RTL8812EU. The protocol works on their lowest common denominator. 2026-11-21 (operator): plus the RTL8812AU, on either end, and the MT7612U, **ground only**. Only the RTL8733B, 8812A, 8822B, 8822C and 8822E backends program the chip lifetime (devourer reports it as `tx_ac_lifetime_ok`, which also needs the 8812A's or 8822B's 3 bulk-OUT endpoints), so `now_link` refuses any other adapter on the end that sends video. The RTL8812AU needed devourer Jaguar1 work (data on BE, lifetime, RX filters, TX-report BMC; upstream since 2026-11-24); it skips BE fast retry, which cost it half its saturated throughput, while the lifetime alone still bounds stale video (`docs/BENCH.md`). The MT7612U has no chip lifetime, so it cannot bound stale video (D20), and `now_link` refuses it on the end that sends video. Its ACK timeout is fixed by the chip (D22), and it has no RX filters (D24) and no TX reports (D25). None of these touch the ground's role: video flows camera → ground, and receipts go to the group address and air once. Its MAC strips the FCS, so every frame counts as `unverified` (§7.1). |
@@ -49,7 +49,7 @@ fragmentation.
 | D13 | Two streams, video and one control stream, strict priority, control first. |
 | D14 | Throughput is capped at 8 Mbit/s, as an architecture limit. 2026-11-26 (operator): or at 12 Mbit/s, in the second mode (D39). |
 | D15 | Rates that cannot carry the cap are cut: the home rate is one of MCS2 to MCS5, and selects only overhead and latency, not throughput. 2026-11-26: in the 12 Mbit/s mode MCS2 cannot carry the cap, so video is never sent below MCS3 there (D39). |
-| D16 | Receipts and control always go at the floor rate, MCS2. |
+| D16 | Receipts and control always go at the floor rate, MCS2. 2026-11-28: at MCS1 in the range mode, a ground's following its camera's (D44). |
 | D17 | The RTL8812BU is assumed to work as a sender; trials prove or disprove it. (Cells 1–3 passed, `docs/BENCH.md`.) |
 | D18 | Open questions are closed with best guesses so a build can start; the bench decides. |
 | D19 | Transmit power is fixed: one level, set by the operator (changeable live since D43). |
@@ -77,6 +77,7 @@ fragmentation.
 | D41 | 2026-11-27 (operator): **USB TX packing, `--usb-agg on|off`, on by default for a camera on an RTL8733B** (operator, after BENCH B4). The sender hands devourer up to 3 video frames that are already queued in one call, and devourer packs them into one USB bulk transfer (`send_packets`, `usb_agg_max` 3): one submission instead of three, the camera's main per-frame cost (~250 µs on the CV610). It never waits for a frame to fill a transfer; a batch ends at the first frame that is not video. It is transport only, not A-MPDU: each frame keeps its own descriptor (D20, D21, D25), preamble, contention and ACK. Only on chips whose packed frames were shown to air once each (RTL8733B and RTL8822E, devourer#400; RTL8822B); `on` is refused on any other, the RTL8822C included (never tried on air), and a ground ignores it. The default is decided before devourer makes the device, which is when the setting is fixed, and only the RTL8733B is known then (by its USB ID; the others by a chip register devourer reads inside): a camera on an 8812BU or EU takes `--usb-agg on`. |
 | D42 | 2026-11-28 (operator, after BENCH B5): **the sender reads venc's video socket itself**, before each pop, while the video queue has room; the reader keeps control and the tunnel. The rule of D37 is unchanged: a full queue (4 datagrams) leaves the rest in the kernel, and the times the socket was emptied (`in.drains`, the `host_drops` rule) are counted as before. The time held (`in.held_ms`) now runs from a look that ends full to the next look, which follows the send, where it ended at the sender's pop: B7 reads 20–23 ms/s against main's 16–18. What goes is the hand-off between two threads: the reader woke for every datagram venc sent and the sender woke it again for room (an eventfd), so a datagram cost two context switches. An idle sender now sleeps on venc's socket and one wake eventfd (pushes by the reader, receipts, announces, stop). B5, 8 mode, four interleaved pairs: `now_link` 404–419 ms/s of CPU against 504–509, venc's context switches halved (~1345/s to ~714/s, venc −19 ms/s), USB transfers carry 1.82 frames against 1.47 (frames gather while a send runs), with the control RTT and damaged frames within the base arms'. |
 | D43 | 2026-11-28 (operator): **the link mode and the TX power change live, without a restart.** `now_link`'s health HTTP (D25) takes `POST /txpwr?qdb=N` on either end (−127..0; devourer's `SetTxPowerOffsetQdb`, under the TX lock; the reply is the applied qdB) and, on a camera, `POST /mode?kbps=N` (the camera's own mode from its next frame, kept in `cap` as a ground MODE is, D39; the ground follows its headers). A camera's HTTP listens on every address with no Origin check, so it takes these only from 127.0.0.1: from its settings CGI, which keeps its own checks, saves the value as before (`state/cap`, `now_link.conf`) and restarts the link only when `now_link` does not answer (an older one). The ground keeps its POSTs as they are, and `/txpwr` joins them. Amends D19 (one level, now changeable live) and D39. |
+| D44 | 2026-11-28 (operator): **a third throughput mode, the range mode: 4 Mbit/s, everything one rate slower.** In it video goes at MCS1 whatever the home rate, blind too; receipts, control and the link commands at MCS1; the RC slot at MCS0. Its standard datagram is 900 bytes, and with `FEC="auto"` venc's FEC stays on whatever the hold-off (about 10 datagrams a frame for FEC at 4 Mbit/s needs a lower frame rate). `wbn_venc` holds venc to 50 fps while it is on: on the CV610 it pins the sensor mode that runs 50 (venc 0.94.0, IMX662 mode 6: the 100 fps setup stretched, frame end about 10 ms) through venc's `/api/v1/set`, a venc restart of about 3 s, after the live fields. venc's own `sensor.mode` (-1: venc picks) is kept in `state/venc_mode` before the pin and put back after the mode, from any start; without that file `wbn_venc` never touches the sensor mode. A mode's rates are now its own (`kModes`: a floor for receipts and control, RC one below, and the video rates): a camera's are its own mode's, a ground's the mode in its camera's last link header (WIRE §3), mode 0's before one or for an index it does not know. The capacity statement states the mode's cap while the link is down too, so a camera switched or booted into the range mode while down sets venc at once (operator, 2026-11-28); in every mode `wbn_venc` now sets the bitrate while down. The 8 and 12 modes are unchanged on the air. Both ends need it: an older ground cannot choose the mode, and keeps its receipts at MCS2 and RC at MCS1. Amends D7 (the cap while down), D15, D16 and D32 (the rates are the mode's), D23 (blind video at MCS1 there), D28 (the unsigned mode byte now sets a ground's rates; a forged one moves them only until the camera's next frame) and D39 (three modes). The SSC338Q's frame rate is not held to 50 yet: Star6E would need a live `video0.fps` at an exact divisor; `wbn_venc` there acts only if the running mode's range leaves out 50, by pinning another of the same size. |
 
 ## 3. Radio mode and rates
 
@@ -115,9 +116,15 @@ rate drains a frame faster and uses less air, for less signal margin.
 |---|---|---|
 | 8 Mbit/s | 8000 kbit/s | MCS2 |
 | 12 Mbit/s | 12000 kbit/s | MCS3 |
+| 4 Mbit/s range (D44) | 4000 kbit/s | MCS1, and video never above it; receipts and control at MCS1, RC at MCS0 |
 
-Each mode has a standard datagram: 1400 bytes for 8, 2200 for 12, held on
-the camera by `wbn_venc` (D40). Some of each packet's air is fixed cost
+Each mode has a standard datagram: 1400 bytes for 8, 2200 for 12, 900 for
+the range mode, held on the camera by `wbn_venc` (D40). The range mode's
+air is estimated, not yet measured: 51–56 % at MCS1 for 4 Mbit/s of 900-byte
+datagrams with FEC (715 a second), about 6 % more for the ground's RC slot
+at MCS0, under 1 % for receipts, and up to 12 % more if the tunnel runs at
+its caps (D32). Venc at 50 fps sends 14.3 of those datagrams a frame,
+parity included (BENCH, 2026-11-28). Some of each packet's air is fixed cost
 (preamble, ACK, backoff), and a 2200-byte datagram spreads it over 1.6
 times the payload. Before B1 that cost was estimated at 0.19 ms. BENCH
 cell B1 (2026-11-27) measured the 2200-byte column on one sender, the
@@ -367,7 +374,7 @@ status record: the link acts on nothing. The camera's venc adaptor,
 | Field | Meaning |
 |---|---|
 | link | up or down |
-| capacity_kbps | the mode's cap while up (8000 or 12000, D39), 0 while down (D7) |
+| capacity_kbps | the mode's cap (8000, 12000 or 4000, D39, D44), up or down (D7 before D44: 0 while down) |
 | queue_ms | age of the oldest datagram in the video queue |
 | expired | cumulative video datagrams dropped at the deadline |
 
@@ -412,10 +419,10 @@ status record: the link acts on nothing. The camera's venc adaptor,
     `--link-id` and `--channel` are only the defaults while a file is
     absent. A camera writes its drawn id (D30); a ground's files come from a
     pick (D31);
-  - a camera's throughput mode (D39): the file `cap` there, its cap in
-    kbit/s (`8000` or `12000`; absent: 8000). The camera writes it when the
+  - a camera's throughput mode (D39, D44): the file `cap` there, its cap in
+    kbit/s (`8000`, `12000` or `4000`; absent: 8000). The camera writes it when the
     ground's MODE command changes the mode.
-- **The mode** (D39; the command is WIRE §4) is `POST /mode?kbps=8000|12000`
+- **The mode** (D39, D44; the command is WIRE §4) is `POST /mode?kbps=8000|12000|4000`
   on the ground's health page (the Cameras panel's "Set the camera's video
   cap"). Like a jump it needs the link up with the key on both ends, and is
   refused while a scan or a jump runs. `/scan` lists the caps (`caps`) the
