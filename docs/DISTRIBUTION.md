@@ -4,8 +4,9 @@ waybeam-now ships to cameras as **tested sets**: a lean firmware image that
 carries the encoder (waybeam_venc), plus a now_link bundle installed onto the
 overlay. Each set is a release on this repo, with every file attached (§5).
 
-**Status on 2026-11-22:** the first set is `camera-set-2026.11.22`. Both bench
-cameras run it.
+**Status on 2026-11-28:** both bench cameras run the images of
+`camera-set-2026.11.28` with the bundles of `camera-set-2026.11.28d`. The first
+set was `camera-set-2026.11.22`.
 - **.232** (SSC338Q, IMX415, RTL8812EU) is now at **192.168.2.119**. The image
   replaced its placeholder MAC (§3).
 - **.181** (Hi3516CV610, IMX662, RTL8733BU) is now at 192.168.2.142.
@@ -14,7 +15,7 @@ cameras run it.
 
 | Piece | Comes from | Lands on the camera as |
 |---|---|---|
-| SSC338Q lean image | snokvist/builder `ssc338q_waybeam_lean` (`devices/waybeam-lean/`, #26, #27) | uImage kernel and squashfs rootfs, flashed |
+| SSC338Q lean image | snokvist/builder `ssc338q_waybeam_lean` (`devices/waybeam-lean/`, #26, #27) | one `firmware.bin` (uImage, then the squashfs) on the split NOR layout, flashed |
 | CV610 lean image | snokvist/builder `hi3516cv6xx_waybeam_lean` (`devices/waybeam-lean-cv610/`, #28) | FIT kernel and squashfs rootfs, flashed |
 | waybeam_venc | builder's `package/waybeam`, pinned to OpenIPC/waybeam `2ca7b6b` (0.90.0) | **in the image**: `/usr/bin/waybeam`, `/etc/waybeam.json`, `/etc/init.d/S95waybeam` |
 | SSC338Q sensor drivers | venc's `drivers/`, built against the image's kernel (`BR2_PACKAGE_WAYBEAM_STAR6E_OWN`) | in the image: `/lib/modules/4.9.84/sigmastar/sensor_imx{335,415}_mipi.ko` |
@@ -70,10 +71,10 @@ In the 2026-11-22 set the SSC338Q image
 sits on OpenIPC/firmware `fd2528a` and the CV610 image on `803fea5`; the
 release notes pin both.
 
-| Profile | Output in `openipc/output/images/` | Size (2026-11-22) |
+| Profile | Output in `openipc/output/images/` | Size |
 |---|---|---|
-| `ssc338q_waybeam_lean` | `uImage.ssc338q`, `rootfs.squashfs.ssc338q` | kernel 2.03 MB of 2 MiB; rootfs 3.85 MB (limit 5 MiB) |
-| `hi3516cv6xx_waybeam_lean` | `fitImage`, `rootfs.squashfs`, `firmware.bin` | FIT 2.05 MB of 2752K; rootfs 3.88 MB of 8 MB |
+| `ssc338q_waybeam_lean` | `openipc.ssc338q-nor-lean-split.tgz` (`firmware.bin.ssc338q` inside) | `firmware.bin` 5824K of 15808K (2026-11-28); the kernel is read up to 2048K |
+| `hi3516cv6xx_waybeam_lean` | `fitImage`, `rootfs.squashfs`, `firmware.bin` | FIT 2.05 MB of 2752K; rootfs 3.88 MB of 8 MB (2026-11-22) |
 
 - **CV610 `firmware.bin`** is the FIT followed by the rootfs at the next
   64 KB block. The fork's sysupgrade and `mkfullimage.sh` read that layout.
@@ -186,30 +187,40 @@ does not come back (SSC338Q ttyS0, CV610 ttyAMA0, 115200).
    `/etc/init.d/S95waybeam`, `/lib/modules/` and `/etc/waybeam.json`. venc's
    `/api/v1/set` saves `/etc/waybeam.json` there. Delete them from
    `/overlay/root`, not through `/`: deleting through `/` leaves a whiteout.
-3. **Copy both images to `/tmp`** with `scp -O`, and compare `md5sum` with
-   the build.
+3. **Copy the image to `/tmp`** with `scp -O` (SSC338Q: the `-split.tgz`;
+   CV610: `fitImage` and `rootfs.squashfs`), and compare `md5sum` with the
+   build.
 4. **Flash:**
    ```
-   # SSC338Q
-   sysupgrade --kernel=/tmp/uImage.ssc338q --rootfs=/tmp/rootfs.squashfs.ssc338q -z -f
+   # SSC338Q (split NOR: one firmware.bin)
+   nohup sysupgrade --archive=/tmp/openipc.ssc338q-nor-lean-split.tgz -z > /tmp/su.log 2>&1 &
    # CV610: run it detached, so a dropped session does not matter
    nohup sysupgrade --kernel=/tmp/fitImage --rootfs=/tmp/rootfs.squashfs -z -f --no_ramfs > /tmp/su.log 2>&1 &
    ```
    - `-z`: no self-update.
-   - `-f` is required between local builds. Each calls itself
+   - `-f` (CV610) is required between local builds. Each calls itself
      `local-<date>-build`, and without `-f` sysupgrade prints "Same version,
      nothing to update", **writes the kernel, skips the rootfs and reboots**.
-     That looks like a success.
+     That looks like a success. The SSC338Q's split path has no version
+     check, and there `-f` would only skip the archive's md5 and SoC checks:
+     leave it off.
    - `--no_ramfs` (CV610): the hand-off to a RAM root rebooted .181 without
      writing the rootfs or leaving a log; flashing from the running rootfs
      works.
    - Add `-n` only to wipe the overlay on purpose.
+   - **SSC338Q: a separate kernel and rootfs are refused** on the split
+     layout ("upgrades from firmware.bin … Nothing was written"). Only
+     camera-set-2026.11.22 shipped that pair. An SSC338Q from before
+     2026.11.22 (fixed slots) is not tested with the split package; .232
+     made that move with 2026.11.22's pair.
 5. **SSC338Q may not reboot on its own.** During the flash, SSH refuses every
    login while the old system runs on from RAM. Twice .232 needed a power
-   cycle.
+   cycle on the 2026.11.22 move; the 2026.11.28 split package came back
+   alone in about 2 minutes.
 6. **After the boot, check the flash, not the reboot:**
    `head -c <size> /dev/mtdblockN | md5sum` against the image file.
-   - SSC338Q: kernel `mtdblock3`, rootfs `mtdblock4`.
+   - SSC338Q: `firmware.bin.ssc338q` against `mtdblock2` (the `firmware`
+     partition, which the kernel splits into kernel and rootfs).
    - CV610: kernel `mtdblock1`, rootfs `mtdblock2`.
 
 **One-time changes when moving to this set:**
@@ -232,7 +243,9 @@ does not come back (SSC338Q ttyS0, CV610 ttyAMA0, 115200).
   apply. With it lost, log in with the bench password and put your key back
   in `/etc/dropbear/authorized_keys`.
 
-**Restore over serial (SSC338Q, the old fixed layout)**, at the u-boot prompt
+**Restore over serial (SSC338Q, the old fixed layout only).** On the split
+layout `mtd2` is the whole firmware partition and this recipe does not apply;
+a split-layout restore is not written up yet. At the u-boot prompt
 (Ctrl-C at power-on; `bootdelay=0`):
 ```
 setenv ipaddr <cam-ip>; setenv serverip <tftp-ip>
@@ -465,7 +478,7 @@ runs that tested it.
 
 | Asset | Contents |
 |---|---|
-| `uImage.ssc338q`, `rootfs.squashfs.ssc338q` | the SSC338Q lean image |
+| `openipc.ssc338q-nor-lean-split.tgz`, `firmware.bin.ssc338q` | the SSC338Q lean image (2026.11.22: `uImage.ssc338q`, `rootfs.squashfs.ssc338q`) |
 | `fitImage`, `rootfs.squashfs` | the CV610 lean image |
 | `firmware.bin` | CV610 FIT and rootfs packed (§2: not for raw writes) |
 | `openipc.*.tgz` | builder's own archives of the same images |
