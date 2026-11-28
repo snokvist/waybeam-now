@@ -405,12 +405,16 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     link headers. An older `now_link` is restarted instead. The ground can
     also switch it live from its health page.
     - **The range mode** sends everything one rate slower (MCS1, RC at
-      MCS0) with 900-byte datagrams and venc's FEC always on. `wbn_venc`
+      MCS0) with 900-byte datagrams and, with `FEC="auto"`, venc's FEC
+      always on. `wbn_venc`
       holds venc to 50 fps while it is on: on the CV610 it pins the 50 fps
       sensor mode (venc 0.94.0 and its `libsns_imx662.so`), a venc restart of
-      about 3 s, and puts back the mode for the saved frame rate when the
-      link leaves the mode. A video preset applied in the range mode is put
-      back to 50 fps within 10 s. The SSC338Q keeps its frame rate for now.
+      about 3 s, and puts venc's own sensor mode back (kept in
+      `state/venc_mode`, so a reboot in between is fine) when the link
+      leaves the mode; otherwise it never touches the sensor mode. A video
+      preset applied in the range mode is put back to 50 fps within about
+      13 s. The SSC338Q's frame rate is not held yet: there `wbn_venc` acts
+      only if the running mode's range leaves out 50.
     - **Both ends need D44:** an older ground does not offer the range mode,
       and if the camera's page sets it, that ground keeps its receipts at
       MCS2 and its RC at MCS1, so the link has no more reach toward the
