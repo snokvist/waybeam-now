@@ -39,6 +39,7 @@
 #include <deque>
 #include <cinttypes>
 #include <cstdio>
+#include <charconv>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -116,6 +117,14 @@ bool load_psk(const std::string& path, Psk* k, std::string* err) {
     if (nib(hex[i]) < 0) return *err = "psk: " + path + " must hold 32 hex digits", false;
   for (size_t i = 0; i < 16; i++) (*k)[i] = uint8_t(nib(hex[2 * i]) << 4 | nib(hex[2 * i + 1]));
   return true;
+}
+
+// D43: "-40" -> -40, a TX power offset from POST /txpwr; -127..0 qdB only.
+std::optional<int> parse_qdb(const std::string& s) {
+  int v;
+  const auto [p, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
+  if (ec != std::errc() || p != s.data() + s.size() || v < -127 || v > 0) return std::nullopt;
+  return v;
 }
 
 void usage() {
@@ -488,8 +497,30 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   for (size_t k = 0; k < kNumModes; k++) chs += (k ? "," : "") + std::to_string(kModes[k].cap_kbps);
   chs += "]";
   http.publish_scan("{\"state\":\"idle\",\"hits\":[],\"fail\":[]," + chs + "}");
-  if (o.role == 1) http.on_post([&](const std::string& t) -> HttpReply {
+  http.on_post([&](const std::string& t, bool loopback) -> HttpReply {
+    auto arg = [&t](const char* k) {
+      const size_t p = t.find(k);
+      return p == std::string::npos ? std::string() : t.substr(p + std::strlen(k), t.find('&', p) - p - std::strlen(k));
+    };
+    // D43: a camera's :8093 listens on every address with no Origin check, so
+    // it takes settings only from its own settings CGI, on 127.0.0.1.
+    if (o.role == 0 && !loopback) return {"403 Forbidden", "a camera takes settings from 127.0.0.1 only\n"};
+    if (t.rfind("/txpwr?", 0) == 0) {  // D43: either end, live; the conf or flag stays the store (D19)
+      const auto q = parse_qdb(arg("qdb="));
+      if (!q) return {"400 Bad Request", "need qdb=N, -127..0\n"};
+      const auto a = ad->set_txpwr_qdb(*q);
+      if (!a) return {"503 Service Unavailable", "the radio is not up\n"};
+      return {"200 OK", std::to_string(*a) + "\n"};
+    }
     const bool mode = t.rfind("/mode?", 0) == 0;
+    if (o.role == 0) {  // D43: the camera's own mode, from its next frame (mode_tick)
+      if (!mode) return {};
+      const auto m = parse_cap(arg("kbps="));
+      if (!m) return {"400 Bad Request", "need kbps=N, a mode's cap\n"};
+      mode_to = *m;
+      owner = kModeReq;
+      return {"202 Accepted", "from the next frame\n"};
+    }
     if (t != "/scan" && t.rfind("/pick?", 0) != 0 && t.rfind("/jump?", 0) != 0 && !mode) return {};
     if (owner != kIdle) return {"409 Conflict", "a scan or a jump is under way\n"};
     if (t == "/scan") {
@@ -497,10 +528,6 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       return {"202 Accepted", "scanning\n"};
     }
     // A pick: keep it, then exit so the service loop restarts on it.
-    auto arg = [&t](const char* k) {
-      const size_t p = t.find(k);
-      return p == std::string::npos ? std::string() : t.substr(p + std::strlen(k), t.find('&', p) - p - std::strlen(k));
-    };
     if (mode) {  // D39: the camera changes; nothing is written here
       const auto m = parse_cap(arg("kbps="));
       if (!m) return {"400 Bad Request", "need kbps=N, a mode's cap\n"};
@@ -1044,8 +1071,27 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   // D39: the page's mode (ground). The MODE command repeats for the jump's
   // announce window; the camera's link headers then say what it took. It
   // holds nothing: a jump or a scan asked for meanwhile takes over.
+  // D39: a camera's new mode, kept and logged, after the lock (write_mode's
+  // fsync blocks once per change). Not kept, it holds until a restart.
+  auto keep_mode = [&](uint8_t m) {
+    std::string e;
+    if (!write_mode(o.state, m, &e)) logger->error("mode: {}/cap cannot be kept ({})", o.state, e);
+    std::printf("{\"ev\":\"mode\",\"what\":\"set\",\"cap\":%u}\n", kModes[m].cap_kbps);
+    std::fflush(stdout);
+  };
   auto mode_tick = [&](uint64_t now) {
     if (owner.load(std::memory_order_relaxed) != kModeReq) return;
+    if (o.role == 0) {  // D43: the camera's own page; the ground follows its headers
+      owner = kIdle;    // before the read: a /mode after it is the next pass's
+      const uint8_t m = uint8_t(mode_to.load());
+      bool changed;
+      {
+        std::lock_guard<std::mutex> lk(st.mu);
+        changed = m != st.link.mode() && st.link.set_mode(m);
+      }
+      if (changed) keep_mode(m);
+      return;
+    }
     const uint8_t m = uint8_t(mode_to.load());
     bool ok;
     {
@@ -1160,14 +1206,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         }
       }
       if (armed) jump_log("armed", armed);
-      if (mode_set) {
-        std::string e;
-        // Not kept: the mode holds until a restart, which starts in the stored one.
-        // Its fsync blocks this thread once per MODE, as write_channel's does per jump.
-        if (!write_mode(o.state, *mode_set, &e)) logger->error("mode: {}/cap cannot be kept ({})", o.state, e);
-        std::printf("{\"ev\":\"mode\",\"what\":\"set\",\"cap\":%u}\n", kModes[*mode_set].cap_kbps);
-        std::fflush(stdout);
-      }
+      if (mode_set) keep_mode(*mode_set);
       // Outside the lock, never blocking (§5.6); the payload lives in `fr`.
       if (v.kind == Verdict::Kind::Deliver) {
         if (v.video) fec.push(v.payload, v.payload_len, fr.t_us, v.counter);

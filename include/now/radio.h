@@ -168,6 +168,10 @@ class Adapter {
 
   const char* chip_name() const;
   bool stbc() const;  // RadioCfg::stbc and the chip can (TxCaps::stbc_ok)
+  // D43: the TX power offset (D19) now, in qdB vs the chip default: the
+  // applied qdB (devourer quantizes and clamps; 0 where unsupported or
+  // refused), or nullopt when the radio is not up or the call failed.
+  std::optional<int> set_txpwr_qdb(int qdb);
   // How long the send in progress has been running; 0 when none is. One
   // sending thread is assumed (both binaries have one).
   uint64_t send_stuck_us() const;

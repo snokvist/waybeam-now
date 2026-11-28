@@ -325,8 +325,11 @@ void HealthHttp::serve() {
   while (!stop_) {
     pollfd p{fd_, POLLIN, 0};
     if (::poll(&p, 1, 200) <= 0) continue;  // also how stop() is noticed
-    const int c = ::accept4(fd_, nullptr, nullptr, SOCK_CLOEXEC);
+    sockaddr_in peer{};
+    socklen_t pl = sizeof peer;
+    const int c = ::accept4(fd_, reinterpret_cast<sockaddr*>(&peer), &pl, SOCK_CLOEXEC);
     if (c < 0) continue;
+    const bool loopback = peer.sin_family == AF_INET && peer.sin_addr.s_addr == htonl(INADDR_LOOPBACK);
     const timeval tv{0, 200000};  // 200 ms each way: a slow client is dropped
     ::setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
     ::setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
@@ -344,7 +347,7 @@ void HealthHttp::serve() {
         reply(c, "200 OK", "application/json", body);
       } else if (std::strncmp(req, "POST /", 6) == 0) {
         const char* t = req + 5;
-        const HttpReply r = post_ ? post_(std::string(t, std::strcspn(t, " \r\n"))) : HttpReply{};
+        const HttpReply r = post_ ? post_(std::string(t, std::strcspn(t, " \r\n")), loopback) : HttpReply{};
         reply(c, r.status, "text/plain", r.body);
       } else if (std::strncmp(req, "GET / ", 6) == 0) {
         reply(c, "200 OK", "text/html; charset=utf-8", kPage);

@@ -53,7 +53,7 @@ a{color:var(--acc)}
 <h2>Transmit power</h2>
 <div class="row" id="txp"></div>
 <div class="row"><button class="go" id="txapply" disabled>Apply</button><span class="mute" id="txnote"></span></div>
-<div class="mute">The camera's radio, as a share of its chip's default power. The link (and this page) drops for a few seconds while it restarts.</div>
+<div class="mute">The camera's radio, as a share of its chip's default power. Applied live; a camera with an older link restarts it, and this page drops for a few seconds.</div>
 </section>
 
 <section>
@@ -61,7 +61,7 @@ a{color:var(--acc)}
 <div class="row" id="lkm"></div>
 <div class="mute" id="lkwhat"></div>
 <div class="row"><button class="go" id="lkapply" disabled>Apply</button><span class="mute" id="lknote"></span></div>
-<div class="mute">The link (and this page) drops for a few seconds while it restarts; the ground follows.</div>
+<div class="mute">Applied live from the next frame, and the ground follows; a camera with an older link restarts it, and this page drops for a few seconds.</div>
 </section>
 
 <section id="feccard" hidden>
@@ -312,7 +312,7 @@ $("txapply").onclick = async () => {
     if (!r.ok) { renderTx(); $("txnote").textContent = r.msg; return; }
     $("txnote").textContent = r.msg;
     txChosen = null;
-    await sleep(10000);  // the link restarts, and the page's way here with it
+    if (!r.live) await sleep(10000);  // an older link restarts, and the page's way here with it
   } catch (e) { renderTx(); $("txnote").textContent = `Settings service not reachable: ${e.message}`; return; }
   await loadSettings();
 };
@@ -336,7 +336,7 @@ $("lkapply").onclick = async () => {
     $("lknote").textContent = r.msg;
     if (!r.ok) { renderLink(); return; }
     lkChosen = null;
-    await sleep(10000);  // the link restarts, and the page's way here with it
+    if (!r.live) await sleep(10000);  // an older link restarts, and the page's way here with it
   } catch (e) { renderLink(); $("lknote").textContent = `Settings service not reachable: ${e.message}`; return; }
   await loadSettings();
 };

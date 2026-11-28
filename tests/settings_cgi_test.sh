@@ -70,6 +70,28 @@ r=$(post 'action=fec&fec=keep')
 check "refused: wbn_venc not installed, no file changed; GET has no fec" 'okis "$r" False && [ "$(sums)" = "$before" ] && [ "$(get | js "\"fec\" in d")" = False ]'
 mv "$V.off" "$V"
 
+# D43: the live path, through a stand-in wget (the CGI runs none under ROOT
+# without WGET, so the runs above told no now_link anything).
+FW=$R/fake-wget
+printf '#!/bin/sh\necho "$*" >> "%s/wget.log"\n[ -f "%s/wget.fail" ] && exit 1\ncase "$*" in *qdb=-60*) echo 0 ;; *txpwr*) echo -40 ;; *) echo from the next frame ;; esac\n' "$R" "$R" > "$FW"
+chmod +x "$FW"
+check "no wget before WGET is given" '[ ! -e "$R/wget.log" ]'
+export WGET="$FW"
+r=$(post 'action=linkmode&kbps=12000')
+check "link mode live: now_link told on 127.0.0.1, saved, no restart" 'okis "$r" True && [ "$(printf %s "$r" | js "d.get(\"live\")")" = True ] && grep -q "http://127.0.0.1:8093/mode?kbps=12000" "$R/wget.log" && [ "$(cat "$C")" = 12000 ]'
+r=$(post 'action=txpwr&qdb=-40')
+check "TX power live: the applied offset in the reply, saved" 'okis "$r" True && [ "$(printf %s "$r" | js "d.get(\"live\")")" = True ] && printf %s "$r" | grep -q "offset -40 qdB" && grep -qx "TXPWR_QDB=\"-40\"" "$N"'
+: > "$R/wget.fail"
+r=$(post 'action=txpwr&qdb=-20')
+check "now_link not answering: saved, the restart instead" 'okis "$r" True && [ "$(printf %s "$r" | js "d.get(\"live\")")" = None ] && grep -qx "TXPWR_QDB=\"-20\"" "$N"'
+r=$(post 'action=linkmode&kbps=8000')
+check "...and for the link mode" 'okis "$r" True && [ "$(printf %s "$r" | js "d.get(\"live\")")" = None ] && [ "$(cat "$C")" = 8000 ]'
+rm -f "$R/wget.fail"
+r=$(post 'action=txpwr&qdb=-60')
+check "a chip that takes less than asked (0: no runtime control) is said so" 'okis "$r" True && printf %s "$r" | grep -q "took 0 qdB of the -60"'
+post 'action=txpwr&qdb=-40' > /dev/null
+unset WGET
+
 M=$R/etc/waybeam-now/wbn_mode.conf
 RCC=$R/etc/waybeam-now/wbn_rc.conf
 r=$(post 'action=mode&mode=wbnow&tunnel=1')
