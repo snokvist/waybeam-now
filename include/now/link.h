@@ -130,7 +130,7 @@ class Link {
   // any frame of it, or for a mode this build has not. Untagged, like video
   // (D28): a ground's rates follow it (D44), and a forged header moves them
   // only until the camera's next frame.
-  uint32_t peer_cap_kbps() const { return peer_cap_kbps_; }
+  uint32_t peer_cap_kbps() const { return peer_mode_ < kNumModes ? kModes[peer_mode_].cap_kbps : 0; }
 
   // What to hand over now, if anything: a due command, then RC (paced, one
   // below the floor, always to the group address, its own counter), then
@@ -189,10 +189,7 @@ class Link {
     // the next receipt. A really restarted peer rejects the old nonce's tags
     // until its first receipt brings the new one, which costs the same.
     if (r.v.peer_restarted) tx_.on_peer_restart();
-    if (r.v.heard()) {
-      peer_mode_ = r.v.mode < kNumModes ? r.v.mode : 0;
-      peer_cap_kbps_ = r.v.mode < kNumModes ? kModes[r.v.mode].cap_kbps : 0;
-    }
+    if (r.v.heard()) peer_mode_ = r.v.mode;
     if (r.v.kind == Verdict::Kind::Receipt) {
       r.j = tx_.on_receipt(r.v.receipt, now_ms);
       peer_nonce_ = r.v.receipt.ctl_nonce;
@@ -244,7 +241,7 @@ class Link {
   }
 
   // The mode the rates follow: a camera's own, a ground's camera's (D44).
-  const Mode& rates() const { return kModes[c_.role == 0 ? mode_ : peer_mode_]; }
+  const Mode& rates() const { return kModes[c_.role == 0 ? mode_ : peer_mode_ < kNumModes ? peer_mode_ : 0]; }
 
   LinkConfig c_;
   Mac own_, peer_, group_, link_;
@@ -273,8 +270,7 @@ class Link {
   uint8_t cmd_ = 0, cmd_arg_ = 0;  // the command announced (kCmdJump, kCmdMode) and its channel or mode; 0: none
   uint64_t cmd_until_ms_ = 0, cmd_next_ms_ = 0;
   uint8_t mode_;  // D39: this end's mode; a ground's stays 0
-  uint8_t peer_mode_ = 0;  // D44: the mode in the peer's last link header; 0 for one this build has not
-  uint32_t peer_cap_kbps_ = 0;
+  uint8_t peer_mode_ = 0xFF;  // the mode in the peer's last link header (D39, D44); 0xFF: none heard yet
 };
 
 }  // namespace now

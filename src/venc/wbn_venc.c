@@ -11,7 +11,7 @@
 //   written again (a bitrate write is an IDR on Star6E).
 // - The range mode's frame rate (D44) is a sensor mode, pinned through
 //   /api/v1/set: a venc restart, and saved with the live fields, so only
-//   once those are in place; read back again after kRetryUs.
+//   once those are in place.
 // - A venc that does not answer is asked again every kRetryUs; a write it
 //   refuses waits for the next read-back, and is logged once.
 #define _GNU_SOURCE  // ppoll
@@ -73,15 +73,15 @@ static int venc_set(const struct sockaddr_in* venc, const char* api, const char*
 }
 
 // D44: the sensor mode for venc_rule_fps(), pinned when venc runs another.
-// 1: nothing to pin, or no mode for that rate (logged once); 2: pinned, venc
-// restarts; 0: refused; -1: no answer.
+// 1: pinned, nothing to pin, or no mode for that rate (logged once);
+// 0: refused; -1: no answer.
 static int venc_hold_mode(const struct sockaddr_in* venc, venc_rule* r) {
   static int no_mode;  // logged since a mode was last found
   long saved = 0;
   if (!venc_rule_range(r) && r->restore && (saved = venc_value(venc, "video0.fps")) < 0) return -1;
   const unsigned fps = venc_rule_fps(r, (unsigned)saved);
   if (!fps) return 1;
-  char b[16384];
+  static char b[16384];  // one thread; off the stack
   if (!wbn_http_get(venc, "/api/v1/modes", b, sizeof b) || !strstr(b, "\"ok\":true")) return -1;
   venc_mode m[16];
   size_t n = 0;
@@ -94,23 +94,21 @@ static int venc_hold_mode(const struct sockaddr_in* venc, venc_rule* r) {
   const int want = venc_pick_mode(m, n, running, fps);
   if (want < 0 && !no_mode) fprintf(stderr, "wbn_venc: venc has no sensor mode for %u fps beside mode %d: left as it is\n", fps, running);
   no_mode = want < 0;
-  if (want < 0 || want == running) {
-    r->restore = 0;  // nothing to restore (in the range mode it is not read)
-    return 1;
+  int ok = 1;
+  if (want >= 0 && want != running) {
+    char q[32];
+    snprintf(q, sizeof q, "sensor.mode=%d", want);
+    ok = venc_set(venc, "/api/v1/set", q);
   }
-  char q[32];
-  snprintf(q, sizeof q, "sensor.mode=%d", want);
-  const int ok = venc_set(venc, "/api/v1/set", q);
-  if (ok == 1 && !venc_rule_range(r)) r->restore = 0;
-  return ok == 1 ? 2 : ok;
+  if (ok == 1) r->restore = 0;
+  return ok;
 }
 
 // Reads what venc has and writes what differs from the rule: the bitrate and
 // payload size in one write, FEC in its own (venc checks a write as a whole,
 // so a refused FEC must not hold back the bitrate), then the sensor mode
-// once venc has the rest (D44). 1: venc has it all; 2: a sensor mode was
-// pinned (venc restarts); 0: it refused a write; -1: it did not answer (a
-// failed read ends it).
+// once venc has the rest (D44). 1: venc has it all; 0: it refused a write;
+// -1: it did not answer (a failed read ends it).
 static int venc_sync(const struct sockaddr_in* venc, venc_rule* r) {
   char q[128] = "";
   size_t n = 0;
@@ -131,7 +129,7 @@ static int venc_sync(const struct sockaddr_in* venc, venc_rule* r) {
     }
   }
   if (ok == 1 && (ok = venc_hold_mode(venc, r)) < 0) return -1;
-  if (ok >= 1) refusing = 0;
+  if (ok == 1) refusing = 0;
   return ok;
 }
 
@@ -204,7 +202,7 @@ int main(int argc, char** argv) {
       const int ok = venc_sync(&venc, &r);
       if ((ok >= 0) != answered) fprintf(stderr, "wbn_venc: venc at %s %s\n", venc_arg, ok >= 0 ? "answers again" : "does not answer");
       answered = ok >= 0;
-      next = wbn_now_us() + (ok < 0 || ok == 2 ? kRetryUs : kCheckUs);  // from the sync's end: a venc that hangs is not asked back to back
+      next = wbn_now_us() + (ok < 0 ? kRetryUs : kCheckUs);  // from the sync's end: a venc that hangs is not asked back to back
     }
     struct pollfd p = {fd, POLLIN, 0};
     const uint64_t t = wbn_now_us(), until = next < last + kStaleUs ? next : last + kStaleUs;
