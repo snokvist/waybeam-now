@@ -2060,7 +2060,7 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Numbers (20 swaps, 416 s):**
   - POST to venc's bitrate: median 34 ms to 12000, 64 ms to 8000; worst 125 ms. The payload size changed within 2 ms of the bitrate every time. The camera's `/live` cap followed in 108–241 ms, but `/live` is published once a second, so that is the tick, not the switch: venc moving first bounds the camera's mode event.
   - Video: 39 139 frames at 94 fps, 0 timestamp gaps. 2 sequence gaps (9 packets), 3 broken frames, **none inside a swap window**.
-  - Keyframes 0.46/s inside the windows against 0.51/s outside: a swap causes **no** IDR here; the only keyframes are the 2 s GOP's. The first keyframe after a POST came at 1.2–1.5 s, the GOP's next.
+  - Keyframes 0.46/s inside the windows against 0.51/s outside: a swap causes **no** IDR here; the only keyframes are the 2 s GOP's. The first keyframe after a POST came at 1.2–1.5 s, the GOP's next. (2026-11-28: these "keyframes" were the GOP's parameter-set repeats on ordinary P frames, not IRAPs; `tools/rtpcap.py` now counts them as `param_sets`.)
   - Datagram sizes in the 12 mode: p50 1149, p90 1772, max 2212 bytes. venc splits each slice evenly, so at 12 Mbit/s and 6 slices a frame most datagrams are well under 2200.
   - Control: 20 086 pings, 0 lost. Round trip p50 / p99 / max: 4.6 / 9.9 / 45 ms in the 12 phases, 4.3 / 9.6 / 30 ms in the 8 phases.
   - Ground over its 1494 s: link down 0 s, FEC rebuilt 1 block and failed 4, receipts lost 63 of 59 809, home channel busy 28 % mean, 37 % max.

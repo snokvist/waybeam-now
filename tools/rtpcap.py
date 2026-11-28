@@ -6,8 +6,10 @@ usage: tools/rtpcap.py PCAP [EVENTS.ndjson] [--win-before S] [--win-after S]
 
 Capture with `tcpdump -i lo -s 64 -w PCAP udp port 5600`: the headers and the
 first payload bytes are enough. Reports sequence gaps, frames (one RTP
-timestamp each), damaged frames, keyframes (a VPS-led access unit or an IRAP
-NAL), frame-interval outliers and payload sizes.
+timestamp each), damaged frames, keyframes (an IRAP NAL: IDR or CRA),
+param_sets (access units led by a VPS: venc resends the parameter sets every
+GOP in intra-refresh mode, on an ordinary P frame), frame-interval outliers
+and payload sizes.
 
 A frame is damaged when a gap touches it: a gap after a packet with the
 marker bit lost the next frame's leading packets, any other gap the current
@@ -85,7 +87,8 @@ for a, b in zip(vid, vid[1:]):
         damaged.add(b[2] if a[3] else a[2])
 damaged.discard(order[-1])
 broken = [frames[ts][0][0] for ts in order if ts in damaged]
-key = [frames[ts][0][0] for ts in order if any(p[4] == 32 or (p[4] in (19, 20, 21) and p[5]) for p in frames[ts])]
+key = [frames[ts][0][0] for ts in order if any(p[4] in (19, 20, 21) and p[5] for p in frames[ts])]
+psets = sum(1 for ts in order if any(p[4] == 32 for p in frames[ts]))
 steps = [(b - a) & 0xffffffff for a, b in zip(order, order[1:])]
 med = statistics.median(steps)
 outl = [frames[b][0][0] for b, s in zip(order[1:], steps) if s > 1.5 * med]
@@ -93,7 +96,7 @@ sizes = sorted(p[6] for p in vid)
 print("video packets", len(vid), "span_s", round(vid[-1][0] - vid[0][0], 1))
 print("frames", len(order), "fps", round(90000 / med, 1))
 print("seq_gaps", len(gaps), "missing_pkts", sum(m for _, m in gaps if m > 0), "reorders", sum(1 for _, m in gaps if m < 0))
-print("damaged_frames", len(broken), "keyframes", len(key), "ts_step_outliers", len(outl))
+print("damaged_frames", len(broken), "keyframes", len(key), "param_sets", psets, "ts_step_outliers", len(outl))
 print("payload p50", sizes[len(sizes) // 2], "p90", sizes[9 * len(sizes) // 10], "max", sizes[-1])
 
 if events:
