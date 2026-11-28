@@ -2321,3 +2321,25 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **All of the day's 12-mode arms, by build:** loss episodes (lost frames no more than 3 s apart) per arm: main 0.93 (14 arms), D42 1.00 (11), cut 1.09 (11), cut with `-v` 1.20 (5), packing off 0.67–1.00 (3 each). Every build has them; what differs from arm to arm is how many frames an episode takes.
 - **Counterpart:** these episodes are the chip's retry limit (B8: the ground's receipts count them and nothing on the camera fails), with a retry burst in the same seconds (up to 50 retries in a second against a median of 2). Their cause, the 12 mode's longer frames meeting something on ch104 or the link itself, is not shown.
 - **Verdict:** D42 does not lose frames in the 12 mode; B8's crossing was the episodes falling unevenly. What remains is D42's control RTT, 0.1–0.3 ms higher at p50 in every 12-mode arm, and its CPU saving (about 95 ms/s, −19 %). D42 goes back in (operator, 2026-11-28).
+
+### 2026-11-28 cell B13: the range mode, D44 (CV610 .142 RTL8733BU → MT7612U ground)
+- **Setup:** .142 with venc 0.94.0 and its IMX662 plugin, and this branch's `now_link`, `wbn_venc`, page and settings CGI, all bind-mounted over the image's. The ground was this branch's x86 `now_link` on an MT7612U (`0e8d:7612@1-3`), −40 qdB, link 5743 on ch104, home MCS4, `--tun-udp` (now-studio's ground held `wbn0`). now-studio's own ground (main `ba87d01`, RTL8733BU) was on the same link through most of the run, so two grounds answered. Raw logs: the session scratchpad (`ground-d44*.ndjson`).
+- **Switching:** from the ground's health page (`POST /mode?kbps=4000`), venc ran IMX662 mode 6, 4000 kbit/s, 900-byte datagrams with FEC on within 3 s (one venc restart). Back to 8 from the camera's page: mode 5, 94 fps, 1400 bytes, FEC off within 3 s. venc's saved config held mode 6 and 4000 kbit/s in the range mode, so its restart kept the live fields.
+- **60 s arms:**
+
+  | | 8 mode | range |
+  |---|---|---|
+  | venc fps (ISP interrupt gap) | 94 (10.6 ms) | 50 (20.0 ms) |
+  | datagrams a frame (parity) | 11.3 (0) | 14.3 (2.4) |
+  | camera transport drops | 0 | 0 |
+  | frame end (`frameEndLatencyUs`) | 11.9 ms | 11.2 ms |
+  | ground: up / video rate / lost | 60/60 s / MCS4 / 36 | 60/60 s / MCS1 / 0 |
+  | channel busy, the ground's view | 32 % | 41 % |
+
+- **RC (5 s at 250 Hz through `--tun-udp`):** in the range mode, 1228 sent through the slot (MCS0), 1203 on the camera's `wbn0`; in the 8 mode (MCS1), 1228 and 1206.
+- **The ground follows:** restarted with the camera in the range mode, it reported the 4000 mode and MCS1 from its first second.
+- **A video preset in the range mode** (`sensor.mode=5`, as the page sets it) was back on mode 6 within 6 s. **Leaving the mode while venc was stopped:** venc came back on mode 6 and was on mode 5 2.5 s later.
+- **Cap while down (D7 as amended):** with the camera moved to an empty channel (link down) and switched to the range mode from its page, venc was at 4000 kbit/s, 900 bytes, mode 6 and FEC on within 2 s, from a saved 8000 and mode 5.
+- **An older ground:** now-studio's `ba87d01` ground kept the link up with the camera in the range mode (near field, with this ground off).
+- **Counterpart:** no on-air capture: no adapter here had a kernel monitor driver, and `now_bench` counts only frames it delivers, so the per-frame rates (receipts at MCS1, RC at MCS0) rest on the unit tests and the ground's own reports. Near field only, so the range itself is not measured. Two grounds answered for most of the run. The air share is not measured either; "channel busy" includes both grounds and foreign frames.
+- **Verdict:** the range mode works end to end on the CV610: one switch from either end gives 50 fps, 14.3 datagrams a frame with FEC on, no drops, and both ends at MCS1. The range gain and the air share are still to be measured outdoors.
