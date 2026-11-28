@@ -372,7 +372,7 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     (venc 0.93.0, IMX662 mode 5), where 100 fps sits at the panel's ceiling.
     720p50 is for a low bitrate, which still needs about 10 datagrams a frame
     for FEC; on the CV610 it keeps the 100 fps readout (venc 0.94.0, IMX662
-    mode 6: frame end 9.9 ms against 29.9 at a native 30). Where venc has `video0.lowLatency` (0.91.0 and later, CV610
+    mode 6). Where venc has `video0.lowLatency` (0.91.0 and later, CV610
     only), every preset turns it on: about 18 ms sooner at 1080p60 and 10 ms at
     720p100 (coordination `specs/cross/2026-11-24-cv610-subframe-pipeline/`).
     1080p90 is gone: low latency doesn't help it, and 1080p60 replaces it. The page picks the sensor mode from `/api/v1/modes` (16:9,
