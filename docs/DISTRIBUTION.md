@@ -21,6 +21,7 @@ cameras run it.
 | CV610 encoder runtime | venc: `load-cv610-online`, `S95waybeam.cv610`, `open_sys_config_imx662.ko`, `open_pm_stub.ko`, `libsns_imx662.so` | in the image: `/usr/bin`, `/usr/lib/cv610/` |
 | Kernel usbfs fix (SSC338Q) | OpenIPC/linux#280, carried by builder's `infinity6e-usbfs` until it merges (§6) | inside the kernel |
 | waybeam-now | this repo: `now_link`, `wbn_rc`, `wbn_osd`, `wbn_venc`, `packaging/` | the bundle, on the overlay: `/usr/bin/{now_link,wbn_rc,wbn_osd,wbn_venc}`, `/etc/init.d/S96waybeam-now`, `S97wbn-rc`, `S97wbn-venc`, `S98wbn-osd`, `/etc/waybeam-now/` |
+| SD card for recording | FAT32, the operator's | mounted by the image's mdev under `/mnt` (§4, Recording) |
 | OSD font sheets | msposd's Betaflight sheets (GPL-3.0, `packaging/osd/NOTICE`) | the 720p sheet in the bundle, at `/usr/share/osd/` (installed when missing, never replaced); the 1080p sheet copied by hand |
 
 **The sensor driver travels with venc's config.** OpenIPC's stock imx415
@@ -391,6 +392,17 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     the link is down, off once it has been up 10 s), Always on or Off
     (`FEC="keep"`, then the page sets venc's own `outgoing.fec`). Shown only
     when `wbn_venc` is installed.
+  - **Recording:** Start / Stop recording to the SD card, and "Record from
+    power-on" (`wbn_venc.conf` `RECORD_BOOT="yes"`: at each boot
+    `S99wbn-settings` waits up to 30 s for the card and venc, asks venc to
+    record and logs one line to syslog). The card is the first FAT mount
+    under `/mnt` (`/mnt/sda1` on .142, whose slot is a USB reader on the
+    radio's hub; `/mnt/mmcblk0p1` on a board slot), so venc's own
+    `record.dir` / `record.enabled` are not used. venc writes `rec_*.ts`
+    (MPEG-TS, playable up to the last write after a power cut), a new file
+    every 300 s or 500 MB, and stops by itself when the card is full; the
+    page polls venc's `record/status`. FAT32 only: the kernel has no exFAT.
+    A card put in while the camera runs is found at the next boot.
   - **Link key:** paste a key, type a passphrase, or generate one in the
     browser. A passphrase (8 to 63 printable ASCII characters, as WPA2) makes
     the key recreatable anywhere, like an ELRS binding phrase:
@@ -408,16 +420,17 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     back to one); and each service's state and last start message. Applying stops
     both services and starts them in the new mode. `manual` is shown, not
     offered: it is set by hand.
-  - The key, the TX power, the link mode, FEC and the control mode go through `S99wbn-settings`: busybox `httpd` on
+  - The key, the TX power, the link mode, FEC, recording and the control mode go through `S99wbn-settings`: busybox `httpd` on
     **:8096** running one CGI (`/usr/share/wbn/www/cgi-bin/settings`). There
     is no login, as with venc's API: the tunnel key is the boundary. A change
     is accepted only from the camera's own page (Origin or Referer), opened by
     its IP address or a `.local` name (a rebound DNS name is refused), every
     value is checked against a fixed pattern, and only `MODE=` / `UART=` of
     `wbn_mode.conf`, `ARGS=` of `wbn_rc.conf`, `TXPWR_QDB=` of
-    `now_link.conf` (an integer from −127 to 0), `FEC=` of `wbn_venc.conf`
-    (`auto` or `keep`), `state/cap` (8000 or 12000) and the key file are
-    written.
+    `now_link.conf` (an integer from −127 to 0), `FEC=` and `RECORD_BOOT=` of
+    `wbn_venc.conf` (`auto` or `keep`; `yes` or `no`), `state/cap` (8000 or
+    12000) and the key file are written. Recording itself is venc's API on
+    127.0.0.1.
 - **Before a bench run by hand,** stop the service
   (`/etc/init.d/S96waybeam-now stop`), and pass the run its own `--state`
   directory in `/tmp`.

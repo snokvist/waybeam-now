@@ -21,7 +21,7 @@ section{background:var(--card);border:1px solid var(--line);border-radius:10px;p
 h2{font-size:16px;margin:0 0 10px}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
 button{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer}
-#modes button,#modeuarts button{min-height:44px}
+#modes button,#modeuarts button,#recbtn,#recboot button{min-height:44px}
 button.on{border-color:var(--acc);color:var(--acc);font-weight:600}
 button.go{background:var(--acc);border-color:var(--acc);color:#fff}
 button.hot{color:#e9b23a}button.hot.on{border-color:#e9b23a}
@@ -69,6 +69,15 @@ a{color:var(--acc)}
 <div class="row" id="fecm"></div>
 <div class="mute" id="fecwhat"></div>
 <div class="row"><button class="go" id="fecapply" disabled>Apply</button><span class="mute" id="fecnote"></span></div>
+</section>
+
+<section id="reccard" hidden>
+<h2>Recording</h2>
+<div class="mute" id="recline"></div>
+<div class="row"><button class="go" id="recbtn" disabled>Start recording</button><span id="recstate"></span></div>
+<div class="row" id="recboot"></div>
+<div class="mute" id="recnote"></div>
+<div class="mute">To the SD card as rec_*.ts (MPEG-TS: playable up to the last write after a power cut), a new file every 5 min or 500 MB.</div>
 </section>
 
 <section id="keycard">
@@ -371,6 +380,51 @@ $("fecapply").onclick = async () => {
   try { await loadVideo(); } catch (e) { $("fecnote").textContent = e.message; }
 };
 
+// SD card recording: venc records; the CGI finds the card (the first FAT mount
+// under /mnt) and keeps RECORD_BOOT, which S99wbn-settings acts on at boot.
+const RECBOOT = [[true, "Record from power-on"], [false, "Only from this page"]];
+let rec = null;  // venc's record/status
+const size = mb => mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`;
+function renderRec() {
+  $("reccard").hidden = !st || !("card" in st);  // a CGI older than the page
+  if ($("reccard").hidden) return;
+  const c = st.card, on = !!rec?.active;
+  $("recline").innerHTML = c ? `SD card ${esc(c.dir)}: ${size(c.free_mb)} free of ${size(c.total_mb)}`
+    : `<span class="bad">No SD card</span>: put a FAT32 card in (exFAT is not read), then reboot the camera.`;
+  $("recbtn").textContent = on ? "Stop recording" : "Start recording";
+  $("recbtn").disabled = !c && !on;
+  let t = "";
+  if (on) {
+    const sec = Math.floor(rec.elapsed_ms / 1000);
+    t = `<span class="bad">● Recording</span> ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")} · ` +
+        `${size(Math.round(rec.bytes / 1048576))} · ${esc(rec.path.split("/").pop())}`;
+  } else if (rec?.stop_reason === "disk_full") t = `<span class="bad">Card full: recording stopped.</span>`;
+  else if (rec && !["none", "manual"].includes(rec.stop_reason)) t = `<span class="bad">Recording stopped: ${esc(rec.stop_reason)}</span>`;
+  $("recstate").innerHTML = t;
+  tiles($("recboot"), RECBOOT, st.rec_boot, async v => {
+    try {
+      const r = await cgi({action: "recboot", on: v ? 1 : 0});
+      $("recnote").textContent = r.msg;
+      if (r.ok) { st.rec_boot = v; renderRec(); }
+    } catch (e) { $("recnote").textContent = e.message; }
+  });
+}
+// Polled only while it can show something: the page in view, and a card or a recording.
+async function pollRec() {
+  if (document.hidden || $("reccard").hidden || !st.card && !rec?.active) return;
+  try { rec = await api("/api/v1/record/status"); } catch (e) { if (!(e instanceof Busy)) rec = null; }
+  renderRec();
+}
+$("recbtn").onclick = async () => {
+  $("recbtn").disabled = true;
+  try { $("recnote").textContent = (await cgi({action: "record", on: rec?.active ? 0 : 1})).msg; }
+  catch (e) { $("recnote").textContent = `Settings service not reachable: ${e.message}`; }
+  await sleep(700);  // venc opens the file from its encode loop
+  await loadSettings();
+  await pollRec();
+};
+setInterval(pollRec, 2000);
+
 async function loadSettings() {
   try { st = await cgi(); } catch (e) {
     for (const id of ["keycard", "modestate"]) $(id).innerHTML = `<div class="bad">Settings service on :8096 not reachable.</div>`;
@@ -379,6 +433,7 @@ async function loadSettings() {
   renderTx();
   renderLink();
   renderFec();
+  renderRec();
   $("keystate").innerHTML = st.key ? `<span class="ok">A key is set.</span>` : `<span class="bad">No key: control and the tunnel are off.</span>`;
   renderMode();
 }
