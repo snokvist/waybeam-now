@@ -72,7 +72,7 @@ release notes pin both.
 
 | Profile | Output in `openipc/output/images/` | Size (2026-11-22) |
 |---|---|---|
-| `ssc338q_waybeam_lean` | `uImage.ssc338q`, `rootfs.squashfs.ssc338q` | kernel 2.03 MB of 2 MiB; rootfs 3.85 MB (limit 5 MiB) |
+| `ssc338q_waybeam_lean` | `openipc.ssc338q-nor-lean-split.tgz` (`firmware.bin.ssc338q` inside) | `firmware.bin` 5824K of 15808K (2026-11-28); the kernel is read up to 2048K |
 | `hi3516cv6xx_waybeam_lean` | `fitImage`, `rootfs.squashfs`, `firmware.bin` | FIT 2.05 MB of 2752K; rootfs 3.88 MB of 8 MB |
 
 - **CV610 `firmware.bin`** is the FIT followed by the rootfs at the next
@@ -186,12 +186,13 @@ does not come back (SSC338Q ttyS0, CV610 ttyAMA0, 115200).
    `/etc/init.d/S95waybeam`, `/lib/modules/` and `/etc/waybeam.json`. venc's
    `/api/v1/set` saves `/etc/waybeam.json` there. Delete them from
    `/overlay/root`, not through `/`: deleting through `/` leaves a whiteout.
-3. **Copy both images to `/tmp`** with `scp -O`, and compare `md5sum` with
-   the build.
+3. **Copy the image to `/tmp`** with `scp -O` (SSC338Q: the `-split.tgz`;
+   CV610: `fitImage` and `rootfs.squashfs`), and compare `md5sum` with the
+   build.
 4. **Flash:**
    ```
-   # SSC338Q
-   sysupgrade --kernel=/tmp/uImage.ssc338q --rootfs=/tmp/rootfs.squashfs.ssc338q -z -f
+   # SSC338Q (split NOR: one firmware.bin)
+   nohup sysupgrade --archive=/tmp/openipc.ssc338q-nor-lean-split.tgz -z -f > /tmp/su.log 2>&1 &
    # CV610: run it detached, so a dropped session does not matter
    nohup sysupgrade --kernel=/tmp/fitImage --rootfs=/tmp/rootfs.squashfs -z -f --no_ramfs > /tmp/su.log 2>&1 &
    ```
@@ -204,12 +205,18 @@ does not come back (SSC338Q ttyS0, CV610 ttyAMA0, 115200).
      writing the rootfs or leaving a log; flashing from the running rootfs
      works.
    - Add `-n` only to wipe the overlay on purpose.
+   - **SSC338Q: a separate kernel and rootfs are refused** on the split
+     layout ("upgrades from firmware.bin … Nothing was written"). Only
+     camera-set-2026.11.22 shipped that pair; an SSC338Q from before it
+     takes 2026.11.22's pair first, which moves it to the split layout.
 5. **SSC338Q may not reboot on its own.** During the flash, SSH refuses every
    login while the old system runs on from RAM. Twice .232 needed a power
-   cycle.
+   cycle on the 2026.11.22 move; the 2026.11.28 split package came back
+   alone in about 2 minutes.
 6. **After the boot, check the flash, not the reboot:**
    `head -c <size> /dev/mtdblockN | md5sum` against the image file.
-   - SSC338Q: kernel `mtdblock3`, rootfs `mtdblock4`.
+   - SSC338Q: `firmware.bin.ssc338q` against `mtdblock2` (the `firmware`
+     partition, which the kernel splits into kernel and rootfs).
    - CV610: kernel `mtdblock1`, rootfs `mtdblock2`.
 
 **One-time changes when moving to this set:**
@@ -465,7 +472,7 @@ runs that tested it.
 
 | Asset | Contents |
 |---|---|
-| `uImage.ssc338q`, `rootfs.squashfs.ssc338q` | the SSC338Q lean image |
+| `openipc.ssc338q-nor-lean-split.tgz`, `firmware.bin.ssc338q` | the SSC338Q lean image (2026.11.22: `uImage.ssc338q`, `rootfs.squashfs.ssc338q`) |
 | `fitImage`, `rootfs.squashfs` | the CV610 lean image |
 | `firmware.bin` | CV610 FIT and rootfs packed (§2: not for raw writes) |
 | `openipc.*.tgz` | builder's own archives of the same images |
