@@ -20,8 +20,7 @@ h1{font-size:20px;margin:4px 0 2px}
 section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin:12px 0}
 h2{font-size:16px;margin:0 0 10px}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
-button{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer}
-#modes button,#modeuarts button,#recbtn,#recboot button{min-height:44px}
+button{font:inherit;min-height:44px;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer}
 button.on{border-color:var(--acc);color:var(--acc);font-weight:600}
 button.go{background:var(--acc);border-color:var(--acc);color:#fff}
 button.hot{color:#e9b23a}button.hot.on{border-color:#e9b23a}
@@ -111,10 +110,12 @@ const PRESETS = [
   {id: "1080p94", w: 1920, h: 1080, fps: 94},
   {id: "720p94", w: 1280, h: 720, fps: 94},
   {id: "720p100", w: 1280, h: 720, fps: 100},
+  {id: "720p50", w: 1280, h: 720, fps: 50},
 ];
 // Every preset turns on venc's video0.lowLatency (0.91.0, CV610 only: early slice output, VPSS low
 // delay, RTP per slice; about 10 ms at 720p100 and 18 ms at 1080p60). null: venc can't, leave it.
 // 94: a 100 Hz VRR ground display queues frames at 100 (venc 0.93.0 IMX662 mode 5; greyed out before).
+// 50: the low-bitrate preset (DISTRIBUTION §4; venc 0.94.0 IMX662 mode 6, greyed out before).
 // What venc does when the link's video socket is full (D37): outgoing.allowUnixEncoderStall.
 const SHORTFALL = [
   [true, "Stall drain FPS decimation", "The encoder waits for the radio and drops whole frames: fewer fps, no damaged frames."],
