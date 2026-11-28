@@ -4,7 +4,8 @@
 # §5). Unpack it in /tmp and run it from there:
 #   tar xf waybeam-now-<ver>-<platform>.tar -C /tmp && sh /tmp/waybeam-now-*/install.sh
 # Re-runnable: a file whose sha256 already matches is left alone. The
-# operator's configs and key are never overwritten, and --remove keeps them.
+# operator's configs, key and OSD font are never overwritten, and --remove
+# keeps them.
 # ROOT=<dir> installs under that directory instead and leaves the services
 # alone (a test on the host).
 
@@ -17,7 +18,7 @@ SERVICES="S96waybeam-now S97wbn-rc S97wbn-venc S98wbn-osd S99wbn-settings"  # st
 # an install that aborts then has not yet stopped now_link, the link the
 # camera may only be reachable through.
 STOP_ORDER="S99wbn-settings S98wbn-osd S97wbn-venc S97wbn-rc S96waybeam-now"
-kept() { case $1 in /etc/waybeam-now/*.conf | /etc/waybeam-now/psk) ;; *) return 1 ;; esac; }
+kept() { case $1 in /etc/waybeam-now/*.conf | /etc/waybeam-now/psk | /usr/share/osd/*) ;; *) return 1 ;; esac; }  # installed when missing, never replaced
 MARGIN_KB=256
 
 die() { echo "install: $*" >&2; exit 1; }
@@ -77,6 +78,8 @@ free_kb() { df -k "$ROOT/overlay" | awk 'NR == 2 { print $4 }'; }
 	die "/overlay has $(free_kb) KB free, needs ${need_kb} KB + ${MARGIN_KB} KB margin"
 
 echo "waybeam-now $VERSION on $PLATFORM"
+CONF="$ROOT/etc/waybeam-now/now_link.conf"
+[ -f "$CONF" ] && first=0 || first=1
 stop_services
 files | while read -r sum size path; do
 	src="$HERE/files$path" dst="$ROOT$path"
@@ -102,11 +105,27 @@ files | while read -r sum size path; do
 	echo "installed $path"
 done || exit 1
 
+# A first install (no now_link.conf before it) fills the empty ADAPTER when the
+# camera has exactly one of the radios the conf names: the install is the act
+# that configures it. An existing conf, ADAPTER="" included, is the operator's.
+if [ "$first" = 1 ] && grep -qx 'ADAPTER=""' "$CONF" 2>/dev/null; then
+	radios=$(for d in "$ROOT"/sys/bus/usb/devices/*; do
+		[ -f "$d/idVendor" ] && read -r v < "$d/idVendor" && read -r p < "$d/idProduct" && echo "$v:$p"
+	done | grep -xE '0bda:(f72b|a81a)')
+	# shellcheck disable=SC2086 # one VID:PID a word
+	set -- $radios
+	case $# in
+		1) sed -i "s/^ADAPTER=\"\"\$/ADAPTER=\"$1\"/" "$CONF" && echo "now_link.conf: ADAPTER=\"$1\" (the camera's radio)" ;;
+		0) echo "now_link.conf: no known radio found; set ADAPTER by hand" ;;
+		*) echo "now_link.conf: more than one radio ($*); set ADAPTER by hand" ;;
+	esac
+fi
+
 [ -n "$ROOT" ] && exit 0
 # Each service refuses to start while its config is unset (now_link: no
-# ADAPTER; wbn_rc, wbn_osd: MODE=manual in wbn_mode.conf and no UART), so a
-# first install starts none of them but wbn_venc, which leaves venc alone
-# until now_link runs.
+# ADAPTER, when the step above found no single radio; wbn_rc, wbn_osd:
+# MODE=manual in wbn_mode.conf and no UART), so a first install starts at most
+# now_link and wbn_venc, which leaves venc alone until now_link runs.
 for s in $SERVICES; do
 	[ -x "/etc/init.d/$s" ] || continue
 	"/etc/init.d/$s" start || echo "installed; $s did not start (reason above): /etc/init.d/$s start once it can"

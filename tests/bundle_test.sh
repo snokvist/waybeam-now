@@ -1,0 +1,65 @@
+#!/bin/sh
+# packaging/mkbundle.sh and install.sh (ROOT=, no services) on stand-in
+# binaries: each platform's wbn_venc.conf FEC, the OSD font shipped and never
+# replaced, and a first install filling ADAPTER only from exactly one radio.
+set -u
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+fail=0
+check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got '$2', want '$3'"; fail=1; fi; }
+same() { cmp -s "$1" "$HERE/packaging/osd/font_btfl_hd.png" && echo same; }
+
+mkdir -p "$T/bin"
+for b in now_link wbn_osd wbn_venc; do printf 'stand-in %s\n' "$b" > "$T/bin/$b"; done
+for p in ssc338q_lean hi3516cv6xx_lean; do
+	# The host builds bundles (GNU tar): /bin/sh even when busybox runs this.
+	/bin/sh "$HERE/packaging/mkbundle.sh" "$T/bin" "$T/out-$p" "$p" > /dev/null || { echo "FAIL mkbundle $p"; exit 1; }
+	mkdir -p "$T/x-$p" && tar xf "$T/out-$p"/*.tar -C "$T/x-$p"
+done
+fec() { sed -n 's/^FEC=//p' "$T"/x-"$1"/*/files/etc/waybeam-now/wbn_venc.conf; }
+check "ssc338q bundle: FEC keep" "$(fec ssc338q_lean)" '"keep"'
+check "cv610 bundle: FEC auto" "$(fec hi3516cv6xx_lean)" '"auto"'
+B=$(echo "$T"/x-hi3516cv6xx_lean/*)
+check "the bundle ships the OSD font" "$(same "$B/files/usr/share/osd/font_btfl_hd.png")" same
+
+# A camera root: os-release, an overlay to measure, and USB devices VID:PID...
+camera() {
+	R=$T/root-$1 && shift
+	mkdir -p "$R/etc" "$R/overlay"
+	echo "BUILD_PLATFORM=hi3516cv6xx_lean" > "$R/etc/os-release"
+	n=0 && for vp in "$@"; do usb "$vp"; done
+}
+# ... one USB device more (and an interface directory, which has no IDs).
+usb() {
+	n=$((n + 1)) && d=$R/sys/bus/usb/devices/1-$n
+	mkdir -p "$d" "$d:1.0" && echo "${1%:*}" > "$d/idVendor" && echo "${1#*:}" > "$d/idProduct"
+}
+install_on() { ROOT=$R sh "$B/install.sh" > "$R.log" 2>&1 || { echo "FAIL install on $R"; cat "$R.log"; fail=1; }; }
+adapter() { sed -n 's/^ADAPTER=//p' "$R/etc/waybeam-now/now_link.conf"; }
+
+camera one 1d6b:0002 0bda:f72b
+install_on
+check "one radio (and a hub): ADAPTER filled" "$(adapter)" '"0bda:f72b"'
+check "the font installed" "$(same "$R/usr/share/osd/font_btfl_hd.png")" same
+echo mine > "$R/usr/share/osd/font_btfl_hd.png"
+usb 0bda:a81a
+install_on
+check "a set ADAPTER is never touched" "$(adapter)" '"0bda:f72b"'
+check "an operator's font is never replaced" "$(cat "$R/usr/share/osd/font_btfl_hd.png")" mine
+
+camera kept 0bda:f72b
+mkdir -p "$R/etc/waybeam-now" && printf 'ADAPTER=""\n' > "$R/etc/waybeam-now/now_link.conf"
+install_on
+check "an existing empty ADAPTER is the operator's: left alone" "$(adapter)" '""'
+
+camera none 1d6b:0002
+install_on
+check "no radio: ADAPTER stays empty" "$(adapter)" '""'
+check "no radio: says so" "$(grep -c 'set ADAPTER by hand' "$R.log")" 1
+
+camera two 0bda:f72b 0bda:a81a
+install_on
+check "two radios: ADAPTER stays empty" "$(adapter)" '""'
+
+exit $fail

@@ -21,7 +21,7 @@ cameras run it.
 | CV610 encoder runtime | venc: `load-cv610-online`, `S95waybeam.cv610`, `open_sys_config_imx662.ko`, `open_pm_stub.ko`, `libsns_imx662.so` | in the image: `/usr/bin`, `/usr/lib/cv610/` |
 | Kernel usbfs fix (SSC338Q) | OpenIPC/linux#280, carried by builder's `infinity6e-usbfs` until it merges (§6) | inside the kernel |
 | waybeam-now | this repo: `now_link`, `wbn_rc`, `wbn_osd`, `wbn_venc`, `packaging/` | the bundle, on the overlay: `/usr/bin/{now_link,wbn_rc,wbn_osd,wbn_venc}`, `/etc/init.d/S96waybeam-now`, `S97wbn-rc`, `S97wbn-venc`, `S98wbn-osd`, `/etc/waybeam-now/` |
-| OSD font sheets | msposd's Betaflight sheets (not in the bundle) | copied by hand to `/usr/share/osd/` |
+| OSD font sheets | msposd's Betaflight sheets (GPL-3.0, `packaging/osd/NOTICE`) | the 720p sheet in the bundle, at `/usr/share/osd/` (installed when missing, never replaced); the 1080p sheet copied by hand |
 
 **The sensor driver travels with venc's config.** OpenIPC's stock imx415
 driver lists different modes from venc's. The same `sensor.mode = 3` is
@@ -250,10 +250,14 @@ flash that was never erased. Erase 0x800000 explicitly as above, or run
 ```
 cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /tmp/b/b.tar && tar xf /tmp/b/b.tar -C /tmp/b && sh /tmp/b/waybeam-now-*/install.sh'
 ```
-- **First install:** edit `/etc/waybeam-now/now_link.conf` and set
-  `ADAPTER` (`lsusb`: `0bda:a81a` RTL8812EU, `0bda:f72b` RTL8733BU). The
-  service refuses to start while it names no adapter, so an install never
-  radiates unconfigured.
+- **First install:** when there was no `/etc/waybeam-now/now_link.conf`
+  before it and the camera has exactly one RTL8733BU (`0bda:f72b`) or
+  RTL8812EU (`0bda:a81a`), `install.sh` writes it to the new conf's
+  `ADAPTER` and says so: running the install is the act that configures the
+  radio. With none or more than one it says why, and `ADAPTER` is set by hand
+  (`lsusb`). An existing conf is never touched, `ADAPTER=""` included (a
+  camera kept silent on purpose stays silent across upgrades). The service
+  refuses to start while it names no adapter.
 - **The default `ARGS`** carry `--psk /etc/waybeam-now/psk --tun`: control
   through the keyed tunnel (camera 10.5.0.1, ground 10.5.0.2).
 - **`S96waybeam-now`** does the following before now_link starts:
@@ -300,8 +304,9 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     10.5.0.1"` limits it to the tunnel. The FC's own RX-loss failsafe is the
     only failsafe.
   - `wbn_osd` needs the font sheets in `/usr/share/osd/`
-    (`font_btfl_hd.png` 24×36 for 720p, `font_btfl.png` 36×54 for 1080p);
-    the service refuses without the first. It does not send
+    (`font_btfl_hd.png` 24×36 for 720p, which the bundle ships, and
+    `font_btfl.png` 36×54 for 1080p, copied by hand); the service refuses
+    without the first. It does not send
     `MSP_SET_OSD_CANVAS` unless `--canvas-keepalive` is in `ARGS`: on a
     Betaflight FC not already in HD MSP mode it saves and reboots the FC.
   - `wbn_osd` takes MSP DisplayPort as UDP datagrams instead of a UART when
@@ -334,7 +339,9 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
   - `/etc/waybeam-now/wbn_venc.conf`: `FEC="auto"` (the default since
     BENCH B3, operator 2026-11-27) turns venc's FEC off once the link has
     been up 10 s and on again when it goes down; `FEC="keep"` leaves it
-    alone. `ARGS="--fec-hold-s N"` changes the 10 s. `install.sh` keeps a
+    alone. The SSC338Q bundle ships `keep`: on Star6E an FEC toggle is an
+    IDR, and `auto` toggles at every link flap. `ARGS="--fec-hold-s N"`
+    changes the 10 s. `install.sh` keeps a
     camera's existing conf, so a camera installed before keeps its `FEC=`
     line until it is edited.
   - Its writes are live and not saved, but any later save from the settings

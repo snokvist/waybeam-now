@@ -4,8 +4,8 @@
 # - Loads tun for --tun (a module on CV610).
 # - Refuses while /etc/waybeam-now/now_link.conf names no adapter, and while
 #   another radio owner runs (waybeam_hub with its in-process link).
-# - Restarts now_link 2 s after it exits (an adapter that drops off USB ends
-#   it, D-rule: device loss exits).
+# - Restarts now_link after it exits (an adapter that drops off USB ends it,
+#   D-rule: device loss exits): 0.2 s after a run of 10 s or more, else 2 s.
 # - The per-second report is not logged: it is ~1.5 KB/s and /tmp is RAM.
 #   Read it from the health page, http://<camera>:8093/. Warnings go to
 #   /tmp/now_link.log, cut back past 64 KB at each restart.
@@ -39,10 +39,13 @@ start() {
 	(
 		while [ ! -f "$STOPFLAG" ]; do
 			[ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 65536 ] && tail -c 16384 "$LOG" > "$LOG.1" && mv "$LOG.1" "$LOG"
+			t0=$(date +%s)
 			# shellcheck disable=SC2086 # ARGS is a list of options
 			"$DAEMON" --adapter "$ADAPTER" --role "$ROLE" --txpwr-qdb "$TXPWR_QDB" $ARGS > /dev/null 2>> "$LOG"
 			echo "$(date) now_link exited $?" >> "$LOG"
-			[ -f "$STOPFLAG" ] || sleep 2
+			# Restart at once after a long run (video is black meanwhile); 2 s after a short one, so it can't spin.
+			d=2; [ $(($(date +%s) - t0)) -ge 10 ] && d=0.2
+			[ -f "$STOPFLAG" ] || sleep $d
 		done
 	) < /dev/null > /dev/null 2>&1 &  # detached: a start over SSH returns
 	echo $! > "$LOOPPID"
@@ -55,7 +58,7 @@ stop() {
 	touch "$STOPFLAG"
 	killall now_link 2>/dev/null  # SIGTERM: now_link stops the radio cleanly
 	i=0
-	# The loop too: one in its 2 s sleep would otherwise start now_link again
+	# The loop too: one in its sleep would otherwise start now_link again
 	# after a restart's start had cleared the stop flag.
 	while { pidof now_link || { [ -n "$lp" ] && kill -0 "$lp"; }; } >/dev/null 2>&1 && [ $i -lt 20 ]; do
 		sleep 0.5
