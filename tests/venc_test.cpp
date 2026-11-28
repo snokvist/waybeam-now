@@ -71,20 +71,14 @@ int main() {
     venc_rule_init(&r, 0, kVencFecHoldS);
     CHECK(venc_rule_statement(&r, 1, 4000, 1 * s) && r.fec == -1);
   }
-  // D44, the frame rate: 50 in the range mode; outside it the mode for
-  // venc's saved fps while a restore is pending (at start, and from leaving
-  // the range mode), else nothing.
+  // D44: the range mode is the 4000 cap, up or down; 8 and 12 are not.
   {
     venc_rule r;
     venc_rule_init(&r, 1, kVencFecHoldS);
-    CHECK(r.restore == 1 && venc_rule_fps(&r, 94) == 94);
-    r.restore = 0;  // what wbn_venc does once the mode is pinned or has nothing to pin
-    CHECK(venc_rule_statement(&r, 1, 8000, 1 * s) && venc_rule_fps(&r, 94) == 0);
-    CHECK(venc_rule_statement(&r, 1, 12000, 2 * s) && r.restore == 0);  // 8 to 12: no restore
-    CHECK(venc_rule_statement(&r, 1, 4000, 3 * s) && venc_rule_fps(&r, 94) == kVencRangeFps);
-    CHECK(venc_rule_statement(&r, 1, 8000, 4 * s) && r.restore == 1 && venc_rule_fps(&r, 94) == 94);
-    // Still pending until wbn_venc clears it (a refused pin, a venc that does not answer).
-    CHECK(!venc_rule_statement(&r, 1, 8000, 5 * s) && r.restore == 1);
+    CHECK(!venc_rule_range(&r));
+    CHECK(venc_rule_statement(&r, 0, 4000, 1 * s) && venc_rule_range(&r));
+    CHECK(venc_rule_statement(&r, 1, 12000, 2 * s) && !venc_rule_range(&r));
+    CHECK(venc_rule_statement(&r, 1, 8000, 3 * s) && !venc_rule_range(&r));
   }
   // venc_pick_mode against venc 0.94.0's IMX662 table: 50 is mode 6 from the
   // 94 mode, and back; a rate the running mode holds keeps it; an older

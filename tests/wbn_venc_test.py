@@ -15,13 +15,23 @@ import time
 import urllib.parse
 
 venc = {"video0.bitrate": 6000, "outgoing.fec": False, "outgoing.max_payload_size": 3000,  # as someone left it
-        "video0.fps": 94, "sensor.mode": 5}  # the fps is the saved one: a pinned mode never rewrites it
+        "video0.fps": 94, "sensor.mode": -1}  # -1: venc picks the mode for the fps (its default)
 # venc 0.94.0's IMX662 modes (index, width, height, min_fps, max_fps)
 MODES = [(0, 1920, 1080, 30, 30), (1, 1920, 1080, 60, 60), (2, 1920, 1080, 90, 90), (3, 1920, 1080, 100, 100),
          (4, 1920, 1080, 95, 95), (5, 1920, 1080, 94, 94), (6, 1920, 1080, 50, 50)]
 sets = []       # every /live/set query, in order; an /api/v1/set (D44's sensor mode) as "SET <query>"
+stale = [5, 0.0]  # the running mode venc reports, and until when: a pin restarts venc, which reports the old one meanwhile
 answering = True
 refuse_fec = False  # venc refuses FEC writes (it does unless the stream is RTP over udp:// or unix://)
+
+
+def running():
+    if time.time() < stale[1]:
+        return stale[0]
+    if venc["sensor.mode"] >= 0:
+        return venc["sensor.mode"]
+    # venc's own pick: the slowest mode at or above the fps (CV610 select_by_rate)
+    return min((m for m in MODES if m[4] >= venc["video0.fps"]), key=lambda m: m[4])[0]
 
 
 def js(v):
@@ -41,11 +51,14 @@ class Venc(http.server.BaseHTTPRequestHandler):
             code, body = 200, '{"ok":true,"data":{"field":"%s","value":%s}}' % (q, js(venc[q]))
         elif path == "/api/v1/modes":
             ms = ",".join('{"index":%d,"width":%d,"height":%d,"min_fps":%d,"max_fps":%d,"desc":"m","selected":%s}' %
-                          (m + (js(m[0] == venc["sensor.mode"]),)) for m in MODES)
-            code, body = 200, ('{"ok":true,"data":{"selected_pad":0,"selected_mode":%d,"pads":[{"pad":0,"modes":[%s]}]}}' %
-                               (venc["sensor.mode"], ms))
+                          (m + (js(m[0] == running()),)) for m in MODES)
+            # a second pad after it, as a Star6E lists: its mode 5 would hold 50
+            code, body = 200, ('{"ok":true,"data":{"selected_pad":0,"selected_mode":%d,"pads":[{"pad":0,"modes":[%s]},'
+                               '{"pad":1,"modes":[{"index":5,"width":1920,"height":1080,"min_fps":30,"max_fps":120}]}]}}' %
+                               (running(), ms))
         elif path == "/api/v1/set" and q.startswith("sensor.mode="):
             sets.append("SET " + q)
+            stale[:] = [running(), time.time() + 0.5]
             venc["sensor.mode"] = int(q.split("=")[1])
             code, body = 200, '{"ok":true,"data":{"reinit_pending":true}}'
         elif path == "/api/v1/live/set":
@@ -85,9 +98,14 @@ def main():
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     name = "@wbn-venc-test-%d" % os.getpid()
     err = tempfile.TemporaryFile(mode="w+")
-    p = subprocess.Popen([sys.argv[1], "--fec-auto", "--fec-hold-s", "1", "--statement", name, "--venc",
-                          "127.0.0.1:%d" % srv.server_port],
-                         stdout=subprocess.DEVNULL, stderr=err)
+    state = tempfile.TemporaryDirectory()
+    kept = os.path.join(state.name, "venc_mode")
+
+    def start():
+        return subprocess.Popen([sys.argv[1], "--fec-auto", "--fec-hold-s", "1", "--statement", name, "--venc",
+                                 "127.0.0.1:%d" % srv.server_port, "--state", state.name],
+                                stdout=subprocess.DEVNULL, stderr=err)
+    p = start()
 
     def log_lines(word):
         err.seek(0)
@@ -158,33 +176,63 @@ def main():
               until(lambda: statement(1, 8000) or venc["video0.bitrate"] == 8000, 1.0))
         # D44, the range mode: its bitrate and payload and FEC on, live, then
         # the sensor mode that holds 50 fps, pinned last (a venc restart that
-        # saves the live fields with it); FEC stays on past the hold-off.
+        # saves the live fields with it), venc's own sensor.mode kept first;
+        # FEC stays on past the hold-off.
         check("no sensor mode written outside the range mode", not any(x.startswith("SET") for x in sets))
         n = len(sets)
-        check("range: 4000, 900 bytes, FEC on, then sensor mode 6, last",
+        check("range: 4000, 900 bytes, FEC on, then sensor mode 6 (pad 0's), last",
               until(lambda: statement(1, 4000) or venc["sensor.mode"] == 6) and sets[-1] == "SET sensor.mode=6" and
               "video0.bitrate=4000&outgoing.max_payload_size=900" in sets[n:] and venc["outgoing.fec"] is True)
+        check("venc's own sensor.mode kept: -1", open(kept).read() == "-1\n")
         end = time.time() + 2.5
         while time.time() < end:
             statement(1, 4000)
             time.sleep(0.1)
         check("range: FEC still on past the hold-off, mode pinned once",
               venc["outgoing.fec"] is True and sum(x.startswith("SET") for x in sets) == 1)
-        # Leaving it while venc restarts: the mode for the saved 94 fps lands
-        # once venc answers again.
+        # Leaving it while venc restarts: its own -1 back once it answers.
         answering = False
         for _ in range(5):
             statement(1, 8000)
             time.sleep(0.1)
         answering = True
-        check("leaving range while venc is away: mode 5 once it answers, with the 8 mode's fields",
-              until(lambda: statement(1, 8000) or venc["sensor.mode"] == 5) and sets[-1] == "SET sensor.mode=5" and
+        check("leaving range while venc is away: -1 back once it answers, with the 8 mode's fields",
+              until(lambda: statement(1, 8000) or venc["sensor.mode"] == -1) and sets[-1] == "SET sensor.mode=-1" and
               venc["video0.bitrate"] == 8000 and venc["outgoing.max_payload_size"] == 1400)
+        check("and the kept mode's file gone once venc has it", until(lambda: statement(1, 8000) or not os.path.exists(kept)))
+        # Leaving it straight after the pin, while venc still reports the old
+        # running mode (review of #82): put back all the same.
+        pinned = until(lambda: statement(1, 4000) or venc["sensor.mode"] == 6)
+        inside = time.time() < stale[1]  # venc still reports mode 5 running
+        check("range, then 8 inside the pin's restart: -1 back",
+              pinned and inside and until(lambda: statement(1, 8000) or venc["sensor.mode"] == -1))
         # A camera switched into the range mode while the link is down (the
         # statement states the cap, D44): set at once, without waiting for up.
         check("range while down: set at once",
               until(lambda: statement(0, 4000) or venc["sensor.mode"] == 6) and venc["video0.bitrate"] == 4000)
-        check("and back", until(lambda: statement(1, 8000) or venc["sensor.mode"] == 5))
+        # wbn_venc restarted in the range mode, the mode left after: put back from the file.
+        p.terminate()
+        p.wait(timeout=5)
+        p = start()
+        check("a new wbn_venc leaving range: -1 back from the file",
+              until(lambda: statement(1, 8000) or venc["sensor.mode"] == -1) and
+              until(lambda: statement(1, 8000) or not os.path.exists(kept)))
+        # A sensor mode set by hand outside the range mode, and a new wbn_venc: left as it is.
+        p.terminate()
+        p.wait(timeout=5)
+        venc["sensor.mode"] = 1
+        n = len(sets)
+        p = start()
+        end = time.time() + 1.5
+        while time.time() < end:
+            statement(1, 8000)
+            time.sleep(0.1)
+        check("a hand-set mode at start: left as it is", venc["sensor.mode"] == 1 and
+              not any(x.startswith("SET") for x in sets[n:]))
+        # From it, range and back: mode 1 again, not the fps's.
+        check("hand-set 1, range, back: 1 again",
+              until(lambda: statement(1, 4000) or venc["sensor.mode"] == 6) and
+              until(lambda: statement(1, 8000) or venc["sensor.mode"] == 1))
     finally:
         p.terminate()
         check("stops on SIGTERM", p.wait(timeout=5) == 0)
