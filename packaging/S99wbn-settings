@@ -15,6 +15,27 @@ pid() {
 		tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q "httpd -f -c /dev/null -p $PORT" && echo "$p"
 }
 
+# Record from power-on (wbn_venc.conf RECORD_BOOT="yes", the page's Recording
+# card): once per boot (a later start, e.g. an install's, leaves a stopped
+# recording stopped), in the background, once a FAT card is mounted under /mnt
+# and venc answers, at most 30 s; one line to syslog either way. The flag and
+# the card come from the settings CGI's own state, as the page sees them.
+record_boot() {
+	[ -e /tmp/wbn-recboot.done ] && return 0
+	: > /tmp/wbn-recboot.done
+	case $(REQUEST_METHOD=GET "$WWW/cgi-bin/settings") in *'"rec_boot":true'*) ;; *) return 0 ;; esac
+	(
+		d="" a="" i=0
+		while [ $((i += 1)) -le 15 ]; do
+			# The card as the settings CGI finds it (its state's card.dir).
+			d=$(REQUEST_METHOD=GET "$WWW/cgi-bin/settings" | sed -n 's/.*"card":{"dir":"\([^"]*\)".*/\1/p')
+			[ -n "$d" ] && a=$(wget -q -T 2 -O - "http://127.0.0.1/api/v1/record/start?dir=$d" 2>/dev/null) && break
+			sleep 2
+		done
+		logger -t wbn-settings "record from power-on: ${d:-no SD card} ${a:-(venc did not answer)}"
+	) < /dev/null > /dev/null 2>&1 &
+}
+
 case "$1" in
 start)
 	[ -n "$(pid)" ] && { echo "wbn-settings already running"; exit 0; }
@@ -24,6 +45,7 @@ start)
 	sleep 0.5
 	[ -n "$(pid)" ] || { echo "FAILED (port $PORT taken?)"; exit 1; }
 	echo "OK"
+	record_boot
 	;;
 stop)
 	printf "Stopping wbn-settings: "

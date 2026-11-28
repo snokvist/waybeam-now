@@ -13,6 +13,10 @@
 #   POST action=linkmode&kbps=8000|12000  the link's mode (state/cap, D39)
 #   POST action=fec&fec=auto|keep  wbn_venc's FEC (wbn_venc.conf FEC=, D40);
 #        with keep the page sets venc's own outgoing.fec itself
+#   POST action=record&on=1|0    venc records to the SD card (the first FAT
+#        card under /mnt), or stops; the page reads venc's record/status itself
+#   POST action=recboot&on=1|0   record from power-on (wbn_venc.conf RECORD_BOOT=,
+#        S99wbn-settings starts it at boot)
 #
 # No login (operator ruling, as venc's API): the tunnel key is the boundary.
 # A POST must come from the camera's own page (Origin, else Referer, names
@@ -21,7 +25,8 @@
 # name: a page cannot rebind either to the camera (DNS rebinding would make
 # its own name pass the Origin check). Every value is checked against a
 # fixed pattern before any file changes, and only wbn_mode.conf's MODE= /
-# UART=, wbn_rc.conf's ARGS=, now_link.conf's TXPWR_QDB= and wbn_venc.conf's FEC= are edited. The init scripts source those confs, so nothing outside
+# UART=, wbn_rc.conf's ARGS=, now_link.conf's TXPWR_QDB= and wbn_venc.conf's FEC= and
+# RECORD_BOOT= are edited. The init scripts source those confs, so nothing outside
 # [A-Za-z0-9 ._:/=-] is ever written there; so is now_link's own state/cap
 # (the default --state directory). ROOT=<dir> works under that
 # directory and leaves the services alone (a test on the host).
@@ -60,14 +65,23 @@ svc() { case $1 in rc) echo S97wbn-rc ;; osd) echo S98wbn-osd ;; venc) echo S97w
 qdb_ok() { case $1 in 0 | -[1-9] | -[1-9][0-9] | -1[01][0-9] | -12[0-7]) ;; *) return 1 ;; esac; }
 # A link mode's cap (include/now/link.h kModes, D39).
 kbps_ok() { case $1 in 8000 | 12000) ;; *) return 1 ;; esac; }
-# D43: a setting handed to the running now_link on 127.0.0.1 (it takes
-# settings from there only); its reply, or a failure (not running, or a
-# now_link older than D43: the caller restarts the link instead). Under ROOT
-# it reaches no now_link unless the test brings its own WGET.
-live() {
+# A request to a program on this camera, its reply or a failure. Under ROOT it
+# reaches nothing unless the test brings its own WGET.
+local_get() {
 	[ -z "$ROOT" ] || [ -n "${WGET:-}" ] || return 1
-	"${WGET:-wget}" -q -T 2 -O - --post-data '' "http://127.0.0.1:8093$1" 2> /dev/null
+	"${WGET:-wget}" -q -T 2 -O - "$@" 2> /dev/null
 }
+# D43: a setting handed to the running now_link on 127.0.0.1 (it takes
+# settings from there only); a failure (not running, or a now_link older than
+# D43) makes the caller restart the link instead.
+live() { local_get --post-data '' "http://127.0.0.1:8093$1"; }
+venc() { local_get "http://127.0.0.1$1"; }  # venc's API (the page's own origin)
+# The SD card: the first FAT mount under /mnt (mdev mounts sda1 or mmcblk0p1).
+card() {
+	while read -r _ m t _; do
+		case $m in /mnt/*) [ "$t" = vfat ] && { echo "$m"; return; } ;; esac
+	done < "$ROOT/proc/mounts"
+} 2> /dev/null
 # The link restarted 2 s after the reply, which it and this page drop with.
 restart_link() { [ -z "$ROOT" ] && (sleep 2; /etc/init.d/S96waybeam-now restart) > /dev/null 2>&1 < /dev/null & }
 
@@ -85,6 +99,15 @@ state() {
 	printf ',"link_kbps":%s' "$k"
 	fec=$(conf_get venc FEC)
 	[ -f "$(conf venc)" ] && printf ',"fec":"%s"' "$(esc "${fec:-auto}")"
+	d=$(card) s=
+	[ -n "$d" ] && safe "$d" && s=$(df -Pk "$ROOT$d" 2> /dev/null | tail -n 1)
+	# shellcheck disable=SC2086 # df -P's columns, one line each: device, KB, used, free
+	if [ -n "$s" ] && set -- $s && [ "$2" -ge 0 ] 2> /dev/null && [ "$4" -ge 0 ] 2> /dev/null; then
+		printf ',"card":{"dir":"%s","free_mb":%s,"total_mb":%s}' "$d" $(($4 / 1024)) $(($2 / 1024))
+	else
+		printf ',"card":null'
+	fi
+	printf ',"rec_boot":%s' "$([ "$(conf_get venc RECORD_BOOT)" = yes ] && echo true || echo false)"
 	m=$(conf_get mode MODE)
 	printf ',"mode":"%s","uart":"%s"' "$(esc "${m:-manual}")" "$(esc "$(conf_get mode UART)")"
 	tunnel=false sticks=true a=" $(conf_get rc ARGS) "
@@ -222,5 +245,27 @@ fec)
 	fi
 	reply true "FEC: $fec"
 	;;
-*) reply false "action: mode, key, txpwr, linkmode or fec" ;;
+record)
+	case $(field on) in
+	1)
+		d=$(card)
+		{ [ -n "$d" ] && safe "$d"; } || reply false "no SD card: insert a FAT32 card, then reboot the camera"
+		a=$(venc "/api/v1/record/start?dir=$d") || reply false "venc refused or did not answer"
+		msg="venc asked to record to $d" ;;
+	0)
+		a=$(venc /api/v1/record/stop) || reply false "venc refused or did not answer"
+		msg="recording stopped" ;;
+	*) reply false "on: 0 or 1" ;;
+	esac
+	case $a in *'"ok":true'*) reply true "$msg" ;; esac
+	reply false "venc: $a"
+	;;
+recboot)
+	case $(field on) in 1) v=yes ;; 0) v=no ;; *) reply false "on: 0 or 1" ;; esac
+	[ -f "$(conf venc)" ] || reply false "wbn_venc is not installed"
+	conf_plain venc RECORD_BOOT || reply false "wbn_venc.conf: RECORD_BOOT is not in KEY=\"value\" form; edit it by hand"
+	set_line venc RECORD_BOOT "$v" || reply false "could not write wbn_venc.conf"
+	reply true "record from power-on: $v"
+	;;
+*) reply false "action: mode, key, txpwr, linkmode, fec, record or recboot" ;;
 esac

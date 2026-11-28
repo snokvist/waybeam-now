@@ -73,7 +73,15 @@ mv "$V.off" "$V"
 # D43: the live path, through a stand-in wget (the CGI runs none under ROOT
 # without WGET, so the runs above told no now_link anything).
 FW=$R/fake-wget
-printf '#!/bin/sh\necho "$*" >> "%s/wget.log"\n[ -f "%s/wget.fail" ] && exit 1\ncase "$*" in *qdb=-60*) echo 0 ;; *txpwr*) echo -40 ;; *) echo from the next frame ;; esac\n' "$R" "$R" > "$FW"
+cat > "$FW" << EOF
+#!/bin/sh
+echo "\$*" >> "$R/wget.log"
+[ -f "$R/wget.fail" ] && exit 1
+case "\$*" in
+*/api/v1/record/*) echo '{"ok":true,"data":{}}' ;;
+*qdb=-60*) echo 0 ;; *txpwr*) echo -40 ;; *) echo from the next frame ;;
+esac
+EOF
 chmod +x "$FW"
 check "no wget before WGET is given" '[ ! -e "$R/wget.log" ]'
 export WGET="$FW"
@@ -90,6 +98,29 @@ rm -f "$R/wget.fail"
 r=$(post 'action=txpwr&qdb=-60')
 check "a chip that takes less than asked (0: no runtime control) is said so" 'okis "$r" True && printf %s "$r" | grep -q "took 0 qdB of the -60"'
 post 'action=txpwr&qdb=-40' > /dev/null
+
+# Recording: venc records to the first FAT mount under /mnt; RECORD_BOOT for S99.
+check "GET with no card: card null, rec_boot false" '[ "$(get | js "d[\"card\"], d[\"rec_boot\"]")" = "None False" ]'
+r=$(post 'action=record&on=1')
+check "record with no card: refused, venc not asked" 'okis "$r" False && ! grep -q record "$R/wget.log"'
+mkdir -p "$R/mnt/sda1"
+printf '/dev/root / squashfs ro 0 0\n/dev/mmcblk0p9 /boot vfat rw 0 0\n/dev/sda1 /mnt/sda1 vfat rw 0 0\n' > "$R/proc/mounts"
+check "GET: the card is the FAT mount under /mnt, with its space" '[ "$(get | js "d[\"card\"][\"dir\"], d[\"card\"][\"free_mb\"] >= 0 < d[\"card\"][\"total_mb\"]")" = "/mnt/sda1 True" ]'
+r=$(post 'action=record&on=1')
+check "record on: venc asked to record to the card" 'okis "$r" True && grep -q "http://127.0.0.1/api/v1/record/start?dir=/mnt/sda1" "$R/wget.log"'
+r=$(post 'action=record&on=0')
+check "record off: venc asked to stop" 'okis "$r" True && grep -q "http://127.0.0.1/api/v1/record/stop" "$R/wget.log"'
+: > "$R/wget.fail"
+r=$(post 'action=record&on=1')
+check "venc refusing (non-2xx: wget fails): said so" 'okis "$r" False && printf %s "$r" | grep -q "refused or did not answer"'
+rm "$R/wget.fail"
+r=$(post 'action=recboot&on=1')
+check "record from power-on: RECORD_BOOT yes, GET shows it" 'okis "$r" True && grep -qx "RECORD_BOOT=\"yes\"" "$V" && [ "$(get | js "d[\"rec_boot\"]")" = True ]'
+post 'action=recboot&on=0' > /dev/null
+check "...and off again" 'grep -qx "RECORD_BOOT=\"no\"" "$V"'
+before=$(sums)
+r=$(post 'action=recboot&on=2'); r2=$(post 'action=record&on=yes')
+check "refused: on not 0 or 1, no file changed" 'okis "$r" False && okis "$r2" False && [ "$(sums)" = "$before" ]'
 unset WGET
 
 M=$R/etc/waybeam-now/wbn_mode.conf
