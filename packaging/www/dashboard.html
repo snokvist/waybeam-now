@@ -56,6 +56,21 @@ a{color:var(--acc)}
 <div class="mute">The camera's radio, as a share of its chip's default power. The link (and this page) drops for a few seconds while it restarts.</div>
 </section>
 
+<section>
+<h2>Link mode</h2>
+<div class="row" id="lkm"></div>
+<div class="mute" id="lkwhat"></div>
+<div class="row"><button class="go" id="lkapply" disabled>Apply</button><span class="mute" id="lknote"></span></div>
+<div class="mute">The link (and this page) drops for a few seconds while it restarts; the ground follows.</div>
+</section>
+
+<section id="feccard" hidden>
+<h2>Video FEC</h2>
+<div class="row" id="fecm"></div>
+<div class="mute" id="fecwhat"></div>
+<div class="row"><button class="go" id="fecapply" disabled>Apply</button><span class="mute" id="fecnote"></span></div>
+</section>
+
 <section id="keycard">
 <h2>Link key</h2>
 <div class="row"><span id="keystate" class="mute">…</span></div>
@@ -129,11 +144,12 @@ async function loadVideo() {
   const [ver, cfg, modes] = await Promise.all([api("/api/v1/version"), api("/api/v1/config"), api("/api/v1/modes")]);
   const c = cfg.config;
   venc = {backend: ver.backend, size: c.video0.size, fps: c.video0.fps, mode: c.sensor?.mode ?? -1,
-          stall: !!c.outgoing?.allowUnixEncoderStall, modes: modes.pads?.[0]?.modes || [],
+          stall: !!c.outgoing?.allowUnixEncoderStall, fec: !!c.outgoing?.fec, modes: modes.pads?.[0]?.modes || [],
           ll: ver.backend === "cv610" && typeof c.video0.lowLatency === "boolean" ? c.video0.lowLatency : null};
   for (const p of PRESETS) p.mode = pickMode(venc.modes, p);
   $("who").textContent = `${ver.backend} · venc ${ver.app_version} · ${c.video0.size} @ ${c.video0.fps} fps`;
   renderVideo();
+  renderFec();  // the settings may have come first
 }
 function renderVideo() {
   const cur = PRESETS.find(isCurrent);
@@ -179,6 +195,15 @@ async function waitVenc() {
   }
   throw new Error("venc did not come back within 30 s");
 }
+// One venc setting, retried only while venc restarts from the one before.
+async function vset(k, v) {
+  let d;
+  for (let t = 0; ; t++) {
+    try { d = await api(`/api/v1/set?${k}=${encodeURIComponent(v)}`, true); break; }
+    catch (e) { if (!(e instanceof Busy) || t >= 20) throw e; await sleep(1000); }
+  }
+  if (d.reinit_pending) { await sleep(1000); await waitVenc(); }
+}
 async function applyPreset() {
   const p = chosen, sf = stallChosen;
   let err = "";
@@ -187,12 +212,7 @@ async function applyPreset() {
   try {
     for (const [k, v] of steps(p, sf)) {
       $("vnote").textContent = `setting ${k} = ${v} …`;
-      let d;
-      for (let t = 0; ; t++) {  // only while venc is restarting from the step before
-        try { d = await api(`/api/v1/set?${k}=${encodeURIComponent(v)}`, true); break; }
-        catch (e) { if (!(e instanceof Busy) || t >= 20) throw e; await sleep(1000); }
-      }
-      if (d.reinit_pending) { await sleep(1000); await waitVenc(); }
+      await vset(k, v);
     }
     chosen = stallChosen = null;
   } catch (e) { err = e.message; }
@@ -297,12 +317,68 @@ $("txapply").onclick = async () => {
   await loadSettings();
 };
 
+// The link's two modes (D39): its cap, the datagram wbn_venc holds venc to.
+const LINKM = [
+  [8000, "8 Mbit/s", "The default: 1400-byte datagrams, the longest reach."],
+  [12000, "12 Mbit/s", "More video: 2200-byte datagrams, a faster slowest rate, so less reach."],
+];
+let lkChosen = null;
+function renderLink() {
+  const cur = st.link_kbps, sel = lkChosen ?? cur;
+  tiles($("lkm"), LINKM, sel, v => { lkChosen = v; renderLink(); });
+  $("lkapply").disabled = sel === cur;
+  $("lkwhat").textContent = LINKM.find(x => x[0] === sel)[2];
+}
+$("lkapply").onclick = async () => {
+  $("lkapply").disabled = true;
+  try {
+    const r = await cgi({action: "linkmode", kbps: lkChosen});
+    $("lknote").textContent = r.msg;
+    if (!r.ok) { renderLink(); return; }
+    lkChosen = null;
+    await sleep(10000);  // the link restarts, and the page's way here with it
+  } catch (e) { renderLink(); $("lknote").textContent = `Settings service not reachable: ${e.message}`; return; }
+  await loadSettings();
+};
+
+// venc's RS parity (protocols/venc-fec.md): wbn_venc drives it (FEC=auto,
+// D40), or it keeps venc's own outgoing.fec, which the page then sets.
+const FECM = [
+  ["auto", "Auto", "Parity while the link is down (blind video has no retries), off once it has been up 10 s."],
+  ["on", "Always on", "Parity on every frame: more loss survives, at the cost of airtime."],
+  ["off", "Off", "No parity: the link's retries only."],
+];
+let fecChosen = null;
+const fecNow = () => st.fec === "auto" ? "auto" : venc ? (venc.fec ? "on" : "off") : null;
+function renderFec() {
+  $("feccard").hidden = !st || !st.fec;
+  if (!st || !st.fec) return;
+  const cur = fecNow(), sel = fecChosen ?? cur;
+  tiles($("fecm"), FECM, sel, v => { fecChosen = v; renderFec(); });
+  $("fecapply").disabled = sel === cur || sel === null;
+  $("fecwhat").textContent = FECM.find(x => x[0] === sel)?.[2] ?? "";
+}
+$("fecapply").onclick = async () => {
+  const f = fecChosen;
+  $("fecapply").disabled = true;
+  try {
+    const r = await cgi({action: "fec", fec: f === "auto" ? "auto" : "keep"});  // wbn_venc first: then it leaves venc alone
+    if (r.ok && f !== "auto") await vset("outgoing.fec", f === "on");
+    $("fecnote").textContent = r.msg;
+    if (r.ok) fecChosen = null;
+  } catch (e) { $("fecnote").textContent = e.message; }
+  await loadSettings();
+  try { await loadVideo(); } catch (e) { $("fecnote").textContent = e.message; }
+};
+
 async function loadSettings() {
   try { st = await cgi(); } catch (e) {
     for (const id of ["keycard", "modestate"]) $(id).innerHTML = `<div class="bad">Settings service on :8096 not reachable.</div>`;
     return;
   }
   renderTx();
+  renderLink();
+  renderFec();
   $("keystate").innerHTML = st.key ? `<span class="ok">A key is set.</span>` : `<span class="bad">No key: control and the tunnel are off.</span>`;
   renderMode();
 }

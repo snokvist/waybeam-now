@@ -10,7 +10,7 @@ CONFS=$(cd "$(dirname "$0")/.." && pwd)/packaging
 R=$(mktemp -d)
 trap 'rm -rf "$R"' EXIT
 mkdir -p "$R/etc/waybeam-now" "$R/dev" "$R/proc" "$R/tmp" "$R/usr/share/osd"
-cp "$CONFS/wbn_rc.conf" "$CONFS/wbn_osd.conf" "$CONFS/now_link.conf" "$R/etc/waybeam-now/"
+cp "$CONFS/wbn_rc.conf" "$CONFS/wbn_osd.conf" "$CONFS/now_link.conf" "$CONFS/wbn_venc.conf" "$R/etc/waybeam-now/"
 for t in ttyS0 ttyS1 ttyS2 ttyS3; do : > "$R/dev/$t"; done
 echo "console=ttyS0,115200 root=/dev/mtdblock3" > "$R/proc/cmdline"
 : > "$R/usr/share/osd/font_btfl_hd.png"
@@ -24,7 +24,7 @@ post() { printf '%s' "$1" | ROOT=$R REQUEST_METHOD=POST CONTENT_LENGTH=${2:-${#1
 okis() { [ "$(printf %s "$1" | js "d[\"ok\"]")" = "$2" ]; }
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 js() { python3 -I -c "import json,sys; d=json.loads(sys.stdin.read()); print($1)"; }
-sums() { cat "$R"/etc/waybeam-now/* | cksum; }
+sums() { cat "$R"/etc/waybeam-now/* "$R"/etc/waybeam-now/state/* 2>/dev/null | cksum; }
 
 s=$(get)
 check "GET is JSON, console hidden" '[ "$(printf %s "$s" | js "\",\".join(d[\"uarts\"])")" = "/dev/ttyS1,/dev/ttyS2,/dev/ttyS3" ]'
@@ -46,6 +46,29 @@ before=$(sums)
 r=$(post 'action=txpwr&qdb=-40%3Breboot')
 check "...but a bad value is still refused, no line added" 'okis "$r" False && [ "$(sums)" = "$before" ]'
 echo 'TXPWR_QDB="0"' >> "$N"
+
+C=$R/etc/waybeam-now/state/cap
+check "GET: the link mode, 8000 with no state/cap" '[ "$(get | js "d[\"link_kbps\"]")" = 8000 ]'
+r=$(post 'action=linkmode&kbps=12000')
+check "link mode 12000 saved to state/cap" 'okis "$r" True && [ "$(cat "$C")" = 12000 ]'
+check "GET shows it" '[ "$(get | js "d[\"link_kbps\"]")" = 12000 ]'
+echo 9000 > "$C"
+check "GET: a cap that is not a mode reads 8000" '[ "$(get | js "d[\"link_kbps\"]")" = 8000 ]'
+post 'action=linkmode&kbps=8000' > /dev/null
+check "link mode 8000 saved" '[ "$(cat "$C")" = 8000 ] && [ ! -e "$C.new" ]'
+
+V=$R/etc/waybeam-now/wbn_venc.conf
+check "GET: FEC auto, from wbn_venc.conf" '[ "$(get | js "d[\"fec\"]")" = auto ]'
+r=$(post 'action=fec&fec=keep')
+check "FEC keep saved, and said" 'okis "$r" True && grep -qx "FEC=\"keep\"" "$V" && [ "$(printf %s "$r" | js "d[\"msg\"]")" = "FEC: keep" ]'
+check "GET shows it" '[ "$(get | js "d[\"fec\"]")" = keep ]'
+post 'action=fec&fec=auto' > /dev/null
+check "FEC auto saved" 'grep -qx "FEC=\"auto\"" "$V" && [ "$(grep -c "^FEC=" "$V")" = 1 ]'
+mv "$V" "$V.off"
+before=$(sums)
+r=$(post 'action=fec&fec=keep')
+check "refused: wbn_venc not installed, no file changed; GET has no fec" 'okis "$r" False && [ "$(sums)" = "$before" ] && [ "$(get | js "\"fec\" in d")" = False ]'
+mv "$V.off" "$V"
 
 M=$R/etc/waybeam-now/wbn_mode.conf
 RCC=$R/etc/waybeam-now/wbn_rc.conf
@@ -90,7 +113,17 @@ for bad in \
 	'action=txpwr&qdb=-40%3Breboot' \
 	'action=txpwr&qdb=-40;reboot' \
 	'action=txpwr&qdb=' \
-	'action=txpwr' ; do
+	'action=txpwr' \
+	'action=linkmode&kbps=9000' \
+	'action=linkmode&kbps=08000' \
+	'action=linkmode&kbps=12000%3Breboot' \
+	'action=linkmode&kbps=12000;reboot' \
+	'action=linkmode&kbps=' \
+	'action=linkmode' \
+	'action=fec&fec=on' \
+	'action=fec&fec=auto%3Breboot' \
+	'action=fec&fec=' \
+	'action=fec' ; do
 	r=$(post "$bad")
 	check "refused: $bad" '[ "$(printf %s "$r" | js "d[\"ok\"]")" = False ]'
 done

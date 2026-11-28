@@ -10,6 +10,9 @@
 #        the camera control mode (wbn_mode.conf); uart for fc and mixed
 #   POST action=key&key=<32 hex>   (the page generates a new key itself)
 #   POST action=txpwr&qdb=<-127..0>  the link's TX power (TXPWR_QDB, D19)
+#   POST action=linkmode&kbps=8000|12000  the link's mode (state/cap, D39)
+#   POST action=fec&fec=auto|keep  wbn_venc's FEC (wbn_venc.conf FEC=, D40);
+#        with keep the page sets venc's own outgoing.fec itself
 #
 # No login (operator ruling, as venc's API): the tunnel key is the boundary.
 # A POST must come from the camera's own page (Origin, else Referer, names
@@ -18,8 +21,9 @@
 # name: a page cannot rebind either to the camera (DNS rebinding would make
 # its own name pass the Origin check). Every value is checked against a
 # fixed pattern before any file changes, and only wbn_mode.conf's MODE= /
-# UART=, wbn_rc.conf's ARGS= and now_link.conf's TXPWR_QDB= are edited. The init scripts source those confs, so nothing outside
-# [A-Za-z0-9 ._:/=-] is ever written there. ROOT=<dir> works under that
+# UART=, wbn_rc.conf's ARGS=, now_link.conf's TXPWR_QDB= and wbn_venc.conf's FEC= are edited. The init scripts source those confs, so nothing outside
+# [A-Za-z0-9 ._:/=-] is ever written there; so is now_link's own state/cap
+# (the default --state directory). ROOT=<dir> works under that
 # directory and leaves the services alone (a test on the host).
 
 ROOT=${ROOT:-}
@@ -50,9 +54,11 @@ conf_plain() {
 	! grep "^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}$2=" "$(conf "$1")" 2>/dev/null |
 		grep -qvE "^$2=(\"[^\"]*\"|[^\"]*)\$"
 }
-svc() { case $1 in rc) echo S97wbn-rc ;; osd) echo S98wbn-osd ;; esac; }
+svc() { case $1 in rc) echo S97wbn-rc ;; osd) echo S98wbn-osd ;; venc) echo S97wbn-venc ;; esac; }
 # A TX power offset now_link.conf may hold: an integer from -127 to 0 (qdB).
 qdb_ok() { case $1 in 0 | -[1-9] | -[1-9][0-9] | -1[01][0-9] | -12[0-7]) ;; *) return 1 ;; esac; }
+# A link mode's cap (include/now/link.h kModes, D39).
+kbps_ok() { case $1 in 8000 | 12000) ;; *) return 1 ;; esac; }
 # The link restarted 2 s after the reply, which it and this page drop with.
 restart_link() { [ -z "$ROOT" ] && (sleep 2; /etc/init.d/S96waybeam-now restart) > /dev/null 2>&1 < /dev/null & }
 
@@ -64,6 +70,12 @@ state() {
 	q=$(conf_get now_link TXPWR_QDB)
 	qdb_ok "$q" || q=null
 	printf ',"txpwr_qdb":%s' "$q"
+	k=
+	{ read -r k < "$ETC/state/cap"; } 2>/dev/null
+	kbps_ok "$k" || k=8000  # no file, or not a mode: now_link's default
+	printf ',"link_kbps":%s' "$k"
+	fec=$(conf_get venc FEC)
+	[ -f "$(conf venc)" ] && printf ',"fec":"%s"' "$(esc "${fec:-auto}")"
 	m=$(conf_get mode MODE)
 	printf ',"mode":"%s","uart":"%s"' "$(esc "${m:-manual}")" "$(esc "$(conf_get mode UART)")"
 	tunnel=false sticks=true a=" $(conf_get rc ARGS) "
@@ -174,5 +186,23 @@ txpwr)
 	restart_link
 	reply true "TX power saved; the link restarts in 2 s"
 	;;
-*) reply false "action: mode, key or txpwr" ;;
+linkmode)
+	k=$(field kbps)
+	kbps_ok "$k" || reply false "kbps: 8000 or 12000"
+	if ! (mkdir -p "$ETC/state" && echo "$k" > "$ETC/state/cap.new" && mv "$ETC/state/cap.new" "$ETC/state/cap" && sync); then
+		reply false "could not write the mode"
+	fi
+	restart_link  # the ground follows the camera's headers, wbn_venc its statement
+	reply true "link mode saved; the link restarts in 2 s"
+	;;
+fec)
+	fec=$(field fec)
+	case $fec in auto | keep) ;; *) reply false "fec: auto or keep" ;; esac
+	[ -f "$(conf venc)" ] || reply false "wbn_venc is not installed"
+	conf_plain venc FEC || reply false "wbn_venc.conf: FEC is not in KEY=\"value\" form; edit it by hand"
+	set_line venc FEC "$fec" || reply false "could not write wbn_venc.conf"
+	[ -z "$ROOT" ] && "/etc/init.d/$(svc venc)" restart > /dev/null 2>&1
+	reply true "FEC: $fec"
+	;;
+*) reply false "action: mode, key, txpwr, linkmode or fec" ;;
 esac
