@@ -24,7 +24,7 @@ struct HealthSample {
   uint64_t txr_n = 0, txr_airings = 0, txr_retry_drops = 0, txr_expired = 0;
   // Host-side drops of video before it reached the radio (§5.2):
   uint64_t expired_video = 0, overflow_video = 0;
-  // Video read from venc, and times the sender emptied its socket (D37, D42).
+  // Video read from venc, and times the reader emptied its socket (D37).
   uint64_t video_in = 0, drains = 0;
   // What this end receives: the receiver's own counters (WIRE §7) and the
   // largest gap between the peer's receipts in the interval.

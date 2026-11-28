@@ -2217,7 +2217,7 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 
 - **Counterpart:**
   - X2: the reader thread falls from 116 to 5 ms/s; venc's own CPU from ~550 to ~532 ms/s, as it wakes half as often. Frames gather while a send runs, so transfers carry more.
-  - **Correction:** venc's held time read 25 → 4 ms/s with X2. That was the experiment counting differently (only while the queue was still full after a send), not a gain. D42 counts from a look that ends full to the next look (B7).
+  - **Correction:** venc's held time read 25 → 4 ms/s with X2. That was the experiment counting differently (only while the queue was still full after a send), not a gain. D42 counted from a look that ends full to the next look (B7).
   - X6: all four arms below all four base arms, about −8 ms/s. A microbenchmark on the CV610 gives 6.0 → 4.7 µs per 1424-byte frame (1.4 ms/s at 1100 frames/s); the rest is likely fewer calls into musl's malloc, not shown.
   - X5: no change in CPU or context switches. Dropped.
   - The sender spends about 435 ms of each second inside the synchronous USB send (385 with X2): the case for asynchronous TX in devourer, deferred by the operator.
@@ -2244,8 +2244,8 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - Not measured: a partial fade with airings near 1.5. At 1 in 32 the mean rests on about 33 frames a second instead of 130, so `retries` would flicker more near the line. Needs the attenuator or a hand on an antenna.
 - **Verdict:** devourer's events off: −26 ms/s, no effect on the air. One report in 32 saves about 20 ms/s more (the RX thread) and loses nothing on blanks or healthy seconds; it weakens `chip_drops` for isolated drops and `retries` near its threshold. **Ruling (operator, 2026-11-28): one in 8 stays** until a partial-fade test shows the reasons hold at 1 in 32.
 
-### 2026-11-28 cell B7: D42 as merged-to-be, against main (CV610 .142 RTL8733BU → RTL8812BU ground)
-- **Setup:** as B5 (ch104, 8 mode, 720p94, `--usb-agg` default, one report in 8). Two CV610 builds, no switches: main `a6bd326` and this branch (D42, kept TX buffers, devourer's events off); the ground ran this branch. Three interleaved pairs, 60 s each after 15 s of settling. Logs: `bench/logs/2026-11-28-B7/reduced.txt`.
+### 2026-11-28 cell B7: D42 as built, against main (CV610 .142 RTL8733BU → RTL8812BU ground)
+- **Setup:** as B5 (ch104, 8 mode, 720p94, `--usb-agg` default, one report in 8). Two CV610 builds, no switches: main `a6bd326` and branch `exp/d42-sender-reads-video` (D42, kept TX buffers, devourer's events off); the ground ran this branch. Three interleaved pairs, 60 s each after 15 s of settling. Logs: `bench/logs/2026-11-28-B7/reduced.txt`.
 - **Arms:**
 
   | Arm | frames per transfer | `now_link` ms/s | `now_link` ctx switches/s | venc ctx switches/s | venc ms/s | held ms/s | lost | dup | damaged | RTT p50 / p99 ms |
@@ -2262,4 +2262,34 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - Damaged frames 3, 4, 2 on main against 1, 1, 1; RTT p99 within main's.
   - `dup` (the ground's receiver discarding a copy it already had: a retry whose ACK was lost) read 27 in D42 b, against 6–11 on main. A duplicate never reaches the video output (the frame counter removes it, WIRE §7); the other two D42 arms read 6 and 4. On air, not in the change: D42 does not touch what is sent or retried.
   - Held time 16–18 → 20–23 ms/s: the same rule (a look that ends with the queue full, to the next look), now measured by the sender around its own sends rather than by the reader's poll. Not a cost on the air: frames per transfer and video rate are unchanged or better.
-- **Verdict:** D42 holds as built: the B5 saving and then some (devourer's events), no kill line crossed.
+- **Verdict (8 mode only):** no kill line crossed. **Superseded by B8:** in the 12 mode D42 damages about ten times the frames main does, so it is held out.
+
+### 2026-11-28 cell B8: D42 in the 12 mode and under congestion (CV610 .142 RTL8733BU → RTL8812BU ground)
+- **Why:** B5–B7 ran in the 8 mode only, and the D37 hold barely engaged (held 16–23 ms/s).
+- **Setup:** ch104, the 12 mode (2200 B, MCS4), 720p94, `--usb-agg` default, one report in 8; main `a6bd326` against `exp/d42-sender-reads-video` (`7b435b6`), 60 s arms after 15 s of settling. Pinning the rate low (`--home 2`) did not congest the link: the 8 mode keeps up at MCS2, and the 12 mode's floor is MCS3. Congestion came from venc instead: `wbn_venc` stopped and venc's bitrate set live (`/api/v1/live/set`, not saved) to 20 or 30 Mbit/s, then put back. venc runs with `allowUnixEncoderStall` off (frame drop on stall), as this camera flies. Logs: `bench/logs/2026-11-28-B8/reduced-*.txt`.
+- **12 mode at the link's rate**, seven pairs (main first in a–c, D42 first in d–g):
+
+  | | main | D42 |
+  |---|---|---|
+  | damaged frames per arm | 1, 1, 0, 0, 0, 0, 0 (2 in ~40 700) | 4, 1, 5, 1, 3, 0, 5 (19 in ~40 700) |
+  | `now_link` ms/s | 493–504 | 393–406 |
+  | frames per transfer | 1.40–1.45 | 1.79–1.80 |
+  | control RTT p50 / p99 ms | 4.8–5.0 / 9.7–10.8 | 5.0–5.1 / 10.0–11.1 |
+
+- **Congestion**, three pairs at each rate:
+
+  | | 20 Mbit/s main | 20 Mbit/s D42 | 30 Mbit/s main | 30 Mbit/s D42 |
+  |---|---|---|---|---|
+  | `now_link` ms/s | 647–654 | 480–484 | 598–605 | 419–438 |
+  | held ms/s | 293–331 | 198–242 | 876–884 | 1000 |
+  | seconds with `host_drops` | 0 | 0 | 60, 60, 60 | 60, 60, 60 |
+  | frames delivered (60 s) | ~5790 | ~5790 | 3739–3767 | 3841–3853 |
+  | damaged frames | 1, 0, 0 | 1, 1, 0 | 14, 18, 22 | 5, 9, 7 |
+  | control RTT p50 / p99 ms | 8.9–9.2 / 13.9–14.4 | 8.4–8.6 / 13.3–14.7 | 10.5–10.6 / 15.4–15.6 | 10.9–11.0 / 15.7–16.7 |
+
+- **Counterpart:**
+  - The 12-mode loss held with the order reversed; the chip's retries are already inside it, and with `FEC=auto` there is no parity once the link is up.
+  - Saturated, D42 delivers 2.5 % more frames with fewer damaged, and its control RTT is about 0.4 ms higher at p50 (every D42 arm over main's p99).
+  - The `host_drops` rule reads the same on both builds: never at 20 Mbit/s, every second at 30.
+  - Best guess, not shown: D42 fills transfers fuller (1.8 frames against 1.4), and three 2200-byte frames in one transfer cost losses on air in the 12 mode. B7's 8 mode showed the opposite (3 damaged against 9).
+- **Verdict:** a kill line crossed in the 12 mode, seven pairs. D42 is held out (operator, 2026-11-28) until its cause is found. devourer's events off and the kept TX buffers do not change the air and go in.
