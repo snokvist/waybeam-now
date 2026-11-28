@@ -41,10 +41,10 @@ if [ -f "$BIN/wbn_venc" ]; then
 	install -D -m 0755 "$BIN/wbn_venc" "$ROOT/files/usr/bin/wbn_venc"
 	install -D -m 0755 "$PKG/wbn-service" "$ROOT/files/etc/init.d/S97wbn-venc"
 	install -D -m 0644 "$PKG/wbn_venc.conf" "$ROOT/files/etc/waybeam-now/wbn_venc.conf"
-	# SigmaStar: an FEC toggle is an IDR there, and auto toggles at every link
-	# flap, so venc's own FEC (on in the images) stays as it is.
+	# SigmaStar (Star6E, Maruko): an FEC toggle is an IDR there, and auto toggles
+	# at every link flap, so venc's own FEC (on in the images) stays as it is.
 	case "$*" in
-		*ssc33* | *star6e*) sed -i 's/^FEC="auto"$/FEC="keep"/' "$ROOT/files/etc/waybeam-now/wbn_venc.conf" ;;
+		*ssc33* | *ssc37* | *star6e* | *maruko*) sed -i 's/^FEC="auto"$/FEC="keep"/' "$ROOT/files/etc/waybeam-now/wbn_venc.conf" ;;
 	esac
 fi
 # The camera control mode both read (MODE=manual: their confs decide).

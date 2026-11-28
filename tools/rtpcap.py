@@ -7,8 +7,8 @@ usage: tools/rtpcap.py PCAP [EVENTS.ndjson] [--win-before S] [--win-after S]
 Capture with `tcpdump -i lo -s 64 -w PCAP udp port 5600`: the headers and the
 first payload bytes are enough. Reports sequence gaps, frames (one RTP
 timestamp each), damaged frames, keyframes (an IRAP NAL: IDR or CRA),
-param_sets (access units led by a VPS: venc resends the parameter sets every
-GOP in intra-refresh mode, on an ordinary P frame), frame-interval outliers
+param_sets (non-IRAP access units carrying a VPS: venc resends the parameter
+sets every GOP in intra-refresh mode, on an ordinary P frame), frame-interval outliers
 and payload sizes.
 
 A frame is damaged when a gap touches it: a gap after a packet with the
@@ -88,7 +88,7 @@ for a, b in zip(vid, vid[1:]):
 damaged.discard(order[-1])
 broken = [frames[ts][0][0] for ts in order if ts in damaged]
 key = [frames[ts][0][0] for ts in order if any(p[4] in (19, 20, 21) and p[5] for p in frames[ts])]
-psets = sum(1 for ts in order if any(p[4] == 32 for p in frames[ts]))
+psets = sum(1 for ts in order if any(p[4] == 32 for p in frames[ts])) - len(key)  # every IRAP AU has a VPS too
 steps = [(b - a) & 0xffffffff for a, b in zip(order, order[1:])]
 med = statistics.median(steps)
 outl = [frames[b][0][0] for b, s in zip(order[1:], steps) if s > 1.5 * med]

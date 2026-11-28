@@ -250,13 +250,14 @@ flash that was never erased. Erase 0x800000 explicitly as above, or run
 ```
 cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /tmp/b/b.tar && tar xf /tmp/b/b.tar -C /tmp/b && sh /tmp/b/waybeam-now-*/install.sh'
 ```
-- **First install:** when `/etc/waybeam-now/now_link.conf` has
-  `ADAPTER=""` and the camera has exactly one RTL8733BU (`0bda:f72b`) or
-  RTL8812EU (`0bda:a81a`), `install.sh` writes it there and says so: running
-  the install is the act that configures the radio. With none or more than
-  one it says why, and `ADAPTER` is set by hand (`lsusb`). The service
-  refuses to start while it names no adapter, so a camera never radiates
-  unconfigured, and a set `ADAPTER` is never touched.
+- **First install:** when there was no `/etc/waybeam-now/now_link.conf`
+  before it and the camera has exactly one RTL8733BU (`0bda:f72b`) or
+  RTL8812EU (`0bda:a81a`), `install.sh` writes it to the new conf's
+  `ADAPTER` and says so: running the install is the act that configures the
+  radio. With none or more than one it says why, and `ADAPTER` is set by hand
+  (`lsusb`). An existing conf is never touched, `ADAPTER=""` included (a
+  camera kept silent on purpose stays silent across upgrades). The service
+  refuses to start while it names no adapter.
 - **The default `ARGS`** carry `--psk /etc/waybeam-now/psk --tun`: control
   through the keyed tunnel (camera 10.5.0.1, ground 10.5.0.2).
 - **`S96waybeam-now`** does the following before now_link starts:

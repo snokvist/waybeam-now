@@ -78,6 +78,8 @@ free_kb() { df -k "$ROOT/overlay" | awk 'NR == 2 { print $4 }'; }
 	die "/overlay has $(free_kb) KB free, needs ${need_kb} KB + ${MARGIN_KB} KB margin"
 
 echo "waybeam-now $VERSION on $PLATFORM"
+CONF="$ROOT/etc/waybeam-now/now_link.conf"
+[ -f "$CONF" ] && first=0 || first=1
 stop_services
 files | while read -r sum size path; do
 	src="$HERE/files$path" dst="$ROOT$path"
@@ -103,10 +105,10 @@ files | while read -r sum size path; do
 	echo "installed $path"
 done || exit 1
 
-# An empty ADAPTER is filled when the camera has exactly one of the radios
-# now_link.conf names: running the install is the act that configures it.
-CONF="$ROOT/etc/waybeam-now/now_link.conf"
-if grep -qx 'ADAPTER=""' "$CONF" 2>/dev/null; then
+# A first install (no now_link.conf before it) fills the empty ADAPTER when the
+# camera has exactly one of the radios the conf names: the install is the act
+# that configures it. An existing conf, ADAPTER="" included, is the operator's.
+if [ "$first" = 1 ] && grep -qx 'ADAPTER=""' "$CONF" 2>/dev/null; then
 	radios=$(for d in "$ROOT"/sys/bus/usb/devices/*; do
 		[ -f "$d/idVendor" ] && read -r v < "$d/idVendor" && read -r p < "$d/idProduct" && echo "$v:$p"
 	done | grep -xE '0bda:(f72b|a81a)')

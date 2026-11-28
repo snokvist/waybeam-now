@@ -48,6 +48,11 @@ install_on
 check "a set ADAPTER is never touched" "$(adapter)" '"0bda:f72b"'
 check "an operator's font is never replaced" "$(cat "$R/usr/share/osd/font_btfl_hd.png")" mine
 
+camera kept 0bda:f72b
+mkdir -p "$R/etc/waybeam-now" && printf 'ADAPTER=""\n' > "$R/etc/waybeam-now/now_link.conf"
+install_on
+check "an existing empty ADAPTER is the operator's: left alone" "$(adapter)" '""'
+
 camera none 1d6b:0002
 install_on
 check "no radio: ADAPTER stays empty" "$(adapter)" '""'
