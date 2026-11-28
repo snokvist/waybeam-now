@@ -49,7 +49,7 @@ struct Mode {
   uint32_t cap_kbps;
   uint8_t video_floor;
 };
-inline constexpr Mode kModes[] = {{NOW_CAP_8_KBPS, 2}, {NOW_CAP_12_KBPS, 3}};
+inline constexpr Mode kModes[] = {{NOW_CAP_8_KBPS, 2}, {NOW_CAP_12_KBPS, 3}};  // also in packaging/www (settings, dashboard.html)
 inline constexpr uint8_t kNumModes = std::size(kModes);
 
 struct Handover {

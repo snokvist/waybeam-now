@@ -373,6 +373,14 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     (10·log10(p/100) dB in quarter dB; 100 % is 0); the link restarts 2 s
     later, as for a key. A hand-set value that is no step shows in dB. The
     ground sets its own on its side (now-studio's Advanced tab).
+  - **Link mode:** 8 or 12 Mbit/s (D39), saved as `now_link`'s own
+    `state/cap`; the link restarts 2 s later and the ground follows from the
+    camera's link headers. The ground can still switch it live from its
+    health page.
+  - **Video FEC:** Auto (`wbn_venc.conf` `FEC="auto"`: venc's parity while
+    the link is down, off once it has been up 10 s), Always on or Off
+    (`FEC="keep"`, then the page sets venc's own `outgoing.fec`). Shown only
+    when `wbn_venc` is installed.
   - **Link key:** paste a key, type a passphrase, or generate one in the
     browser. A passphrase (8 to 63 printable ASCII characters, as WPA2) makes
     the key recreatable anywhere, like an ELRS binding phrase:
@@ -390,14 +398,15 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     back to one); and each service's state and last start message. Applying stops
     both services and starts them in the new mode. `manual` is shown, not
     offered: it is set by hand.
-  - The key, the TX power and the mode go through `S99wbn-settings`: busybox `httpd` on
+  - The key, the TX power, the link mode, FEC and the control mode go through `S99wbn-settings`: busybox `httpd` on
     **:8096** running one CGI (`/usr/share/wbn/www/cgi-bin/settings`). There
     is no login, as with venc's API: the tunnel key is the boundary. A change
     is accepted only from the camera's own page (Origin or Referer), opened by
     its IP address or a `.local` name (a rebound DNS name is refused), every
     value is checked against a fixed pattern, and only `MODE=` / `UART=` of
     `wbn_mode.conf`, `ARGS=` of `wbn_rc.conf`, `TXPWR_QDB=` of
-    `now_link.conf` (an integer from −127 to 0) and the key file are
+    `now_link.conf` (an integer from −127 to 0), `FEC=` of `wbn_venc.conf`
+    (`auto` or `keep`), `state/cap` (8000 or 12000) and the key file are
     written.
 - **Before a bench run by hand,** stop the service
   (`/etc/init.d/S96waybeam-now stop`), and pass the run its own `--state`
