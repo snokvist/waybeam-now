@@ -100,9 +100,9 @@ state() {
 	fec=$(conf_get venc FEC)
 	[ -f "$(conf venc)" ] && printf ',"fec":"%s"' "$(esc "${fec:-auto}")"
 	d=$(card) s=
-	[ -n "$d" ] && safe "$d" && s=$(df -k "$ROOT$d" 2> /dev/null | tail -n 1)
-	# shellcheck disable=SC2086 # df's columns: device, KB, used, free
-	if [ -n "$s" ] && set -- $s && [ "$2" -ge 0 ] 2> /dev/null; then
+	[ -n "$d" ] && safe "$d" && s=$(df -Pk "$ROOT$d" 2> /dev/null | tail -n 1)
+	# shellcheck disable=SC2086 # df -P's columns, one line each: device, KB, used, free
+	if [ -n "$s" ] && set -- $s && [ "$2" -ge 0 ] 2> /dev/null && [ "$4" -ge 0 ] 2> /dev/null; then
 		printf ',"card":{"dir":"%s","free_mb":%s,"total_mb":%s}' "$d" $(($4 / 1024)) $(($2 / 1024))
 	else
 		printf ',"card":null'
@@ -250,10 +250,10 @@ record)
 	1)
 		d=$(card)
 		{ [ -n "$d" ] && safe "$d"; } || reply false "no SD card: insert a FAT32 card, then reboot the camera"
-		a=$(venc "/api/v1/record/start?dir=$d") || reply false "venc did not answer"
-		msg="recording to $d" ;;
+		a=$(venc "/api/v1/record/start?dir=$d") || reply false "venc refused or did not answer"
+		msg="venc asked to record to $d" ;;
 	0)
-		a=$(venc /api/v1/record/stop) || reply false "venc did not answer"
+		a=$(venc /api/v1/record/stop) || reply false "venc refused or did not answer"
 		msg="recording stopped" ;;
 	*) reply false "on: 0 or 1" ;;
 	esac

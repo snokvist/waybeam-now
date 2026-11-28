@@ -383,7 +383,7 @@ $("fecapply").onclick = async () => {
 // SD card recording: venc records; the CGI finds the card (the first FAT mount
 // under /mnt) and keeps RECORD_BOOT, which S99wbn-settings acts on at boot.
 const RECBOOT = [[true, "Record from power-on"], [false, "Only from this page"]];
-let rec = null;  // venc's record/status
+let rec = null, recBusy = false;  // venc's record/status; a Start/Stop in flight
 const size = mb => mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`;
 function renderRec() {
   $("reccard").hidden = !st || !("card" in st);  // a CGI older than the page
@@ -392,7 +392,7 @@ function renderRec() {
   $("recline").innerHTML = c ? `SD card ${esc(c.dir)}: ${size(c.free_mb)} free of ${size(c.total_mb)}`
     : `<span class="bad">No SD card</span>: put a FAT32 card in (exFAT is not read), then reboot the camera.`;
   $("recbtn").textContent = on ? "Stop recording" : "Start recording";
-  $("recbtn").disabled = !c && !on;
+  $("recbtn").disabled = recBusy || rec === null || !c && !on;  // the state first: Start/Stop follows it
   let t = "";
   if (on) {
     const sec = Math.floor(rec.elapsed_ms / 1000);
@@ -416,12 +416,13 @@ async function pollRec() {
   renderRec();
 }
 $("recbtn").onclick = async () => {
-  $("recbtn").disabled = true;
+  recBusy = true;
+  renderRec();
   try { $("recnote").textContent = (await cgi({action: "record", on: rec?.active ? 0 : 1})).msg; }
   catch (e) { $("recnote").textContent = `Settings service not reachable: ${e.message}`; }
   await sleep(700);  // venc opens the file from its encode loop
+  recBusy = false;
   await loadSettings();
-  await pollRec();
 };
 setInterval(pollRec, 2000);
 
@@ -434,6 +435,7 @@ async function loadSettings() {
   renderLink();
   renderFec();
   renderRec();
+  await pollRec();
   $("keystate").innerHTML = st.key ? `<span class="ok">A key is set.</span>` : `<span class="bad">No key: control and the tunnel are off.</span>`;
   renderMode();
 }

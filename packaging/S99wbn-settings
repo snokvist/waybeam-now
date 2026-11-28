@@ -16,11 +16,14 @@ pid() {
 }
 
 # Record from power-on (wbn_venc.conf RECORD_BOOT="yes", the page's Recording
-# card): in the background, once a FAT card is mounted under /mnt and venc
-# answers, at most 30 s; one line to syslog either way. A start while venc
-# records already only begins a new file.
+# card): once per boot (a later start, e.g. an install's, leaves a stopped
+# recording stopped), in the background, once a FAT card is mounted under /mnt
+# and venc answers, at most 30 s; one line to syslog either way. The flag and
+# the card come from the settings CGI's own state, as the page sees them.
 record_boot() {
-	grep -qx 'RECORD_BOOT="yes"' /etc/waybeam-now/wbn_venc.conf 2>/dev/null || return 0
+	[ -e /tmp/wbn-recboot.done ] && return 0
+	: > /tmp/wbn-recboot.done
+	case $(REQUEST_METHOD=GET "$WWW/cgi-bin/settings") in *'"rec_boot":true'*) ;; *) return 0 ;; esac
 	(
 		d="" a="" i=0
 		while [ $((i += 1)) -le 15 ]; do

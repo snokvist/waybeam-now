@@ -78,7 +78,7 @@ cat > "$FW" << EOF
 echo "\$*" >> "$R/wget.log"
 [ -f "$R/wget.fail" ] && exit 1
 case "\$*" in
-*/api/v1/record/*) [ -f "$R/venc.no" ] && echo '{"ok":false,"error":"writer busy"}' || echo '{"ok":true,"data":{}}' ;;
+*/api/v1/record/*) echo '{"ok":true,"data":{}}' ;;
 *qdb=-60*) echo 0 ;; *txpwr*) echo -40 ;; *) echo from the next frame ;;
 esac
 EOF
@@ -110,10 +110,10 @@ r=$(post 'action=record&on=1')
 check "record on: venc asked to record to the card" 'okis "$r" True && grep -q "http://127.0.0.1/api/v1/record/start?dir=/mnt/sda1" "$R/wget.log"'
 r=$(post 'action=record&on=0')
 check "record off: venc asked to stop" 'okis "$r" True && grep -q "http://127.0.0.1/api/v1/record/stop" "$R/wget.log"'
-: > "$R/venc.no"
+: > "$R/wget.fail"
 r=$(post 'action=record&on=1')
-check "venc refusing: passed on" 'okis "$r" False && printf %s "$r" | grep -q "writer busy"'
-rm "$R/venc.no"
+check "venc refusing (non-2xx: wget fails): said so" 'okis "$r" False && printf %s "$r" | grep -q "refused or did not answer"'
+rm "$R/wget.fail"
 r=$(post 'action=recboot&on=1')
 check "record from power-on: RECORD_BOOT yes, GET shows it" 'okis "$r" True && grep -qx "RECORD_BOOT=\"yes\"" "$V" && [ "$(get | js "d[\"rec_boot\"]")" = True ]'
 post 'action=recboot&on=0' > /dev/null
