@@ -201,7 +201,7 @@ set at bring-up; STBC when the sender has two TX chains (ARCHITECTURE D26). Powe
 
 | Frame | Rate |
 |---|---|
-| DATA, video stream | the home rate, set by the operator: MCS2, 3, 4 or 5, held to the mode's video rates; the lowest of them while the link is down (blind, ARCHITECTURE D23). 8 Mbit/s: MCS2–5; 12 Mbit/s: MCS3–5 (D39); range: MCS1 only (D44) |
+| DATA, video stream | the mode's video rate (ARCHITECTURE D45): MCS4 in the 8 and 12 Mbit/s modes, MCS1 in the range mode (D44); the mode's video floor while the link is down (blind, D23): MCS2, MCS3 (D39), MCS1 |
 | DATA, control stream | the mode's floor (with its tag): MCS2; MCS1 in the range mode |
 | DATA, RC slot | one below the floor (D32): MCS1; MCS0 in the range mode. Always to the group address, with its tag |
 | RECEIPT | the mode's floor: MCS2; MCS1 in the range mode |

@@ -69,7 +69,7 @@ On the ground, the link hands the video on as RTP on UDP:
 sudo timeout -k 2 600 build/now_link --adapter 0bda:f72b --role 1 --video-out udp://127.0.0.1:5600
 ```
 
-`now_link --help` lists the rest: `--channel`, `--link-id`, `--state`, `--home`, `--txpwr-qdb`,
+`now_link --help` lists the rest: `--channel`, `--link-id`, `--state`, `--txpwr-qdb`,
 `--control-in`/`--control-out`, `--psk`, `--tun`, `--statement-out`. A viewer recipe is in
 `docs/DISTRIBUTION.md` §4.
 

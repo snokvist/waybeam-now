@@ -77,7 +77,6 @@ struct Opts {
   uint16_t link_id = 0;  // resolved by resolve_state (D30, D31)
   uint8_t channel = 36;
   std::string state = kStateDir;       // D30/D31: link_id and channel kept here
-  uint8_t home = 4;
   uint8_t mode = 0;  // D39: a camera's throughput mode, from the state directory (kModes)
   std::optional<int> txpwr_qdb;
   std::string video_in, control_in, video_out, control_out;
@@ -135,7 +134,6 @@ void usage() {
                "                       camera draws one and keeps it, D30; the ground uses 5742)\n"
                "  --channel N          5 GHz channel, 20 MHz, while the state directory has none (default 36)\n"
                "  --state DIR          where the link id, the channel and a camera's mode are kept (default " NOW_STATE_DIR ")\n"
-               "  --home 2..5          the video rate (D6; default 4)\n"
                "  --txpwr-qdb N        TX power offset, quarter dB, relative to the chip default\n"
                "  --video-in PATH      bind: datagrams to send on the video stream\n"
                "  --control-in PATH    bind: datagrams to send on the control stream\n"
@@ -185,7 +183,6 @@ bool parse(int argc, char** argv, Opts* o) {
     else if (a == "--channel" && (v = val())) {
       if (!(o->channel_flag = parse_channel(v))) return false;  // 5 GHz, 20 MHz (§3)
     }
-    else if (a == "--home" && (v = val())) o->home = uint8_t(std::atoi(v));
     else if (a == "--txpwr-qdb" && (v = val())) o->txpwr_qdb = std::atoi(v);
     else if (a == "--video-in" && (v = val())) o->video_in = v;
     else if (a == "--control-in" && (v = val())) o->control_in = v;
@@ -226,7 +223,6 @@ bool parse(int argc, char** argv, Opts* o) {
     std::fprintf(stderr, "--ear is the ground's (--role 1) second adapter\n");
     return false;
   }
-  if (o->home < kFloorMcs || o->home > kTopMcs) return false;  // D15
   if (o->psk.empty() && (!o->control_in.empty() || !o->control_out.empty())) {
     std::fprintf(stderr, "--control-in/--control-out need --psk (D29)\n");
     return false;
@@ -558,9 +554,9 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     logger->warn("health page off: {}", err);  // the link runs without it
   const uint32_t epoch = draw_epoch();
   std::printf("{\"ev\":\"up\",\"chip\":\"%s\",\"adapter\":\"%s\",\"role\":%u,\"link_id\":\"%04x\",\"channel\":%u,"
-              "\"home\":%u,\"stbc\":%s,\"mute\":%s,\"txpwr_qdb\":%d,\"qlen\":%d,\"state\":\"%s\",\"id_from\":\"%s\","
+              "\"stbc\":%s,\"mute\":%s,\"txpwr_qdb\":%d,\"qlen\":%d,\"state\":\"%s\",\"id_from\":\"%s\","
               "\"id_saved\":%s,\"retry\":%u,\"ear\":\"%s\"%s}\n",
-              ad->chip_name(), format_adapter_spec(spec).c_str(), o.role, o.link_id, o.channel, o.home,
+              ad->chip_name(), format_adapter_spec(spec).c_str(), o.role, o.link_id, o.channel,
               ad->stbc() ? "true" : "false", o.mute ? "true" : "false", o.txpwr_qdb.value_or(0), qlen, o.state.c_str(),
               id_from, id_saved ? "true" : "false", o.retry, ear ? format_adapter_spec(ear_spec).c_str() : "",
               o.role == 0 ? (",\"cap\":" + std::to_string(kModes[o.mode].cap_kbps)).c_str() : "");  // D39: a camera's mode
@@ -570,7 +566,6 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   lc.link_id = o.link_id;
   lc.role = o.role;
   lc.epoch = epoch;
-  lc.home = o.home;
   lc.mode = o.mode;
   lc.psk = psk;
   lc.ctl_nonce = draw_epoch();  // random, never 0 (D29)

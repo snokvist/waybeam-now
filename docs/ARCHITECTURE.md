@@ -39,7 +39,7 @@ fragmentation.
 | D3 | A pure link layer that only states whether it is up and makes no calls into applications. It carries opaque datagrams and knows nothing of the encoder, with one exception on the ground end: before `--video-out` it rebuilds lost video packets from venc's RS parity (coordination `protocols/venc-fec.md`) and forwards video only, never the parity. A stream without parity passes untouched. (Amended 2026-11-21, operator.) Audio rides the video socket and `--video-out` (venc `outgoing.audioPort: 0`; Opus, PT 98, its own SSRC): the filter passes it untouched, so it has the chip's retries but no parity, and it can lead video by up to the filter's hold, about 50 ms. Consumers split audio from video by payload type. (2026-11-22, operator: audio on 5600, no separate audio output.) |
 | D4 | Sender applications are steered by pluggable adaptors, one per application, outside the link. waybeam_venc needs none (2026-11-20). 2026-11-26: it has one, `wbn_venc` (D40). |
 | D5 | Backpressure is not the feedback lever: it causes delay and frame decimation. (Clarified 2026-11-20: backpressure inside the link is allowed; it must not be the way the encoder learns to slow down. 2026-11-20 redesign: a full input queue drops its oldest datagram; the link never holds an application's socket. Amended by D37, 2026-11-24: camera video holds.) |
-| D6 | 2026-11-20 redesign: one fixed video rate, the home rate, set by the operator. No rate loop and no trial copies. (First ruled: the fastest rate that works, plus one robustness lever.) 2026-11-26: in the 12 Mbit/s mode a home rate of MCS2 is sent at MCS3 (D39). |
+| D6 | 2026-11-20 redesign: one fixed video rate, the home rate, set by the operator. No rate loop and no trial copies. (First ruled: the fastest rate that works, plus one robustness lever.) 2026-11-26: in the 12 Mbit/s mode a home rate of MCS2 is sent at MCS3 (D39). 2026-12-04: the rate is the mode's, not a setting of its own (D45). |
 | D7 | Publish one capacity figure: the cap while the link is up, 0 while it is down; it never follows the radio (2026-11-20, §6). The cap is the mode's (D39). 2026-11-28 (operator): the cap while down too; the link byte says down (D44). |
 | D8 | Adaptors are separate processes; the boundary must be lean (low-power embedded). |
 | D9 | Its own repository, `snokvist/waybeam-now` (2026-11-19). |
@@ -48,7 +48,7 @@ fragmentation.
 | D12 | The local interface is Unix datagram sockets. No shared memory in the link. (2026-11-20, for now: an output may also be UDP, `udp://A.B.C.D:PORT`. Inputs stay Unix.) |
 | D13 | Two streams, video and one control stream, strict priority, control first. |
 | D14 | Throughput is capped at 8 Mbit/s, as an architecture limit. 2026-11-26 (operator): or at 12 Mbit/s, in the second mode (D39). |
-| D15 | Rates that cannot carry the cap are cut: the home rate is one of MCS2 to MCS5, and selects only overhead and latency, not throughput. 2026-11-26: in the 12 Mbit/s mode MCS2 cannot carry the cap, so video is never sent below MCS3 there (D39). |
+| D15 | Rates that cannot carry the cap are cut: the home rate is one of MCS2 to MCS5, and selects only overhead and latency, not throughput. 2026-11-26: in the 12 Mbit/s mode MCS2 cannot carry the cap, so video is never sent below MCS3 there (D39). 2026-12-04: no home rate to choose; each mode carries its video rate (D45). |
 | D16 | Receipts and control always go at the floor rate, MCS2. 2026-11-28: at MCS1 in the range mode, a ground's following its camera's (D44). |
 | D17 | The RTL8812BU is assumed to work as a sender; trials prove or disprove it. (Cells 1–3 passed, `docs/BENCH.md`.) |
 | D18 | Open questions are closed with best guesses so a build can start; the bench decides. |
@@ -78,6 +78,7 @@ fragmentation.
 | D42 | 2026-11-28 (operator, after BENCH B5): **the sender reads venc's video socket itself**, before each pop, while the video queue has room; the reader keeps control and the tunnel. The rule of D37 is unchanged: a full queue (4 datagrams) leaves the rest in the kernel, and the times the socket was emptied (`in.drains`, the `host_drops` rule) are counted as before. The time held (`in.held_ms`) now runs from a look that ends full to the next look, which follows the send, where it ended at the sender's pop: B7 reads 20–23 ms/s against main's 16–18. What goes is the hand-off between two threads: the reader woke for every datagram venc sent and the sender woke it again for room (an eventfd), so a datagram cost two context switches. An idle sender now sleeps on venc's socket and one wake eventfd (pushes by the reader, receipts, announces, stop). B5, 8 mode, four interleaved pairs: `now_link` 404–419 ms/s of CPU against 504–509, venc's context switches halved (~1345/s to ~714/s, venc −19 ms/s), USB transfers carry 1.82 frames against 1.47 (frames gather while a send runs), with the control RTT and damaged frames within the base arms'. |
 | D43 | 2026-11-28 (operator): **the link mode and the TX power change live, without a restart.** `now_link`'s health HTTP (D25) takes `POST /txpwr?qdb=N` on either end (−127..0; devourer's `SetTxPowerOffsetQdb`, under the TX lock; the reply is the applied qdB) and, on a camera, `POST /mode?kbps=N` (the camera's own mode from its next frame, kept in `cap` as a ground MODE is, D39; the ground follows its headers). A camera's HTTP listens on every address with no Origin check, so it takes these only from 127.0.0.1: from its settings CGI, which keeps its own checks, saves the value as before (`state/cap`, `now_link.conf`) and restarts the link only when `now_link` does not answer (an older one). The ground keeps its POSTs as they are, and `/txpwr` joins them. Amends D19 (one level, now changeable live) and D39. |
 | D44 | 2026-11-28 (operator): **a third throughput mode, the range mode: 4 Mbit/s, everything one rate slower.** In it video goes at MCS1 whatever the home rate, blind too; receipts, control and the link commands at MCS1; the RC slot at MCS0. Its standard datagram is 900 bytes, and with `FEC="auto"` venc's FEC stays on whatever the hold-off (about 10 datagrams a frame for FEC at 4 Mbit/s needs a lower frame rate). `wbn_venc` holds venc to 50 fps while it is on: on the CV610 it pins the sensor mode that runs 50 (venc 0.94.0, IMX662 mode 6: the 100 fps setup stretched, frame end about 10 ms) through venc's `/api/v1/set`, a venc restart of about 3 s, after the live fields. venc's own `sensor.mode` (-1: venc picks) is kept in `state/venc_mode` before the pin and put back after the mode, from any start; without that file `wbn_venc` never touches the sensor mode. A mode's rates are now its own (`kModes`: a floor for receipts and control, RC one below, and the video rates): a camera's are its own mode's, a ground's the mode in its camera's last link header (WIRE §3), mode 0's before one or for an index it does not know. The capacity statement states the mode's cap while the link is down too, so a camera switched or booted into the range mode while down sets venc at once (operator, 2026-11-28); in every mode `wbn_venc` now sets the bitrate while down. The 8 and 12 modes are unchanged on the air. Both ends need it: an older ground cannot choose the mode, and keeps its receipts at MCS2 and RC at MCS1. Amends D7 (the cap while down), D15, D16 and D32 (the rates are the mode's), D23 (blind video at MCS1 there), D28 (the unsigned mode byte now sets a ground's rates; a forged one moves them only until the camera's next frame) and D39 (three modes). The SSC338Q's frame rate is not held to 50 yet: Star6E would need a live `video0.fps` at an exact divisor; `wbn_venc` there acts only if the running mode's range leaves out 50, by pinning another of the same size. |
+| D45 | 2026-12-04 (operator): **the video rate is the mode's, not a setting.** There is no home rate to choose and no `--home`: each throughput mode carries its own video rate, MCS4 in the 8 and 12 Mbit/s modes and MCS1 in the range mode, as the links ran before (nothing set `--home` on a camera, so every camera sent MCS4). Blind video stays at the mode's video floor (D23), receipts and control at its floor (D16). A ground sends no video, so a rate set on a ground never reached the air; the ground app's rate setting goes with it. A different rate is a new mode, appended to the table, never a second knob. Amends D6, D15. |
 
 ## 3. Radio mode and rates
 
@@ -88,8 +89,8 @@ negotiated. That is the lowest common denominator of the four chips: the
 SGI or A-MPDU works on all four (§8). 5 GHz only: the one RTL8812EU board
 characterised could not be decoded when transmitting on 2.4 GHz.
 
-**Video goes at the home rate, one of MCS2 to MCS5, default MCS4** (D6,
-D15), while the link is up; blind video, while it is down, at MCS2 (D23). Receipts and control go at MCS2 (D16). Every rate in the list carries
+**Video goes at the mode's video rate, MCS4 in the 8 and 12 Mbit/s modes**
+(D6, D15, D45), while the link is up; blind video, while it is down, at MCS2 (D23). Receipts and control go at MCS2 (D16). Every rate in the list carries
 the 8 Mbit/s cap with room to spare; the 12 Mbit/s mode, below, sends no video under MCS3. Measured saturated, 1400-byte unicast, near
 field (`docs/BENCH.md`):
 
@@ -100,23 +101,24 @@ field (`docs/BENCH.md`):
 | MCS4 | ~0.49 ms | 23.4 | ~35 % |
 | MCS5 | ~0.42 ms | 28.4 | ~30 % |
 
-The home rate is a static trade, like the bitrate and the power: a higher
-rate drains a frame faster and uses less air, for less signal margin.
+The video rate is a static trade, like the bitrate and the power: a higher
+rate drains a frame faster and uses less air, for less signal margin. It is
+the mode's (D45): a different trade is a new mode.
 
-| Home | 10 KB frame, sent back to back | Margin given up against MCS2 |
+| Video rate | 10 KB frame, sent back to back | Margin given up against MCS2 |
 |---|---|---|
 | MCS2 | ~6.3 ms | none |
 | MCS3 | ~5.1 ms | ~3 dB |
 | MCS4 | ~3.9 ms | ~7 dB |
 | MCS5 | ~3.4 ms | ~11 dB |
 
-**Two throughput modes** (D39), 8 Mbit/s by default:
+**Three throughput modes** (D39, D44), 8 Mbit/s by default:
 
-| Mode | Cap | Video floor: blind video, and the least a home rate is sent at |
-|---|---|---|
-| 8 Mbit/s | 8000 kbit/s | MCS2 |
-| 12 Mbit/s | 12000 kbit/s | MCS3 |
-| 4 Mbit/s range (D44) | 4000 kbit/s | MCS1, and video never above it; receipts and control at MCS1, RC at MCS0 |
+| Mode | Cap | Video (D45) | Video floor: blind video |
+|---|---|---|---|
+| 8 Mbit/s | 8000 kbit/s | MCS4 | MCS2 |
+| 12 Mbit/s | 12000 kbit/s | MCS4 | MCS3 |
+| 4 Mbit/s range (D44) | 4000 kbit/s | MCS1 | MCS1; receipts and control at MCS1, RC at MCS0 |
 
 Each mode has a standard datagram: 1400 bytes for 8, 2200 for 12, 900 for
 the range mode, held on the camera by `wbn_venc` (D40). The range mode's
@@ -172,7 +174,7 @@ a longer frame is more likely to take a bit error at range (BENCH
 2026-11-21, D27's counterpart); and B1 saturated one sender, the 8812CU:
 the 8733BU, 8812BU and 8812EU at 2200 bytes are not measured.
 
-A link that cannot hold its home rate breaks up rather than slows down
+A link that cannot hold its video rate breaks up rather than slows down
 (D11). If the attenuator (cell 6) shows a useful band where MCS4 fails and
 MCS2 still works, a two-state fallback is the most this design would add:
 home to floor when the receipts' cumulative retry share or loss crosses a
@@ -311,7 +313,7 @@ quarter-dB units relative to devourer's default for the chip.
 
 - **Choosing it.** Each end logs the mean RSSI of what it hears from the
   peer. Set the other end's power so that, at the longest working distance,
-  that reading is about 15 dB above the home rate's minimum sensitivity:
+  that reading is about 15 dB above the video rate's minimum sensitivity:
   -62, -59, -55 and -51 dBm for MCS2 to MCS5.
 - **At arm's length** a receiver can overload, so bench at low power. The
   RTL8812EU is hot even at its −48 qdB floor: about −18 dBm into an 8812BU
@@ -413,7 +415,7 @@ status record: the link acts on nothing. The camera's venc adaptor,
   and puts the system value back (D37); the `up` event's `qlen` is the depth
   the video socket got (the system value without one).
 - **Configuration is command-line flags,** plus the state directory:
-  - adapter, role, home rate, TX power, socket names: flags;
+  - adapter, role, TX power, socket names: flags;
   - link id and channel: the files `link_id` and `channel` in `--state DIR`
     (default `/etc/waybeam-now/state`), each written atomically. The flags
     `--link-id` and `--channel` are only the defaults while a file is
@@ -527,12 +529,12 @@ vendored commit (`third_party/README.md`).
 
 | Guess | Value | Overturned by |
 |---|---|---|
-| Home rate default | MCS4 | Cell 6 |
+| Video rate (D45: the 8 and 12 modes) | MCS4 | Cell 6 |
 | Retry limit | 16 | Cell 6: a sweep of 3, 7 and 16 near the MCS4 edge, comparing receiver loss with latency p99 |
-| Chip lifetime (video) | 68 ms | A frame larger than 68 ms of airtime at the home rate (its tail is dropped), or latency p99 too high for the operator |
+| Chip lifetime (video) | 68 ms | A frame larger than 68 ms of airtime at the video rate (its tail is dropped), or latency p99 too high for the operator |
 | Host video deadline | 200 ms, a backstop (D37) | — |
 | Control deadline | 200 ms | Cell 5 |
-| No pacer | — | Check 4: control p99 over 10 ms with video at the cap (passed at MCS4 only, p99 8.3 ms; a home rate of MCS2 or 3 lengthens a burst to about 9.5 ms and likely fails it) |
+| No pacer | — | Check 4: control p99 over 10 ms with video at the cap (passed at MCS4 only, p99 8.3 ms; a video rate of MCS2 or 3 lengthens a burst to about 9.5 ms and likely fails it) |
 | Receipt interval | 25 ms | Cell 4: receive cost on the SSC338Q too high |
 | Link down | 1 s without a receipt saying the peer hears us | Cell 5 |
 | Queues | video 4, control 32; video socket 48 deep | The stall run on .142 (D37) |

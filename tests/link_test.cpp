@@ -19,12 +19,11 @@ using namespace now;
 
 namespace {
 
-LinkConfig cfg(uint8_t role, uint32_t epoch, uint8_t home = 4, uint8_t mode = 0) {
+LinkConfig cfg(uint8_t role, uint32_t epoch, uint8_t mode = 0) {
   LinkConfig c;
   c.link_id = 0x5742;
   c.role = role;
   c.epoch = epoch;
-  c.home = home;
   c.mode = mode;
   c.psk = Psk{};  // the same key on both ends (D29); tests that need otherwise reset it
   c.ctl_nonce = epoch ^ 0x5A5A5A5A;
@@ -58,11 +57,10 @@ struct Air {
   uint32_t last_seq = 0;
   bool in_order = true;
   // At a:
-  uint64_t handed[2] = {}, video_not_home = 0, control_not_floor = 0, max_queue_ms = 0;
+  uint64_t handed[2] = {}, video_not_mode = 0, control_not_floor = 0, max_queue_ms = 0;
   uint64_t blind = 0, blind_wrong = 0;  // D23: blind exactly while down, and then group-addressed
 
-  explicit Air(uint8_t home = 4, uint8_t mode = 0)
-      : a(std::make_unique<Link>(cfg(0, 0xA1, home, mode))), b(std::make_unique<Link>(cfg(1, 0xB1))), home_(home) {}
+  explicit Air(uint8_t mode = 0) : a(std::make_unique<Link>(cfg(0, 0xA1, mode))), b(std::make_unique<Link>(cfg(1, 0xB1))) {}
 
   void to_b(const std::vector<uint8_t>& f, bool data) {
     if (!a_to_b || (data && b_deaf_data)) return;
@@ -112,9 +110,9 @@ struct Air {
       const auto v = view_mpdu(h.mpdu.data(), h.mpdu.size());
       blind_wrong += h.blind == a->sender().link_up(t) || !v ||
                      v->addr1 != (h.blind ? group_addr(0x5742) : node_addr(0x5742, 1));
-      // D23, D39, D44: blind at the mode's video floor; up at the home rate, held to the mode's video rates.
+      // D23, D39, D44, D45: blind at the mode's video floor; up at the mode's video rate.
       const Mode& m = kModes[a->mode()];
-      if (h.stream == Stream::Video) video_not_home += h.mcs != (h.blind ? m.video_floor : std::clamp(home_, m.video_floor, m.video_top));
+      if (h.stream == Stream::Video) video_not_mode += h.mcs != (h.blind ? m.video_floor : m.video);
       else control_not_floor += h.mcs != m.floor;
       to_b(h.mpdu, true);
       if (handover_every > 1) break;  // one frame per slot on a limited air
@@ -126,7 +124,6 @@ struct Air {
   }
 
  private:
-  uint8_t home_;
 };
 
 // Both ends push control every 5 ms and video every 2 ms; every frame and
@@ -189,16 +186,16 @@ struct Duo {
 
 int main() {
   // Healthy: link up within a few receipts; everything delivered once up, in
-  // order, the moment it is pushed; video at home, control at the floor.
+  // order, the moment it is pushed; video at the mode's rate, control at the floor.
   {
-    Air air(4);
+    Air air;
     air.run(100);
     CHECK(air.a->sender().link_up(air.t));
     const uint64_t v0 = air.video, h0 = air.handed[1];
     air.run(3000, 2, 100);
     CHECK(air.video - v0 == air.handed[1] - h0 && air.handed[1] - h0 == 1500);
     CHECK(air.control == air.handed[0] && air.control >= 29);
-    CHECK(air.video_not_home == 0 && air.control_not_floor == 0);
+    CHECK(air.video_not_mode == 0 && air.control_not_floor == 0);
     CHECK(air.in_order && air.max_age == 0 && air.max_queue_ms == 0);
     CHECK(air.stmt.link_up && air.stmt.capacity_kbps == 8000 && air.stmt.queue_ms == 0 && air.up_not_cap == 0);
   }
@@ -234,15 +231,15 @@ int main() {
     CHECK(air.handed[1] == 250 && air.blind == 250 && air.blind_wrong == 0 && air.video == 250);
     CHECK(!air.stmt.link_up && air.stmt.capacity_kbps == 8000 && air.up_not_cap == 0);
   }
-  // Control first, at the floor, ahead of queued video, at the home rate.
+  // Control first, at the floor, ahead of queued video, at the mode's rate.
   {
-    Air air(5);
+    Air air;
     air.run(200);
     air.a->push(Stream::Video, dg(air.t, 9000), air.t);
     air.a->push(Stream::Control, dg(air.t, 0, 50), air.t);
     Handover h;
     CHECK(air.a->next(air.t, &h) == Link::Next::Frame && h.stream == Stream::Control && h.mcs == kFloorMcs);
-    CHECK(air.a->next(air.t, &h) == Link::Next::Frame && h.stream == Stream::Video && h.mcs == 5);
+    CHECK(air.a->next(air.t, &h) == Link::Next::Frame && h.stream == Stream::Video && h.mcs == 4);
     CHECK(air.a->next(air.t, &h) == Link::Next::None);
   }
   // Outage both ways for 1.5 s: down within about a second, video keeps
@@ -496,43 +493,38 @@ int main() {
     n.run(700);
     CHECK(n.modes[0].empty() && n.e[0]->mode() == 0);
   }
-  // D39: both modes on one link, changed live. In each the statement says
-  // the mode's cap while up; video goes at the home rate but never below the
-  // mode's video floor (the home here is MCS2), and at that floor while
-  // blind; control stays at the floor. A change takes from one frame to the
-  // next, with nothing lost, held or reordered across it.
+  // D39, D45: the modes on one link, changed live. In each the statement
+  // says the mode's cap while up; video goes at the mode's video rate, and at
+  // its video floor while blind; control stays at the floor. A change takes
+  // from one frame to the next, with nothing lost, held or reordered across it.
   {
-    // The 8 and 12 modes' rates are D39's (no change); the range mode is D44's.
-    CHECK(kModes[0].cap_kbps == 8000 && kModes[0].floor == 2 && kModes[0].video_floor == 2 && kModes[0].video_top == 5);
-    CHECK(kModes[1].cap_kbps == 12000 && kModes[1].floor == 2 && kModes[1].video_floor == 3 && kModes[1].video_top == 5);
-    CHECK(kNumModes == 3 && kModes[2].cap_kbps == 4000 && kModes[2].floor == 1 && kModes[2].video_floor == 1 && kModes[2].video_top == 1);
-    Air air(2);
+    // The rates are D45's: the 8 and 12 modes' video at MCS4, blind at their
+    // floors (D39); the range mode everything at MCS1 (D44).
+    CHECK(kModes[0].cap_kbps == 8000 && kModes[0].floor == 2 && kModes[0].video_floor == 2 && kModes[0].video == 4);
+    CHECK(kModes[1].cap_kbps == 12000 && kModes[1].floor == 2 && kModes[1].video_floor == 3 && kModes[1].video == 4);
+    CHECK(kNumModes == 3 && kModes[2].cap_kbps == 4000 && kModes[2].floor == 1 && kModes[2].video_floor == 1 && kModes[2].video == 1);
+    Air air;
     air.run(1000);
     for (const uint8_t m : {uint8_t(1), uint8_t(0), uint8_t(1)}) {
       CHECK(air.a->set_mode(m) && air.a->mode() == m);
       air.run(1000, 2, 100);
-      CHECK(air.stmt.capacity_kbps == kModes[m].cap_kbps && air.a->video_mcs() == kModes[m].video_floor);
+      CHECK(air.stmt.capacity_kbps == kModes[m].cap_kbps && air.a->video_mcs() == kModes[m].video);
     }
     CHECK(air.video == air.handed[1] && air.in_order && air.max_queue_ms == 0);
     air.b_to_a = false;  // the return path fails in the 12 mode: blind, at MCS3
     air.run(3000, 2, 100);
     CHECK(!air.stmt.link_up && air.stmt.capacity_kbps == 12000 && air.blind > 500);  // D44: the cap while down
-    CHECK(air.video_not_home == 0 && air.control_not_floor == 0 && air.up_not_cap == 0 && air.blind_wrong == 0);
+    CHECK(air.video_not_mode == 0 && air.control_not_floor == 0 && air.up_not_cap == 0 && air.blind_wrong == 0);
     CHECK(!air.a->set_mode(kNumModes) && air.a->mode() == 1);  // not a mode: unchanged
-    Air four(4, 1);  // started in the 12 mode, a home rate above its floor: the home rate
-    four.run(500);
-    CHECK(four.a->video_mcs() == 4 && four.video_not_home == 0 && four.stmt.capacity_kbps == 12000);
-    // D44: the range mode sends everything at MCS1 whatever the home rate,
-    // blind too, and states its cap up or down.
-    for (const uint8_t home : {uint8_t(2), uint8_t(5)}) {
-      Air range(home, 2);
-      range.run(1000, 2, 100);
-      CHECK(range.a->video_mcs() == 1 && range.a->floor_mcs() == 1 && range.stmt.link_up && range.stmt.capacity_kbps == 4000);
-      range.b_to_a = false;
-      range.run(3000, 2, 100);
-      CHECK(!range.stmt.link_up && range.blind > 500 && range.stmt.capacity_kbps == 4000);
-      CHECK(range.video_not_home == 0 && range.control_not_floor == 0 && range.up_not_cap == 0 && range.blind_wrong == 0);
-    }
+    // D44: the range mode sends everything at MCS1, blind too, and states its
+    // cap up or down.
+    Air range(2);
+    range.run(1000, 2, 100);
+    CHECK(range.a->video_mcs() == 1 && range.a->floor_mcs() == 1 && range.stmt.link_up && range.stmt.capacity_kbps == 4000);
+    range.b_to_a = false;
+    range.run(3000, 2, 100);
+    CHECK(!range.stmt.link_up && range.blind > 500 && range.stmt.capacity_kbps == 4000);
+    CHECK(range.video_not_mode == 0 && range.control_not_floor == 0 && range.up_not_cap == 0 && range.blind_wrong == 0);
   }
   // The ground's MODE command: repeated like a JUMP, never delivered as
   // control; the camera takes the first copy, and its link headers then tell
@@ -574,12 +566,12 @@ int main() {
     // A restarted ground learns the camera's mode from its first frame.
     Link g(cfg(1, 505));
     CHECK(g.peer_cap_kbps() == 0 && g.floor_mcs() == 2);
-    Link cam(cfg(0, 606, 4, 1));
+    Link cam(cfg(0, 606, 1));
     const auto rf = cam.receipt_frame();
     g.on_frame(rf.data(), rf.size(), 1);
     CHECK(g.peer_cap_kbps() == 12000 && g.floor_mcs() == 2);
     // ... and its rates with it (D44); a mode this build has not: mode 0's.
-    Link far(cfg(0, 707, 4, 2));
+    Link far(cfg(0, 707, 2));
     auto ff = far.receipt_frame();
     g.on_frame(ff.data(), ff.size(), 2);
     CHECK(g.peer_cap_kbps() == 4000 && g.floor_mcs() == 1);
