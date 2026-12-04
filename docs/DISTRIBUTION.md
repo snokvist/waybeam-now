@@ -225,6 +225,11 @@ does not come back (SSC338Q ttyS0, CV610 ttyAMA0, 115200).
      `/usr/sbin/sysupgrade` (copied to `/tmp`) with the `-split.tgz`; the old
      one has no split support. The move wipes the overlay, and the board comes
      back with a new MAC, so a new DHCP address.
+   - **A bigger rootfs can wipe the overlay even without `-n`** on the split
+     layout, where the overlay starts right after the rootfs. Seen on the
+     Maruko (2026-12-04: rootfs 512K bigger, overlay reformatted, new SSH host
+     keys). Keep the step 1 backup and restore the bundle's files and
+     `/etc/dropbear` from it.
    - **SSC338Q: a separate kernel and rootfs are refused** on the split
      layout ("upgrades from firmware.bin … Nothing was written"). Only
      camera-set-2026.11.22 shipped that pair. An SSC338Q from before
