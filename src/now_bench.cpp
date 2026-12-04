@@ -40,7 +40,7 @@ struct Opts {
   uint8_t role = 0;
   uint16_t link_id = 0x5742;
   uint8_t channel = 36;
-  uint8_t mcs = 4;      // the video rate (D6)
+  uint8_t mcs = 4;      // the DATA rate while up (not the mode's, D45)
   uint32_t pps = 0;     // 0 = no DATA (receipts only)
   bool sat = false;     // saturate: keep one video datagram queued, so DATA goes as fast as the send call returns
   size_t len = 1400;
@@ -107,7 +107,7 @@ bool parse(int argc, char** argv, Opts* o) {
     else return false;
   }
   if (o->adapter.empty() || o->role > 1) return false;
-  if (o->mcs < kFloorMcs || o->mcs > kTopMcs) return false;  // D15: the rate list
+  if (o->mcs < kFloorMcs || o->mcs > 5) return false;  // D15: MCS2..5 carry the 8 Mbit/s cap
   if (o->retry < 1 || o->retry > 63) return false;
   if (o->ack_timeout_us < 64 || o->ack_timeout_us > 255) return false;  // D22 floor
   if (o->len < kMinBenchPayload || o->len > kMaxPayload) return false;
@@ -232,7 +232,6 @@ int main(int argc, char** argv) {
   lc.link_id = o.link_id;
   lc.role = o.role;
   lc.epoch = draw_epoch();
-  lc.home = o.mcs;
   State st(lc);
   std::atomic<int> exit_code{0};
 
@@ -297,7 +296,7 @@ int main(int argc, char** argv) {
         std::memcpy(h.mpdu.data() + kHdrsLen, &t, 8);
         std::memcpy(h.mpdu.data() + kHdrsLen + 8, &h.counter, 4);
         uint64_t dur;
-        const bool ok = timed_send(h.mcs, h.mpdu, &dur);
+        const bool ok = timed_send(h.stream == Stream::Video && !h.blind ? o.mcs : h.mcs, h.mpdu, &dur);  // --mcs, not the mode's
         std::lock_guard<std::mutex> lk(st.mu);
         st.sec.data++;
         st.sec.blind += h.blind;
@@ -386,7 +385,6 @@ int main(int argc, char** argv) {
 
     Sec s;
     bool up, hears;
-    uint8_t rate;
     {
       std::lock_guard<std::mutex> lk(st.mu);
       s = std::move(st.sec);
@@ -394,7 +392,6 @@ int main(int argc, char** argv) {
       Sender& tx = st.link.sender();
       up = tx.link_up(now / 1000);
       hears = tx.peer_hears();
-      rate = st.link.video_mcs();
     }
     const Pct sp = pct(s.send_us), lp = pct(s.lat_us);
     const devourer::TxStats ts = ad->tx_stats();
@@ -431,7 +428,7 @@ int main(int argc, char** argv) {
         sec_n, o.role, s.data, s.blind, s.send_fail, s.receipts_sent, s.rcpt_fail, sp.p50, sp.p99, sp.max,
         up ? "true" : "false", hears ? "true" : "false", s.judged, s.rejected, s.delivered,
         s.lost, s.retried, s.delivered * o.len * 8 / 1000, ts.submitted - ts_prev.submitted,
-        ts.failed - ts_prev.failed, ts.inflight, rate, s.heard, s.rx_delivered, s.rx_bytes * 8 / 1000, s.dup, s.retry_any,
+        ts.failed - ts_prev.failed, ts.inflight, o.mcs, s.heard, s.rx_delivered, s.rx_bytes * 8 / 1000, s.dup, s.retry_any,
         s.retry_first, s.receipts, s.rssi_n ? double(s.rssi_sum) / double(s.rssi_n) : 0.0, lp.p50, lp.p99, lp.max,
         c.rx_dropped_q - c_prev.rx_dropped_q, c.rx_crc - c_prev.rx_crc,
         c.rx_fcs_host - c_prev.rx_fcs_host, c.rx_unverified - c_prev.rx_unverified, c.rx_foreign - c_prev.rx_foreign,

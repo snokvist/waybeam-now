@@ -40,22 +40,21 @@
 
 namespace now {
 
-inline constexpr uint8_t kFloorMcs = 2;  // D15: the home rate is kFloorMcs..kTopMcs
-inline constexpr uint8_t kTopMcs = 5;
+inline constexpr uint8_t kFloorMcs = 2;  // D15: the slowest rate that carries the 8 Mbit/s cap
 
-// D39, D44: the throughput modes. A mode is a cap and its rates: the floor,
-// for receipts, control and commands (D16), with the RC slot one below it
-// (D32); and video's, the home rate held to video_floor..video_top, and
-// video_floor while blind (D23): the slowest rate that carries the cap. The
-// camera holds the mode and says it in every link header (WIRE §3); a ground
-// has none and sends 0. Appended only: the index is on the wire.
+// D39, D44, D45: the throughput modes. A mode is a cap and its rates: the
+// floor, for receipts, control and commands (D16), with the RC slot one below
+// it (D32); and video's: `video` while up, and video_floor while blind (D23),
+// the slowest rate that carries the cap. The camera holds the mode and says it
+// in every link header (WIRE §3); a ground has none and sends 0. Appended
+// only: the index is on the wire.
 struct Mode {
   uint32_t cap_kbps;
-  uint8_t floor, video_floor, video_top;
+  uint8_t floor, video_floor, video;
 };
-inline constexpr Mode kModes[] = {{NOW_CAP_8_KBPS, 2, 2, kTopMcs},
-                                  {NOW_CAP_12_KBPS, 2, 3, kTopMcs},
-                                  {NOW_CAP_4_KBPS, 1, 1, 1}};  // also in packaging/www (settings, dashboard.html)
+inline constexpr Mode kModes[] = {{NOW_CAP_8_KBPS, 2, 2, 4},
+                                  {NOW_CAP_12_KBPS, 2, 3, 4},
+                                  {NOW_CAP_4_KBPS, 1, 1, 1}};  // the caps also in packaging/www (settings, dashboard.html) and in ground apps' mode lists
 inline constexpr uint8_t kNumModes = std::size(kModes);
 
 struct Handover {
@@ -71,7 +70,6 @@ struct LinkConfig {
   uint16_t link_id = 0;
   uint8_t role = 0;
   uint32_t epoch = 1;  // WIRE §3: random, never 0
-  uint8_t home = 4;    // D6: the video rate, kFloorMcs..kTopMcs
   uint8_t mode = 0;    // D39: the camera's mode at start, an index into kModes
   std::optional<Psk> psk;  // D29: none = no control either way
   uint32_t ctl_nonce = 1;  // D29: this end's first control nonce, random, never 0
@@ -212,9 +210,8 @@ class Link {
   }
 
   uint32_t cap_kbps() const { return kModes[mode_].cap_kbps; }  // D14, D39
-  // The video rate while up: the home rate, held to the mode's video rates
-  // (D15: a rate that cannot carry the cap is cut; D44: the range mode's one).
-  uint8_t video_mcs() const { return std::clamp(c_.home, rates().video_floor, rates().video_top); }
+  // The video rate while up: the mode's (D45).
+  uint8_t video_mcs() const { return rates().video; }
   // Receipts, control and commands (D16, D44); the RC slot one below (D32).
   uint8_t floor_mcs() const { return rates().floor; }
   uint32_t peer_nonce() const { return peer_nonce_; }  // 0: unknown, or the peer holds no PSK

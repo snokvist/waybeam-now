@@ -8,10 +8,11 @@ low-latency, and it doesn't care which application is sending.
 - **Delivery** is the chip's hardware ACK and retry (limit 7, D33), pinned at the
   frame's own rate. **The chip expires stale frames** (a 68 ms AC-queue
   lifetime and fast retry). The host never throttles on feedback.
-- **One fixed video rate**, MCS2–5 set by the operator (default MCS4): one
-  stream, 20 MHz, 5 GHz. Every rate carries the 8 Mbit/s cap. A second
-  mode, switched live from the ground, caps at 12 Mbit/s and sends no video
-  below MCS3, which carries that cap in 65 % of a quiet channel's air (BENCH B1).
+- **The video rate is the mode's** (D45): MCS4 in the 8 and 12 Mbit/s modes,
+  MCS1 in the 4 Mbit/s range mode; one stream, 20 MHz, 5 GHz. The mode is
+  switched live from either end. Blind video goes at the mode's slowest rate
+  that carries its cap: MCS2, MCS3 (65 % of a quiet channel's air at 12 Mbit/s,
+  BENCH B1) and MCS1.
 - **A receipt every 25 ms** is the peer's beacon. It carries link up/down and
   statistics, and never gates data.
 - **A capacity statement** gives the cap while the link is up and 0 while it
@@ -69,7 +70,7 @@ On the ground, the link hands the video on as RTP on UDP:
 sudo timeout -k 2 600 build/now_link --adapter 0bda:f72b --role 1 --video-out udp://127.0.0.1:5600
 ```
 
-`now_link --help` lists the rest: `--channel`, `--link-id`, `--state`, `--home`, `--txpwr-qdb`,
+`now_link --help` lists the rest: `--channel`, `--link-id`, `--state`, `--txpwr-qdb`,
 `--control-in`/`--control-out`, `--psk`, `--tun`, `--statement-out`. A viewer recipe is in
 `docs/DISTRIBUTION.md` §4.
 
