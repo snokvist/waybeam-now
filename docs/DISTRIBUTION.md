@@ -398,7 +398,7 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     `now_link`'s `POST /txpwr` on 127.0.0.1 (D43); only a `now_link` older
     than that is restarted instead, 2 s later. A hand-set value that is no
     step shows in dB. The ground sets its own on its side (now-studio's
-    Advanced tab, or `POST /txpwr` on its health page).
+    Settings › Ground, or `POST /txpwr` on its health page).
   - **Link mode:** 4, 8 or 12 Mbit/s (D39, D44; 4 is the range mode), saved as
     `now_link`'s own `state/cap` and applied live from the next frame
     (`POST /mode` on 127.0.0.1, D43); the ground follows from the camera's
