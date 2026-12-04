@@ -143,6 +143,7 @@ int main() {
   for (const char* p : {"0", "65536", "12abc", ""}) CHECK(refused({"--role", "1", "--psk", k, "--tun-udp", p}));
   CHECK(refused({"--role", "1", "--ear", "fd:4"}));
   CHECK(!refused({"--role", "1", "--home", "4"}));  // D45: an older conf's --home still starts (ignored)
+  CHECK(!refused({"--role", "1", "--no-stbc"}));  // D26
   CHECK(open_fds() == fds);
   unlink(psk.c_str());
   rmdir(dir);

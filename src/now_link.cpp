@@ -85,6 +85,7 @@ struct Opts {
   bool http_local = false;               // D38: the page on 127.0.0.1 only
   unsigned tx_report = 8;  // a TX report on every Nth frame; 0: none (ARCHITECTURE §8, D25)
   unsigned retry = RadioCfg{}.retry_limit;  // the chip's retry limit (D33)
+  bool stbc = true;        // D26; --no-stbc for a board with a bad second TX chain
   bool mute = false;       // bench: no ACKs, no receipts, so the peer stays down and sends blind (D23)
   bool mute_usr1 = false;  // bench: SIGUSR1 toggles the receipts at run time (B3)
   int8_t usb_agg = -1;     // D41: 1 on, 0 off, -1 on for an RTL8733B camera (RadioCfg)
@@ -155,6 +156,7 @@ void usage() {
                "  --http-port N        the link health page and /health JSON (default 8093; 0 = off)\n"
                "  --http-local         the health page on 127.0.0.1 only, not every network (D38)\n"
                "  --retry N            the chip's retry limit, 1..16 (default 7, D33)\n"
+               "  --no-stbc            no STBC (D26), for a board whose second TX chain sends badly\n"
                "  --tx-report N        a chip TX report on every Nth frame, the health report's airings\n"
                "                       and chip-drop sensor (default 8; 0 = off)\n"
                "  --mute               bench only: answer no ACKs and send no receipts, so the peer's\n"
@@ -206,6 +208,7 @@ bool parse(int argc, char** argv, Opts* o) {
       if (end == v || *end || port < 1 || port > 65535) return false;
       o->tun_udp = uint16_t(port);
     }
+    else if (a == "--no-stbc") o->stbc = false;
     else if (a == "--mute") o->mute = true;
     else if (a == "--mute-usr1") o->mute_usr1 = true;
     else if (a == "--usb-agg" && (v = val())) {
@@ -453,6 +456,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   cfg.txpwr_offset_qdb = o.txpwr_qdb;
   cfg.tx_report = o.tx_report;
   cfg.retry_limit = uint8_t(o.retry);
+  cfg.stbc = o.stbc;
   cfg.sends_video = o.role == 0;
   cfg.usb_agg = o.usb_agg;
   cfg.log_level = o.verbose ? Logger::Level::Info : Logger::Level::Warn;

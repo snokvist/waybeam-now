@@ -2343,3 +2343,18 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **An older ground:** now-studio's `ba87d01` ground kept the link up with the camera in the range mode (near field, with this ground off).
 - **Counterpart:** no on-air capture: no adapter here had a kernel monitor driver, and `now_bench` counts only frames it delivers, so the per-frame rates (receipts at MCS1, RC at MCS0) rest on the unit tests and the ground's own reports. Near field only, so the range itself is not measured. Two grounds answered for most of the run. The air share is not measured either; "channel busy" includes both grounds and foreign frames.
 - **Verdict:** the range mode works end to end on the CV610: one switch from either end gives 50 fps, 14.3 datagrams a frame with FEC on, no drops, and both ends at MCS1. The range gain and the air share are still to be measured outdoors.
+
+### 2026-12-04 Maruko STBC: the integrated RTL8812AU's second chain (Maruko .239 → x86 RTL8812AU, RTL8812BU)
+- **Setup:** the Maruko (SSC378QE, integrated RTL8812AU `0bda:8812`) on the builder lean image, ch48. devourer `txdemo` arms on the camera, MCS4, about 200 B, 3900 frames each, every frame counted by `rxdemo` on an x86 RTL8812AU; the arms are told apart by payload length.
+- **One boot (19:47–21:27 UTC):** MCS4/STBC decoded **0 %**, repeated in both orders, at the lowest power and at the default. Plain MCS4 90–96 %. Path select (BB 0x80C): the first chain alone decoded, the second alone 0, both 0. The second chain arrived 6–9 dB weaker. A USB RTL8812AU sending STBC (ch56, the Maruko as receiver): 95.5–95.8 %.
+- **The next boot:** the same `txdemo` binary, MCS4/STBC **95.6 %**, plain 95.9 %; both chains within 3 dB. A devourer change that keeps TX out of the IQK block after calibration (BB 0xc94/0xe94 bit 0, not shipped) gave 96.8 %; on the bad boot it had rescued STBC (91–95 %).
+- **now_link on the next boot** (now-studio RTL8812BU ground, 30 s deltas):
+
+  | camera | ground STBC frames | video sent | lost | FEC failed |
+  |---|---|---|---|---|
+  | no flag | 32569 | 30477 | 308 | 36 |
+  | `--no-stbc` (bundle conf) | 0 | 30614 | 390 | 60 |
+
+- **Not reproduced on demand:** the bad state lasted one whole boot and did not come back after the reboot; how often a boot is bad is not known.
+- **Verdict:** this board's second TX chain can come up unable to send STBC that anything decodes, and stays so until a reboot, while plain frames (the first chain) are fine. The Maruko bundle sends without STBC (D26 as amended).
+
