@@ -40,8 +40,7 @@
 
 namespace now {
 
-inline constexpr uint8_t kFloorMcs = 2;  // D15: the rates that carry the 8 Mbit/s cap (now_bench's --mcs)
-inline constexpr uint8_t kTopMcs = 5;
+inline constexpr uint8_t kFloorMcs = 2;  // D15: the slowest rate that carries the 8 Mbit/s cap
 
 // D39, D44, D45: the throughput modes. A mode is a cap and its rates: the
 // floor, for receipts, control and commands (D16), with the RC slot one below

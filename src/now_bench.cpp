@@ -107,7 +107,7 @@ bool parse(int argc, char** argv, Opts* o) {
     else return false;
   }
   if (o->adapter.empty() || o->role > 1) return false;
-  if (o->mcs < kFloorMcs || o->mcs > kTopMcs) return false;  // D15: the rate list
+  if (o->mcs < kFloorMcs || o->mcs > 5) return false;  // D15: MCS2..5 carry the 8 Mbit/s cap
   if (o->retry < 1 || o->retry > 63) return false;
   if (o->ack_timeout_us < 64 || o->ack_timeout_us > 255) return false;  // D22 floor
   if (o->len < kMinBenchPayload || o->len > kMaxPayload) return false;

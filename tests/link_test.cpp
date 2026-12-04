@@ -122,8 +122,6 @@ struct Air {
   void run(int ms, int video_every = 2, int control_every = 0) {
     for (int i = 0; i < ms; i++) step(video_every, control_every);
   }
-
- private:
 };
 
 // Both ends push control every 5 ms and video every 2 ms; every frame and
