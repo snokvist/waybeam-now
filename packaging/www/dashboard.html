@@ -329,9 +329,9 @@ $("txapply").onclick = async () => {
 
 // The link's modes (D39, D44): its cap, the datagram wbn_venc holds venc to.
 const LINKM = [
+  [4000, "4 Mbit/s", "The longest reach: everything one rate slower (MCS1), 900-byte datagrams, FEC always on (with FEC auto). The camera holds 50 fps while it is on: a few seconds without video on switching."],
   [8000, "8 Mbit/s", "The default: 1400-byte datagrams."],
   [12000, "12 Mbit/s", "More video: 2200-byte datagrams, a faster slowest rate, so less reach."],
-  [4000, "4 Mbit/s range", "The longest reach: everything one rate slower (MCS1), 900-byte datagrams, FEC always on (with FEC auto). The camera holds 50 fps while it is on: a few seconds without video on switching."],
 ];
 let lkChosen = null;
 function renderLink() {
