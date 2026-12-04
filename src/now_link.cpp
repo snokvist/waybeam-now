@@ -93,6 +93,7 @@ struct Opts {
   bool tun = false;        // D32: control is the IP tunnel wbn0
   uint16_t tun_udp = 0;    // D38: the tunnel's UDP on this local port, without wbn0 (ground)
   std::string ear;         // D35: a second adapter that only receives (ground)
+  bool retired_home = false;  // D45: --home given; ignored so an older conf still starts
 };
 
 // D29: a PSK file is 32 hex digits (optionally a trailing newline), readable
@@ -212,6 +213,7 @@ bool parse(int argc, char** argv, Opts* o) {
       o->usb_agg = !std::strcmp(v, "on");
     }
     else if (a == "--ear" && (v = val())) o->ear = v;
+    else if (a == "--home" && (v = val())) o->retired_home = true;
     else if (a == "-v") o->verbose = true;
     else return false;
   }
@@ -310,6 +312,7 @@ struct CloseFd {
 // only the defaults while a file is absent. A camera without an id takes
 // --link-id or draws one, and keeps it. Returns where the id came from.
 const char* resolve_state(Opts* o, bool* saved, Logger& lg) {
+  if (o->retired_home) lg.warn("--home ignored: the video rate is the mode's (D45)");
   bool bad = false;
   o->channel = o->channel_flag.value_or(36);
   if (const auto ch = read_channel(o->state, &bad)) {

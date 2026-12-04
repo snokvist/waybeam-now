@@ -228,6 +228,7 @@ int main() {
     air.run(500);
     CHECK(air.handed[1] == 250 && air.blind == 250 && air.blind_wrong == 0 && air.video == 250);
     CHECK(!air.stmt.link_up && air.stmt.capacity_kbps == 8000 && air.up_not_cap == 0);
+    CHECK(air.video_not_mode == 0);  // blind at the 8 mode's video floor, MCS2
   }
   // Control first, at the floor, ahead of queued video, at the mode's rate.
   {
