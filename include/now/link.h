@@ -54,7 +54,7 @@ struct Mode {
 };
 inline constexpr Mode kModes[] = {{NOW_CAP_8_KBPS, 2, 2, 4},
                                   {NOW_CAP_12_KBPS, 2, 3, 4},
-                                  {NOW_CAP_4_KBPS, 1, 1, 1}};  // also in packaging/www (settings, dashboard.html)
+                                  {NOW_CAP_4_KBPS, 1, 1, 1}};  // the caps also in packaging/www (settings, dashboard.html) and in ground apps' mode lists
 inline constexpr uint8_t kNumModes = std::size(kModes);
 
 struct Handover {
