@@ -24,7 +24,7 @@ install -D -m 0755 "$PKG/S96waybeam-now" "$ROOT/files/etc/init.d/S96waybeam-now"
 install -D -m 0644 "$PKG/now_link.conf" "$ROOT/files/etc/waybeam-now/now_link.conf"
 # The Maruko's own RTL8812AU, on some boots, airs STBC from its second chain that nothing decodes (D26).
 case "$*" in
-	*ssc37* | *maruko*) sed -i 's/^ARGS="\(.*\)"$/ARGS="\1 --no-stbc"/' "$ROOT/files/etc/waybeam-now/now_link.conf" ;;
+	*ssc378qe*) sed -i 's/^ARGS="\(.*\)"$/ARGS="\1 --no-stbc"/' "$ROOT/files/etc/waybeam-now/now_link.conf" ;;
 esac
 install -D -m 0600 "$PKG/psk" "$ROOT/files/etc/waybeam-now/psk"
 # wbn_rc and wbn_osd: one init script, installed under the name that picks

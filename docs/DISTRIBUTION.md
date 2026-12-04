@@ -158,7 +158,7 @@ and the bundle platform `ssc378qe_lean`.
   Maruko's differs. The bundle leaves it and S98 out.
 - **The radio is the board's own RTL8812AU** (`0bda:8812`). On some boots its
   second TX chain airs STBC that nothing decodes, until the next reboot
-  (BENCH 2026-12-04: 0 % for a whole boot, 96 % on the next; a USB 8812AU is
+  (BENCH 2026-12-04 Maruko STBC: 0 % for a whole boot, 96 % on the next; a USB 8812AU is
   fine), so the Maruko bundle's `now_link.conf` carries `--no-stbc`. An install keeps
   an existing conf: add it to `ARGS` by hand on an older Maruko install.
 
