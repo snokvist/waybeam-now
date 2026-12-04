@@ -17,6 +17,7 @@ set was `camera-set-2026.11.22`.
 |---|---|---|
 | SSC338Q lean image | snokvist/builder `ssc338q_waybeam_lean` (`devices/waybeam-lean/`, #26, #27) | one `firmware.bin` (uImage, then the squashfs) on the split NOR layout, flashed |
 | CV610 lean image | snokvist/builder `hi3516cv6xx_waybeam_lean` (`devices/waybeam-lean-cv610/`, #28) | FIT kernel and squashfs rootfs, flashed |
+| Maruko lean image | snokvist/builder `ssc378qe_waybeam_lean` (`devices/waybeam-lean-maruko/`) | one `firmware.bin` on the split NOR layout, flashed (§3) |
 | waybeam_venc | builder's `package/waybeam`, pinned to OpenIPC/waybeam `2ca7b6b` (0.90.0) | **in the image**: `/usr/bin/waybeam`, `/etc/waybeam.json`, `/etc/init.d/S95waybeam` |
 | SSC338Q sensor drivers | venc's `drivers/`, built against the image's kernel (`BR2_PACKAGE_WAYBEAM_STAR6E_OWN`) | in the image: `/lib/modules/4.9.84/sigmastar/sensor_imx{335,415}_mipi.ko` |
 | CV610 encoder runtime | venc: `load-cv610-online`, `S95waybeam.cv610`, `open_sys_config_imx662.ko`, `open_pm_stub.ko`, `libsns_imx662.so` | in the image: `/usr/bin`, `/usr/lib/cv610/` |
@@ -149,6 +150,18 @@ $WBLINK_CV610_TOOLCHAIN/bin/arm-openipc-linux-musleabi-strip -o now_link.cv610 b
 - **Use a fresh build directory:** one reused from another checkout keeps its
   old source path, and the binary comes out stale.
 
+### now_link, Maruko (SSC378QE, musl)
+As for the CV610, with `-DCMAKE_TOOLCHAIN_FILE=$WL/cmake/toolchain-ssc378qe.cmake`,
+`WBLINK_SSC378QE_TOOLCHAIN=.../waybeam_venc/toolchain/toolchain.sigmastar-infinity6c`
+and the bundle platform `ssc378qe_lean`.
+- **No `wbn_osd`:** its `mirgn` backend is the Star6E region ABI, and the
+  Maruko's differs. The bundle leaves it and S98 out.
+- **The radio is the board's own RTL8812AU** (`0bda:8812`). On some boots its
+  second TX chain airs STBC that nothing decodes, until the next reboot
+  (BENCH 2026-12-04: 0 % for a whole boot, 96 % on the next; a USB 8812AU is
+  fine), so the Maruko bundle's `now_link.conf` carries `--no-stbc`. An install keeps
+  an existing conf: add it to `ARGS` by hand on an older Maruko install.
+
 ### wbn_rc and wbn_osd
 The same build directories build them, C only: `--target wbn_rc wbn_osd`.
 `wbn_osd` needs its overlay chosen at configure time with
@@ -208,6 +221,10 @@ does not come back (SSC338Q ttyS0, CV610 ttyAMA0, 115200).
      writing the rootfs or leaving a log; flashing from the running rootfs
      works.
    - Add `-n` only to wipe the overlay on purpose.
+   - **Maruko from a classic-layout image:** run the new image's
+     `/usr/sbin/sysupgrade` (copied to `/tmp`) with the `-split.tgz`; the old
+     one has no split support. The move wipes the overlay, and the board comes
+     back with a new MAC, so a new DHCP address.
    - **SSC338Q: a separate kernel and rootfs are refused** on the split
      layout ("upgrades from firmware.bin … Nothing was written"). Only
      camera-set-2026.11.22 shipped that pair. An SSC338Q from before

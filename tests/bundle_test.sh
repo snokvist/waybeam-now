@@ -1,6 +1,6 @@
 #!/bin/sh
 # packaging/mkbundle.sh and install.sh (ROOT=, no services) on stand-in
-# binaries: each platform's wbn_venc.conf FEC, the OSD font shipped and never
+# binaries: each platform's wbn_venc.conf FEC and the Maruko's --no-stbc, the OSD font shipped and never
 # replaced, and a first install filling ADAPTER only from exactly one radio.
 set -u
 HERE=$(cd "$(dirname "$0")/.." && pwd)
@@ -21,6 +21,9 @@ fec() { sed -n 's/^FEC=//p' "$T"/x-"$1"/*/files/etc/waybeam-now/wbn_venc.conf; }
 check "ssc338q bundle: FEC keep" "$(fec ssc338q_lean)" '"keep"'
 check "cv610 bundle: FEC auto" "$(fec hi3516cv6xx_lean)" '"auto"'
 check "maruko bundle: FEC keep" "$(fec ssc378qe_lean)" '"keep"'
+nostbc() { grep -c '^ARGS=".* --no-stbc"$' "$T"/x-"$1"/*/files/etc/waybeam-now/now_link.conf; }
+check "maruko bundle: now_link --no-stbc" "$(nostbc ssc378qe_lean)" 1
+check "ssc338q bundle: STBC on" "$(nostbc ssc338q_lean)" 0
 B=$(echo "$T"/x-hi3516cv6xx_lean/*)
 check "the bundle ships the OSD font" "$(same "$B/files/usr/share/osd/font_btfl_hd.png")" same
 
