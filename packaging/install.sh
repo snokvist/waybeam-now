@@ -111,7 +111,7 @@ done || exit 1
 if [ "$first" = 1 ] && grep -qx 'ADAPTER=""' "$CONF" 2>/dev/null; then
 	radios=$(for d in "$ROOT"/sys/bus/usb/devices/*; do
 		[ -f "$d/idVendor" ] && read -r v < "$d/idVendor" && read -r p < "$d/idProduct" && echo "$v:$p"
-	done | grep -xE '0bda:(f72b|a81a)')
+	done | grep -xE '0bda:(f72b|a81a|8812)')
 	# shellcheck disable=SC2086 # one VID:PID a word
 	set -- $radios
 	case $# in

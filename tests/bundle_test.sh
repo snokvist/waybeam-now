@@ -12,7 +12,7 @@ same() { cmp -s "$1" "$HERE/packaging/osd/font_btfl_hd.png" && echo same; }
 
 mkdir -p "$T/bin"
 for b in now_link wbn_osd wbn_venc; do printf 'stand-in %s\n' "$b" > "$T/bin/$b"; done
-for p in ssc338q_lean hi3516cv6xx_lean; do
+for p in ssc338q_lean hi3516cv6xx_lean ssc378qe_lean; do
 	# The host builds bundles (GNU tar): /bin/sh even when busybox runs this.
 	/bin/sh "$HERE/packaging/mkbundle.sh" "$T/bin" "$T/out-$p" "$p" > /dev/null || { echo "FAIL mkbundle $p"; exit 1; }
 	mkdir -p "$T/x-$p" && tar xf "$T/out-$p"/*.tar -C "$T/x-$p"
@@ -20,6 +20,7 @@ done
 fec() { sed -n 's/^FEC=//p' "$T"/x-"$1"/*/files/etc/waybeam-now/wbn_venc.conf; }
 check "ssc338q bundle: FEC keep" "$(fec ssc338q_lean)" '"keep"'
 check "cv610 bundle: FEC auto" "$(fec hi3516cv6xx_lean)" '"auto"'
+check "maruko bundle: FEC keep" "$(fec ssc378qe_lean)" '"keep"'
 B=$(echo "$T"/x-hi3516cv6xx_lean/*)
 check "the bundle ships the OSD font" "$(same "$B/files/usr/share/osd/font_btfl_hd.png")" same
 
@@ -57,6 +58,10 @@ camera none 1d6b:0002
 install_on
 check "no radio: ADAPTER stays empty" "$(adapter)" '""'
 check "no radio: says so" "$(grep -c 'set ADAPTER by hand' "$R.log")" 1
+
+camera au 1d6b:0002 0bda:8812
+install_on
+check "an RTL8812AU (the Maruko camera): ADAPTER filled" "$(adapter)" '"0bda:8812"'
 
 camera two 0bda:f72b 0bda:a81a
 install_on
