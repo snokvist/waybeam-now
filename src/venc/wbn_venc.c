@@ -17,9 +17,9 @@
 // - A venc that does not answer is asked again every kRetryUs; a write it
 //   refuses waits for the next read-back, and is logged once.
 // - The watchdog (venc_rule.h, venc_watch): a venc that died is started
-//   again with its init script, its log's tail kept first in <log>.died
-//   (the start empties the log). The start runs beside the loop and is
-//   reaped by it; its output goes to stderr.
+//   again with its init script, its log's tail kept in <log>.died before
+//   the first start of a run (the start empties the log). The start runs
+//   beside the loop and is reaped by it; its output goes to stderr.
 #define _GNU_SOURCE  // ppoll
 #include <dirent.h>
 #include <errno.h>
