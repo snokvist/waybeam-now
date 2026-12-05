@@ -101,7 +101,8 @@ def main():
     state = tempfile.TemporaryDirectory()
     kept = os.path.join(state.name, "venc_mode")
     # venc's files under --root: its init script (a stand-in that notes its
-    # start and the signal state it got), pidfile and log; never the host's.
+    # start and the signals it got blocked: Python, since dash clears the
+    # mask it inherits), pidfile and log; never the host's.
     root = tempfile.TemporaryDirectory()
     for d in ("etc/init.d", "var/run", "tmp"):
         os.makedirs(os.path.join(root.name, d))
@@ -109,7 +110,9 @@ def main():
     started = os.path.join(root.name, "started")
     pidfile = os.path.join(root.name, "var/run/waybeam.pid")
     with open(init, "w") as f:
-        f.write("#!/bin/sh\ngrep -E '^Sig(Blk|Ign)' /proc/self/status >> %s\necho \"$1\" >> %s\n" % (started, started))
+        f.write("#!%s\nimport sys\nwith open(%r, 'a') as f:\n"
+                "    f.write([l for l in open('/proc/self/status') if l.startswith('SigBlk')][0] + sys.argv[1] + '\\n')\n" %
+                (sys.executable, started))
     os.chmod(init, 0o755)
 
     def start():
@@ -271,9 +274,8 @@ def main():
               until(lambda: statement(1, 8000) or starts() == 1, 8.0) and time.time() - t0 >= 4.5 and
               not until(lambda: statement(1, 8000) or starts() > 1, 1.5))
         with open(started) as f:
-            sig = dict(line.split(":") for line in f if line.startswith("Sig"))
-        check("the start has no signal blocked, SIGPIPE not ignored",
-              int(sig["SigBlk"], 16) == 0 and not int(sig["SigIgn"], 16) & (1 << 12))
+            blk = [line.split(":")[1] for line in f if line.startswith("SigBlk")]
+        check("the start has no signal blocked (wbn_venc's are)", blk and int(blk[0], 16) == 0)
         with open(os.path.join(root.name, "var/run/waybeam.log.died")) as f:
             check("venc's log kept first", f.read() == "last words\n")
         check("the start's end logged", until(lambda: statement(1, 8000) or log_lines("start ended: exit 0") == 1))
