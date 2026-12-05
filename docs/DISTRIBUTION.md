@@ -386,7 +386,8 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     (discarded), and venc going away or refusing to `/tmp/wbn_venc.log`.
   - It starts a venc that died (D40, 2026-12-05): no venc process for 5 s
     while venc's pidfile is there, or within 60 s of a restart it asked
-    for. The start (`S95waybeam start`) and its output are logged in
+    for; at most three times until venc answers again. The start
+    (`S95waybeam start`) and its output are logged in
     `/tmp/wbn_venc.log`, and the dead venc's log tail is kept in
     `/var/run/waybeam.log.died` (CV610) or `/tmp/waybeam.log.died`.
     **On the bench, stop venc with `S95waybeam stop`, not `killall`:** a

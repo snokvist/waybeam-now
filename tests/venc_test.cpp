@@ -120,20 +120,24 @@ int main() {
   // only while venc should run (pidfile, or a restart wbn_venc asked for);
   // one start per kVencStartS; a process seen resets the wait.
   {
-    venc_watch w = {0, 0, 0};
+    venc_watch w = {0, 0, 0, 0};
     CHECK(!venc_watch_tick(&w, 0, 1, 100 * s) && !venc_watch_tick(&w, 0, 1, 104 * s));  // 4 s gone
     CHECK(!venc_watch_tick(&w, 1, 1, 104 * s + 500000));                                // back (a respawn's exec)
     CHECK(!venc_watch_tick(&w, 0, 1, 105 * s) && !venc_watch_tick(&w, 0, 1, 109 * s));  // the wait starts over
     CHECK(venc_watch_tick(&w, 0, 1, 110 * s));                                           // 5 s gone, pidfile: start
     CHECK(!venc_watch_tick(&w, 0, 1, 116 * s) && !venc_watch_tick(&w, 0, 1, 139 * s));  // dies again: within 30 s, no
     CHECK(venc_watch_tick(&w, 0, 1, 140 * s));                                           // 30 s on: once more
+    CHECK(!venc_watch_tick(&w, 0, 1, 170 * s) && venc_watch_tick(&w, 0, 1, 175 * s) && w.starts == 3);  // the third
+    CHECK(!venc_watch_tick(&w, 0, 1, 210 * s) && !venc_watch_tick(&w, 0, 1, 1000 * s));                 // then no more...
+    w.starts = 0;                                                                        // ...until venc answers
+    CHECK(venc_watch_tick(&w, 0, 1, 1006 * s));
     // No pidfile (a stop, or a Star6E/Maruko start) and nothing asked: never.
-    venc_watch v = {0, 0, 0};
+    venc_watch v = {0, 0, 0, 0};
     CHECK(!venc_watch_tick(&v, 0, 0, 100 * s) && !venc_watch_tick(&v, 0, 0, 1000 * s));
     // No pidfile, but wbn_venc asked venc to restart: within 60 s of the ask.
-    venc_watch a = {0, 100 * s, 0};
+    venc_watch a = {0, 100 * s, 0, 0};
     CHECK(!venc_watch_tick(&a, 0, 0, 101 * s) && venc_watch_tick(&a, 0, 0, 106 * s));
-    venc_watch late = {0, 100 * s, 0};
+    venc_watch late = {0, 100 * s, 0, 0};
     CHECK(!venc_watch_tick(&late, 0, 0, 155 * s) && !venc_watch_tick(&late, 0, 0, 160 * s));  // 5 s gone at 160: too late
   }
   return check_done("venc");

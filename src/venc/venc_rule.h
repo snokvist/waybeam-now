@@ -115,14 +115,17 @@ static inline int venc_pick_mode(const venc_mode* m, size_t n, int from) {
 // run for kVencGoneS, and venc should be running: its pidfile is there (the
 // CV610's start writes it, its stop removes it, so a stop is told from a
 // death), or wbn_venc asked venc for a restart less than kVencAskedS ago (the
-// Star6E and Maruko starts write none). At most one start per kVencStartS.
-// It never kills: a venc that runs but does not answer is left alone.
-enum { kVencGoneS = 5, kVencAskedS = 60, kVencStartS = 30 };
+// Star6E and Maruko starts write none). At most one start per kVencStartS,
+// and kVencStartsMax until venc answers again (a venc that cannot start is
+// not started forever). It never kills: a venc that runs but does not
+// answer is left alone.
+enum { kVencGoneS = 5, kVencAskedS = 60, kVencStartS = 30, kVencStartsMax = 3 };
 
 typedef struct {
   uint64_t gone_us;     // since when no venc process has run; 0: one runs
   uint64_t asked_us;    // wbn_venc's last restart of venc (/api/v1/set); 0: none
   uint64_t started_us;  // the watchdog's last start; 0: none
+  int starts;           // starts since venc last answered (the caller zeroes it then)
 } venc_watch;
 
 // One look while venc does not answer: is a venc process running, is its
@@ -134,6 +137,8 @@ static inline int venc_watch_tick(venc_watch* w, int running, int pidfile, uint6
   if (now_us - w->gone_us < kVencGoneS * s) return 0;
   if (!pidfile && !(w->asked_us && now_us - w->asked_us < kVencAskedS * s)) return 0;
   if (w->started_us && now_us - w->started_us < kVencStartS * s) return 0;
+  if (w->starts >= kVencStartsMax) return 0;
+  w->starts++;
   w->started_us = now_us ? now_us : 1;
   w->gone_us = 0;
   return 1;

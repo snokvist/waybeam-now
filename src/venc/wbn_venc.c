@@ -70,9 +70,9 @@ static venc_watch watch;
 static int venc_set(const struct sockaddr_in* venc, const char* api, const char* set) {
   char q[160], b[512];
   snprintf(q, sizeof q, "%s?%s", api, set);
+  if (!strcmp(api, "/api/v1/set")) watch.asked_us = wbn_now_us();  // a set restarts venc, which may drop its answer
   if (!wbn_http_get(venc, q, b, sizeof b)) return -1;
   if (strstr(b, "\"ok\":true")) {
-    if (!strcmp(api, "/api/v1/set")) watch.asked_us = wbn_now_us();  // a set is a venc restart
     printf("{\"ev\":\"set\",\"q\":\"%s\"}\n", set);
     fflush(stdout);
     return 1;
@@ -226,11 +226,13 @@ static void keep_logs(void) {
   }
 }
 
-// Starts venc with its init script, without waiting for it. The pid, or -1.
-static pid_t venc_start(void) {
+// Starts venc with its init script, without waiting for it; the dead venc's
+// log first, on the first start of a run (later ones would keep a failed
+// start's). The pid, or -1.
+static pid_t venc_start(int first) {
   char init[256];
   rooted(kVencInit, init, sizeof init);
-  keep_logs();
+  if (first) keep_logs();
   const pid_t p = fork();
   if (p == 0) {  // venc must not inherit wbn_venc's blocked signals, its ignored SIGPIPE or its session
     sigset_t none;
@@ -239,7 +241,7 @@ static pid_t venc_start(void) {
     signal(SIGPIPE, SIG_DFL);
     setsid();
     const int null = open("/dev/null", O_RDONLY);
-    if (null >= 0) dup2(null, STDIN_FILENO);
+    if (null > STDIN_FILENO) dup2(null, STDIN_FILENO), close(null);
     dup2(STDERR_FILENO, STDOUT_FILENO);  // stdout is the counters; the script's lines go to the log
     execl(init, init, "start", (char*)NULL);
     fprintf(stderr, "wbn_venc: %s: %s\n", init, strerror(errno));
@@ -331,14 +333,16 @@ int main(int argc, char** argv) {
       if ((ok >= 0) != answered) fprintf(stderr, "wbn_venc: venc at %s %s\n", venc_arg, ok >= 0 ? "answers again" : "does not answer");
       answered = ok >= 0;
       char pidfile[256];
-      if (ok >= 0) watch.gone_us = 0;
+      if (ok >= 0) watch.gone_us = 0, watch.starts = 0;
       else if (starting <= 0 &&
                venc_watch_tick(&watch, venc_running(), !access(rooted(kVencPidfile, pidfile, sizeof pidfile), F_OK), wbn_now_us())) {
-        fprintf(stderr, "wbn_venc: no venc process for %d s: starting it (%s)\n", kVencGoneS,
-                access(pidfile, F_OK) ? "it was asked to restart" : "its pidfile is there");
+        fprintf(stderr, "wbn_venc: no venc process for %d s: starting it (%s, start %d of %d)\n", kVencGoneS,
+                access(pidfile, F_OK) ? "it was asked to restart" : "its pidfile is there", watch.starts, kVencStartsMax);
+        if (watch.starts == kVencStartsMax)
+          fprintf(stderr, "wbn_venc: the last start until venc answers again\n");
         printf("{\"ev\":\"venc_start\"}\n");
         fflush(stdout);
-        starting = venc_start();
+        starting = venc_start(watch.starts == 1);
       }
       next = wbn_now_us() + (ok < 0 ? kRetryUs : kCheckUs);  // from the sync's end: a venc that hangs is not asked back to back
     }
