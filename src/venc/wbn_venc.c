@@ -16,7 +16,12 @@
 //   any start; outside that, the sensor mode is never touched.
 // - A venc that does not answer is asked again every kRetryUs; a write it
 //   refuses waits for the next read-back, and is logged once.
+// - The watchdog (venc_rule.h, venc_watch): a venc that died is started
+//   again with its init script, its log's tail kept in <log>.died before
+//   the first start of a run (the start empties the log). The start runs
+//   beside the loop and is reaped by it; its output goes to stderr.
 #define _GNU_SOURCE  // ppoll
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
@@ -28,6 +33,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -57,12 +63,14 @@ static int venc_value(const struct sockaddr_in* venc, const char* field, long* o
 }
 
 static int refusing;  // a refusal has been logged since venc last had it all
+static venc_watch watch;
 
 // One `api` ("/api/v1/live/set", "/api/v1/set") of `set` ("a=1&b=2").
 // 1: taken; 0: refused; -1: no answer.
 static int venc_set(const struct sockaddr_in* venc, const char* api, const char* set) {
   char q[160], b[512];
   snprintf(q, sizeof q, "%s?%s", api, set);
+  if (!strcmp(api, "/api/v1/set")) watch.asked_us = wbn_now_us();  // a set restarts venc, which may drop its answer
   if (!wbn_http_get(venc, q, b, sizeof b)) return -1;
   if (strstr(b, "\"ok\":true")) {
     printf("{\"ev\":\"set\",\"q\":\"%s\"}\n", set);
@@ -168,6 +176,81 @@ static int venc_sync(const struct sockaddr_in* venc, const venc_rule* r) {
   return ok;
 }
 
+// venc's files, the same on every backend but the log's place. Under
+// --root in the tests.
+static const char* root = "";
+#define kVencInit "/etc/init.d/S95waybeam"
+#define kVencPidfile "/var/run/waybeam.pid"  // the CV610's start only, so far
+static const char* const kVencLogs[] = {"/var/run/waybeam.log" /* CV610 */, "/tmp/waybeam.log" /* Star6E, Maruko */};
+
+static const char* rooted(const char* path, char* b, size_t cap) {
+  return (size_t)snprintf(b, cap, "%s%s", root, path) < cap ? b : "";
+}
+
+// A venc process: the daemon, or either side of its restart (venc's names).
+static int venc_running(void) {
+  DIR* d = opendir("/proc");
+  if (!d) return 1;  // cannot tell: never start a second one
+  int found = 0;
+  for (struct dirent* e; !found && (e = readdir(d));) {
+    if (e->d_name[0] < '1' || e->d_name[0] > '9') continue;
+    char path[300], comm[32] = "";
+    snprintf(path, sizeof path, "/proc/%s/comm", e->d_name);
+    FILE* f = fopen(path, "r");
+    if (!f) continue;  // gone meanwhile
+    if (fgets(comm, sizeof comm, f))
+      found = !strcmp(comm, "waybeam\n") || !strcmp(comm, "waybeam-resp\n") || !strcmp(comm, "waybeam-wd\n");
+    fclose(f);
+  }
+  closedir(d);
+  return found;
+}
+
+// The last 64 KB of each venc log there is, into <log>.died.
+static void keep_logs(void) {
+  for (size_t i = 0; i < sizeof kVencLogs / sizeof *kVencLogs; i++) {
+    char src[256], dst[264];
+    rooted(kVencLogs[i], src, sizeof src);
+    const int in = open(src, O_RDONLY | O_CLOEXEC);
+    if (in < 0) continue;
+    snprintf(dst, sizeof dst, "%s.died", src);
+    const int out = open(dst, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    const off_t end = lseek(in, 0, SEEK_END);
+    if (out >= 0 && end >= 0 && lseek(in, end > 65536 ? end - 65536 : 0, SEEK_SET) >= 0) {
+      char b[4096];
+      for (ssize_t n; (n = read(in, b, sizeof b)) > 0;)
+        if (write(out, b, (size_t)n) != n) break;
+    }
+    if (out >= 0) close(out);
+    close(in);
+  }
+}
+
+// Starts venc with its init script, without waiting for it; the dead venc's
+// log first, on the first start of a run (later ones would keep a failed
+// start's). The pid, or -1.
+static pid_t venc_start(int first) {
+  char init[256];
+  rooted(kVencInit, init, sizeof init);
+  const pid_t p = fork();
+  if (p == 0) {  // venc must not inherit wbn_venc's blocked signals, its ignored SIGPIPE or its session
+    if (first) keep_logs();  // here, off the loop
+    sigset_t none;
+    sigemptyset(&none);
+    sigprocmask(SIG_SETMASK, &none, NULL);
+    signal(SIGPIPE, SIG_DFL);
+    setsid();
+    const int null = open("/dev/null", O_RDONLY);
+    if (null > STDIN_FILENO) dup2(null, STDIN_FILENO), close(null);
+    dup2(STDERR_FILENO, STDOUT_FILENO);  // stdout is the counters; the script's lines go to the log
+    execl(init, init, "start", (char*)NULL);
+    fprintf(stderr, "wbn_venc: %s: %s\n", init, strerror(errno));
+    _exit(127);
+  }
+  if (p < 0) fprintf(stderr, "wbn_venc: fork: %s\n", strerror(errno));
+  return p;
+}
+
 static void usage(void) {
   fprintf(stderr,
           "usage: wbn_venc [--fec-auto [--fec-hold-s N]] [--statement @NAME] [--venc ADDR:PORT] [--state DIR]\n"
@@ -176,7 +259,8 @@ static void usage(void) {
           "  --fec-hold-s N     that hold-off, 1..3600 s (default 10)\n"
           "  --statement @NAME  the abstract socket now_link sends its statement to (default " NOW_STATEMENT_SOCKET ")\n"
           "  --venc ADDR:PORT   venc's HTTP API (default 127.0.0.1:80)\n"
-          "  --state DIR        where venc's sensor mode is kept through the range mode (default " NOW_STATE_DIR ")\n");
+          "  --state DIR        where venc's sensor mode is kept through the range mode (default " NOW_STATE_DIR ")\n"
+          "  --root DIR         (tests) look for venc's init script, pidfile and logs under DIR\n");
 }
 
 int main(int argc, char** argv) {
@@ -200,6 +284,7 @@ int main(int argc, char** argv) {
     else if (!strcmp(a, "--statement")) name = argv[++i];
     else if (!strcmp(a, "--venc")) venc_arg = argv[++i];
     else if (!strcmp(a, "--state")) state_dir = argv[++i];
+    else if (!strcmp(a, "--root")) root = argv[++i];
     else return usage(), 2;
   }
   struct sockaddr_in venc;
@@ -230,16 +315,35 @@ int main(int argc, char** argv) {
   uint64_t last = 0;  // the last statement
   int heard = 0;      // a statement within kStaleUs: now_link runs
   int answered = 1;   // the last read-back reached venc: one log line per outage
+  pid_t starting = 0; // the watchdog's venc start, until reaped
   while (!wbn_stop) {
+    int status;
+    const pid_t reaped = starting > 0 ? waitpid(starting, &status, WNOHANG) : 0;
+    if (reaped > 0)
+      fprintf(stderr, "wbn_venc: %s start ended: %s %d\n", kVencInit, WIFEXITED(status) ? "exit" : "signal",
+              WIFEXITED(status) ? WEXITSTATUS(status) : WTERMSIG(status));
+    if (reaped > 0 || (reaped < 0 && errno == ECHILD)) starting = 0;  // ECHILD: reaped elsewhere
     const uint64_t now = wbn_now_us();
     if (heard && now - last >= kStaleUs) {
       heard = 0;
+      watch.gone_us = 0;  // no looks meanwhile: the 5 s starts over
       fprintf(stderr, "wbn_venc: no statement for %u ms: venc left alone\n", kStaleUs / 1000);
     }
     if (heard && now >= next) {
       const int ok = venc_sync(&venc, &r);
       if ((ok >= 0) != answered) fprintf(stderr, "wbn_venc: venc at %s %s\n", venc_arg, ok >= 0 ? "answers again" : "does not answer");
       answered = ok >= 0;
+      char path[256];
+      const int pidfile = !access(rooted(kVencPidfile, path, sizeof path), F_OK);
+      watch.pidfile_seen |= pidfile;
+      if (ok >= 0) watch.gone_us = 0, watch.starts = 0;
+      else if (starting <= 0 && venc_watch_tick(&watch, pidfile, wbn_now_us(), venc_running)) {
+        fprintf(stderr, "wbn_venc: no venc process for %d s: starting it (%s; start %d of %d until venc answers)\n",
+                kVencGoneS, pidfile ? "its pidfile is there" : "it was asked to restart", watch.starts, kVencStartsMax);
+        printf("{\"ev\":\"venc_start\"}\n");
+        fflush(stdout);
+        starting = venc_start(watch.starts == 1);
+      }
       next = wbn_now_us() + (ok < 0 ? kRetryUs : kCheckUs);  // from the sync's end: a venc that hangs is not asked back to back
     }
     struct pollfd p = {fd, POLLIN, 0};

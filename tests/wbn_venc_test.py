@@ -100,10 +100,24 @@ def main():
     err = tempfile.TemporaryFile(mode="w+")
     state = tempfile.TemporaryDirectory()
     kept = os.path.join(state.name, "venc_mode")
+    # venc's files under --root: its init script (a stand-in that notes its
+    # start and the signals it got blocked: Python, since dash clears the
+    # mask it inherits), pidfile and log; never the host's.
+    root = tempfile.TemporaryDirectory()
+    for d in ("etc/init.d", "var/run", "tmp"):
+        os.makedirs(os.path.join(root.name, d))
+    init = os.path.join(root.name, "etc/init.d/S95waybeam")
+    started = os.path.join(root.name, "started")
+    pidfile = os.path.join(root.name, "var/run/waybeam.pid")
+    with open(init, "w") as f:
+        f.write("#!%s\nimport sys\nwith open(%r, 'a') as f:\n"
+                "    f.write([l for l in open('/proc/self/status') if l.startswith('SigBlk')][0] + sys.argv[1] + '\\n')\n" %
+                (sys.executable, started))
+    os.chmod(init, 0o755)
 
     def start():
         return subprocess.Popen([sys.argv[1], "--fec-auto", "--fec-hold-s", "1", "--statement", name, "--venc",
-                                 "127.0.0.1:%d" % srv.server_port, "--state", state.name],
+                                 "127.0.0.1:%d" % srv.server_port, "--state", state.name, "--root", root.name],
                                 stdout=subprocess.DEVNULL, stderr=err)
     p = start()
 
@@ -234,6 +248,61 @@ def main():
         check("hand-set 1, range, back: 1 again",
               until(lambda: statement(1, 4000) or venc["sensor.mode"] == 6) and
               until(lambda: statement(1, 8000) or venc["sensor.mode"] == 1))
+        # The watchdog. venc dead (no answer, and no process named as venc's):
+        # with its pidfile there, started with its init script after 5 s, its
+        # log's tail kept first, and with no signal blocked (venc's restart
+        # and stop are signals).
+        def starts():
+            try:
+                with open(started) as f:
+                    return f.read().count("start\n")
+            except FileNotFoundError:
+                return 0
+
+        def restart():
+            nonlocal p
+            p.terminate()
+            p.wait(timeout=5)
+            p = start()
+        restart()
+        open(pidfile, "w").close()
+        with open(os.path.join(root.name, "var/run/waybeam.log"), "w") as f:
+            f.write("last words\n")
+        answering = False
+        t0 = time.time()
+        check("dead with its pidfile: started once, after 5 s",
+              until(lambda: statement(1, 8000) or starts() == 1, 8.0) and time.time() - t0 >= 4.5 and
+              not until(lambda: statement(1, 8000) or starts() > 1, 1.5))
+        with open(started) as f:
+            blk = [line.split(":")[1] for line in f if line.startswith("SigBlk")]
+        check("the start has no signal blocked (wbn_venc's are)", blk and int(blk[0], 16) == 0)
+        with open(os.path.join(root.name, "var/run/waybeam.log.died")) as f:
+            check("venc's log kept first", f.read() == "last words\n")
+        check("the start's end logged", until(lambda: statement(1, 8000) or log_lines("start ended: exit 0") == 1))
+        # A venc process there (a restart's other side, or a hand-run venc): never.
+        restart()
+        fake = os.path.join(root.name, "waybeam")
+        with open("/bin/sleep", "rb") as a, open(fake, "wb") as b:
+            b.write(a.read())
+        os.chmod(fake, 0o755)
+        held = subprocess.Popen([fake, "12"])
+        n = starts()
+        check("a venc process there: not started", not until(lambda: statement(1, 8000) or starts() > n, 9.0))
+        held.terminate()
+        held.wait()
+        # No pidfile (a stop, or a Star6E/Maruko start), but wbn_venc asked
+        # venc to restart (the range mode's pin) and it never came back: started.
+        os.unlink(pidfile)
+        answering = True
+        restart()
+        venc["sensor.mode"] = -1
+        check("range pin asked for", until(lambda: statement(1, 4000) or venc["sensor.mode"] == 6))
+        answering = False
+        n = starts()
+        # (the next read-back is 10 s after the pin, then 5 s without venc)
+        check("dead after its pin, no pidfile: started",
+              until(lambda: statement(1, 4000) or starts() > n, 18.0))
+        answering = True
     finally:
         p.terminate()
         check("stops on SIGTERM", p.wait(timeout=5) == 0)
