@@ -108,38 +108,30 @@ static inline int venc_pick_mode(const venc_mode* m, size_t n, int from) {
   return -1;
 }
 
-// The watchdog (D40, 2026-12-05): venc restarts itself in a new process
-// (fork+exec) on a sensor-mode pin, and nothing watches the new one, so a
-// venc that dies there stays dead. wbn_venc starts it again when, while it
-// does not answer, no venc process (waybeam, waybeam-resp, waybeam-wd) has
-// run for kVencGoneS, and venc should be running: its pidfile is there (the
-// CV610's start writes it, its stop removes it, so a stop is told from a
-// death), or wbn_venc asked venc for a restart less than kVencAskedS ago (the
-// Star6E and Maruko starts write none). At most one start per kVencStartS,
-// and kVencStartsMax until venc answers again (a venc that cannot start is
-// not started forever). It never kills: a venc that runs but does not
-// answer is left alone.
+// The watchdog (ARCHITECTURE D40, 2026-12-05): while venc does not answer,
+// start it once no venc process has run for kVencGoneS, if venc should run
+// (its pidfile is there, or wbn_venc asked for a restart under kVencAskedS
+// ago); one start per kVencStartS, kVencStartsMax until venc answers again.
 enum { kVencGoneS = 5, kVencAskedS = 60, kVencStartS = 30, kVencStartsMax = 3 };
 
 typedef struct {
-  uint64_t gone_us;     // since when no venc process has run; 0: one runs
+  uint64_t gone_us;     // since when no venc process has run; 0: one runs, or not looked
   uint64_t asked_us;    // wbn_venc's last restart of venc (/api/v1/set); 0: none
   uint64_t started_us;  // the watchdog's last start; 0: none
   int starts;           // starts since venc last answered (the caller zeroes it then)
 } venc_watch;
 
-// One look while venc does not answer: is a venc process running, is its
-// pidfile there. 1: start venc now.
-static inline int venc_watch_tick(venc_watch* w, int running, int pidfile, uint64_t now_us) {
+// One look while venc does not answer. `running` (a /proc scan) is asked
+// only when a start could follow. 1: start venc now.
+static inline int venc_watch_tick(venc_watch* w, int pidfile, uint64_t now_us, int (*running)(void)) {
   const uint64_t s = 1000000u;
-  if (running) return w->gone_us = 0, 0;
+  const int wanted = pidfile || (w->asked_us && now_us - w->asked_us < kVencAskedS * s);
+  if (!wanted || w->starts >= kVencStartsMax || (w->started_us && now_us - w->started_us < kVencStartS * s) || running())
+    return w->gone_us = 0, 0;
   if (!w->gone_us) w->gone_us = now_us ? now_us : 1;
   if (now_us - w->gone_us < kVencGoneS * s) return 0;
-  if (!pidfile && !(w->asked_us && now_us - w->asked_us < kVencAskedS * s)) return 0;
-  if (w->started_us && now_us - w->started_us < kVencStartS * s) return 0;
-  if (w->starts >= kVencStartsMax) return 0;
   w->starts++;
-  w->started_us = now_us ? now_us : 1;
+  w->started_us = now_us;
   w->gone_us = 0;
   return 1;
 }

@@ -232,9 +232,9 @@ static void keep_logs(void) {
 static pid_t venc_start(int first) {
   char init[256];
   rooted(kVencInit, init, sizeof init);
-  if (first) keep_logs();
   const pid_t p = fork();
   if (p == 0) {  // venc must not inherit wbn_venc's blocked signals, its ignored SIGPIPE or its session
+    if (first) keep_logs();  // here, off the loop
     sigset_t none;
     sigemptyset(&none);
     sigprocmask(SIG_SETMASK, &none, NULL);
@@ -332,14 +332,12 @@ int main(int argc, char** argv) {
       const int ok = venc_sync(&venc, &r);
       if ((ok >= 0) != answered) fprintf(stderr, "wbn_venc: venc at %s %s\n", venc_arg, ok >= 0 ? "answers again" : "does not answer");
       answered = ok >= 0;
-      char pidfile[256];
+      char path[256];
+      const int pidfile = ok < 0 && starting <= 0 && !access(rooted(kVencPidfile, path, sizeof path), F_OK);
       if (ok >= 0) watch.gone_us = 0, watch.starts = 0;
-      else if (starting <= 0 &&
-               venc_watch_tick(&watch, venc_running(), !access(rooted(kVencPidfile, pidfile, sizeof pidfile), F_OK), wbn_now_us())) {
-        fprintf(stderr, "wbn_venc: no venc process for %d s: starting it (%s, start %d of %d)\n", kVencGoneS,
-                access(pidfile, F_OK) ? "it was asked to restart" : "its pidfile is there", watch.starts, kVencStartsMax);
-        if (watch.starts == kVencStartsMax)
-          fprintf(stderr, "wbn_venc: the last start until venc answers again\n");
+      else if (starting <= 0 && venc_watch_tick(&watch, pidfile, wbn_now_us(), venc_running)) {
+        fprintf(stderr, "wbn_venc: no venc process for %d s: starting it (%s; start %d of %d until venc answers)\n",
+                kVencGoneS, pidfile ? "its pidfile is there" : "it was asked to restart", watch.starts, kVencStartsMax);
         printf("{\"ev\":\"venc_start\"}\n");
         fflush(stdout);
         starting = venc_start(watch.starts == 1);
