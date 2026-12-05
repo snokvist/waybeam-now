@@ -109,9 +109,11 @@ static inline int venc_pick_mode(const venc_mode* m, size_t n, int from) {
 }
 
 // The watchdog (ARCHITECTURE D40, 2026-12-05): while venc does not answer,
-// start it once no venc process has run for kVencGoneS, if venc should run
-// (its pidfile is there, or wbn_venc asked for a restart under kVencAskedS
-// ago); one start per kVencStartS, kVencStartsMax until venc answers again.
+// start it once no venc process has run for kVencGoneS, if venc should run:
+// its pidfile is there, the watchdog started it and it has not answered since
+// (a failed start removes the pidfile), or wbn_venc asked for a restart under
+// kVencAskedS ago and has never seen a pidfile (an init script without one).
+// One start per kVencStartS, kVencStartsMax until venc answers again.
 enum { kVencGoneS = 5, kVencAskedS = 60, kVencStartS = 30, kVencStartsMax = 3 };
 
 typedef struct {
@@ -119,13 +121,14 @@ typedef struct {
   uint64_t asked_us;    // wbn_venc's last restart of venc (/api/v1/set); 0: none
   uint64_t started_us;  // the watchdog's last start; 0: none
   int starts;           // starts since venc last answered (the caller zeroes it then)
+  int pidfile_seen;     // venc's init script writes one: an ask then means nothing
 } venc_watch;
 
 // One look while venc does not answer. `running` (a /proc scan) is asked
 // only when a start could follow. 1: start venc now.
 static inline int venc_watch_tick(venc_watch* w, int pidfile, uint64_t now_us, int (*running)(void)) {
   const uint64_t s = 1000000u;
-  const int wanted = pidfile || (w->asked_us && now_us - w->asked_us < kVencAskedS * s);
+  const int wanted = pidfile || w->starts || (!w->pidfile_seen && w->asked_us && now_us - w->asked_us < kVencAskedS * s);
   if (!wanted || w->starts >= kVencStartsMax || (w->started_us && now_us - w->started_us < kVencStartS * s) || running())
     return w->gone_us = 0, 0;
   if (!w->gone_us) w->gone_us = now_us ? now_us : 1;

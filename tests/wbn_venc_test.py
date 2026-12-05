@@ -250,8 +250,8 @@ def main():
               until(lambda: statement(1, 8000) or venc["sensor.mode"] == 1))
         # The watchdog. venc dead (no answer, and no process named as venc's):
         # with its pidfile there, started with its init script after 5 s, its
-        # log's tail kept first, and with no signal blocked and SIGPIPE not
-        # ignored (venc's restart and stop are signals).
+        # log's tail kept first, and with no signal blocked (venc's restart
+        # and stop are signals).
         def starts():
             try:
                 with open(started) as f:
@@ -285,9 +285,9 @@ def main():
         with open("/bin/sleep", "rb") as a, open(fake, "wb") as b:
             b.write(a.read())
         os.chmod(fake, 0o755)
-        held = subprocess.Popen([fake, "8"])
+        held = subprocess.Popen([fake, "12"])
         n = starts()
-        check("a venc process there: not started", not until(lambda: statement(1, 8000) or starts() > n, 6.5))
+        check("a venc process there: not started", not until(lambda: statement(1, 8000) or starts() > n, 9.0))
         held.terminate()
         held.wait()
         # No pidfile (a stop, or a Star6E/Maruko start), but wbn_venc asked

@@ -318,14 +318,15 @@ int main(int argc, char** argv) {
   pid_t starting = 0; // the watchdog's venc start, until reaped
   while (!wbn_stop) {
     int status;
-    if (starting > 0 && waitpid(starting, &status, WNOHANG) == starting) {
+    const pid_t reaped = starting > 0 ? waitpid(starting, &status, WNOHANG) : 0;
+    if (reaped > 0)
       fprintf(stderr, "wbn_venc: %s start ended: %s %d\n", kVencInit, WIFEXITED(status) ? "exit" : "signal",
               WIFEXITED(status) ? WEXITSTATUS(status) : WTERMSIG(status));
-      starting = 0;
-    }
+    if (reaped > 0 || (reaped < 0 && errno == ECHILD)) starting = 0;  // ECHILD: reaped elsewhere
     const uint64_t now = wbn_now_us();
     if (heard && now - last >= kStaleUs) {
       heard = 0;
+      watch.gone_us = 0;  // no looks meanwhile: the 5 s starts over
       fprintf(stderr, "wbn_venc: no statement for %u ms: venc left alone\n", kStaleUs / 1000);
     }
     if (heard && now >= next) {
@@ -333,7 +334,8 @@ int main(int argc, char** argv) {
       if ((ok >= 0) != answered) fprintf(stderr, "wbn_venc: venc at %s %s\n", venc_arg, ok >= 0 ? "answers again" : "does not answer");
       answered = ok >= 0;
       char path[256];
-      const int pidfile = ok < 0 && starting <= 0 && !access(rooted(kVencPidfile, path, sizeof path), F_OK);
+      const int pidfile = !access(rooted(kVencPidfile, path, sizeof path), F_OK);
+      watch.pidfile_seen |= pidfile;
       if (ok >= 0) watch.gone_us = 0, watch.starts = 0;
       else if (starting <= 0 && venc_watch_tick(&watch, pidfile, wbn_now_us(), venc_running)) {
         fprintf(stderr, "wbn_venc: no venc process for %d s: starting it (%s; start %d of %d until venc answers)\n",
