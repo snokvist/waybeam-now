@@ -256,7 +256,7 @@ document.getElementById("mdbtn").onclick=async()=>{
  mdUntil=Date.now()+2000;};
 fetch("/scan",{cache:"no-store"}).then(r=>r.json()).then(r=>{   // the channels and the modes' caps, from the link (kChannels, kModes)
  document.getElementById("mvch").innerHTML=(r.chs||[]).map(c=>`<option>${+c}</option>`).join("");
- document.getElementById("mdk").innerHTML=(r.caps||[]).map(c=>`<option value="${+c}">${c/1000} Mbit/s</option>`).join("");}).catch(()=>{});
+ document.getElementById("mdk").innerHTML=(r.caps||[]).map(c=>c==="auto"?`<option value="auto">Auto</option>`:`<option value="${+c}">${c/1000} Mbit/s</option>`).join("");}).catch(()=>{});
 window.addEventListener("resize",draw);
 poll();
 </script></body></html>

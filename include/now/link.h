@@ -52,10 +52,15 @@ struct Mode {
   uint32_t cap_kbps;
   uint8_t floor, video_floor, video;
 };
+// D46: auto (NOW_MODE_AUTO) has no cap or video rate of its own: they are
+// its rung's (now_rungs), and its floor and blind video are MCS1 as in the
+// range mode.
 inline constexpr Mode kModes[] = {{NOW_CAP_8_KBPS, 2, 2, 4},
                                   {NOW_CAP_12_KBPS, 2, 3, 4},
-                                  {NOW_CAP_4_KBPS, 1, 1, 1}};  // the caps also in packaging/www (settings, dashboard.html) and in ground apps' mode lists
+                                  {NOW_CAP_4_KBPS, 1, 1, 1},
+                                  {0, 1, 1, 1}};  // the caps also in packaging/www (settings, dashboard.html) and in ground apps' mode lists
 inline constexpr uint8_t kNumModes = std::size(kModes);
+static_assert(NOW_MODE_AUTO == kNumModes - 1);
 
 struct Handover {
   Stream stream = Stream::Video;
@@ -118,12 +123,22 @@ class Link {
   uint64_t cmd_due_ms(uint64_t now_ms) const { return cmd_pending(now_ms) ? std::max(cmd_next_ms_, now_ms) : 0; }
 
   // D39 (camera): the mode, from the next frame on. False: not a mode.
+  // Auto starts on its lowest rung.
   bool set_mode(uint8_t mode) {
     if (mode >= kNumModes) return false;
+    if (mode != mode_) rung_ = 0;
     mode_ = mode;
     return true;
   }
   uint8_t mode() const { return mode_; }
+  // D46 (camera, auto): the rung, an index into now_rungs, from the next
+  // frame on. The link never picks one itself. False: not a rung, or not auto.
+  bool set_rung(uint8_t rung) {
+    if (mode_ != NOW_MODE_AUTO || rung >= NOW_RUNGS) return false;
+    rung_ = rung;
+    return true;
+  }
+  uint8_t rung() const { return rung_; }
   // The cap of the mode in the peer's last link header, a camera's; 0 before
   // any frame of it, or for a mode this build has not. Untagged, like video
   // (D28): a ground's rates follow it (D44), and a forged header moves them
@@ -206,12 +221,14 @@ class Link {
     s.capacity_kbps = cap_kbps();
     s.queue_ms = q_.video_age_ms(now_ms);
     s.expired = uint32_t(q_.stats().expired[1]);
+    s.mode = mode_;
     return s;
   }
 
-  uint32_t cap_kbps() const { return kModes[mode_].cap_kbps; }  // D14, D39
-  // The video rate while up: the mode's (D45).
-  uint8_t video_mcs() const { return rates().video; }
+  // D14, D39; in auto its rung's (D46).
+  uint32_t cap_kbps() const { return mode_ == NOW_MODE_AUTO ? now_rungs[rung_].cap_kbps : kModes[mode_].cap_kbps; }
+  // The video rate while up: the mode's (D45); a camera's in auto, its rung's (D46).
+  uint8_t video_mcs() const { return c_.role == 0 && mode_ == NOW_MODE_AUTO ? now_rungs[rung_].mcs : rates().video; }
   // Receipts, control and commands (D16, D44); the RC slot one below (D32).
   uint8_t floor_mcs() const { return rates().floor; }
   uint32_t peer_nonce() const { return peer_nonce_; }  // 0: unknown, or the peer holds no PSK
@@ -267,6 +284,7 @@ class Link {
   uint8_t cmd_ = 0, cmd_arg_ = 0;  // the command announced (kCmdJump, kCmdMode) and its channel or mode; 0: none
   uint64_t cmd_until_ms_ = 0, cmd_next_ms_ = 0;
   uint8_t mode_;  // D39: this end's mode; a ground's stays 0
+  uint8_t rung_ = 0;  // D46: auto's rung (a camera's)
   uint8_t peer_mode_ = 0xFF;  // the mode in the peer's last link header (D39, D44); 0xFF: none heard yet
 };
 

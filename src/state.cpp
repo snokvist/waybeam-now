@@ -123,11 +123,18 @@ std::optional<uint8_t> parse_channel(const std::string& text) {
 
 std::optional<uint8_t> parse_cap(const std::string& text) {
   const auto t = value_of(text);
+  if (t && *t == "auto") return NOW_MODE_AUTO;  // D46
   const auto v = t ? whole_number(*t, 10) : std::nullopt;
-  for (uint8_t m = 0; v && m < kNumModes; m++)
+  for (uint8_t m = 0; v && *v && m < kNumModes; m++)
     if (kModes[m].cap_kbps == *v) return m;
   return std::nullopt;
 }
+
+std::string mode_text(uint8_t mode) {
+  return mode == NOW_MODE_AUTO ? "auto" : std::to_string(kModes[mode].cap_kbps);
+}
+
+std::string mode_json(uint8_t mode) { return mode == NOW_MODE_AUTO ? "\"auto\"" : mode_text(mode); }
 
 std::optional<uint16_t> read_link_id(const std::string& dir, bool* bad) {
   return read_value<uint16_t>(dir, "link_id", parse_link_id, bad);
@@ -149,7 +156,7 @@ bool write_channel(const std::string& dir, uint8_t ch, std::string* err) {
 }
 
 bool write_mode(const std::string& dir, uint8_t mode, std::string* err) {
-  return write_file(dir, "cap", std::to_string(kModes[mode].cap_kbps) + "\n", err);
+  return write_file(dir, "cap", mode_text(mode) + "\n", err);
 }
 
 bool write_pick(const std::string& dir, uint8_t ch, uint16_t id, std::string* err) {

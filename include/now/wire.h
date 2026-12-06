@@ -273,22 +273,24 @@ struct Statement {
   uint32_t capacity_kbps = 0;
   uint32_t queue_ms = 0;
   uint32_t expired = 0;
+  uint8_t mode = 0;  // the sender's mode (link.h kModes); NOW_MODE_UNKNOWN from a version 1 statement
 };
 
 inline void encode_statement(const Statement& s, uint8_t* out) {
   out[0] = 0x57;
   out[1] = 0x4E;
-  out[2] = 1;
+  out[2] = 2;
   out[3] = s.link_up ? 1 : 0;
   put_le32(out + 4, s.capacity_kbps);
   put_le32(out + 8, s.queue_ms);
   put_le32(out + 12, s.expired);
+  out[16] = s.mode;
 }
 
 inline std::optional<Statement> decode_statement(const uint8_t* p, size_t len) {
   now_statement c;  // the one reader, shared with wbn_venc (now/statement.h)
   if (!now_statement_decode(p, len, &c)) return std::nullopt;
-  return Statement{c.link_up == 1, c.capacity_kbps, c.queue_ms, c.expired};
+  return Statement{c.link_up == 1, c.capacity_kbps, c.queue_ms, c.expired, c.mode};
 }
 
 // ---- D32, D39: the link commands (WIRE §4) -----------------------------------

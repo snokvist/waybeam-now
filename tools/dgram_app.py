@@ -70,12 +70,13 @@ elif a.mode == "stmt":
             p = s.recv(64)
         except socket.timeout:
             continue
-        if len(p) != 16 or p[:3] != b"\x57\x4e\x01":
+        if (len(p), p[:3]) not in ((16, b"\x57\x4e\x01"), (17, b"\x57\x4e\x02")):
             print(json.dumps({"ev": "bad_statement", "len": len(p)}))
             continue
         cap, q, exp = struct.unpack_from("<III", p, 4)
         print(json.dumps({"ev": "stmt", "t": round(time.monotonic() - t0, 3), "link": p[3],
-                          "capacity_kbps": cap, "queue_ms": q, "expired": exp}), flush=True)
+                          "capacity_kbps": cap, "queue_ms": q, "expired": exp,
+                          "mode": p[16] if len(p) == 17 else None}), flush=True)
     unlink(a.path)
 else:
     try:

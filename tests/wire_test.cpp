@@ -226,19 +226,28 @@ int main() {
     CHECK(split_bad == 0);
   }
 
-  // Statement: up, 8000 kbit/s, 3 ms queue, 12 expired.
+  // Statement v2: up, 8000 kbit/s, 3 ms queue, 12 expired, the auto mode (D46).
   {
     Statement s;
     s.link_up = true;
     s.capacity_kbps = 8000;
     s.queue_ms = 3;
     s.expired = 12;
+    s.mode = NOW_MODE_AUTO;
     std::vector<uint8_t> b(kStatementLen);
     encode_statement(s, b.data());
-    CHECK(eq(b, {0x57, 0x4E, 0x01, 0x01, 0x40, 0x1F, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x0C, 0x00, 0x00, 0x00}));
+    CHECK(eq(b, {0x57, 0x4E, 0x02, 0x01, 0x40, 0x1F, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x0C, 0x00, 0x00, 0x00, 0x03}));
     auto d = decode_statement(b.data(), b.size());
-    CHECK(d && d->link_up && d->capacity_kbps == 8000 && d->queue_ms == 3 && d->expired == 12);
-    b[2] = 2;
+    CHECK(d && d->link_up && d->capacity_kbps == 8000 && d->queue_ms == 3 && d->expired == 12 && d->mode == NOW_MODE_AUTO);
+    // An older now_link's version 1, 16 bytes: read, with no mode.
+    std::vector<uint8_t> v1(b.begin(), b.end() - 1);
+    v1[2] = 1;
+    d = decode_statement(v1.data(), v1.size());
+    CHECK(d && d->capacity_kbps == 8000 && d->mode == NOW_MODE_UNKNOWN);
+    CHECK(!decode_statement(b.data(), b.size() - 1));  // version 2 cut short
+    v1[2] = 2;
+    CHECK(!decode_statement(v1.data(), v1.size()));
+    b[2] = 3;
     CHECK(!decode_statement(b.data(), b.size()));  // unknown version
   }
 
