@@ -144,6 +144,8 @@ class Link {
   // (D28): a ground's rates follow it (D44), and a forged header moves them
   // only until the camera's next frame.
   uint32_t peer_cap_kbps() const { return peer_mode_ < kNumModes ? kModes[peer_mode_].cap_kbps : 0; }
+  // The mode in the peer's last link header; 0xFF before any frame of it.
+  uint8_t peer_mode() const { return peer_mode_; }
 
   // What to hand over now, if anything: a due command, then RC (paced, one
   // below the floor, always to the group address, its own counter), then

@@ -342,6 +342,10 @@ in plain C is `include/now/statement.h`.
 | 12 | 4 | expired | video datagrams dropped at their deadline since start |
 | 16 | 1 | mode | the sender's throughput mode, as in the link header (section 3) |
 
+A version 1 reader (a `wbn_venc` before D46) drops every version 2
+statement, in any mode, and leaves venc alone: `now_link` and `wbn_venc`
+ship together in the camera bundle.
+
 ## 10. Examples
 
 For codec tests. `link_id` 0x1234.

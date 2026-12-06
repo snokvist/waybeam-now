@@ -1099,6 +1099,9 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       std::copy(c, c + 3, st.auto_from);
       return std::nullopt;
     }
+    // Out of auto and back between two ticks: the link starts again on its
+    // lowest rung (set_mode), and so does the rule.
+    if (st.auto_rule.rung() != st.link.rung()) st.auto_rule = AutoRule{};
     if (now_ms - st.auto_ms < AutoRule::kWindowMs) return std::nullopt;
     AutoWindow w;
     w.up = st.link.sender().link_up(now_ms);
@@ -1304,6 +1307,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       KeyMatch km;
       uint64_t late, ear_only;
       uint32_t cam_cap;  // D39: a camera's own, a ground's camera's (0: not known)
+      bool cam_auto;     // D46: the camera is in auto (a ground knows the mode, not the rung)
       {
         std::lock_guard<std::mutex> lk(st.mu);
         s = st.link.statement(now / 1000);
@@ -1316,9 +1320,11 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         ear_only = st.link.receiver().ear_only();
         can_cmd = o.role == 1 && s.link_up && st.link.keyed();
         cam_cap = o.role == 0 ? st.link.cap_kbps() : st.link.peer_cap_kbps();
+        cam_auto = (o.role == 0 ? st.link.mode() : st.link.peer_mode()) == NOW_MODE_AUTO;
       }
-      char cap_key[24] = "";
+      char cap_key[32] = "";
       if (cam_cap) std::snprintf(cap_key, sizeof cap_key, ",\"cap\":%u", cam_cap);
+      if (cam_auto) std::strncat(cap_key, ",\"auto\":true", sizeof cap_key - std::strlen(cap_key) - 1);
       static const char* const kJumpName[] = {"idle", "armed", "trial"};
       char live[1280];
       std::snprintf(live, sizeof live,
