@@ -2384,7 +2384,7 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - The two units agree within 0.1 Mbit/s on every arm. Per-second extremes over all 36 runs are within 1.02 Mbit/s of each run's mean.
   - The responder's own windows agree with the sender's receipts within 4.3 % (worst on MCS2 and MCS3, where it reads lower); the verdicts below hold on either count.
   - No retry drops; every frame went at its set rate. devourer logged 18 failed register reads (`LIBUSB_ERROR_PIPE`, a DIG tick skipped each time) on `@8-1` and none on `@2-1`. `@2-1` retried its firmware download once at bring-up of MCS3 run 2 (`DLFW: FW ready check failed`), and that run matches its neighbours.
-  - The 18 Mbit/s column is arithmetic on the same runs (operator, 2026-12-06: 18 Mbit/s as the cap on the rates that can sustain it).
+  - The 18 Mbit/s column is arithmetic on the same runs (operator, 2026-12-06: 18 Mbit/s is the top of a ladder where MCS and bitrate rise together, not a cap on every step).
 - **Counterpart:**
   - One sender chip type (two units), one responder, near field, one quiet channel. B1 showed the responder moves MCS3 by about 1 Mbit/s and a channel with about 150 foreign frames a second adds 2–8 points of air.
   - Every MCS5 figure is a floor on what MCS5 carries, so its share is a ceiling.
@@ -2395,4 +2395,18 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - **No step can pass yet:** every step is at or under 55 % from one chip type. MCS1–4 sit at 45–50 %; MCS5 at 3000 bytes is at most 48.4 %; MCS5 at 2200 bytes is at most 54.6 %, 0.4 points from the pass line.
   - MCS1 counted by datagrams instead of bytes (about 51 %, at most 60 %) can cross 55 % but not 70 %.
   - 18 Mbit/s: MCS4 at 2200 bytes would cross the kill line (73 %); MCS5 at 3000 bytes stays under the pass line (at most 54.5 %), and MCS5 at 2200 bytes does not (at most 61.4 %).
+- **Rerun at 12 datagrams a frame** (same day, same rig). The operator set the target to 12 datagrams a frame at 50 fps, which replaces the 1000-a-second figure. Each rung's size is its bitrate ÷ 50 ÷ 12: 600 full-size datagrams a second at every rung. `@2-1` read −43.6 dBm at +4 qdB this time, so it ran at +16 qdB (−40.1 to −40.8 dBm); the +4 run is in `setup/`. Raw logs `…-87a1-12dg-8812bu8-mt7612u/` and `…-87a1-12dg-8812bu2-mt7612u/`, with `reduced.txt`.
+
+  | Arm | `@8-1` | `@2-1` | Expired a second | Step's bitrate | Air share | Ceiling at 55 % | Before (size, share) |
+  |---|---|---|---|---|---|---|---|
+  | MCS1, 833 B | 8.37, 8.37, 8.37 | 8.38, 8.39, 8.40 | about 1990 | 4 000 | 47.6–47.8 % | 4.6 | 900 B, 46.6 % |
+  | MCS2, 1250 B | 12.66, 12.66, 12.65 | 12.68, 12.68, 12.66 | about 1085 | 6 000 | 47.3–47.4 % | 7.0 | 1400 B, 45.1–45.3 % |
+  | MCS3, 1667 B | 17.16, 17.18, 17.16 | 17.20, 17.17, 17.22 | about 565 | 8 000 | 46.5–46.6 % | 9.4 | 1400 B, 49.4–49.5 % |
+  | MCS4, 2500 B | ≥ 25.54, 25.51, 25.50 | ≥ 25.57, 25.55, 25.60 | 0 | 12 000 | at most 46.9–47.1 % | at least 14.0 | 2200 B, 48.6–48.7 % |
+  | MCS5, 3750 B | ≥ 35.51, 35.53, 35.57 | ≥ 35.69, 35.60, 35.63 | 0 | 18 000 | at most 50.4–50.7 % | at least 19.5 | 3000 B, at most 54.3–54.5 % |
+
+  - MCS4 at 2500 bytes now expires nothing, like MCS5, so both are floors on goodput and ceilings on share. 3750 bytes, under the 3800-byte `kMaxPayload`, ran clean.
+  - Airings per frame 1.001–1.006, worst chain 3. The responder's windows agree with the receipts within 5.0 % (again MCS3 reads lowest). 0–0.1 foreign frames a second. devourer logged 17 failed register reads on `@8-1` (8 runs), none on `@2-1`.
+  - Smaller datagrams cost air: MCS1 and MCS2 lose 2–5 % of goodput going down to 833 and 1250 bytes; MCS3–5 gain going up.
+  - **Verdict:** no step is killed; every rung is at most 50.7 % on one chip type, so none passes yet. The top rung, 18 Mbit/s at MCS5, fits with about 4 points to spare under the pass line, where at 3000 bytes it had 0.5.
 - **Docs:** §3's range-mode air (an estimate, 51–56 %) now gives this measured figure, and §3's 2200-byte counterpart names the 8812BU's MCS4 and MCS5 rates. No D row is touched; the ladder and its caps are the operator's.
