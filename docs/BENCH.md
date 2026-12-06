@@ -2358,3 +2358,41 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Not reproduced on demand:** the bad state lasted one whole boot and did not come back after the reboot; how often a boot is bad is not known.
 - **Verdict:** this board's second TX chain can come up unable to send STBC that anything decodes, and stays so until a reboot, while plain frames (the first chain) are fine. The Maruko bundle sends without STBC (D26 as amended).
 
+
+### 2026-12-06 #87 A1: saturated goodput at the auto ladder's steps (RTL8812BU ×2 → MT7612U)
+- **Why:** issue #87 (a proposal, nothing ruled) puts an `auto` mode on a ladder of (MCS, bitrate, datagram) steps. A1 measures each step's air share instead of scaling it from §3: the step's bitrate ÷ the saturated goodput at the step's rate and size.
+- **Adapters:**
+  - senders: RTL8812BU `0bda:b812@8-1` and RTL8812BU `0bda:b812@2-1` (both USB3), with `--tx-report`;
+  - one fixed responder for every run: MT7612U `0e8d:7612@5-1` (ground only, D10).
+  - The 8733BU, 8812EU and 8812CU were not on the host. **This is one sender chip type, two units.**
+  - ch157, 20 MHz, 20 s senders and 25 s responder. The build is PR #88's head `750bd2e` (`now_bench --mcs 1..5`, otherwise main `dc4c5ac`).
+  - Power: responder −64 qdB, sender −28 qdB (`@8-1`) and +4 qdB (`@2-1`, which sits further away). The responder heard the senders at −37.9 to −40.5 dBm and the senders heard its receipts at −30.9 to −41.7 dBm. One power-setting run per unit is kept in `setup/` (same rate at −41.5 and −46.3 dBm).
+- **Channel:** 8 s listens with the MT7612U: ch157 had 0 foreign frames a second (all 8 s), ch36 had 68–351 (about 140 mean). During the 36 runs the responder counted 0–0.1 foreign frames a second.
+- **Raw logs:** `bench/logs/2026-12-06-87a1-chscan/`, `…-87a1-8812bu8-mt7612u/` and `…-87a1-8812bu2-mt7612u/`, three runs per arm (`r0-*` sender, `r1-*` responder). `reduced.txt` in each holds one row per run, from `tools/summarize.py` plus the per-second minimum and maximum.
+- **Numbers**, Mbit/s delivered by the sender's receipts, recounted from the per-second lines (`tools/summarize.py`), three runs per unit:
+
+  | Arm | `@8-1` | `@2-1` | Airings per frame | Worst chain | Step's bitrate | Air share | 18 Mbit/s would need |
+  |---|---|---|---|---|---|---|---|
+  | MCS1, 900 B | 8.58, 8.59, 8.59 | 8.59, 8.58, 8.59 | 1.001–1.002 | 1 | 4 000 | 46.6 % | — (over 100 %) |
+  | MCS2, 1400 B | 13.24, 13.29, 13.26 | 13.28, 13.29, 13.28 | 1.001–1.002 | 3 | 6 000 | 45.1–45.3 % | — |
+  | MCS3, 1400 B | 16.18, 16.16, 16.16 | 16.16, 16.16, 16.17 | 1.001 | 2 | 8 000 | 49.4–49.5 % | — |
+  | MCS4, 2200 B | 24.63, 24.64, 24.67 | 24.66, 24.63, 24.67 | 1.001–1.002 | 4 | 12 000 | 48.6–48.7 % | 73.0–73.1 % |
+  | MCS5, 2200 B | ≥ 29.41, 29.32, 29.34 | ≥ 29.44, 29.42, 29.39 | 1.001–1.004 | 4 | 16 000 | at most 54.3–54.6 % | at most 61.1–61.4 % |
+  | MCS5, 3000 B | ≥ 33.09, 33.04, 33.10 | ≥ 33.06, 33.10, 33.13 | 1.002–1.004 | 2 | 16 000 | at most 48.3–48.4 % | at most 54.3–54.5 % |
+
+  - **Which runs are bound by the air.** MCS1–3 are: the chip expired 718–2056 frames a second at the 68 ms lifetime. MCS4 at 2200 is too, but only just: 40–43 expired a second of 1442 offered. The MCS5 arms expired **none**, so the sender's send call (`sat` sends as fast as it returns, p50 0.57–0.69 ms) may have set the rate, not the air. Their goodput is "at least" and their share "at most".
+  - The two units agree within 0.1 Mbit/s on every arm. Per-second extremes over all 36 runs are within 1.02 Mbit/s of each run's mean.
+  - The responder's own windows agree with the sender's receipts within 4.3 % (worst on MCS2 and MCS3, where it reads lower); the verdicts below hold on either count.
+  - No retry drops; every frame went at its set rate. devourer logged 18 failed register reads (`LIBUSB_ERROR_PIPE`, a DIG tick skipped each time) on `@8-1` and none on `@2-1`. `@2-1` retried its firmware download once at bring-up of MCS3 run 2 (`DLFW: FW ready check failed`), and that run matches its neighbours.
+  - The 18 Mbit/s column is arithmetic on the same runs (operator, 2026-12-06: 18 Mbit/s as the cap on the rates that can sustain it).
+- **Counterpart:**
+  - One sender chip type (two units), one responder, near field, one quiet channel. B1 showed the responder moves MCS3 by about 1 Mbit/s and a channel with about 150 foreign frames a second adds 2–8 points of air.
+  - Every MCS5 figure is a floor on what MCS5 carries, so its share is a ceiling.
+  - The share counts bytes. venc's FEC parity is inside its bitrate target (operator, 2026-12-06), so parity bytes are counted. venc's datagrams are smaller than the step's standard size, though: B13's 715 datagrams a second at 4 Mbit/s average about 700 bytes, not 900. Each datagram carries about 0.3 ms of fixed air (§3), so the range mode's real share at MCS1 is about 51 %. It is 46.6 % counted by bytes, and at most 60 % if each datagram cost a full 900-byte slot (715 of the 1193 a second MCS1 carries). The other steps have no measured datagram rate at 50 fps; B2's 12-mode datagrams were p50 1149 bytes against 2200.
+  - The RC slot (MCS0), receipts and the tunnel add to every step (§3: about 6 %, under 1 % and up to 12 %).
+- **Verdict against A1's line** (pass: at most 55 % on at least three sender chips; kill: over 70 % on a quiet channel):
+  - **No step is killed.** The highest is MCS5 at 2200 bytes, at most 54.6 %.
+  - **No step can pass yet:** every step is at or under 55 % from one chip type. MCS1–4 sit at 45–50 %; MCS5 at 3000 bytes is at most 48.4 %; MCS5 at 2200 bytes is at most 54.6 %, 0.4 points from the pass line.
+  - MCS1 counted by datagrams instead of bytes (about 51 %, at most 60 %) can cross 55 % but not 70 %.
+  - 18 Mbit/s: MCS4 at 2200 bytes would cross the kill line (73 %); MCS5 at 3000 bytes stays under the pass line (at most 54.5 %), and MCS5 at 2200 bytes does not (at most 61.4 %).
+- **Docs:** §3's range-mode air (an estimate, 51–56 %) now gives this measured figure, and §3's 2200-byte counterpart names the 8812BU's MCS4 and MCS5 rates. No D row is touched; the ladder and its caps are the operator's.
