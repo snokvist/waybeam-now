@@ -279,7 +279,7 @@ struct State {
   // D46: a camera in auto. Its rule, and where its window began: the time and
   // the judged counters then.
   AutoRule auto_rule;
-  uint64_t auto_ms = 0, auto_from[4] = {};  // judged delivered, lost, retried; handed
+  uint64_t auto_ms = 0, auto_from[5] = {};  // judged delivered, lost, retried; handed; receipts
   uint64_t rx_delivered[2] = {}, rx_dup = 0, heard = 0;
   uint64_t in_bad = 0;         // empty or oversize datagrams (WIRE §4), or not the --tun-udp app's; not sent
   uint64_t in_stale = 0;       // queued in the kernel before the threads started, dropped
@@ -1092,11 +1092,11 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   // window every AutoRule::kWindowMs and sets the rung and probe the rule
   // answers. True: they changed.
   auto auto_tick = [&](uint64_t now_ms) -> bool {
-    const uint64_t c[4] = {st.judged_delivered, st.judged_lost, st.judged_retried, st.sent[0] + st.sent[1]};  // RC is never judged
+    const uint64_t c[5] = {st.judged_delivered, st.judged_lost, st.judged_retried, st.sent[0] + st.sent[1], st.rcpt_heard};  // RC is never judged
     if (o.role != 0 || st.link.mode() != NOW_MODE_AUTO) {  // the window starts again with auto
       st.auto_rule = AutoRule{};
       st.auto_ms = now_ms;
-      std::copy(c, c + 4, st.auto_from);
+      std::copy(c, c + 5, st.auto_from);
       return false;
     }
     // Out of auto and back between two ticks: the link starts again on its
@@ -1109,8 +1109,9 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     w.lost = uint32_t(c[1] - st.auto_from[1]);
     w.retried = uint32_t(c[2] - st.auto_from[2]);
     w.handed = uint32_t(c[3] - st.auto_from[3]);
+    w.receipts = uint32_t(c[4] - st.auto_from[4]);
     st.auto_ms = now_ms;
-    std::copy(c, c + 4, st.auto_from);
+    std::copy(c, c + 5, st.auto_from);
     const uint8_t r = st.auto_rule.on_window(w, now_ms);
     const bool p = st.auto_rule.probing();
     return (r != st.link.rung() || p != st.link.probing()) && st.link.set_rung(r, p);
@@ -1323,7 +1324,8 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         can_cmd = o.role == 1 && s.link_up && st.link.keyed();
         if (const uint32_t c = o.role == 0 ? st.link.cap_kbps() : st.link.peer_cap_kbps()) cam = ",\"cap\":" + std::to_string(c);
         if ((o.role == 0 ? st.link.mode() : st.link.peer_mode()) == NOW_MODE_AUTO) cam += ",\"auto\":true";
-        if (const uint8_t r = st.link.cam_rung()) cam += ",\"rung\":" + std::to_string(r) + (st.link.cam_probing() ? ",\"probe\":true" : "");
+        // D46: the rung, on a ground its camera's only while the link is up (it holds the last frame's)
+        if (const uint8_t r = o.role == 0 || s.link_up ? st.link.cam_rung() : 0) cam += ",\"rung\":" + std::to_string(r) + (st.link.cam_probing() ? ",\"probe\":true" : "");
       }
       static const char* const kJumpName[] = {"idle", "armed", "trial"};
       char live[1280];

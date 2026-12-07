@@ -73,7 +73,7 @@ int main() {
     CHECK(feed(r, &t, kSevere, 1) == 1 && !r.probing());  // severe: still its own rung
     feed(r, &t, kClean, 1);
     until_probe(r, &t, kClean, 1000);
-    CHECK(feed(r, &t, AutoWindow{true, 0, 0, 0, 180}, 1) == 1 && !r.probing());  // nothing came back
+    CHECK(feed(r, &t, AutoWindow{true, 0, 0, 0, 180, 12}, 1) == 1 && !r.probing());  // nothing came back
     // A small window neither passes nor ends a probe.
     climb(r, &t, 2);
     CHECK(until_probe(r, &t, kClean, 1000) > 0);
@@ -120,15 +120,17 @@ int main() {
     CHECK(feed(r, &t, kClean, kUp - 1) == 1 && feed(r, &t, k7, 1) == 1 && !r.probing());
     CHECK(until_probe(r, &t, kClean, 100) == kUp);  // the clean run started again
   }
-  // Handed to the radio and fewer than half judged: nothing comes back, the
-  // lowest rung. Half or more, judged as usual; few handed, too few to judge.
+  // Handed to the radio and fewer than half judged while the receipts came:
+  // nothing arrived, the lowest rung. Half or more, judged as usual; few
+  // handed, too few to judge; few receipts, a late uplink, not judged.
   {
     AutoRule r;
     uint64_t t = 1000;
     climb(r, &t, 3);  // its clean run starts with the first judged window below
-    CHECK(feed(r, &t, AutoWindow{true, 0, 0, 0, 40}, 5) == 3);
-    CHECK(feed(r, &t, AutoWindow{true, 90, 0, 1, 180}, 1) == 3);
-    CHECK(feed(r, &t, AutoWindow{true, 89, 0, 1, 180}, 1) == 0);
+    CHECK(feed(r, &t, AutoWindow{true, 0, 0, 0, 40, 12}, 5) == 3);
+    CHECK(feed(r, &t, AutoWindow{true, 0, 0, 0, 180, 5}, 5) == 3);
+    CHECK(feed(r, &t, AutoWindow{true, 90, 0, 1, 180, 12}, 1) == 3);
+    CHECK(feed(r, &t, AutoWindow{true, 89, 0, 1, 180, 6}, 1) == 0);
   }
   // Too few frames to judge (a venc pause), or none: neither clean nor bad.
   {

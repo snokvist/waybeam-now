@@ -10,8 +10,10 @@
 //   come after their frames, so it still counts frames sent at the old rate.
 // - A window of fewer than kMinFrames judged frames is neither clean nor bad
 //   (a venc pause; its clean run stands), unless at least kMinFrames were
-//   handed to the radio and fewer than half judged: nothing comes back, as
-//   severe as it gets. One is clean with no loss over 1 % and at most 6 %
+//   handed to the radio and fewer than half judged while kMinReceipts
+//   receipts came (so the ground hears, and says nothing arrived): as severe
+//   as it gets. Without the receipts it is a late uplink, not a blackout.
+//   One is clean with no loss over 1 % and at most 6 %
 //   retried; between 6 and 8 % it holds the rung and the clean run starts
 //   again.
 // - Up in two halves, after the hold-off of clean windows (kUpCleanMs at
@@ -41,13 +43,14 @@ namespace now {
 struct AutoWindow {
   bool up = false;  // the link, at the window's end
   uint32_t delivered = 0, lost = 0, retried = 0;  // summed Judgements
-  uint32_t handed = 0;  // DATA frames handed to the radio in the window
+  uint32_t handed = 0;    // DATA frames handed to the radio in the window
+  uint32_t receipts = 0;  // receipts heard in it
 };
 
 class AutoRule {
  public:
   static constexpr uint64_t kWindowMs = 250;
-  static constexpr uint32_t kMinFrames = 50;
+  static constexpr uint32_t kMinFrames = 50, kMinReceipts = 6;  // a receipt every 25 ms: about 12 a window
   static constexpr uint32_t kLossDownPermille = 10, kRetryDownPermille = 80;       // over: down one
   static constexpr uint32_t kLossSeverePermille = 100, kRetrySeverePermille = 500;  // over: the lowest
   static constexpr uint32_t kRetryCleanPermille = 60;                               // at most: clean
@@ -76,7 +79,7 @@ class AutoRule {
       return rung_;
     }
     const uint64_t sent = uint64_t(w.delivered) + w.lost;
-    const bool blind = w.handed >= kMinFrames && sent * 2 < w.handed;  // handed, and nothing comes back
+    const bool blind = w.handed >= kMinFrames && w.receipts >= kMinReceipts && sent * 2 < w.handed;  // heard, and nothing arrived
     if (sent < kMinFrames && !blind) return rung_;  // too few to judge: neither clean nor bad
     const auto over = [](uint64_t n, uint64_t of, uint32_t permille) { return n * 1000 > permille * of; };
     const bool severe = blind || over(w.lost, sent, kLossSeverePermille) || over(w.retried, w.delivered, kRetrySeverePermille);
