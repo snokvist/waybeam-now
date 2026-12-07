@@ -207,5 +207,30 @@ int main() {
     CHECK(until_step(r, &t, kClean, 100) == kClimb && r.rung() == 1);
     CHECK(until_probe(r, &t, kClean, 100) > 0 && feed(r, &t, kDown, 1) == 0 && !r.probing());
   }
+  // On the lowest rung a bad window steps nowhere: the hold-off a failed
+  // probe doubled stays (only a step down puts it back).
+  {
+    AutoRule r;
+    uint64_t t = 1000;
+    CHECK(until_probe(r, &t, kClean, 100) == kUp && feed(r, &t, kLossy, 1) == 0 && !r.probing());
+    CHECK(feed(r, &t, kClean, 1) == 0 && r.holdoff_ms() == 2 * AutoRule::kUpCleanMs);  // the settle window
+    CHECK(feed(r, &t, kLossy, 1) == 0 && r.holdoff_ms() == 2 * AutoRule::kUpCleanMs);
+  }
+  // cut_short: a window ends early when the link goes down above the lowest
+  // rung, or a probe's window is severe already (a rate that fails costs
+  // pictures); not for a lossy probe window, nor too few frames, nor on the
+  // lowest rung without a probe, nor a severe window outside a probe.
+  {
+    AutoRule r;
+    uint64_t t = 1000;
+    CHECK(!r.cut_short(kDown) && !r.cut_short(kSevere));
+    CHECK(until_probe(r, &t, kClean, 100) == kUp);
+    CHECK(r.cut_short(kDown) && r.cut_short(kSevere) && !r.cut_short(kLossy) && !r.cut_short(kClean));
+    CHECK(!r.cut_short(AutoWindow{true, 20, 10, 0}) && r.cut_short(AutoWindow{true, 0, 0, 0, 60, 6}));
+    r.on_window(kSevere, t += W / 2);  // the short window ends the probe as a full one does
+    CHECK(r.rung() == 0 && !r.probing() && r.holdoff_ms() == 2 * AutoRule::kUpCleanMs);
+    climb(r, &t, 2);
+    CHECK(r.cut_short(kDown) && !r.cut_short(kSevere) && feed(r, &t, kDown, 1) == 0);
+  }
   return check_done("auto_rule");
 }

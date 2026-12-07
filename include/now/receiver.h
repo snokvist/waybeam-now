@@ -129,7 +129,9 @@ class Receiver {
           if (video) seen_[!acker] |= 1;  // video only: control dedupes on its own counter
           highest_ = h.counter;
           unique_++;
-          if (f->retry()) retried_++;
+          // With an ear, `retried` is the acker's: a copy only the ear heard
+          // first would hide the acker's retries from the camera's rule (D46).
+          if (f->retry() && (acker || !video)) retried_++;
         }
         if (!fresh && video) {  // a duplicate still counts as heard (§5)
           // With an ear, below `highest` but never heard (two adapters
@@ -139,6 +141,7 @@ class Receiver {
           const uint32_t d = highest_ - h.counter;
           if (d >= 64 || !h.counter) return drop(v, Drop::Duplicate);
           const bool heard = (seen_[0] | seen_[1]) >> d & 1;
+          if (acker && f->retry() && !(seen_[0] >> d & 1)) retried_++;  // the acker's first copy, as without an ear
           seen_[!acker] |= uint64_t(1) << d;  // this adapter heard it too (ear_only)
           if (heard || !ear_) return drop(v, Drop::Duplicate);
           late_++;

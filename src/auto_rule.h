@@ -25,8 +25,9 @@
 //   how bad the rung is) and doubles the hold-off, as does an up-step that
 //   fails within kUpProbeMs, up to kHoldoffMaxMs. An up-step that holds, any
 //   other step down and the link going down put it back: it is about the
-//   rung just tried.
-// - Link down: the lowest rung. Blind video goes at MCS1 in auto (D23), and
+//   rung just tried. A probe whose window is severe already ends on the next
+//   100 ms tick (cut_short): a rate that fails costs pictures.
+// - Link down: the lowest rung, at once (cut_short). Blind video goes at MCS1 in auto (D23), and
 //   only the lowest rung's cap fits it; the climb starts again from there.
 //
 // The operator's (2026-12-07): the 2 s climb, the 6-8 % retry band, the
@@ -62,6 +63,10 @@ class AutoRule {
   bool probing() const { return probe_; }  // video at rung() + 1's MCS, on rung()'s cap
   uint64_t holdoff_ms() const { return holdoff_ms_; }
 
+  // Whether to end the window now, short of kWindowMs: the link went down
+  // above the lowest rung, or a probe's window is severe already.
+  bool cut_short(const AutoWindow& w) const { return (!w.up && (rung_ || probe_)) || (probe_ && judged(w) && severe(w)); }
+
   // The window that ends at now_ms (it began at the last call's); the rung to
   // run from now on, and probing() whether to probe the next one's MCS.
   uint8_t on_window(const AutoWindow& w, uint64_t now_ms) {
@@ -78,14 +83,11 @@ class AutoRule {
       settle_ = false;
       return rung_;
     }
-    const uint64_t sent = uint64_t(w.delivered) + w.lost;
-    const bool blind = w.handed >= kMinFrames && w.receipts >= kMinReceipts && sent * 2 < w.handed;  // heard, and nothing arrived
-    if (sent < kMinFrames && !blind) return rung_;  // too few to judge: neither clean nor bad
-    const auto over = [](uint64_t n, uint64_t of, uint32_t permille) { return n * 1000 > permille * of; };
-    const bool severe = blind || over(w.lost, sent, kLossSeverePermille) || over(w.retried, w.delivered, kRetrySeverePermille);
-    const bool bad = severe || over(w.lost, sent, kLossDownPermille) || over(w.retried, w.delivered, kRetryDownPermille);
+    if (!judged(w)) return rung_;  // too few to judge: neither clean nor bad
+    const bool sev = severe(w);
+    const bool bad = sev || over(w.lost, sent(w), kLossDownPermille) || over(w.retried, w.delivered, kRetryDownPermille);
     if (probe_) {
-      if (!severe && !w.lost && !over(w.retried, w.delivered, kProbePassPermille)) {
+      if (!sev && !w.lost && !over(w.retried, w.delivered, kProbePassPermille)) {
         if (++probe_ok_ == kProbeWindows) {  // the rate held: the cap follows it
           probe_ = false;
           rung_++;
@@ -99,9 +101,11 @@ class AutoRule {
     }
     if (bad) {
       clean_since_ms_ = 0;
-      holdoff_ms_ = up_ms_ && now_ms - up_ms_ < kUpProbeMs ? std::min(holdoff_ms_ * 2, kHoldoffMaxMs) : kUpCleanMs;
+      if (rung_) {  // a step down: on the lowest rung, the hold-off stays
+        holdoff_ms_ = up_ms_ && now_ms - up_ms_ < kUpProbeMs ? std::min(holdoff_ms_ * 2, kHoldoffMaxMs) : kUpCleanMs;
+        down(sev ? 0 : rung_ - 1);
+      }
       up_ms_ = 0;
-      if (rung_) down(severe ? 0 : rung_ - 1);
       return rung_;
     }
     if (over(w.retried, w.delivered, kRetryCleanPermille)) {  // in the band: hold, not clean
@@ -119,6 +123,17 @@ class AutoRule {
   }
 
  private:
+  static bool over(uint64_t n, uint64_t of, uint32_t permille) { return n * 1000 > permille * of; }
+  static uint64_t sent(const AutoWindow& w) { return uint64_t(w.delivered) + w.lost; }
+  // Heard, and nothing arrived.
+  static bool blind(const AutoWindow& w) {
+    return w.handed >= kMinFrames && w.receipts >= kMinReceipts && sent(w) * 2 < w.handed;
+  }
+  static bool judged(const AutoWindow& w) { return sent(w) >= kMinFrames || blind(w); }
+  static bool severe(const AutoWindow& w) {
+    return blind(w) || over(w.lost, sent(w), kLossSeverePermille) || over(w.retried, w.delivered, kRetrySeverePermille);
+  }
+
   void down(uint8_t to) {
     rung_ = to;
     probe_ = false;

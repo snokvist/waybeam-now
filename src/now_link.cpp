@@ -1102,7 +1102,6 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     // Out of auto and back between two ticks: the link starts again on its
     // lowest rung (set_mode), and so does the rule.
     if (st.auto_rule.rung() != st.link.rung() || st.auto_rule.probing() != st.link.probing()) st.auto_rule = AutoRule{};
-    if (now_ms - st.auto_ms < AutoRule::kWindowMs) return false;
     AutoWindow w;
     w.up = st.link.sender().link_up(now_ms);
     w.delivered = uint32_t(c[0] - st.auto_from[0]);
@@ -1110,6 +1109,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     w.retried = uint32_t(c[2] - st.auto_from[2]);
     w.handed = uint32_t(c[3] - st.auto_from[3]);
     w.receipts = uint32_t(c[4] - st.auto_from[4]);
+    if (now_ms - st.auto_ms < AutoRule::kWindowMs && !st.auto_rule.cut_short(w)) return false;
     st.auto_ms = now_ms;
     std::copy(c, c + 5, st.auto_from);
     const uint8_t r = st.auto_rule.on_window(w, now_ms);
@@ -1322,10 +1322,10 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         late = st.link.receiver().late();
         ear_only = st.link.receiver().ear_only();
         can_cmd = o.role == 1 && s.link_up && st.link.keyed();
-        if (const uint32_t c = o.role == 0 ? st.link.cap_kbps() : st.link.peer_cap_kbps()) cam = ",\"cap\":" + std::to_string(c);
+        if (const uint32_t c = o.role == 0 ? st.link.cap_kbps() : st.link.peer_cap_kbps(now / 1000)) cam = ",\"cap\":" + std::to_string(c);
         if ((o.role == 0 ? st.link.mode() : st.link.peer_mode()) == NOW_MODE_AUTO) cam += ",\"auto\":true";
-        // D46: the rung, on a ground its camera's only while the link is up (it holds the last frame's)
-        if (const uint8_t r = o.role == 0 || s.link_up ? st.link.cam_rung() : 0) cam += ",\"rung\":" + std::to_string(r) + (st.link.cam_probing() ? ",\"probe\":true" : "");
+        // D46: the rung; on a ground its camera's, while its DATA frames come
+        if (const uint8_t r = st.link.cam_rung(now / 1000)) cam += ",\"rung\":" + std::to_string(r) + (st.link.cam_probing(now / 1000) ? ",\"probe\":true" : "");
       }
       static const char* const kJumpName[] = {"idle", "armed", "trial"};
       char live[1280];
@@ -1406,8 +1406,8 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         "\"rc\":{\"queued\":%" PRIu64 ",\"replaced\":%" PRIu64 ",\"expired\":%" PRIu64 ",\"sent\":%" PRIu64
         ",\"delivered\":%" PRIu64 ",\"lost\":%" PRIu64 ",\"gap_max_ms\":%" PRIu64 "},",
         sec_n, s.link_up ? "true" : "false", l.video_mcs(), s.queue_ms, s.capacity_kbps,
-        o.role == 0 ? l.cap_kbps() : l.peer_cap_kbps(),  // D39: the camera's mode; 0 = a ground not told yet
-        unsigned(l.cam_rung()),  // D46: auto's rung, 1-5; 0 = not in auto or not known
+        o.role == 0 ? l.cap_kbps() : l.peer_cap_kbps(now / 1000),  // D39: the camera's mode; 0 = a ground not told yet
+        unsigned(l.cam_rung(now / 1000)),  // D46: auto's rung, 1-5; 0 = not in auto or not known
         qs.queued[1], qs.queued[0], st.in_bad, st.in_stale, qs.expired[1], qs.expired[0], qs.overflow[1], qs.overflow[0], st.in_held_us / 1000, st.in_drains.load(std::memory_order_relaxed),
         st.sent[1], st.sent[0], st.blind, st.send_fail, st.judged_delivered, st.judged_lost, st.judged_retried, st.sec_video_wait_max_ms, st.sec_video_send_max_us,
         ad->usb_frames(), ad->tx_stats().submitted,  // D41

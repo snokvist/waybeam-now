@@ -246,7 +246,13 @@ For each received frame, in order:
    - otherwise drop it. It is a duplicate. Exception, a ground with an
      ear (D35): a counter below `highest` that neither adapter has heard
      (within the last 64 counters) is delivered at once and adds one to
-     `unique`; `highest` and `retried` stay.
+     `unique`; `highest` stays.
+   - With an ear, `retried` counts the acknowledging adapter's copies
+     only: one is added when that adapter's first copy of a counter (within
+     the last 64) has the Retry bit set, whichever adapter delivered it. A
+     ground without an ear counts the same, so the camera's retry share
+     (D46) does not fall when an ear hears a first airing the acknowledging
+     adapter missed.
 
    Control DATA:
    - drop it if this end holds no PSK, or if the tag does not verify

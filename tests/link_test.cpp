@@ -562,7 +562,7 @@ int main() {
   {
     Duo d(cfg(0, 101), cfg(1, 202));
     d.run(300);
-    CHECK(d.e[1]->peer_cap_kbps() == 8000 && d.e[0]->peer_cap_kbps() == 8000);
+    CHECK(d.e[1]->peer_cap_kbps(d.t) == 8000 && d.e[0]->peer_cap_kbps(d.t) == 8000);
     const uint64_t ctl0 = d.ctl[0], t0 = d.t;
     d.e[1]->announce_mode(1, d.t + 500);
     CHECK(d.e[1]->cmd_due_ms(d.t) == d.t);
@@ -571,11 +571,11 @@ int main() {
     bool ok = M.size() == 10 && d.modes[1].empty() && M.front() == t0 + 1;
     for (size_t k = 1; k < M.size(); k++) ok = ok && M[k] - M[k - 1] == Link::kCmdRepeatMs;
     CHECK(ok && d.jumps[0].empty() && d.ctl[0] > ctl0 && d.e[1]->cmd_due_ms(d.t) == 0);
-    CHECK(d.e[0]->mode() == 1 && d.e[0]->cap_kbps() == 12000 && d.e[1]->peer_cap_kbps() == 12000);
-    CHECK(d.e[1]->mode() == 0 && d.e[0]->peer_cap_kbps() == 8000);
+    CHECK(d.e[0]->mode() == 1 && d.e[0]->cap_kbps() == 12000 && d.e[1]->peer_cap_kbps(d.t) == 12000);
+    CHECK(d.e[1]->mode() == 0 && d.e[0]->peer_cap_kbps(d.t) == 8000);
     d.e[1]->announce_mode(0, d.t + 500);  // and back
     d.run(100);
-    CHECK(d.e[0]->mode() == 0 && d.e[1]->peer_cap_kbps() == 8000);
+    CHECK(d.e[0]->mode() == 0 && d.e[1]->peer_cap_kbps(d.t) == 8000);
     d.e[1]->announce_jump(44, d.t + 500);  // one command at a time: a jump replaces the mode's repeats
     d.run(700);
     CHECK(d.modes[0].size() == 12 && d.jumps[0].size() == 10);
@@ -585,7 +585,7 @@ int main() {
     CHECK(d.e[1]->floor_mcs() == 2 && d.e[0]->floor_mcs() == 2);
     d.e[1]->announce_mode(2, d.t + 500);
     d.run(100);
-    CHECK(d.e[0]->mode() == 2 && d.e[1]->peer_cap_kbps() == 4000);
+    CHECK(d.e[0]->mode() == 2 && d.e[1]->peer_cap_kbps(d.t) == 4000);
     CHECK(d.e[0]->floor_mcs() == 1 && d.e[0]->video_mcs() == 1 && d.e[1]->floor_mcs() == 1);
     d.rc_every = 4;
     d.run(200);
@@ -597,49 +597,53 @@ int main() {
     // and its RC slot at MCS0 on every rung. The camera's DATA carries its
     // rung (WIRE §3 flags), which the ground reports and does not follow; the
     // camera's receipts, which carry none, leave it.
-    CHECK(d.e[1]->peer_rung() == 0);
+    CHECK(d.e[1]->peer_rung(d.t) == 0);
     d.e[1]->announce_mode(NOW_MODE_AUTO, d.t + 500);
     d.run(100);
     CHECK(d.e[0]->mode() == NOW_MODE_AUTO && d.e[1]->floor_mcs() == 1 && d.e[0]->floor_mcs() == 1);
-    CHECK(d.e[1]->peer_rung() == 1 && d.e[1]->peer_cap_kbps() == 4000);
+    CHECK(d.e[1]->peer_rung(d.t) == 1 && d.e[1]->peer_cap_kbps(d.t) == 4000);
     CHECK(d.e[0]->set_rung(4) && d.e[0]->video_mcs() == 5 && d.e[1]->floor_mcs() == 1);
     const uint64_t rc0 = d.e[1]->rc_sent();
     d.run(200);
     CHECK(d.rc_bad == 0 && d.e[1]->rc_sent() > rc0 + 30);
-    CHECK(d.e[1]->peer_rung() == 5 && d.e[1]->peer_cap_kbps() == 18000 && d.e[1]->floor_mcs() == 1);
+    CHECK(d.e[1]->peer_rung(d.t) == 5 && d.e[1]->peer_cap_kbps(d.t) == 18000 && d.e[1]->floor_mcs() == 1);
     CHECK(d.e[0]->set_rung(1));
     d.run(100);
-    CHECK(d.e[1]->peer_rung() == 2 && d.e[1]->peer_cap_kbps() == 6000 && d.e[0]->peer_rung() == 0);
-    CHECK(!d.e[1]->cam_probing());
+    CHECK(d.e[1]->peer_rung(d.t) == 2 && d.e[1]->peer_cap_kbps(d.t) == 6000 && d.e[0]->peer_rung(d.t) == 0);
+    CHECK(!d.e[1]->cam_probing(d.t));
     // The probe: video at the next rung's MCS on this rung's cap, the ground told.
     CHECK(d.e[0]->set_rung(1, true) && d.e[0]->video_mcs() == 3 && d.e[0]->cap_kbps() == 6000);
     d.run(100);
-    CHECK(d.e[1]->peer_rung() == 2 && d.e[1]->cam_probing() && d.e[1]->peer_cap_kbps() == 6000 && d.rc_bad == 0);
-    CHECK(d.e[0]->cam_rung() == 2 && d.e[0]->cam_probing() && d.e[1]->cam_rung() == 2);  // the same on both ends
+    CHECK(d.e[1]->peer_rung(d.t) == 2 && d.e[1]->cam_probing(d.t) && d.e[1]->peer_cap_kbps(d.t) == 6000 && d.rc_bad == 0);
+    CHECK(d.e[0]->cam_rung(d.t) == 2 && d.e[0]->cam_probing(d.t) && d.e[1]->cam_rung(d.t) == 2);  // the same on both ends
     CHECK(!d.e[0]->set_rung(NOW_RUNGS - 1, true) && d.e[0]->probing());  // nothing above the top: unchanged
     CHECK(d.e[0]->set_rung(1));
     d.run(100);
-    CHECK(!d.e[1]->cam_probing() && d.e[0]->video_mcs() == 2);
+    CHECK(!d.e[1]->cam_probing(d.t) && d.e[0]->video_mcs() == 2);
+    // No DATA frame for kPeerRungMs (a fade: the camera is on its lowest
+    // rung): the ground no longer knows the rung, nor so the cap; the mode stays.
+    CHECK(d.e[1]->peer_rung(d.t + Link::kPeerRungMs) == 0 && d.e[1]->peer_cap_kbps(d.t + Link::kPeerRungMs) == 0);
+    CHECK(d.e[1]->peer_mode() == NOW_MODE_AUTO && !d.e[1]->cam_probing(d.t + Link::kPeerRungMs));
     d.e[1]->announce_mode(0, d.t + 500);
     d.run(100);
     CHECK(d.e[0]->mode() == 0 && d.e[1]->floor_mcs() == 2 && d.rc_bad == 0);
-    CHECK(d.e[1]->peer_rung() == 0 && d.e[1]->peer_cap_kbps() == 8000);
+    CHECK(d.e[1]->peer_rung(d.t) == 0 && d.e[1]->peer_cap_kbps(d.t) == 8000);
     // A restarted ground learns the camera's mode from its first frame.
     Link g(cfg(1, 505));
-    CHECK(g.peer_cap_kbps() == 0 && g.floor_mcs() == 2);
+    CHECK(g.peer_cap_kbps(0) == 0 && g.floor_mcs() == 2);
     Link cam(cfg(0, 606, 1));
     const auto rf = cam.receipt_frame();
     g.on_frame(rf.data(), rf.size(), 1);
-    CHECK(g.peer_cap_kbps() == 12000 && g.floor_mcs() == 2);
+    CHECK(g.peer_cap_kbps(1) == 12000 && g.floor_mcs() == 2);
     // ... and its rates with it (D44); a mode this build has not: mode 0's.
     Link far(cfg(0, 707, 2));
     auto ff = far.receipt_frame();
     g.on_frame(ff.data(), ff.size(), 2);
-    CHECK(g.peer_cap_kbps() == 4000 && g.floor_mcs() == 1);
+    CHECK(g.peer_cap_kbps(2) == 4000 && g.floor_mcs() == 1);
     ff = far.receipt_frame();
     ff[kDot11Len + 3] = 9;  // the link header's mode byte (WIRE §3)
     g.on_frame(ff.data(), ff.size(), 3);
-    CHECK(g.peer_cap_kbps() == 0 && g.floor_mcs() == 2);
+    CHECK(g.peer_cap_kbps(3) == 0 && g.floor_mcs() == 2);
   }
   return check_done("link");
 }

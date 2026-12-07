@@ -146,19 +146,26 @@ class Link {
   // any frame of it, or for a mode this build has not. Untagged, like video
   // (D28): a ground's rates follow it (D44), and a forged header moves them
   // only until the camera's next frame.
-  // In auto, its rung's, once a frame has carried one.
-  uint32_t peer_cap_kbps() const {
-    if (const uint8_t r = peer_rung()) return now_rungs[r - 1].cap_kbps;
+  // In auto, its rung's while one is known (peer_rung).
+  uint32_t peer_cap_kbps(uint64_t now_ms) const {
+    if (const uint8_t r = peer_rung(now_ms)) return now_rungs[r - 1].cap_kbps;
     return peer_mode_ < kNumModes ? kModes[peer_mode_].cap_kbps : 0;
   }
   // The mode in the peer's last link header; 0xFF before any frame of it.
   uint8_t peer_mode() const { return peer_mode_; }
   // D46: an auto camera's rung, 1 to NOW_RUNGS, from its last DATA frame (a
-  // ground shows it; its rates do not follow it); 0: not in auto, or not known.
-  uint8_t peer_rung() const { return peer_mode_ == NOW_MODE_AUTO && peer_rung_ <= NOW_RUNGS ? peer_rung_ : 0; }
+  // ground shows it; its rates do not follow it); 0: not in auto, or not
+  // known, which it is not once no DATA frame came for kPeerRungMs (a fade:
+  // the camera has gone to its lowest rung). Not the link's up: a view-only
+  // ground's link is never up, and it still hears the camera.
+  static constexpr uint64_t kPeerRungMs = 1000;
+  uint8_t peer_rung(uint64_t now_ms) const {
+    const bool fresh = now_ms < peer_rung_ms_ + kPeerRungMs;  // a time stamped before the frame is fresh
+    return fresh && peer_mode_ == NOW_MODE_AUTO && peer_rung_ <= NOW_RUNGS ? peer_rung_ : 0;
+  }
   // The camera's rung and probe: a camera's own, a ground's its camera's.
-  uint8_t cam_rung() const { return c_.role == 0 ? (mode_ == NOW_MODE_AUTO ? rung_ + 1 : 0) : peer_rung(); }
-  bool cam_probing() const { return cam_rung() && (c_.role == 0 ? probe_ : peer_probe_); }
+  uint8_t cam_rung(uint64_t now_ms) const { return c_.role == 0 ? (mode_ == NOW_MODE_AUTO ? rung_ + 1 : 0) : peer_rung(now_ms); }
+  bool cam_probing(uint64_t now_ms) const { return cam_rung(now_ms) && (c_.role == 0 ? probe_ : peer_probe_); }
 
   // What to hand over now, if anything: a due command, then RC (paced, one
   // below the floor, always to the group address, its own counter), then
@@ -218,7 +225,7 @@ class Link {
     // until its first receipt brings the new one, which costs the same.
     if (r.v.peer_restarted) tx_.on_peer_restart();
     if (r.v.heard()) peer_mode_ = r.v.mode;
-    if (r.v.heard() && r.v.kind != Verdict::Kind::Receipt) peer_rung_ = r.v.rung, peer_probe_ = r.v.probe;
+    if (r.v.heard() && r.v.kind != Verdict::Kind::Receipt) peer_rung_ = r.v.rung, peer_probe_ = r.v.probe, peer_rung_ms_ = now_ms;
     if (r.v.kind == Verdict::Kind::Receipt) {
       r.j = tx_.on_receipt(r.v.receipt, now_ms);
       peer_nonce_ = r.v.receipt.ctl_nonce;
@@ -307,6 +314,7 @@ class Link {
   uint8_t peer_mode_ = 0xFF;  // the mode in the peer's last link header (D39, D44); 0xFF: none heard yet
   uint8_t peer_rung_ = 0;     // D46: the rung bits of the peer's last DATA frame (peer_rung)
   bool peer_probe_ = false;   // D46: and its probe bit
+  uint64_t peer_rung_ms_ = 0;  // D46: and when it came
 };
 
 }  // namespace now
