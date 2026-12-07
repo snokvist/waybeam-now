@@ -1307,7 +1307,8 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       KeyMatch km;
       uint64_t late, ear_only;
       uint32_t cam_cap;  // D39: a camera's own, a ground's camera's (0: not known)
-      bool cam_auto;     // D46: the camera is in auto (a ground knows the mode, not the rung)
+      bool cam_auto;     // D46: the camera is in auto
+      uint8_t cam_rung;  // D46: and its rung, 1-5 (0: not known, a ground's until a frame carries it)
       {
         std::lock_guard<std::mutex> lk(st.mu);
         s = st.link.statement(now / 1000);
@@ -1321,10 +1322,12 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         can_cmd = o.role == 1 && s.link_up && st.link.keyed();
         cam_cap = o.role == 0 ? st.link.cap_kbps() : st.link.peer_cap_kbps();
         cam_auto = (o.role == 0 ? st.link.mode() : st.link.peer_mode()) == NOW_MODE_AUTO;
+        cam_rung = o.role == 0 ? (cam_auto ? st.link.rung() + 1 : 0) : st.link.peer_rung();
       }
-      char cap_key[32] = "";
+      char cap_key[48] = "";
       if (cam_cap) std::snprintf(cap_key, sizeof cap_key, ",\"cap\":%u", cam_cap);
       if (cam_auto) std::strncat(cap_key, ",\"auto\":true", sizeof cap_key - std::strlen(cap_key) - 1);
+      if (cam_rung) std::snprintf(cap_key + std::strlen(cap_key), sizeof cap_key - std::strlen(cap_key), ",\"rung\":%u", cam_rung);
       static const char* const kJumpName[] = {"idle", "armed", "trial"};
       char live[1280];
       std::snprintf(live, sizeof live,
@@ -1405,7 +1408,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         ",\"delivered\":%" PRIu64 ",\"lost\":%" PRIu64 ",\"gap_max_ms\":%" PRIu64 "},",
         sec_n, s.link_up ? "true" : "false", l.video_mcs(), s.queue_ms, s.capacity_kbps,
         o.role == 0 ? l.cap_kbps() : l.peer_cap_kbps(),  // D39: the camera's mode; 0 = a ground not told yet
-        o.role == 0 && l.mode() == NOW_MODE_AUTO ? l.rung() + 1u : 0u,  // D46: auto's rung, 1-5; 0 = not in auto
+        o.role == 0 ? (l.mode() == NOW_MODE_AUTO ? l.rung() + 1u : 0u) : l.peer_rung(),  // D46: auto's rung, 1-5; 0 = not in auto or not known
         qs.queued[1], qs.queued[0], st.in_bad, st.in_stale, qs.expired[1], qs.expired[0], qs.overflow[1], qs.overflow[0], st.in_held_us / 1000, st.in_drains.load(std::memory_order_relaxed),
         st.sent[1], st.sent[0], st.blind, st.send_fail, st.judged_delivered, st.judged_lost, st.judged_retried, st.sec_video_wait_max_ms, st.sec_video_send_max_us,
         ad->usb_frames(), ad->tx_stats().submitted,  // D41

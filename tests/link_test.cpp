@@ -593,17 +593,26 @@ int main() {
     d.run(100);
     CHECK(d.e[0]->mode() == 0 && d.e[1]->floor_mcs() == 2 && d.rc_bad == 0);
     // D46: auto, as the range mode: the ground's receipts and control at MCS1
-    // and its RC slot at MCS0 on every rung; the rung is not on the wire.
+    // and its RC slot at MCS0 on every rung. The camera's DATA carries its
+    // rung (WIRE §3 flags), which the ground reports and does not follow; the
+    // camera's receipts, which carry none, leave it.
+    CHECK(d.e[1]->peer_rung() == 0);
     d.e[1]->announce_mode(NOW_MODE_AUTO, d.t + 500);
     d.run(100);
     CHECK(d.e[0]->mode() == NOW_MODE_AUTO && d.e[1]->floor_mcs() == 1 && d.e[0]->floor_mcs() == 1);
+    CHECK(d.e[1]->peer_rung() == 1 && d.e[1]->peer_cap_kbps() == 4000);
     CHECK(d.e[0]->set_rung(4) && d.e[0]->video_mcs() == 5 && d.e[1]->floor_mcs() == 1);
     const uint64_t rc0 = d.e[1]->rc_sent();
     d.run(200);
-    CHECK(d.rc_bad == 0 && d.e[1]->rc_sent() > rc0 + 30 && d.e[1]->peer_cap_kbps() == 0);
+    CHECK(d.rc_bad == 0 && d.e[1]->rc_sent() > rc0 + 30);
+    CHECK(d.e[1]->peer_rung() == 5 && d.e[1]->peer_cap_kbps() == 18000 && d.e[1]->floor_mcs() == 1);
+    CHECK(d.e[0]->set_rung(1));
+    d.run(100);
+    CHECK(d.e[1]->peer_rung() == 2 && d.e[1]->peer_cap_kbps() == 6000 && d.e[0]->peer_rung() == 0);
     d.e[1]->announce_mode(0, d.t + 500);
     d.run(100);
     CHECK(d.e[0]->mode() == 0 && d.e[1]->floor_mcs() == 2 && d.rc_bad == 0);
+    CHECK(d.e[1]->peer_rung() == 0 && d.e[1]->peer_cap_kbps() == 8000);
     // A restarted ground learns the camera's mode from its first frame.
     Link g(cfg(1, 505));
     CHECK(g.peer_cap_kbps() == 0 && g.floor_mcs() == 2);

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The auto mode's rule (D46), without the radio: down on loss and on retry
 // share, up after the hold-off, the doubling hold-off and its cap, the lowest
-// rung while down, never past either end, one rung per bad burst.
+// rung while down, never past either end, one rung per bad burst, the retry
+// band.
 #include "check.h"
 #include "../src/auto_rule.h"
 
@@ -10,7 +11,7 @@ using namespace now;
 namespace {
 constexpr uint64_t W = AutoRule::kWindowMs;
 const AutoWindow kClean{true, 100, 0, 1}, kLossy{true, 98, 2, 0}, kRetried{true, 100, 0, 11}, kDown{false, 0, 0, 0};
-constexpr int kUp = int(AutoRule::kUpCleanMs / W);  // clean windows to an up-step: 20
+constexpr int kUp = int(AutoRule::kUpCleanMs / W);  // clean windows to an up-step: 8
 
 // Feeds `n` windows of `w` from *t on; the rung after the last.
 uint8_t feed(AutoRule& r, uint64_t* t, const AutoWindow& w, int n) {
@@ -54,6 +55,20 @@ int main() {
     CHECK(feed(r, &t, kLossy, 1) == 1);
     CHECK(feed(r, &t, kClean, 1) == 1 && feed(r, &t, kRetried, 1) == 0);
     CHECK(feed(r, &t, kLossy, 5) == 0);
+  }
+  // The retry band: over 8 % is bad; over 6 % up to 8 % holds the rung and
+  // starts the clean run again; 6 % is clean.
+  {
+    AutoRule r;
+    uint64_t t = 1000;
+    const AutoWindow k6{true, 100, 0, 6}, k7{true, 100, 0, 7}, k8{true, 100, 0, 8}, k9{true, 100, 0, 9};
+    CHECK(until_step(r, &t, k6, 100) == kUp && r.rung() == 1);  // 6 %: clean
+    feed(r, &t, kClean, 1);
+    CHECK(feed(r, &t, k8, 1) == 1 && feed(r, &t, k7, 50) == 1);  // 8 %: not over; the band never climbs
+    CHECK(feed(r, &t, kClean, kUp - 1) == 1 && feed(r, &t, k7, 1) == 1);  // a band window just short of the hold-off
+    CHECK(feed(r, &t, kClean, kUp - 1) == 1 && feed(r, &t, kClean, 1) == 2);  // the clean run started again
+    feed(r, &t, kClean, 1);
+    CHECK(feed(r, &t, k9, 1) == 1);  // over 8 %: down
   }
   // One bad burst drops one rung: the window after a step still holds frames
   // sent at the old rate, and is not judged. A lasting fault takes a rung

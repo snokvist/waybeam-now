@@ -143,9 +143,16 @@ class Link {
   // any frame of it, or for a mode this build has not. Untagged, like video
   // (D28): a ground's rates follow it (D44), and a forged header moves them
   // only until the camera's next frame.
-  uint32_t peer_cap_kbps() const { return peer_mode_ < kNumModes ? kModes[peer_mode_].cap_kbps : 0; }
+  // In auto, its rung's, once a frame has carried one.
+  uint32_t peer_cap_kbps() const {
+    if (const uint8_t r = peer_rung()) return now_rungs[r - 1].cap_kbps;
+    return peer_mode_ < kNumModes ? kModes[peer_mode_].cap_kbps : 0;
+  }
   // The mode in the peer's last link header; 0xFF before any frame of it.
   uint8_t peer_mode() const { return peer_mode_; }
+  // D46: an auto camera's rung, 1 to NOW_RUNGS, from its last DATA frame (a
+  // ground shows it; its rates do not follow it); 0: not in auto, or not known.
+  uint8_t peer_rung() const { return peer_mode_ == NOW_MODE_AUTO && peer_rung_ <= NOW_RUNGS ? peer_rung_ : 0; }
 
   // What to hand over now, if anything: a due command, then RC (paced, one
   // below the floor, always to the group address, its own counter), then
@@ -205,6 +212,7 @@ class Link {
     // until its first receipt brings the new one, which costs the same.
     if (r.v.peer_restarted) tx_.on_peer_restart();
     if (r.v.heard()) peer_mode_ = r.v.mode;
+    if (r.v.heard() && r.v.kind != Verdict::Kind::Receipt) peer_rung_ = r.v.rung;
     if (r.v.kind == Verdict::Kind::Receipt) {
       r.j = tx_.on_receipt(r.v.receipt, now_ms);
       peer_nonce_ = r.v.receipt.ctl_nonce;
@@ -250,6 +258,7 @@ class Link {
     LinkHeader h;
     h.type = type;
     h.flags = flags;
+    if (type == kTypeData && c_.role == 0 && mode_ == NOW_MODE_AUTO) h.flags |= uint8_t((rung_ + 1) << kFlagRungShift);  // D46
     h.mode = mode_;
     h.epoch = c_.epoch;
     h.counter = counter;
@@ -288,6 +297,7 @@ class Link {
   uint8_t mode_;  // D39: this end's mode; a ground's stays 0
   uint8_t rung_ = 0;  // D46: auto's rung (a camera's)
   uint8_t peer_mode_ = 0xFF;  // the mode in the peer's last link header (D39, D44); 0xFF: none heard yet
+  uint8_t peer_rung_ = 0;     // D46: the rung bits of the peer's last DATA frame (peer_rung)
 };
 
 }  // namespace now

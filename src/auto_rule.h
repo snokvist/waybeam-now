@@ -8,14 +8,17 @@
 //   passes kRetryDownPermille. The first window after any step is not judged:
 //   receipts come after their frames, so it still counts frames sent at the
 //   old rate. One bad burst moves one rung.
-// - Up one rung after the hold-off of clean windows (kUpCleanMs at first).
-//   An up-step that fails within kUpProbeMs doubles the hold-off, up to
-//   kHoldoffMaxMs; one that holds puts it back.
+// - Up one rung after the hold-off of clean windows (kUpCleanMs at first). A
+//   window is clean with no loss over 1 % and a retry share of at most
+//   kRetryCleanPermille; one between that and kRetryDownPermille holds the
+//   rung and starts the clean run again. An up-step that fails within
+//   kUpProbeMs doubles the hold-off, up to kHoldoffMaxMs; one that holds puts
+//   it back.
 // - Link down: the lowest rung. Blind video goes at MCS1 in auto (D23), and
 //   only the lowest rung's cap fits it; the climb starts again from there.
 //
-// kRetryDownPermille and the rung edges are best guesses until BENCH A4 (#87)
-// measures the fade band.
+// The retry band (6 to 8 %) and the 2 s climb are the operator's (2026-12-07);
+// BENCH A4 (#87) checks them and the rung edges against the fade band.
 #pragma once
 #include <algorithm>
 #include <cstdint>
@@ -33,8 +36,9 @@ class AutoRule {
  public:
   static constexpr uint64_t kWindowMs = 250;
   static constexpr uint32_t kLossDownPermille = 10;    // 1 %
-  static constexpr uint32_t kRetryDownPermille = 100;  // 10 % of delivered frames retried; A4 sets it
-  static constexpr uint64_t kUpCleanMs = 5000, kUpProbeMs = 5000, kHoldoffMaxMs = 60000;
+  static constexpr uint32_t kRetryDownPermille = 80;   // over 8 % of delivered frames retried: down
+  static constexpr uint32_t kRetryCleanPermille = 60;  // at most 6 %: clean
+  static constexpr uint64_t kUpCleanMs = 2000, kUpProbeMs = 2000, kHoldoffMaxMs = 60000;
 
   uint8_t rung() const { return rung_; }
   uint64_t holdoff_ms() const { return holdoff_ms_; }
@@ -65,6 +69,10 @@ class AutoRule {
       return rung_;
     }
     if (!sent) return rung_;  // nothing sent: neither clean nor bad
+    if (uint64_t(w.retried) * 1000 > kRetryCleanPermille * w.delivered) {  // in the band: hold, not clean
+      clean_since_ms_ = 0;
+      return rung_;
+    }
     if (up_ms_ && now_ms - up_ms_ >= kUpProbeMs) up_ms_ = 0, holdoff_ms_ = kUpCleanMs;  // the last up held
     if (!clean_since_ms_) clean_since_ms_ = start ? start : 1;
     if (rung_ + 1 < NOW_RUNGS && now_ms - clean_since_ms_ >= holdoff_ms_) {
