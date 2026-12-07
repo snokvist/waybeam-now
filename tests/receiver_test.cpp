@@ -366,6 +366,26 @@ int main() {
     feed(rx, data(0xBBBB, 5));  // a restarted sender: a new window
     CHECK(feed(rx, data(0xBBBB, 4)).kind == Verdict::Kind::Deliver && rx.late() == 3);
   }
+  // retried with an ear: the acker's first copy decides, as without an ear.
+  // The ear's first airing and the acker's retry of it: one retried; the
+  // acker's own copies after its first, and the ear's retries: none.
+  {
+    Receiver rx(kId, 1);
+    auto in = [&rx](uint32_t c, bool acker, bool retry) {
+      auto f = data(0xAAAA, c, true, retry);
+      return rx.on_frame(f.data(), f.size(), acker);
+    };
+    in(1, true, false);
+    in(2, false, false);  // the ear first, no Retry bit
+    CHECK(in(2, true, true).drop == Drop::Duplicate && rx.retried() == 1 && rx.unique() == 2);
+    in(2, true, true);  // the acker again: not its first copy
+    in(3, false, true);  // the ear's retry: the acker never heard 3
+    CHECK(rx.retried() == 1 && rx.unique() == 3);
+    in(4, true, true);  // the acker's fresh retry, as before
+    in(4, false, true);
+    CHECK(rx.retried() == 2 && rx.unique() == 4 && rx.retried() <= rx.unique());
+  }
+
   // ear_only: counters the ear heard and the acker never did, counted as
   // they fall 64 behind `highest` (or at a sender restart).
   {

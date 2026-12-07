@@ -54,9 +54,13 @@ int main() {
   // D39: a camera's mode, kept as its cap in kbit/s; anything else is not a mode.
   CHECK(parse_cap("8000\n") == uint8_t(0) && parse_cap("12000") == uint8_t(1));
   CHECK(!parse_cap("16000") && !parse_cap("") && !parse_cap("12000 ") && !parse_cap("1"));
+  // D46: auto is stored as the word, never its rung's cap; 0 (its kModes cap) is not a mode.
+  CHECK(parse_cap("auto\n") == uint8_t(NOW_MODE_AUTO) && !parse_cap("0") && !parse_cap("18000") && !parse_cap("Auto"));
+  CHECK(mode_text(NOW_MODE_AUTO) == "auto" && mode_json(NOW_MODE_AUTO) == "\"auto\"" && mode_json(1) == "12000");
   bad = false;
   CHECK(!read_mode(dir, &bad) && !bad);
   CHECK(write_mode(dir, 1, &err) && read_mode(dir, &bad) == uint8_t(1) && !bad);
+  CHECK(write_mode(dir, NOW_MODE_AUTO, &err) && read_mode(dir, &bad) == uint8_t(NOW_MODE_AUTO) && !bad);
   CHECK(write_mode(dir, 0, &err) && read_mode(dir, &bad) == uint8_t(0) && !bad);
   put(dir + "/cap", "9000\n");
   CHECK(!read_mode(dir, &bad) && bad);

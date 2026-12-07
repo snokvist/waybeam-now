@@ -432,7 +432,7 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     than that is restarted instead, 2 s later. A hand-set value that is no
     step shows in dB. The ground sets its own on its side (now-studio's
     Settings › Ground, or `POST /txpwr` on its health page).
-  - **Link mode:** 4, 8 or 12 Mbit/s (D39, D44; 4 is the range mode), saved as
+  - **Link mode:** 4, 8 or 12 Mbit/s, or auto (D39, D44, D46; 4 is the range mode), saved as
     `now_link`'s own `state/cap` and applied live from the next frame
     (`POST /mode` on 127.0.0.1, D43); the ground follows from the camera's
     link headers. An older `now_link` is restarted instead. The ground can
@@ -492,8 +492,8 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     value is checked against a fixed pattern, and only `MODE=` / `UART=` of
     `wbn_mode.conf`, `ARGS=` of `wbn_rc.conf`, `TXPWR_QDB=` of
     `now_link.conf` (an integer from −127 to 0), `FEC=` and `RECORD_BOOT=` of
-    `wbn_venc.conf` (`auto` or `keep`; `yes` or `no`), `state/cap` (8000 or
-    12000) and the key file are written. Recording itself is venc's API on
+    `wbn_venc.conf` (`auto` or `keep`; `yes` or `no`), `state/cap` (8000,
+    12000, 4000 or auto) and the key file are written. Recording itself is venc's API on
     127.0.0.1.
 - **Before a bench run by hand,** stop the service
   (`/etc/init.d/S96waybeam-now stop`), and pass the run its own `--state`

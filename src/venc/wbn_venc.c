@@ -160,8 +160,8 @@ static int venc_sync(const struct sockaddr_in* venc, const venc_rule* r) {
   if (!venc_value(venc, "outgoing.max_payload_size", &payload)) return -1;
   if ((uint32_t)bitrate != r->bitrate_kbps)
     n += (size_t)snprintf(q + n, sizeof q - n, "video0.bitrate=%" PRIu32 "&", r->bitrate_kbps);
-  if (payload != venc_payload(r->bitrate_kbps))
-    n += (size_t)snprintf(q + n, sizeof q - n, "outgoing.max_payload_size=%d&", venc_payload(r->bitrate_kbps));
+  if (payload != venc_payload(r->bitrate_kbps, r->auto_mode))
+    n += (size_t)snprintf(q + n, sizeof q - n, "outgoing.max_payload_size=%d&", venc_payload(r->bitrate_kbps, r->auto_mode));
   if (n) q[n - 1] = 0;  // the last '&'
   int ok = n ? venc_set(venc, "/api/v1/live/set", q) : 1;
   if (ok >= 0 && r->fec >= 0) {
@@ -360,7 +360,7 @@ int main(int argc, char** argv) {
       now_statement s;
       if (!now_statement_decode(b, (size_t)n, &s)) continue;
       last = wbn_now_us();
-      if (venc_rule_statement(&r, s.link_up, s.capacity_kbps, last) || !heard) next = 0;
+      if (venc_rule_statement(&r, s.link_up, s.capacity_kbps, s.mode, last) || !heard) next = 0;
       heard = 1;
     }
   }

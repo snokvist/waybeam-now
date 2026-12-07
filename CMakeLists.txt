@@ -140,6 +140,11 @@ add_executable(jump_test tests/jump_test.cpp)
 target_include_directories(jump_test PRIVATE include)
 add_test(NAME jump COMMAND jump_test)
 set_tests_properties(jump PROPERTIES LABELS now)
+# The auto mode's rule (D46), without the radio.
+add_executable(auto_rule_test tests/auto_rule_test.cpp)
+target_include_directories(auto_rule_test PRIVATE include)
+add_test(NAME auto_rule COMMAND auto_rule_test)
+set_tests_properties(auto_rule PROPERTIES LABELS now)
 # The scan's schedule and list (D31), without the radio.
 add_executable(scan_test tests/scan_test.cpp src/state.cpp)
 target_link_libraries(scan_test PRIVATE now_core)
