@@ -134,6 +134,7 @@ struct Duo {
   std::unique_ptr<Link> e[2];
   uint64_t t = 0, ctl[2] = {}, video[2] = {}, rc[2] = {};
   unsigned loss_pct = 0;  // each frame and receipt lost with this probability, both ways
+  bool deaf0 = false;     // the camera (e[0]) hears nothing: its link goes down and it sends blind (D23)
   int rc_every = 0;       // the ground (e[1]) offers an RC datagram every this many ms (0: none)
   uint64_t rc_bad = 0;    // RC frames handed over not one below the floor (D32, D44) or not group-addressed
   uint32_t rng = 1;
@@ -149,7 +150,7 @@ struct Duo {
   }
   void deliver(int to, const std::vector<uint8_t>& f) {
     rng = rng * 1103515245u + 12345u;
-    if (loss_pct && (rng >> 16) % 100 < loss_pct) return;
+    if ((loss_pct && (rng >> 16) % 100 < loss_pct) || (deaf0 && to == 0)) return;
     auto r = e[to]->on_frame(f.data(), f.size(), t);
     if (r.v.kind == Verdict::Kind::Command) {
       if (const auto j = decode_jump(r.v.payload, r.v.payload_len)) jumps[to].push_back({t, *j});
@@ -628,6 +629,16 @@ int main() {
     d.run(100);
     CHECK(d.e[0]->mode() == 0 && d.e[1]->floor_mcs() == 2 && d.rc_bad == 0);
     CHECK(d.e[1]->peer_rung(d.t) == 0 && d.e[1]->peer_cap_kbps(d.t) == 8000);
+    // D23: a ground knows when its camera sends blind, in any mode, from the
+    // group address of its frames; the RC slot, always group-addressed, does
+    // not make the ground look blind to the camera.
+    CHECK(!d.e[1]->peer_blind(d.t) && !d.e[0]->peer_blind(d.t) && d.e[1]->rc_sent() > 0);
+    d.deaf0 = true;
+    d.run(2000);
+    CHECK(!d.e[0]->sender().link_up(d.t) && d.e[1]->peer_blind(d.t) && !d.e[1]->peer_blind(d.t + Link::kPeerRungMs));
+    d.deaf0 = false;
+    d.run(500);
+    CHECK(d.e[0]->sender().link_up(d.t) && !d.e[1]->peer_blind(d.t));
     // A restarted ground learns the camera's mode from its first frame.
     Link g(cfg(1, 505));
     CHECK(g.peer_cap_kbps(0) == 0 && g.floor_mcs() == 2);

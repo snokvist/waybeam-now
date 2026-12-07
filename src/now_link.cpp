@@ -260,7 +260,9 @@ bool parse(int argc, char** argv, Opts* o) {
 // only, -1 none) and bt 1 when this radio sent in those windows; the ear:
 // ea 1 while one runs, eo Receiver::ear_only, lt Receiver::late; D39: cap the
 // camera's throughput mode as its cap in kbit/s (a camera's own; on a ground
-// the one its camera's frames say, and no key before the first of them).
+// the one its camera's frames say, and no key before the first of them);
+// D46: auto, rung and probe; D23: blind, on a ground while its camera's frames
+// come blind (Link::peer_blind).
 constexpr uint64_t kLiveIntervalUs = 250000;
 
 // Everything the three threads share, under one mutex.
@@ -1326,6 +1328,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         if ((o.role == 0 ? st.link.mode() : st.link.peer_mode()) == NOW_MODE_AUTO) cam += ",\"auto\":true";
         // D46: the rung; on a ground its camera's, while its DATA frames come
         if (const uint8_t r = st.link.cam_rung(now / 1000)) cam += ",\"rung\":" + std::to_string(r) + (st.link.cam_probing(now / 1000) ? ",\"probe\":true" : "");
+        if (o.role == 1 && st.link.peer_blind(now / 1000)) cam += ",\"blind\":true";
       }
       static const char* const kJumpName[] = {"idle", "armed", "trial"};
       char live[1280];

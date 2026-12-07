@@ -51,6 +51,7 @@ struct Verdict {
   uint8_t mode = 0;             // the peer's throughput mode, link header byte 3 (D39); valid while heard()
   uint8_t rung = 0;             // DATA: the peer's auto rung plus one, flags bits 4-6 (D46); 0: none
   bool probe = false;           // DATA: and its probe, flags bit 7
+  bool blind = false;           // DATA to the group address, RC aside (always there): the peer sends blind (D23)
   // Deliver: the datagram and its stream.
   bool video = false;
   bool rc = false;  // from the peer's RC slot (D32)
@@ -97,7 +98,10 @@ class Receiver {
     }
     v.retry_bit = f->retry();
     v.mode = h.mode;
-    if (h.type == kTypeData) v.rung = uint8_t((h.flags & kFlagRungMask) >> kFlagRungShift), v.probe = h.flags & kFlagProbe;
+    if (h.type == kTypeData) {
+      v.rung = uint8_t((h.flags & kFlagRungMask) >> kFlagRungShift), v.probe = h.flags & kFlagProbe;
+      v.blind = f->addr1 == group_ && !(h.flags & kFlagRc);
+    }
     // §7.4
     if (!has_peer_ || h.epoch != peer_epoch_) {
       has_peer_ = true;
