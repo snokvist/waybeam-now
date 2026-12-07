@@ -2,23 +2,30 @@
 // D46: the auto mode's rule, without the radio. A camera in auto feeds it one
 // window of its receipts' judgements (sender.h) about every kWindowMs (now_link
 // closes it at the first 100 ms statement tick after that: about 300 ms) and
-// sets the rung it answers (Link::set_rung). tests/auto_rule_test.cpp.
+// sets the rung and probe it answers (Link::set_rung). tests/auto_rule_test.cpp.
 //
 // - Down one rung at once when a window's loss passes 1 % or its retry share
-//   passes kRetryDownPermille. The first window after any step is not judged:
-//   receipts come after their frames, so it still counts frames sent at the
-//   old rate. One bad burst moves one rung.
-// - Up one rung after the hold-off of clean windows (kUpCleanMs at first). A
-//   window is clean with no loss over 1 % and a retry share of at most
-//   kRetryCleanPermille; one between that and kRetryDownPermille holds the
-//   rung and starts the clean run again. An up-step that fails within
-//   kUpProbeMs doubles the hold-off, up to kHoldoffMaxMs; one that holds puts
-//   it back.
+//   passes 8 %; to the lowest at once when its loss passes 10 % or its retry
+//   share 50 %. The first window after a step down is not judged: receipts
+//   come after their frames, so it still counts frames sent at the old rate.
+// - A window of fewer than kMinFrames judged frames is neither clean nor bad
+//   (a venc pause). One is clean with no loss over 1 % and at most 6 %
+//   retried; between 6 and 8 % it holds the rung and the clean run starts
+//   again.
+// - Up in two halves, after the hold-off of clean windows (kUpCleanMs at
+//   first): the probe first, video at the next rung's MCS on this rung's cap
+//   and datagram, so real video tries the rate at about 2/3 of the airtime;
+//   then, after kProbeWindows windows each with nothing lost and at most 3 %
+//   retried, the next rung's cap. A probe window short of that ends the
+//   probe (the MCS back) and doubles the hold-off, as does an up-step that
+//   fails within kUpProbeMs, up to kHoldoffMaxMs; one that holds puts it
+//   back. The hold-off is the ladder's, not a rung's.
 // - Link down: the lowest rung. Blind video goes at MCS1 in auto (D23), and
 //   only the lowest rung's cap fits it; the climb starts again from there.
 //
-// The retry band (6 to 8 %) and the 2 s climb are the operator's (2026-12-07);
-// BENCH A4 (#87) checks them and the rung edges against the fade band.
+// The operator's (2026-12-07): the 2 s climb, the 6-8 % retry band, the
+// probe at +1. BENCH A4 (#87) checks them and the rung edges against the
+// fade band.
 #pragma once
 #include <algorithm>
 #include <cstdint>
@@ -35,62 +42,84 @@ struct AutoWindow {
 class AutoRule {
  public:
   static constexpr uint64_t kWindowMs = 250;
-  static constexpr uint32_t kLossDownPermille = 10;    // 1 %
-  static constexpr uint32_t kRetryDownPermille = 80;   // over 8 % of delivered frames retried: down
-  static constexpr uint32_t kRetryCleanPermille = 60;  // at most 6 %: clean
+  static constexpr uint32_t kMinFrames = 50;
+  static constexpr uint32_t kLossDownPermille = 10, kRetryDownPermille = 80;       // over: down one
+  static constexpr uint32_t kLossSeverePermille = 100, kRetrySeverePermille = 500;  // over: the lowest
+  static constexpr uint32_t kRetryCleanPermille = 60;                               // at most: clean
+  static constexpr uint32_t kProbePassPermille = 30;                                // a probe window, at most
+  static constexpr int kProbeWindows = 3;
   static constexpr uint64_t kUpCleanMs = 2000, kUpProbeMs = 2000, kHoldoffMaxMs = 60000;
 
   uint8_t rung() const { return rung_; }
+  bool probing() const { return probe_; }  // video at rung() + 1's MCS, on rung()'s cap
   uint64_t holdoff_ms() const { return holdoff_ms_; }
 
   // The window that ends at now_ms (it began at the last call's); the rung to
-  // run from now on.
+  // run from now on, and probing() whether to probe the next one's MCS.
   uint8_t on_window(const AutoWindow& w, uint64_t now_ms) {
     const uint64_t start = last_ms_ ? last_ms_ : now_ms > kWindowMs ? now_ms - kWindowMs : 0;
     last_ms_ = now_ms;
     if (!w.up) {
-      if (rung_) step(0);
+      if (rung_ || probe_) down(0);
       clean_since_ms_ = 0;
       up_ms_ = 0;  // the up-step, if on probation, is undone already
       return rung_;
     }
-    if (settle_) {  // the first window after a step: not judged
+    if (settle_) {  // the first window after a step down: not judged
       settle_ = false;
       return rung_;
     }
     const uint64_t sent = uint64_t(w.delivered) + w.lost;
-    const bool bad = uint64_t(w.lost) * 1000 > kLossDownPermille * sent ||
-                     uint64_t(w.retried) * 1000 > kRetryDownPermille * w.delivered;
+    if (sent < kMinFrames) return rung_;  // too few to judge: neither clean nor bad
+    const auto over = [](uint64_t n, uint64_t of, uint32_t permille) { return n * 1000 > permille * of; };
+    const bool severe = over(w.lost, sent, kLossSeverePermille) || over(w.retried, w.delivered, kRetrySeverePermille);
+    const bool bad = severe || over(w.lost, sent, kLossDownPermille) || over(w.retried, w.delivered, kRetryDownPermille);
+    if (probe_) {
+      if (!severe && !w.lost && !over(w.retried, w.delivered, kProbePassPermille)) {
+        if (++probe_ok_ == kProbeWindows) {  // the rate held: the cap follows it
+          probe_ = false;
+          rung_++;
+          up_ms_ = now_ms;
+        }
+        return rung_;
+      }
+      holdoff_ms_ = std::min(holdoff_ms_ * 2, kHoldoffMaxMs);  // a failed climb
+      down(severe ? 0 : rung_);  // the MCS back
+      return rung_;
+    }
     if (bad) {
       clean_since_ms_ = 0;
       if (up_ms_ && now_ms - up_ms_ < kUpProbeMs) holdoff_ms_ = std::min(holdoff_ms_ * 2, kHoldoffMaxMs);
       up_ms_ = 0;
-      if (rung_) step(rung_ - 1);
+      if (rung_) down(severe ? 0 : rung_ - 1);
       return rung_;
     }
-    if (!sent) return rung_;  // nothing sent: neither clean nor bad
-    if (uint64_t(w.retried) * 1000 > kRetryCleanPermille * w.delivered) {  // in the band: hold, not clean
+    if (over(w.retried, w.delivered, kRetryCleanPermille)) {  // in the band: hold, not clean
       clean_since_ms_ = 0;
       return rung_;
     }
     if (up_ms_ && now_ms - up_ms_ >= kUpProbeMs) up_ms_ = 0, holdoff_ms_ = kUpCleanMs;  // the last up held
     if (!clean_since_ms_) clean_since_ms_ = start ? start : 1;
     if (rung_ + 1 < NOW_RUNGS && now_ms - clean_since_ms_ >= holdoff_ms_) {
-      step(rung_ + 1);
-      up_ms_ = now_ms;
+      probe_ = true;
+      probe_ok_ = 0;
       clean_since_ms_ = 0;
     }
     return rung_;
   }
 
  private:
-  void step(uint8_t to) {
+  void down(uint8_t to) {
     rung_ = to;
+    probe_ = false;
+    clean_since_ms_ = 0;
     settle_ = true;
   }
 
   uint8_t rung_ = 0;
-  bool settle_ = false;          // a step since the last judged window
+  bool probe_ = false;
+  int probe_ok_ = 0;             // the probe's passing windows so far
+  bool settle_ = false;          // a step down since the last judged window
   uint64_t last_ms_ = 0;         // the last window's end; 0: none yet
   uint64_t up_ms_ = 0;           // the last up-step, while it is on probation; 0: none
   uint64_t clean_since_ms_ = 0;  // the first clean window's start since the last bad one or step; 0: none

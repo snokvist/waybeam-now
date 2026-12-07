@@ -54,8 +54,8 @@ for it.
 Same version, 2026-12-07 (D46, operator): a fourth mode, 3, auto, whose
 video rate is the camera's current rung (section 6), and statement version
 2, which adds the mode (section 9). An auto camera's DATA frames carry its
-rung in flags bits 4–6 (section 3), which earlier builds send as 0 and
-ignore. A build before this ignores a MODE of 3, and a ground of one sends
+rung in flags bits 4–6 and its probe in bit 7 (section 3), which earlier
+builds send as 0 and ignore. A build before this ignores a MODE of 3, and a ground of one sends
 at mode 0's rates to an auto camera (section 3).
 
 ## 1. Addresses
@@ -100,7 +100,7 @@ solicits an ACK and a group addr1 never does (devourer
 |---|---|---|---|
 | 0 | 1 | magic | `4E` |
 | 1 | 1 | version and type | high nibble: version, 3. Low nibble: type, 0 = DATA, 1 = RECEIPT |
-| 2 | 1 | flags | bit 0: stream, 0 = control, 1 = video. Bit 1: trial copy (reserved since 2026-11-20: sent as 0). Bit 2: the link command (section 4), on a control frame only. Bit 3: RC slot, on a control frame only (section 8). Bits 4–6: on a camera's DATA frame in auto (D46), its rung plus one, 1 to 5; 0 otherwise. A ground shows it and its rates do not follow it. DATA only. Other bits are sent as 0 and ignored on receipt |
+| 2 | 1 | flags | bit 0: stream, 0 = control, 1 = video. Bit 1: trial copy (reserved since 2026-11-20: sent as 0). Bit 2: the link command (section 4), on a control frame only. Bit 3: RC slot, on a control frame only (section 8). Bits 4–6: on a camera's DATA frame in auto (D46), its rung plus one, 1 to 5; 0 otherwise. Bit 7: on such a frame, the camera probes the next rung's MCS (D46). A ground shows them and its rates do not follow them. DATA only. Other bits are sent as 0 and ignored on receipt |
 | 3 | 1 | mode | the sender's throughput mode (ARCHITECTURE D39, D44): 0 = 8 Mbit/s, 1 = 12 Mbit/s, 2 = 4 Mbit/s range, 3 = auto (D46). A camera's is the link's; a ground has none and sends 0. A ground sends at the rates of the mode in its camera's last header (section 6; mode 0's for a value it does not know); on a video frame or a receipt it is under no tag (D28). Other values are reserved |
 | 4 | 4 | epoch | the sender's epoch: random, never 0, drawn once at process start and never changed |
 | 8 | 4 | counter | DATA: the frame counter. RECEIPT: the receipt's own sequence number |
@@ -208,7 +208,7 @@ set at bring-up; STBC when the sender has two TX chains (ARCHITECTURE D26). Powe
 
 | Frame | Rate |
 |---|---|
-| DATA, video stream | the mode's video rate (ARCHITECTURE D45): MCS4 in the 8 and 12 Mbit/s modes, MCS1 in the range mode (D44), the current rung's in auto (D46: MCS1 to MCS5, set by the camera's rule); the mode's video floor while the link is down (blind, D23): MCS2, MCS3 (D39), MCS1, MCS1 |
+| DATA, video stream | the mode's video rate (ARCHITECTURE D45): MCS4 in the 8 and 12 Mbit/s modes, MCS1 in the range mode (D44), the current rung's in auto (D46: MCS1 to MCS5, set by the camera's rule; while it probes, the next rung's); the mode's video floor while the link is down (blind, D23): MCS2, MCS3 (D39), MCS1, MCS1 |
 | DATA, control stream | the mode's floor (with its tag): MCS2; MCS1 in the range mode and in auto |
 | DATA, RC slot | one below the floor (D32): MCS1; MCS0 in the range mode and in auto. Always to the group address, with its tag |
 | RECEIPT | the mode's floor: MCS2; MCS1 in the range mode and in auto |

@@ -1089,20 +1089,20 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     std::fflush(stdout);
   };
   // D46, under st.mu at the statement tick: a camera in auto closes its
-  // window every AutoRule::kWindowMs and sets the rung the rule answers. The
-  // rung, if it changed.
-  auto auto_tick = [&](uint64_t now_ms) -> std::optional<uint8_t> {
+  // window every AutoRule::kWindowMs and sets the rung and probe the rule
+  // answers. True: they changed.
+  auto auto_tick = [&](uint64_t now_ms) -> bool {
     const uint64_t c[3] = {st.judged_delivered, st.judged_lost, st.judged_retried};
     if (o.role != 0 || st.link.mode() != NOW_MODE_AUTO) {  // the window starts again with auto
       st.auto_rule = AutoRule{};
       st.auto_ms = now_ms;
       std::copy(c, c + 3, st.auto_from);
-      return std::nullopt;
+      return false;
     }
     // Out of auto and back between two ticks: the link starts again on its
     // lowest rung (set_mode), and so does the rule.
-    if (st.auto_rule.rung() != st.link.rung()) st.auto_rule = AutoRule{};
-    if (now_ms - st.auto_ms < AutoRule::kWindowMs) return std::nullopt;
+    if (st.auto_rule.rung() != st.link.rung() || st.auto_rule.probing() != st.link.probing()) st.auto_rule = AutoRule{};
+    if (now_ms - st.auto_ms < AutoRule::kWindowMs) return false;
     AutoWindow w;
     w.up = st.link.sender().link_up(now_ms);
     w.delivered = uint32_t(c[0] - st.auto_from[0]);
@@ -1111,8 +1111,8 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     st.auto_ms = now_ms;
     std::copy(c, c + 3, st.auto_from);
     const uint8_t r = st.auto_rule.on_window(w, now_ms);
-    if (r == st.link.rung() || !st.link.set_rung(r)) return std::nullopt;
-    return r;
+    const bool p = st.auto_rule.probing();
+    return (r != st.link.rung() || p != st.link.probing()) && st.link.set_rung(r, p);
   };
   auto mode_tick = [&](uint64_t now) {
     if (owner.load(std::memory_order_relaxed) != kModeReq) return;
@@ -1280,15 +1280,17 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     if (now >= next_stmt) {
       next_stmt += kStatementIntervalUs;
       if (next_stmt < now) next_stmt = now + kStatementIntervalUs;
-      std::optional<uint8_t> rung_set;  // D46: a new rung, logged after the lock
+      bool rung_set;  // D46: a new rung or probe, logged after the lock
+      unsigned rung = 0, mcs = 0, cap = 0;
+      bool probe = false;
       {
         std::lock_guard<std::mutex> lk(st.mu);
         rung_set = auto_tick(now / 1000);
+        rung = st.link.rung() + 1u, mcs = st.link.video_mcs(), cap = st.link.cap_kbps(), probe = st.link.probing();
         stmt = st.link.statement(now / 1000);
       }
       if (rung_set) {
-        std::printf("{\"ev\":\"rung\",\"rung\":%u,\"mcs\":%u,\"cap\":%u}\n", unsigned(*rung_set) + 1,
-                    unsigned(now_rungs[*rung_set].mcs), unsigned(now_rungs[*rung_set].cap_kbps));
+        std::printf("{\"ev\":\"rung\",\"rung\":%u,\"probe\":%s,\"mcs\":%u,\"cap\":%u}\n", rung, probe ? "true" : "false", mcs, cap);
         std::fflush(stdout);
       }
       uint8_t b[kStatementLen];
@@ -1309,6 +1311,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       uint32_t cam_cap;  // D39: a camera's own, a ground's camera's (0: not known)
       bool cam_auto;     // D46: the camera is in auto
       uint8_t cam_rung;  // D46: and its rung, 1-5 (0: not known, a ground's until a frame carries it)
+      bool cam_probe;    // D46: and whether it probes the next rung's MCS
       {
         std::lock_guard<std::mutex> lk(st.mu);
         s = st.link.statement(now / 1000);
@@ -1323,11 +1326,12 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         cam_cap = o.role == 0 ? st.link.cap_kbps() : st.link.peer_cap_kbps();
         cam_auto = (o.role == 0 ? st.link.mode() : st.link.peer_mode()) == NOW_MODE_AUTO;
         cam_rung = o.role == 0 ? (cam_auto ? st.link.rung() + 1 : 0) : st.link.peer_rung();
+        cam_probe = o.role == 0 ? cam_auto && st.link.probing() : st.link.peer_probing();
       }
-      char cap_key[48] = "";
+      char cap_key[64] = "";
       if (cam_cap) std::snprintf(cap_key, sizeof cap_key, ",\"cap\":%u", cam_cap);
       if (cam_auto) std::strncat(cap_key, ",\"auto\":true", sizeof cap_key - std::strlen(cap_key) - 1);
-      if (cam_rung) std::snprintf(cap_key + std::strlen(cap_key), sizeof cap_key - std::strlen(cap_key), ",\"rung\":%u", cam_rung);
+      if (cam_rung) std::snprintf(cap_key + std::strlen(cap_key), sizeof cap_key - std::strlen(cap_key), ",\"rung\":%u%s", cam_rung, cam_probe ? ",\"probe\":true" : "");
       static const char* const kJumpName[] = {"idle", "armed", "trial"};
       char live[1280];
       std::snprintf(live, sizeof live,

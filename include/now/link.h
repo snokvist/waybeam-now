@@ -126,19 +126,22 @@ class Link {
   // Auto starts on its lowest rung.
   bool set_mode(uint8_t mode) {
     if (mode >= kNumModes) return false;
-    if (mode != mode_) rung_ = 0;
+    if (mode != mode_) rung_ = 0, probe_ = false;
     mode_ = mode;
     return true;
   }
   uint8_t mode() const { return mode_; }
   // D46 (camera, auto): the rung, an index into now_rungs, from the next
-  // frame on. The link never picks one itself. False: not a rung, or not auto.
-  bool set_rung(uint8_t rung) {
-    if (mode_ != NOW_MODE_AUTO || rung >= NOW_RUNGS) return false;
+  // frame on; with `probe`, video at the next rung's MCS on this rung's cap.
+  // The link never picks one itself. False: not a rung, or not auto.
+  bool set_rung(uint8_t rung, bool probe = false) {
+    if (mode_ != NOW_MODE_AUTO || rung + probe >= NOW_RUNGS) return false;
     rung_ = rung;
+    probe_ = probe;
     return true;
   }
   uint8_t rung() const { return rung_; }
+  bool probing() const { return probe_; }
   // The cap of the mode in the peer's last link header, a camera's; 0 before
   // any frame of it, or for a mode this build has not. Untagged, like video
   // (D28): a ground's rates follow it (D44), and a forged header moves them
@@ -153,6 +156,8 @@ class Link {
   // D46: an auto camera's rung, 1 to NOW_RUNGS, from its last DATA frame (a
   // ground shows it; its rates do not follow it); 0: not in auto, or not known.
   uint8_t peer_rung() const { return peer_mode_ == NOW_MODE_AUTO && peer_rung_ <= NOW_RUNGS ? peer_rung_ : 0; }
+  // And whether it is probing the next rung's MCS.
+  bool peer_probing() const { return peer_rung() && peer_probe_; }
 
   // What to hand over now, if anything: a due command, then RC (paced, one
   // below the floor, always to the group address, its own counter), then
@@ -212,7 +217,7 @@ class Link {
     // until its first receipt brings the new one, which costs the same.
     if (r.v.peer_restarted) tx_.on_peer_restart();
     if (r.v.heard()) peer_mode_ = r.v.mode;
-    if (r.v.heard() && r.v.kind != Verdict::Kind::Receipt) peer_rung_ = r.v.rung;
+    if (r.v.heard() && r.v.kind != Verdict::Kind::Receipt) peer_rung_ = r.v.rung, peer_probe_ = r.v.probe;
     if (r.v.kind == Verdict::Kind::Receipt) {
       r.j = tx_.on_receipt(r.v.receipt, now_ms);
       peer_nonce_ = r.v.receipt.ctl_nonce;
@@ -238,7 +243,7 @@ class Link {
   // D14, D39; in auto its rung's (D46).
   uint32_t cap_kbps() const { return mode_ == NOW_MODE_AUTO ? now_rungs[rung_].cap_kbps : kModes[mode_].cap_kbps; }
   // The video rate while up: the mode's (D45); a camera's in auto, its rung's (D46).
-  uint8_t video_mcs() const { return c_.role == 0 && mode_ == NOW_MODE_AUTO ? now_rungs[rung_].mcs : rates().video; }
+  uint8_t video_mcs() const { return c_.role == 0 && mode_ == NOW_MODE_AUTO ? now_rungs[rung_ + probe_].mcs : rates().video; }
   // Receipts, control and commands (D16, D44); the RC slot one below (D32).
   uint8_t floor_mcs() const { return rates().floor; }
   uint32_t peer_nonce() const { return peer_nonce_; }  // 0: unknown, or the peer holds no PSK
@@ -258,7 +263,8 @@ class Link {
     LinkHeader h;
     h.type = type;
     h.flags = flags;
-    if (type == kTypeData && c_.role == 0 && mode_ == NOW_MODE_AUTO) h.flags |= uint8_t((rung_ + 1) << kFlagRungShift);  // D46
+    if (type == kTypeData && c_.role == 0 && mode_ == NOW_MODE_AUTO)  // D46
+      h.flags |= uint8_t((rung_ + 1) << kFlagRungShift | (probe_ ? kFlagProbe : 0));
     h.mode = mode_;
     h.epoch = c_.epoch;
     h.counter = counter;
@@ -296,8 +302,10 @@ class Link {
   uint64_t cmd_until_ms_ = 0, cmd_next_ms_ = 0;
   uint8_t mode_;  // D39: this end's mode; a ground's stays 0
   uint8_t rung_ = 0;  // D46: auto's rung (a camera's)
+  bool probe_ = false;  // D46: and video at the next rung's MCS
   uint8_t peer_mode_ = 0xFF;  // the mode in the peer's last link header (D39, D44); 0xFF: none heard yet
   uint8_t peer_rung_ = 0;     // D46: the rung bits of the peer's last DATA frame (peer_rung)
+  bool peer_probe_ = false;   // D46: and its probe bit
 };
 
 }  // namespace now

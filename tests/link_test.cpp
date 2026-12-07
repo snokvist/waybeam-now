@@ -554,6 +554,7 @@ int main() {
     // Out of auto and back: the rung has no say outside it, and auto starts on its lowest.
     CHECK(au.a->set_mode(1) && !au.a->set_rung(2) && au.a->video_mcs() == 4 && au.a->cap_kbps() == 12000);
     CHECK(au.a->set_mode(NOW_MODE_AUTO) && au.a->rung() == 0 && au.a->cap_kbps() == 4000);
+    CHECK(au.a->set_rung(0, true) && au.a->set_mode(1) && au.a->set_mode(NOW_MODE_AUTO) && !au.a->probing());
   }
   // The ground's MODE command: repeated like a JUMP, never delivered as
   // control; the camera takes the first copy, and its link headers then tell
@@ -609,6 +610,15 @@ int main() {
     CHECK(d.e[0]->set_rung(1));
     d.run(100);
     CHECK(d.e[1]->peer_rung() == 2 && d.e[1]->peer_cap_kbps() == 6000 && d.e[0]->peer_rung() == 0);
+    CHECK(!d.e[1]->peer_probing());
+    // The probe: video at the next rung's MCS on this rung's cap, the ground told.
+    CHECK(d.e[0]->set_rung(1, true) && d.e[0]->video_mcs() == 3 && d.e[0]->cap_kbps() == 6000);
+    d.run(100);
+    CHECK(d.e[1]->peer_rung() == 2 && d.e[1]->peer_probing() && d.e[1]->peer_cap_kbps() == 6000 && d.rc_bad == 0);
+    CHECK(!d.e[0]->set_rung(NOW_RUNGS - 1, true) && d.e[0]->probing());  // nothing above the top: unchanged
+    CHECK(d.e[0]->set_rung(1));
+    d.run(100);
+    CHECK(!d.e[1]->peer_probing() && d.e[0]->video_mcs() == 2);
     d.e[1]->announce_mode(0, d.t + 500);
     d.run(100);
     CHECK(d.e[0]->mode() == 0 && d.e[1]->floor_mcs() == 2 && d.rc_bad == 0);

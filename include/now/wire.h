@@ -35,9 +35,10 @@ enum : uint8_t { kTypeData = 0, kTypeReceipt = 1 };
 // DATA flags byte (WIRE §3). Trial: reserved, sent as 0. Command: a control
 // frame carrying a link command, JUMP (D32) or MODE (D39); never delivered to
 // the control output. Rc: a control frame from the RC stream, on its own
-// counter (D32). Rung: on a camera's DATA in auto, its rung plus one (D46), so
-// a ground can show it; 0 otherwise.
-enum : uint8_t { kFlagVideo = 0x01, kFlagTrial = 0x02, kFlagCommand = 0x04, kFlagRc = 0x08 };
+// counter (D32). Rung and probe: on a camera's DATA in auto, its rung plus one
+// and whether it probes the next rung's MCS (D46), so a ground can show them;
+// 0 otherwise.
+enum : uint8_t { kFlagVideo = 0x01, kFlagTrial = 0x02, kFlagCommand = 0x04, kFlagRc = 0x08, kFlagProbe = 0x80 };
 constexpr uint8_t kFlagRungShift = 4, kFlagRungMask = 0x70;
 constexpr uint8_t kFcRetry = 0x08;  // frame control byte 1, bit 3
 
