@@ -156,8 +156,9 @@ class Link {
   // D46: an auto camera's rung, 1 to NOW_RUNGS, from its last DATA frame (a
   // ground shows it; its rates do not follow it); 0: not in auto, or not known.
   uint8_t peer_rung() const { return peer_mode_ == NOW_MODE_AUTO && peer_rung_ <= NOW_RUNGS ? peer_rung_ : 0; }
-  // And whether it is probing the next rung's MCS.
-  bool peer_probing() const { return peer_rung() && peer_probe_; }
+  // The camera's rung and probe: a camera's own, a ground's its camera's.
+  uint8_t cam_rung() const { return c_.role == 0 ? (mode_ == NOW_MODE_AUTO ? rung_ + 1 : 0) : peer_rung(); }
+  bool cam_probing() const { return cam_rung() && (c_.role == 0 ? probe_ : peer_probe_); }
 
   // What to hand over now, if anything: a due command, then RC (paced, one
   // below the floor, always to the group address, its own counter), then

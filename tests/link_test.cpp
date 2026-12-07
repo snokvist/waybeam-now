@@ -610,15 +610,16 @@ int main() {
     CHECK(d.e[0]->set_rung(1));
     d.run(100);
     CHECK(d.e[1]->peer_rung() == 2 && d.e[1]->peer_cap_kbps() == 6000 && d.e[0]->peer_rung() == 0);
-    CHECK(!d.e[1]->peer_probing());
+    CHECK(!d.e[1]->cam_probing());
     // The probe: video at the next rung's MCS on this rung's cap, the ground told.
     CHECK(d.e[0]->set_rung(1, true) && d.e[0]->video_mcs() == 3 && d.e[0]->cap_kbps() == 6000);
     d.run(100);
-    CHECK(d.e[1]->peer_rung() == 2 && d.e[1]->peer_probing() && d.e[1]->peer_cap_kbps() == 6000 && d.rc_bad == 0);
+    CHECK(d.e[1]->peer_rung() == 2 && d.e[1]->cam_probing() && d.e[1]->peer_cap_kbps() == 6000 && d.rc_bad == 0);
+    CHECK(d.e[0]->cam_rung() == 2 && d.e[0]->cam_probing() && d.e[1]->cam_rung() == 2);  // the same on both ends
     CHECK(!d.e[0]->set_rung(NOW_RUNGS - 1, true) && d.e[0]->probing());  // nothing above the top: unchanged
     CHECK(d.e[0]->set_rung(1));
     d.run(100);
-    CHECK(!d.e[1]->peer_probing() && d.e[0]->video_mcs() == 2);
+    CHECK(!d.e[1]->cam_probing() && d.e[0]->video_mcs() == 2);
     d.e[1]->announce_mode(0, d.t + 500);
     d.run(100);
     CHECK(d.e[0]->mode() == 0 && d.e[1]->floor_mcs() == 2 && d.rc_bad == 0);
