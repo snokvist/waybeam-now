@@ -56,7 +56,7 @@ int main() {
   }
   // A probe window must lose nothing and retry at most 3 %: one that does not
   // ends the probe on the same rung (the MCS back), doubles the hold-off, and
-  // its next window is not judged. A severe one goes to the lowest rung.
+  // its next window is not judged; however badly it failed, even blind.
   {
     AutoRule r;
     uint64_t t = 1000;
@@ -70,7 +70,10 @@ int main() {
     CHECK(feed(r, &t, AutoWindow{true, 199, 1, 0}, 1) == 1 && !r.probing());  // one frame lost: ends it
     feed(r, &t, kClean, 1);
     until_probe(r, &t, kClean, 100);
-    CHECK(feed(r, &t, kSevere, 1) == 0 && !r.probing());  // severe: the lowest
+    CHECK(feed(r, &t, kSevere, 1) == 1 && !r.probing());  // severe: still its own rung
+    feed(r, &t, kClean, 1);
+    until_probe(r, &t, kClean, 1000);
+    CHECK(feed(r, &t, AutoWindow{true, 0, 0, 0, 180}, 1) == 1 && !r.probing());  // nothing came back
     // A small window neither passes nor ends a probe.
     climb(r, &t, 2);
     CHECK(until_probe(r, &t, kClean, 1000) > 0);
@@ -117,6 +120,16 @@ int main() {
     CHECK(feed(r, &t, kClean, kUp - 1) == 1 && feed(r, &t, k7, 1) == 1 && !r.probing());
     CHECK(until_probe(r, &t, kClean, 100) == kUp);  // the clean run started again
   }
+  // Handed to the radio and fewer than half judged: nothing comes back, the
+  // lowest rung. Half or more, judged as usual; few handed, too few to judge.
+  {
+    AutoRule r;
+    uint64_t t = 1000;
+    climb(r, &t, 3);  // its clean run starts with the first judged window below
+    CHECK(feed(r, &t, AutoWindow{true, 0, 0, 0, 40}, 5) == 3);
+    CHECK(feed(r, &t, AutoWindow{true, 90, 0, 1, 180}, 1) == 3);
+    CHECK(feed(r, &t, AutoWindow{true, 89, 0, 1, 180}, 1) == 0);
+  }
   // Too few frames to judge (a venc pause), or none: neither clean nor bad.
   {
     AutoRule r;
@@ -161,6 +174,14 @@ int main() {
     CHECK(until_step(r, &t, kClean, 1000) > 0 && r.rung() == 2);
     feed(r, &t, kClean, int(AutoRule::kUpProbeMs / W));
     CHECK(r.holdoff_ms() == AutoRule::kUpCleanMs);
+    // So does any other step down: the hold-off is about the rung tried, not
+    // the one fallen to. At the cap, a fade outside the probation: the next
+    // probe kUp windows after its settle window, not a minute.
+    for (int k = 0; k < 6; k++) until_probe(r, &t, kClean, 1000), feed(r, &t, kRetried, 1);
+    CHECK(r.rung() == 2 && r.holdoff_ms() == AutoRule::kHoldoffMaxMs);
+    feed(r, &t, kClean, 1);
+    CHECK(feed(r, &t, kSevere, 1) == 0 && r.holdoff_ms() == AutoRule::kUpCleanMs);
+    CHECK(until_probe(r, &t, kClean, 1000) == kUp + 1);
   }
   // A failure after the probation is an ordinary down: no doubling. (The
   // probation ends as the next probe could start: a band window delays it.)
