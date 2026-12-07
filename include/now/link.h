@@ -160,9 +160,11 @@ class Link {
   // ground's link is never up, and it still hears the camera.
   static constexpr uint64_t kPeerRungMs = 1000;
   uint8_t peer_rung(uint64_t now_ms) const {
-    const bool fresh = now_ms < peer_rung_ms_ + kPeerRungMs;  // a time stamped before the frame is fresh
-    return fresh && peer_mode_ == NOW_MODE_AUTO && peer_rung_ <= NOW_RUNGS ? peer_rung_ : 0;
+    return peer_fresh(now_ms) && peer_mode_ == NOW_MODE_AUTO && peer_rung_ <= NOW_RUNGS ? peer_rung_ : 0;
   }
+  // D23: the peer's last DATA frame came blind (to the group address), in any
+  // mode; false once none came for kPeerRungMs, as peer_rung.
+  bool peer_blind(uint64_t now_ms) const { return peer_fresh(now_ms) && peer_blind_; }
   // The camera's rung and probe: a camera's own, a ground's its camera's.
   uint8_t cam_rung(uint64_t now_ms) const { return c_.role == 0 ? (mode_ == NOW_MODE_AUTO ? rung_ + 1 : 0) : peer_rung(now_ms); }
   bool cam_probing(uint64_t now_ms) const { return cam_rung(now_ms) && (c_.role == 0 ? probe_ : peer_probe_); }
@@ -225,7 +227,8 @@ class Link {
     // until its first receipt brings the new one, which costs the same.
     if (r.v.peer_restarted) tx_.on_peer_restart();
     if (r.v.heard()) peer_mode_ = r.v.mode;
-    if (r.v.heard() && r.v.kind != Verdict::Kind::Receipt) peer_rung_ = r.v.rung, peer_probe_ = r.v.probe, peer_rung_ms_ = now_ms;
+    if (r.v.heard() && r.v.kind != Verdict::Kind::Receipt)
+      peer_rung_ = r.v.rung, peer_probe_ = r.v.probe, peer_blind_ = r.v.blind, peer_rung_ms_ = now_ms;
     if (r.v.kind == Verdict::Kind::Receipt) {
       r.j = tx_.on_receipt(r.v.receipt, now_ms);
       peer_nonce_ = r.v.receipt.ctl_nonce;
@@ -312,8 +315,11 @@ class Link {
   uint8_t rung_ = 0;  // D46: auto's rung (a camera's)
   bool probe_ = false;  // D46: and video at the next rung's MCS
   uint8_t peer_mode_ = 0xFF;  // the mode in the peer's last link header (D39, D44); 0xFF: none heard yet
+  // A DATA frame of the peer's came within kPeerRungMs; a time stamped before the frame is fresh.
+  bool peer_fresh(uint64_t now_ms) const { return now_ms < peer_rung_ms_ + kPeerRungMs; }
   uint8_t peer_rung_ = 0;     // D46: the rung bits of the peer's last DATA frame (peer_rung)
   bool peer_probe_ = false;   // D46: and its probe bit
+  bool peer_blind_ = false;   // D23: and its blind
   uint64_t peer_rung_ms_ = 0;  // D46: and when it came
 };
 

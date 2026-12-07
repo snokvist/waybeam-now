@@ -238,7 +238,9 @@ For each received frame, in order:
    adopt it; set `highest`, `unique`, `retried` and the last receipt
    sequence to 0; and tell the sender side the peer has restarted
    (section 8). The control state is not touched.
-5. Note that the peer was heard.
+5. Note that the peer was heard. A DATA frame whose addr1 is the group
+   address, the RC slot aside, says the peer sends blind (ARCHITECTURE D23);
+   a ground reports it.
 6. Video DATA:
    - if the counter is above `highest`: set `highest` to it, add one to
      `unique`, add one to `retried` if the 802.11 Retry bit (frame control
