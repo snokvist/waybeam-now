@@ -32,10 +32,11 @@ bool fill_addr(const std::string& path, sockaddr_un* a, socklen_t* len) {
 }
 
 // Is something bound at `path`? A connect() reaches a live socket;
-// ECONNREFUSED means a file left by a process that is gone.
+// ECONNREFUSED means a file left by a process that is gone. Without a probe
+// socket (out of fds or memory) nothing is known: treat it as live, never unlink.
 bool socket_is_live(const sockaddr_un& a, socklen_t len) {
   const int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-  if (fd < 0) return false;
+  if (fd < 0) return true;
   const bool live = connect(fd, reinterpret_cast<const sockaddr*>(&a), len) == 0 || errno != ECONNREFUSED;
   close(fd);
   return live;

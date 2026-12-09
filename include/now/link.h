@@ -227,7 +227,8 @@ class Link {
     // until its first receipt brings the new one, which costs the same.
     if (r.v.peer_restarted) tx_.on_peer_restart();
     if (r.v.heard()) peer_mode_ = r.v.mode;
-    if (r.v.heard() && r.v.kind != Verdict::Kind::Receipt)
+    // From DATA only: a stale RECEIPT (an ear's second copy) is heard but carries none.
+    if (r.v.heard() && r.v.kind != Verdict::Kind::Receipt && r.v.drop != Drop::StaleReceipt)
       peer_rung_ = r.v.rung, peer_probe_ = r.v.probe, peer_blind_ = r.v.blind, peer_rung_ms_ = now_ms;
     if (r.v.kind == Verdict::Kind::Receipt) {
       r.j = tx_.on_receipt(r.v.receipt, now_ms);

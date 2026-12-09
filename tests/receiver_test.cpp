@@ -339,7 +339,8 @@ int main() {
     CHECK(rx.on_frame(f.data(), f.size(), false).kind == Verdict::Kind::Deliver);
     CHECK(rx.highest() == 1 && rx.unique() == 1);
     Receipt r = rx.make_receipt();
-    CHECK(r.peer_epoch == 0xAAAA && r.highest == 1 && r.heard_ago != 0);
+    CHECK(r.peer_epoch == 0xAAAA && r.highest == 1 && r.heard_ago == 255);  // never heard by the acker
+    CHECK(rx.make_receipt().heard_ago == 255);  // nor counting up from 1: no false up edge (D35)
     f = data(0xAAAA, 2);
     CHECK(rx.on_frame(f.data(), f.size(), true).kind == Verdict::Kind::Deliver);
     CHECK(rx.make_receipt().heard_ago == 0);

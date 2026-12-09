@@ -284,6 +284,40 @@ int main() {
     CHECK(r.out.size() == from + 12 && sources_out(r, from, fr) && r.f.recovered == 1);
   }
 
+  {  // Two adapters stamp on their own threads: a datagram stamped 1 us before
+     // the last one taken is no silence, and the loss is still rebuilt.
+    Stream s;
+    Rig r;
+    r.push(s.frame({{8, 2}}));
+    const size_t from = r.out.size();
+    const Stream::Frame fr = s.frame({{12, 3}});
+    for (unsigned i = 0; i < 12; i++) {
+      if (i == 4) continue;
+      r.t = i == 6 ? r.t - 1 : r.t + 100;  // source 6 stamped just before source 5
+      r.push(fr.src[i]);
+    }
+    r.t += 100;
+    for (const auto& p : fr.par) r.push(p);
+    CHECK(r.out.size() == from + 12 && sources_out(r, from, fr) && r.f.recovered == 1 && r.f.failed_blocks == 0);
+  }
+
+  {  // A late parity of an earlier block of the same frame (an ear's copy)
+     // leaves the current block's parity in place.
+    Stream s;
+    Rig r;
+    r.push(s.frame({{8, 2}}));
+    const size_t from = r.out.size();
+    const Stream::Frame fr = s.frame({{8, 2}, {8, 2}});
+    for (unsigned i = 0; i < 16; i++)
+      if (i != 13 && i != 14) r.push(fr.src[i]);  // block 2 loses two
+    r.push(fr.par[0]);
+    r.push(fr.par[1]);
+    r.push(fr.par[2]);  // block 2's first parity
+    r.push(fr.par[0]);  // block 1's, late
+    r.push(fr.par[3]);  // block 2's second: 13 and 14 rebuilt
+    CHECK(r.out.size() == from + 16 && sources_out(r, from, fr) && r.f.recovered == 2 && r.f.failed_blocks == 0);
+  }
+
   {  // Parity on every other frame (r alternating 1/0): every parity frame's loss is rebuilt.
     Stream s;
     Rig r;

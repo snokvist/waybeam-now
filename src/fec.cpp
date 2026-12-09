@@ -64,6 +64,9 @@ void FecFilter::push(const uint8_t* d, size_t n, uint64_t now_us, uint32_t count
 // After a long silence the seq may have moved by any amount: start the
 // extended seqs again at this datagram.
 void FecFilter::resync(uint16_t seq, uint32_t ts, uint64_t now_us) {
+  // Two adapters stamp on their own threads: an ear's datagram can be a little
+  // older than the last one taken. That is no silence, and it never rewinds.
+  if (now_us <= last_us_) return;
   if (now_us - last_us_ > kFecResyncUs) {
     end_frame();
     next_ = 1u << 20 | seq;
@@ -86,6 +89,7 @@ void FecFilter::parity(const uint8_t* d, size_t n, uint64_t now_us, uint32_t cou
     next_ = std::max(next_, base + d[14]);
     return;
   }
+  if (blk_.k && base < blk_.base) return;  // an earlier block's, late (an ear): that block is final
   if (!blk_.k || blk_.base != base) {
     give_up(base);  // parity comes in block order: every earlier block is final
     blk_ = Block{false, (d[13] & 0x20) != 0, base, d[14], {}};

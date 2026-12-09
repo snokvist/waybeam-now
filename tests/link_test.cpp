@@ -656,5 +656,32 @@ int main() {
     g.on_frame(ff.data(), ff.size(), 3);
     CHECK(g.peer_cap_kbps(3) == 0 && g.floor_mcs() == 2);
   }
+  // An ear hands every receipt over twice: the stale copy carries no rung or
+  // blind flag and leaves those of the peer's last DATA frame as they were.
+  {
+    Link g(cfg(1, 707));
+    LinkHeader dh;
+    dh.type = kTypeData;
+    dh.flags = uint8_t(kFlagVideo | (3 << kFlagRungShift));
+    dh.mode = NOW_MODE_AUTO;
+    dh.epoch = 0xB1;
+    dh.counter = 1;
+    const uint8_t pl[10] = {};
+    const auto df = build_mpdu(group_addr(0x5742), node_addr(0x5742, 0), link_addr(0x5742), dh, pl, sizeof pl);
+    g.on_frame(df.data(), df.size(), 10);
+    CHECK(g.peer_rung(10) == 3 && g.peer_blind(10));
+    LinkHeader rh;
+    rh.type = kTypeReceipt;
+    rh.mode = NOW_MODE_AUTO;
+    rh.epoch = 0xB1;
+    rh.counter = 1;
+    Receipt r;
+    uint8_t b[kReceiptLen];
+    encode_receipt(r, b);
+    const auto rf = build_mpdu(group_addr(0x5742), node_addr(0x5742, 0), link_addr(0x5742), rh, b, sizeof b);
+    CHECK(g.on_frame(rf.data(), rf.size(), 11).v.kind == Verdict::Kind::Receipt);
+    CHECK(g.on_frame(rf.data(), rf.size(), 12).v.drop == Drop::StaleReceipt);
+    CHECK(g.peer_rung(12) == 3 && g.peer_blind(12));
+  }
   return check_done("link");
 }

@@ -661,7 +661,17 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         if (const uint64_t due = sh.due_us()) wait_ms = std::min<int>(wait_ms, due > t0 ? int((due - t0 + 999) / 1000) : 0);
       const int pr = poll(p, n, wait_ms);
       const uint64_t t = now_us();
-      if (pr > 0 && tun_fd >= 0 && (p[tun_i].revents & POLLIN)) {
+      // An entry in error without POLLIN (wbn0 deleted: POLLERR on every
+      // poll) would spin this thread: drop it from the poll, once, loudly.
+      // --tun-udp's socket reads its pending error away instead.
+      for (nfds_t i = 0; pr > 0 && i < n; i++) {
+        const short bad = p[i].revents & (POLLERR | POLLHUP | POLLNVAL);
+        if (!bad || (p[i].revents & POLLIN) || (i == tun_i && o.tun_udp && !(bad & POLLNVAL))) continue;
+        std::fprintf(stderr, "now_link: %s fd in error (revents 0x%x), no longer read\n",
+                     i == tun_i && tun_fd >= 0 ? "tunnel" : "control-in", unsigned(p[i].revents));
+        p[i].fd = -1, p[i].revents = 0;
+      }
+      if (pr > 0 && tun_fd >= 0 && (p[tun_i].revents & (o.tun_udp ? POLLIN | POLLERR : POLLIN))) {
         long len;
         while ((len = tun_read(buf.data(), buf.size())) > 0) {
           const TunPath path = classify(buf.data(), size_t(len), o.role == 1);

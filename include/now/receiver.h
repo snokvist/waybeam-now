@@ -255,7 +255,7 @@ class Receiver {
   uint32_t ctl_epoch_ = 0, ctl_highest_ = 0, rc_highest_ = 0;  // the control replay state: verified frames only
   uint64_t rc_delivered_ = 0, rc_lost_ = 0;
   bool heard_this_interval_ = false;
-  uint32_t since_heard_ = 1;
+  uint32_t since_heard_ = 255;  // never heard by the acker (an ear alone never marks it, §7.5)
   uint64_t drops_[size_t(Drop::kCount)] = {};
 };
 

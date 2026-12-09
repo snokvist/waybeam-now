@@ -4,6 +4,7 @@
 // oversize and empty datagrams, and the never-waiting output.
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -55,6 +56,23 @@ int main() {
     CHECK(!second.bind(in, &err) && err.find("in use") != std::string::npos);
   }
   CHECK(!exists(in));  // first cleaned up its own file
+  // Out of fds, the probe cannot run: the live socket's file is left alone.
+  {
+    DgramIn first;
+    CHECK(first.bind(in, &err));
+    rlimit was{};
+    getrlimit(RLIMIT_NOFILE, &was);
+    const int lowest = dup(0);  // the next fd: a limit of it leaves none free
+    close(lowest);
+    rlimit none = was;
+    none.rlim_cur = rlim_t(lowest);
+    CHECK(setrlimit(RLIMIT_NOFILE, &none) == 0);
+    DgramIn second;
+    const bool bound = second.bind(in, &err);
+    setrlimit(RLIMIT_NOFILE, &was);
+    CHECK(!bound && exists(in));
+  }
+  CHECK(!exists(in));
   {
     const int raw = raw_bound(in);  // a process that died: file left behind
     close(raw);
