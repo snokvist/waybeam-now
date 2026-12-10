@@ -62,7 +62,7 @@ int main() {
     CHECK(first.bind(in, &err));
     rlimit was{};
     getrlimit(RLIMIT_NOFILE, &was);
-    const int lowest = dup(0);  // the next fd: a limit of it leaves none free
+    const int lowest = dup(first.fd());  // the next fd: a limit of it leaves none free
     close(lowest);
     rlimit none = was;
     none.rlim_cur = rlim_t(lowest);
@@ -70,7 +70,7 @@ int main() {
     DgramIn second;
     const bool bound = second.bind(in, &err);
     setrlimit(RLIMIT_NOFILE, &was);
-    CHECK(!bound && exists(in));
+    CHECK(!bound && exists(in) && err.find("cannot tell") != std::string::npos);
   }
   CHECK(!exists(in));
   {

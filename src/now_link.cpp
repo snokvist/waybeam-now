@@ -663,10 +663,10 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       const uint64_t t = now_us();
       // An entry in error without POLLIN (wbn0 deleted: POLLERR on every
       // poll) would spin this thread: drop it from the poll, once, loudly.
-      // --tun-udp's socket reads its pending error away instead.
+      // --tun-udp's socket reads a pending error (POLLERR alone) away instead.
       for (nfds_t i = 0; pr > 0 && i < n; i++) {
         const short bad = p[i].revents & (POLLERR | POLLHUP | POLLNVAL);
-        if (!bad || (p[i].revents & POLLIN) || (i == tun_i && o.tun_udp && !(bad & POLLNVAL))) continue;
+        if (!bad || (p[i].revents & POLLIN) || (i == tun_i && o.tun_udp && bad == POLLERR)) continue;
         std::fprintf(stderr, "now_link: %s fd in error (revents 0x%x), no longer read\n",
                      i == tun_i && tun_fd >= 0 ? "tunnel" : "control-in", unsigned(p[i].revents));
         p[i].fd = -1, p[i].revents = 0;
