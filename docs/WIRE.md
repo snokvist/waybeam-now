@@ -192,7 +192,7 @@ header. On the air it is 64 bytes with the FCS.
 | 8 | 4 | unique | DATA frames delivered in that epoch |
 | 12 | 4 | retried | of those, how many were delivered from a copy with the 802.11 Retry bit set |
 | 16 | 4 | ctl_nonce | this end's control nonce (D29): 0 if it holds no PSK; otherwise random, never 0, drawn at start and moved each time it takes control from a new sender epoch (section 7, step 6) |
-| 20 | 1 | heard_ago | receipt intervals since this end last heard the peer. 0 = within the current interval; saturates at 255; 255 whenever no peer epoch is held |
+| 20 | 1 | heard_ago | receipt intervals since this end last heard the peer. 0 = within the current interval; saturates at 255; 255 whenever no peer epoch is held, and until the ACKing adapter first hears the peer (a receive-only ear alone never counts, ARCHITECTURE D35) |
 | 21 | 3 | key_check | D34: 0 if this end holds no PSK; otherwise the low 24 bits of SipHash-2-4 under the PSK over `ctl_nonce` alone (4 bytes, LE), and 1 where those are 0. No control tag's message is 4 bytes long. A receiver holding a PSK compares it with its own computation over the same nonce: equal is the same key, different is another key, 0 is a sender that does not say |
 
 - "Delivered" means a DATA frame that passed the counter test in section 7,
