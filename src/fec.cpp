@@ -162,7 +162,7 @@ void FecFilter::try_decode() {
 void FecFilter::drain(uint64_t now_us) {
   for (auto it = pkts_.find(next_); it != pkts_.end() && it->first == next_; ++it, ++next_) release(it->second);
   if (held_bytes_ > kFecHoldBytes) give_up(end_all());
-  hold_since_ = held_bytes_ ? (hold_since_ ? hold_since_ : now_us) : 0;
+  hold_since_ = held_bytes_ ? now_us : 0;  // something came: the stall backstop starts again
 }
 
 void FecFilter::release(const std::vector<uint8_t>& p) {
