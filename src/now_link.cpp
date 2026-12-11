@@ -15,7 +15,8 @@
 //   hold it causes (D37) are the only backpressure, and the chip expires
 //   what waits too long;
 // - main: the radio's receive queue, the receiver rules, delivery to the
-//   output sockets without blocking, the once-a-second NDJSON line on stdout.
+//   output sockets without blocking, the once-a-second NDJSON line on stdout
+//   (through a thread of its own, src/line_out.h).
 //
 // The capacity statement (§6, WIRE §9) goes every 100 ms to each
 // --statement-out socket, from the main thread, never waiting.
@@ -53,6 +54,7 @@
 #include "now/now_link.h"
 #include "auto_rule.h"
 #include "jump.h"
+#include "line_out.h"
 #include "scan.h"
 #include "state.h"
 #include "tunnel.h"
@@ -498,6 +500,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   std::atomic<int> jump_to{0}, home_ch{o.channel};  // the channel a jump asks for; the stored one
   std::atomic<int> mode_to{0};                      // the mode a /mode asks for
   std::atomic<bool> can_cmd{false};  // link up, the key on both ends (a jump, a mode): published four times a second
+  LineOut lines;  // before http and the sender: they print too
   HealthHttp http;
   // The channels a scan steps through and a jump may go to, for the page (kChannels).
   // And the modes' caps a /mode may ask for (kModes, D39).
@@ -559,22 +562,20 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     if (!ch || !id) return {"400 Bad Request", "need channel=N&link_id=HHHH\n"};
     std::string werr;
     if (!write_pick(o.state, *ch, *id, &werr)) return {"500 Internal Server Error", werr + "\n"};
-    std::printf("{\"ev\":\"pick\",\"channel\":%u,\"link_id\":\"%04x\"}\n", *ch, *id);
-    std::fflush(stdout);
+    lines.print("{\"ev\":\"pick\",\"channel\":%u,\"link_id\":\"%04x\"}\n", *ch, *id);
     stop = true;  // exit 0; the service loop starts now_link on the pick
     return {"200 OK", "saved; restarting\n"};
   });
   if (o.http_port && !http.start(o.http_port, o.http_local, &err))
     logger->warn("health page off: {}", err);  // the link runs without it
   const uint32_t epoch = draw_epoch();
-  std::printf("{\"ev\":\"up\",\"chip\":\"%s\",\"adapter\":\"%s\",\"role\":%u,\"link_id\":\"%04x\",\"channel\":%u,"
+  lines.print("{\"ev\":\"up\",\"chip\":\"%s\",\"adapter\":\"%s\",\"role\":%u,\"link_id\":\"%04x\",\"channel\":%u,"
               "\"stbc\":%s,\"mute\":%s,\"txpwr_qdb\":%d,\"qlen\":%d,\"state\":\"%s\",\"id_from\":\"%s\","
               "\"id_saved\":%s,\"retry\":%u,\"ear\":\"%s\"%s}\n",
               ad->chip_name(), format_adapter_spec(spec).c_str(), o.role, o.link_id, o.channel,
               ad->stbc() ? "true" : "false", o.mute ? "true" : "false", o.txpwr_qdb.value_or(0), qlen, o.state.c_str(),
               id_from, id_saved ? "true" : "false", o.retry, ear ? format_adapter_spec(ear_spec).c_str() : "",
               o.role == 0 ? (",\"cap\":" + mode_json(o.mode)).c_str() : "");  // D39: a camera's mode
-  std::fflush(stdout);
 
   LinkConfig lc;
   lc.link_id = o.link_id;
@@ -756,8 +757,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       const uint64_t now = now_us();
       if (o.mute_usr1 && bool(now_link_receipts_off) != usr1_muted) {
         usr1_muted = !usr1_muted;
-        std::printf("{\"ev\":\"mute\",\"on\":%s,\"t_us\":%" PRIu64 "}\n", usr1_muted ? "true" : "false", now);
-        std::fflush(stdout);
+        lines.print("{\"ev\":\"mute\",\"on\":%s,\"t_us\":%" PRIu64 "}\n", usr1_muted ? "true" : "false", now);
       }
       if (const int w = owner.load(std::memory_order_relaxed); w == kScanReq || w == kScan) {  // D31: TX muted
         next_rcpt = now + kReceiptIntervalUs;
@@ -1008,15 +1008,13 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
                     e.h.link_id, e.rssi(), e.n);
       raw += b;
     }
-    std::printf("{\"ev\":\"scan\",\"ms\":%" PRIu64 ",%s,\"heard\":[%s]}\n", (now_us() - scan.started_us()) / 1000, j.c_str() + 1,
+    lines.print("{\"ev\":\"scan\",\"ms\":%" PRIu64 ",%s,\"heard\":[%s]}\n", (now_us() - scan.started_us()) / 1000, j.c_str() + 1,
                 raw.c_str());
-    std::fflush(stdout);
   };
   // D32: the synced jump, on this thread too (src/jump.h); the files and the
   // radio calls are here. The revert target is always o.channel, the stored one.
   auto jump_log = [&](const char* what, uint8_t ch) {
-    std::printf("{\"ev\":\"jump\",\"what\":\"%s\",\"ch\":%u,\"home\":%u}\n", what, ch, o.channel);
-    std::fflush(stdout);
+    lines.print("{\"ev\":\"jump\",\"what\":\"%s\",\"ch\":%u,\"home\":%u}\n", what, ch, o.channel);
   };
   // The ear follows the link's channel (a jump, its revert): an RX retune, it
   // never sends. Refused: it would listen on the wrong channel, so it goes.
@@ -1050,7 +1048,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
           st.link.announce_jump(ch, jump.deadline_us() / 1000);
           st.wake();
         }
-        jump_log("announce", ch);  // after the lock: a stalled stdout must not stall the sender
+        jump_log("announce", ch);
       } else {
         owner = kIdle;
         jump_log("refused", ch);
@@ -1097,8 +1095,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   auto keep_mode = [&](uint8_t m) {
     std::string e;
     if (!write_mode(o.state, m, &e)) logger->error("mode: {}/cap cannot be kept ({})", o.state, e);
-    std::printf("{\"ev\":\"mode\",\"what\":\"set\",\"cap\":%s}\n", mode_json(m).c_str());
-    std::fflush(stdout);
+    lines.print("{\"ev\":\"mode\",\"what\":\"set\",\"cap\":%s}\n", mode_json(m).c_str());
   };
   // D46, under st.mu at the statement tick: a camera in auto closes its
   // window every AutoRule::kWindowMs and sets the rung and probe the rule
@@ -1151,8 +1148,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       }
     }
     owner = kIdle;
-    std::printf("{\"ev\":\"mode\",\"what\":\"%s\",\"cap\":%s}\n", ok ? "announce" : "refused", mode_json(m).c_str());
-    std::fflush(stdout);
+    lines.print("{\"ev\":\"mode\",\"what\":\"%s\",\"cap\":%s}\n", ok ? "announce" : "refused", mode_json(m).c_str());
   };
   // What the radio queued before this loop is stale: the RTL8812EU hands up
   // frames it buffered during InitWrite, about 1.2 s older than the live
@@ -1304,8 +1300,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         stmt = st.link.statement(now / 1000);
       }
       if (rung_set) {
-        std::printf("{\"ev\":\"rung\",\"rung\":%u,\"probe\":%s,\"mcs\":%u,\"cap\":%u}\n", rung, probe ? "true" : "false", mcs, cap);
-        std::fflush(stdout);
+        lines.print("{\"ev\":\"rung\",\"rung\":%u,\"probe\":%s,\"mcs\":%u,\"cap\":%u}\n", rung, probe ? "true" : "false", mcs, cap);
       }
       uint8_t b[kStatementLen];
       encode_statement(stmt, b);
@@ -1365,8 +1360,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     bt = busy_tx ? 1 : 0;
     busy_sum = busy_n = 0;
     busy_tx = false;
-    // Formatted under the lock, written after it: a stalled stdout must not
-    // stall the reader and sender with it.
+    // Formatted under the lock, printed after it.
     char line[3584];
     uint8_t report[NOW_REPORT_LEN];
     uint64_t stmt_sent = 0, stmt_missed = 0;
@@ -1464,8 +1458,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     }
     report_out.send(report, sizeof report);  // after the lock, like the statement
     http.publish(line);
-    std::printf("%s\n", line);  // one call: with -v, devourer's event lines come from other threads
-    std::fflush(stdout);
+    lines.print("%s\n", line);  // one call: with -v, devourer's event lines come from other threads
   }
 
   {

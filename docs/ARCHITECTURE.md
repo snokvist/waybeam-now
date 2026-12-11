@@ -364,7 +364,9 @@ quarter-dB units relative to devourer's default for the chip.
 - **Main thread.** It receives, delivers, sends the statement and prints
   the per-second line. Received datagrams and the statement are written
   without blocking, with a drop counter, never from inside the radio's
-  receive callback.
+  receive callback. Its event lines go to stdout through a thread of their
+  own (`src/line_out.h`): a terminal or pipe nobody reads costs those lines,
+  not video. Warnings on stderr, and devourer's lines with `-v`, can still block.
 - The send call runs with `no_cancel_multipkt`, as p2plink does.
 
 ## 6. The capacity statement

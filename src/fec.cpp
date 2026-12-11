@@ -97,8 +97,8 @@ void FecFilter::parity(const uint8_t* d, size_t n, uint64_t now_us, uint32_t cou
   if (!blk_.done) {
     blk_.parity.push_back({d[15], std::vector<uint8_t>(d + 18, d + n)});
     try_decode();
-    drain(now_us);
   }
+  drain(now_us);  // also for parity not needed: the stream is still coming
   // L: no more parity for this frame, so its gaps are final now. Also when
   // this block was decoded already: a later one may have had no parity.
   if (d[13] & kFecLast) {
@@ -162,7 +162,7 @@ void FecFilter::try_decode() {
 void FecFilter::drain(uint64_t now_us) {
   for (auto it = pkts_.find(next_); it != pkts_.end() && it->first == next_; ++it, ++next_) release(it->second);
   if (held_bytes_ > kFecHoldBytes) give_up(end_all());
-  hold_since_ = held_bytes_ ? (hold_since_ ? hold_since_ : now_us) : 0;
+  hold_since_ = held_bytes_ ? now_us : 0;  // something came: the stall backstop starts again
 }
 
 void FecFilter::release(const std::vector<uint8_t>& p) {
