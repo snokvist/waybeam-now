@@ -97,8 +97,8 @@ void FecFilter::parity(const uint8_t* d, size_t n, uint64_t now_us, uint32_t cou
   if (!blk_.done) {
     blk_.parity.push_back({d[15], std::vector<uint8_t>(d + 18, d + n)});
     try_decode();
-    drain(now_us);
   }
+  drain(now_us);  // also for parity not needed: the stream is still coming
   // L: no more parity for this frame, so its gaps are final now. Also when
   // this block was decoded already: a later one may have had no parity.
   if (d[13] & kFecLast) {
