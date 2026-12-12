@@ -29,10 +29,28 @@
 //   100 ms tick (cut_short): a rate that fails costs pictures.
 // - Link down: the lowest rung, at once (cut_short). Blind video goes at MCS1 in auto (D23), and
 //   only the lowest rung's cap fits it; the climb starts again from there.
+// - The settle may end before its window does (settled()): when a judged
+//   receipt says the ground heard a frame handed over after the step, the
+//   old-rate frames are done (one counter and one chip queue for video and
+//   control, aired in order). After a failed probe at once, since the cap
+//   did not move; after a one-rung step not before kSettleMinMs, while venc
+//   follows the new cap (its old bitrate at the new MCS is about 1.5 times
+//   the air); after a drop of two rungs or more, or the link going down,
+//   never: the old bitrate does not fit the lowest rung until venc follows,
+//   and that window stays unjudged as before.
+// - A fast return after a blip: a drop of two rungs or more (severe, or the
+//   link going down) remembers the rung that had held, and the climb back up
+//   to it waits kReturnHoldMs of clean windows instead of the hold-off; the
+//   probe and the probation are unchanged. The memory ends at that rung, on
+//   a one-rung step down, on a failed probe, or kReturnMs after it was set
+//   (never extended). A second blip within kReturnMs of the last one
+//   remembers one rung lower than that one did, so a rung that keeps
+//   collapsing is not returned to at speed.
 //
 // The operator's (2026-12-07): the 2 s climb, the 6-8 % retry band, the
 // probe at +1, a hold-off of at most 10 s. BENCH A4 (#87) checks them and the rung edges against the
-// fade band.
+// fade band. The early settle and the fast return are best guesses for BENCH
+// A3 (ARCHITECTURE §9), pending the operator's amendment of D46.
 #pragma once
 #include <algorithm>
 #include <cstdint>
@@ -40,6 +58,23 @@
 #include "now/statement.h"
 
 namespace now {
+
+// Why the rung or probe last changed (the camera's `rung` log line).
+enum class AutoWhy : uint8_t { None, LinkDown, Blind, SevereLoss, SevereRetry, Loss, Retry, ProbeFail, Probe, Up };
+inline const char* auto_why_name(AutoWhy w) {
+  switch (w) {
+    case AutoWhy::LinkDown: return "link_down";
+    case AutoWhy::Blind: return "blind";
+    case AutoWhy::SevereLoss: return "severe_loss";
+    case AutoWhy::SevereRetry: return "severe_retry";
+    case AutoWhy::Loss: return "loss";
+    case AutoWhy::Retry: return "retry";
+    case AutoWhy::ProbeFail: return "probe_fail";
+    case AutoWhy::Probe: return "probe";
+    case AutoWhy::Up: return "up";
+    default: return "none";
+  }
+}
 
 struct AutoWindow {
   bool up = false;  // the link, at the window's end
@@ -58,10 +93,34 @@ class AutoRule {
   static constexpr uint32_t kProbePassPermille = 30;                                // a probe window, at most
   static constexpr int kProbeWindows = 3;
   static constexpr uint64_t kUpCleanMs = 2000, kUpProbeMs = 2000, kHoldoffMaxMs = 10000;  // flights are 3-6 min
+  static constexpr uint64_t kSettleMinMs = 150;  // a one-rung step: a statement tick and venc's set
+  static constexpr uint64_t kReturnHoldMs = 250, kReturnMs = 10000;  // the fast return: one clean window, for 10 s
 
   uint8_t rung() const { return rung_; }
   bool probing() const { return probe_; }  // video at rung() + 1's MCS, on rung()'s cap
   uint64_t holdoff_ms() const { return holdoff_ms_; }
+  AutoWhy why() const { return why_; }  // of the last change
+  // The rung a fast return climbs back to at now_ms; 0: none.
+  uint8_t return_rung(uint64_t now_ms) const { return ret_rung_ > rung_ && now_ms < ret_until_ms_ ? ret_rung_ : 0; }
+
+  // The first window after a step down is not judged; it may end early.
+  // After a step (settling() after on_window) the caller marks the counter
+  // of the last frame handed over, then tells every judged receipt's
+  // `highest` (after adding its judgement to the window's sums): true, the
+  // settle ended at now_ms, and the caller starts the next window there.
+  bool settling() const { return settle_; }
+  bool settle_ends(uint64_t now_ms) const { return settle_ && now_ms >= settle_at_ms_; }
+  void mark(uint32_t counter) { mark_ = counter; }
+  bool heard(uint32_t highest, uint64_t now_ms) {
+    if (!settle_ends(now_ms) || highest <= mark_) return false;
+    settled(now_ms);
+    return true;
+  }
+  // The settle ended at now_ms: the next window starts there and is judged.
+  void settled(uint64_t now_ms) {
+    settle_ = false;
+    last_ms_ = std::max(last_ms_, now_ms);
+  }
 
   // Whether to end the window now, short of kWindowMs: the link went down
   // above the lowest rung, or a probe's window is severe already.
@@ -70,10 +129,18 @@ class AutoRule {
   // The window that ends at now_ms (it began at the last call's); the rung to
   // run from now on, and probing() whether to probe the next one's MCS.
   uint8_t on_window(const AutoWindow& w, uint64_t now_ms) {
+    now_ms = std::max(now_ms, last_ms_);  // two threads stamp times
     const uint64_t start = last_ms_ ? last_ms_ : now_ms > kWindowMs ? now_ms - kWindowMs : 0;
     last_ms_ = now_ms;
+    // The rung that had held: an up-step still on probation has not.
+    const uint8_t held = up_ms_ && rung_ ? rung_ - 1 : rung_;
     if (!w.up) {
-      if (rung_ || probe_) down(0);
+      if (rung_ || probe_) {
+        if (rung_ >= 2) arm_return(held, now_ms);
+        why_ = AutoWhy::LinkDown;
+        down(0, now_ms);
+      }
+      settle_at_ms_ = UINT64_MAX;  // the first window back: a fresh baseline, not judged (as before)
       clean_since_ms_ = 0;
       up_ms_ = 0;  // the up-step, if on probation, is undone already
       holdoff_ms_ = kUpCleanMs;
@@ -92,18 +159,32 @@ class AutoRule {
           probe_ = false;
           rung_++;
           up_ms_ = now_ms;
+          why_ = AutoWhy::Up;
+          if (rung_ >= ret_rung_) ret_rung_ = 0;  // back where it was
         }
         return rung_;
       }
       holdoff_ms_ = std::min(holdoff_ms_ * 2, kHoldoffMaxMs);  // a failed climb
-      down(rung_);  // the MCS back, however badly the probe failed
+      ret_rung_ = 0;
+      why_ = AutoWhy::ProbeFail;
+      down(rung_, now_ms);  // the MCS back, however badly the probe failed
       return rung_;
     }
     if (bad) {
       clean_since_ms_ = 0;
-      if (rung_) {  // a step down: on the lowest rung, the hold-off stays
+      if (rung_) {  // a step down: on the lowest rung, the hold-off and a return stay
         holdoff_ms_ = up_ms_ && now_ms - up_ms_ < kUpProbeMs ? std::min(holdoff_ms_ * 2, kHoldoffMaxMs) : kUpCleanMs;
-        down(sev ? 0 : rung_ - 1);
+        why_ = blind(w)                                           ? AutoWhy::Blind
+               : over(w.lost, sent(w), kLossSeverePermille)       ? AutoWhy::SevereLoss
+               : sev                                              ? AutoWhy::SevereRetry
+               : over(w.lost, sent(w), kLossDownPermille)         ? AutoWhy::Loss
+                                                                  : AutoWhy::Retry;
+        const uint8_t to = sev ? 0 : rung_ - 1;
+        if (rung_ - to >= 2)
+          arm_return(held, now_ms);
+        else
+          ret_rung_ = 0;  // one rung: the edge moved, not a blip
+        down(to, now_ms);
       }
       up_ms_ = 0;
       return rung_;
@@ -114,10 +195,12 @@ class AutoRule {
     }
     if (up_ms_ && now_ms - up_ms_ >= kUpProbeMs) up_ms_ = 0, holdoff_ms_ = kUpCleanMs;  // the last up held
     if (!clean_since_ms_) clean_since_ms_ = start ? start : 1;
-    if (rung_ + 1 < NOW_RUNGS && now_ms - clean_since_ms_ >= holdoff_ms_) {
+    const uint64_t hold = return_rung(now_ms) ? kReturnHoldMs : holdoff_ms_;
+    if (rung_ + 1 < NOW_RUNGS && now_ms - clean_since_ms_ >= hold) {
       probe_ = true;
       probe_ok_ = 0;
       clean_since_ms_ = 0;
+      why_ = AutoWhy::Probe;
     }
     return rung_;
   }
@@ -134,11 +217,27 @@ class AutoRule {
     return blind(w) || over(w.lost, sent(w), kLossSeverePermille) || over(w.retried, w.delivered, kRetrySeverePermille);
   }
 
-  void down(uint8_t to) {
+  // A step down to `to`, or a probe's end (to the same rung). When the
+  // settle may end early: a probe's at once (the cap did not move), a
+  // one-rung step's after kSettleMinMs, a bigger drop's never.
+  void down(uint8_t to, uint64_t now_ms) {
+    const unsigned steps = rung_ - to;
+    settle_at_ms_ = steps == 0 ? now_ms : steps == 1 ? now_ms + kSettleMinMs : UINT64_MAX;
     rung_ = to;
     probe_ = false;
     clean_since_ms_ = 0;
     settle_ = true;
+  }
+
+  // A blip from `held` (a drop of two rungs or more): return to it fast,
+  // until kReturnMs after the first blip of a run (never extended); a blip
+  // within kReturnMs of the last one, to one rung below what that one set.
+  void arm_return(uint8_t held, uint64_t now_ms) {
+    uint8_t to = held;
+    if (armed_ms_ && now_ms - armed_ms_ < kReturnMs) to = std::min<uint8_t>(to, armed_to_ ? armed_to_ - 1 : 0);
+    if (!(ret_rung_ && now_ms < ret_until_ms_)) ret_until_ms_ = now_ms + kReturnMs;
+    ret_rung_ = armed_to_ = to;
+    armed_ms_ = now_ms;
   }
 
   uint8_t rung_ = 0;
@@ -149,6 +248,13 @@ class AutoRule {
   uint64_t up_ms_ = 0;           // the last up-step, while it is on probation; 0: none
   uint64_t clean_since_ms_ = 0;  // the first clean window's start since the last bad one or step; 0: none
   uint64_t holdoff_ms_ = kUpCleanMs;
+  uint64_t settle_at_ms_ = 0;    // when the settle may end early (settle_ends)
+  uint32_t mark_ = 0;            // the counter of the last frame before the step (mark)
+  AutoWhy why_ = AutoWhy::None;  // of the last change
+  uint8_t ret_rung_ = 0;         // the fast return's rung; 0: none
+  uint64_t ret_until_ms_ = 0;    // and when it lapses
+  uint8_t armed_to_ = 0;         // the rung the last blip set to return to
+  uint64_t armed_ms_ = 0;        // and when; 0: none
 };
 
 }  // namespace now
