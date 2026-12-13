@@ -50,13 +50,13 @@
 
 // The value in venc's answer to /api/v1/get?FIELD, `{"ok":true,"data":
 // {"field":"...","value":V}}`, into *out: a number, or true/false as 1/0.
-// 1: a value; 0: venc refused (`"ok":false`, e.g. a field it does not
-// have); -1: no answer, or not one of those.
+// 1: a value; 0: venc does not have the field (`not_found`); -1: no
+// answer, or any other refusal (venc answers `paused` while it restarts).
 static int venc_value(const struct sockaddr_in* venc, const char* field, long* out) {
   char path[96], b[512];
   snprintf(path, sizeof path, "/api/v1/get?%s", field);
   if (!wbn_http_get(venc, path, b, sizeof b)) return -1;
-  if (strstr(b, "\"ok\":false")) return 0;
+  if (strstr(b, "\"ok\":false")) return strstr(b, "\"not_found\"") ? 0 : -1;
   const char* v = strstr(b, "\"ok\":true") ? strstr(b, "\"value\":") : NULL;
   if (!v) return -1;
   v += 8;
@@ -169,7 +169,7 @@ static int venc_sync(const struct sockaddr_in* venc, const venc_rule* r) {
   // kVencFecPctDefault.
   if (venc_rule_range(r)) {
     if (r->fec < 0 && venc_value(venc, "outgoing.fec", &fec) <= 0) return -1;
-    // A refusal is a venc without the field; no answer is not (try again).
+    // A venc without the field gets 25 %; no answer is not that (try again).
     const int got = (r->fec >= 0 ? r->fec : fec) ? venc_value(venc, "outgoing.fec_percent", &pct) : 1;
     if (got < 0) return -1;
     if (!got) pct = kVencFecPctDefault;

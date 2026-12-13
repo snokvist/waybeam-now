@@ -24,7 +24,7 @@ stale = [5, 0.0]  # the running mode venc reports, and until when: a pin restart
 answering = True
 refuse_fec = False  # venc refuses FEC writes (it does unless the stream is RTP over udp:// or unix://)
 silent = set()  # /api/v1/get fields venc does not answer (a read that times out)
-reads = {}  # /api/v1/get reads per field
+reads = {}  # /api/v1/get read times per field
 
 
 def running():
@@ -47,7 +47,7 @@ class Venc(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         path, _, q = self.path.partition("?")
         if path == "/api/v1/get":
-            reads[q] = reads.get(q, 0) + 1
+            reads.setdefault(q, []).append(time.time())
             if q in silent:
                 return  # the connection closes with no answer
         code, body = 404, '{"ok":false,"error":{"code":"not_found","message":"unknown config field"}}'
@@ -270,10 +270,11 @@ def main():
         # A percent read with no answer is not a venc without the field: the
         # 50 % size stays, and the read is tried again within a second.
         silent.add("outgoing.fec_percent")
-        n, r0 = len(sets), reads.get("outgoing.fec_percent", 0)
-        check("auto: an unanswered percent read keeps the size and retries",
-              until(lambda: statement_auto(1, 8000) or reads.get("outgoing.fec_percent", 0) >= r0 + 2, 13.0) and
-              venc["outgoing.max_payload_size"] == 1389 and len(sets) == n)
+        n, r0 = len(sets), len(reads.get("outgoing.fec_percent", []))
+        t = reads.setdefault("outgoing.fec_percent", [])
+        check("auto: an unanswered percent read keeps the size and retries within a second",
+              until(lambda: statement_auto(1, 8000) or len(t) >= r0 + 2, 13.0) and
+              t[r0 + 1] - t[r0] < 1.5 and venc["outgoing.max_payload_size"] == 1389 and len(sets) == n)
         silent.clear()
         del venc["outgoing.fec_percent"]
         check("auto: a venc without fecPercent gets the 25 % size",
