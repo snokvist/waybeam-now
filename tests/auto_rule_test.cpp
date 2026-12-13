@@ -373,6 +373,9 @@ int main() {
     AutoRule o;
     climb(o, &t, 1), hold(o, &t);
     CHECK(feed(o, &t, kSevere, 1) == 0 && o.return_rung(t) == 0);
+    AutoRule b;  // a probation outlived in the retry band (no clean window to end it): the rung held
+    climb(b, &t, 3), feed(b, &t, AutoWindow{true, 100, 0, 7}, int(AutoRule::kUpProbeMs / W) + 2);
+    CHECK(feed(b, &t, kSevere, 1) == 0 && b.return_rung(t) == 3);
     AutoRule k;  // the link going down from rung 1 is a one-rung step too
     climb(k, &t, 3), hold(k, &t), feed(k, &t, kSevere, 1), feed(k, &t, kClean, 1);
     CHECK(until_step(k, &t, kClean, 100) > 0 && k.rung() == 1 && k.return_rung(t) == 3);

@@ -135,8 +135,10 @@ class AutoRule {
     now_ms = std::max(now_ms, last_ms_);  // two threads stamp times
     const uint64_t start = last_ms_ ? last_ms_ : now_ms > kWindowMs ? now_ms - kWindowMs : 0;
     last_ms_ = now_ms;
-    // The rung that had held: an up-step still on probation has not.
-    const uint8_t held = up_ms_ && rung_ ? rung_ - 1 : rung_;
+    // The rung that had held: an up-step still on probation has not. Only a
+    // clean window clears up_ms_, so after band or small windows it can
+    // outlive the probation: its time decides.
+    const uint8_t held = up_ms_ && now_ms - up_ms_ < kUpProbeMs && rung_ ? rung_ - 1 : rung_;
     if (!w.up) {
       if (rung_ || probe_) {
         if (rung_ >= 2)
