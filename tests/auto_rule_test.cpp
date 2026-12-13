@@ -264,9 +264,9 @@ int main() {
       CHECK(feed(s, &u, c.w, 1) == 0 && s.why() == c.why);
     }
   }
-  // The settle may end early (settled): after a failed probe at once, after
-  // a one-rung step not before kSettleMinMs, after a drop of two rungs or the
-  // link going down never. Settled, the next window is judged, and its clean
+  // The settle may end early (settled) only after a failed probe, whose cap
+  // did not move; after any step down, or the link going down, never (venc
+  // follows the cap). Settled, the next window is judged, and its clean
   // time counts from the settle, not from before the step.
   {
     AutoRule r;
@@ -277,16 +277,20 @@ int main() {
     CHECK(feed(r, &t, kRetried, 1) == 2 && r.settling() && r.settle_ends(t));
     r.settled(t + 30);
     CHECK(!r.settling() && feed(r, &t, kLossy, 1) == 1);  // judged at once: down one
-    CHECK(r.settling() && !r.settle_ends(t) && !r.settle_ends(t + AutoRule::kSettleMinMs - 1) &&
-          r.settle_ends(t + AutoRule::kSettleMinMs));
+    CHECK(r.settling() && !r.settle_ends(t + 1000000));      // a one-rung step: never early
+    feed(r, &t, kClean, 1);                                   // its settle window, as before
+    until_probe(r, &t, kClean, 100);
+    CHECK(feed(r, &t, kRetried, 1) == 1 && r.settle_ends(t));
     // Settled at t + 200; the next window ends at t + W: it counts from the settle.
     r.settled(t + 200);
-    feed(r, &t, kClean, 1);
-    CHECK(feed(r, &t, kClean, int(AutoRule::kUpCleanMs / W) - 1) == 1 && !r.probing());
+    CHECK(feed(r, &t, kClean, int(AutoRule::kUpCleanMs / W) * 2) == 1 && !r.probing());  // the doubled hold-off: 4 s
     CHECK(feed(r, &t, kClean, 1) == 1 && r.probing());
-    // Unsettled, the window after the step still is not judged (as before).
-    CHECK(feed(r, &t, kRetried, 1) == 1 && r.settling() && feed(r, &t, kSevere, 1) == 1 && !r.settling());
-    CHECK(feed(r, &t, kSevere, 1) == 0 && r.settling() && r.settle_ends(t + AutoRule::kSettleMinMs));  // from 1: one rung
+    // A window ending before the settle (another thread's stamp): no clean time from before it.
+    AutoRule e;
+    climb(e, &t, 1), hold(e, &t), until_probe(e, &t, kClean, 100), feed(e, &t, kRetried, 1);
+    e.settled(t + 2 * W);
+    e.on_window(kClean, t + W);
+    CHECK(!e.probing() && !e.settling());
     AutoRule m;
     climb(m, &t, 3), hold(m, &t);
     CHECK(feed(m, &t, kSevere, 1) == 0 && m.settling() && !m.settle_ends(t + 1000000));  // two rungs or more: never early
@@ -294,18 +298,44 @@ int main() {
     climb(d, &t, 1), hold(d, &t);
     CHECK(feed(d, &t, kDown, 1) == 0 && d.settling() && !d.settle_ends(t + 1000000));  // the link: never
   }
-  // heard(): the settle ends at the first receipt past the mark, once
-  // settle_ends; not at one up to the mark, nor before kSettleMinMs, nor
-  // outside a settle.
+  // heard(): the settle ends at the first receipt past the mark; not at one
+  // up to the mark, nor outside a settle, nor in a settle that never ends early.
   {
     AutoRule r;
     uint64_t t = 1000;
     CHECK(!r.heard(1000000, t));
-    climb(r, &t, 2), hold(r, &t);
-    CHECK(feed(r, &t, kLossy, 1) == 1);
+    climb(r, &t, 2), hold(r, &t), until_probe(r, &t, kClean, 100);
+    CHECK(feed(r, &t, kRetried, 1) == 2);
     r.mark(500);
-    CHECK(!r.heard(500, t + AutoRule::kSettleMinMs) && !r.heard(501, t + AutoRule::kSettleMinMs - 1) && r.settling());
-    CHECK(r.heard(501, t + AutoRule::kSettleMinMs) && !r.settling() && !r.heard(600, t + 200));
+    CHECK(!r.heard(500, t + 10) && r.settling());
+    CHECK(r.heard(501, t + 20) && !r.settling() && !r.heard(600, t + 200));
+    CHECK(feed(r, &t, kLossy, 1) == 1 && r.settling());
+    r.mark(700);
+    CHECK(!r.heard(800, t + 1000000) && r.settling());  // after a step down
+  }
+  // A failed probe ends the probation of the up-step before it (a fast
+  // return probes inside one). A return probe that fails does not double the
+  // hold-off; an ordinary one (here the return lapsed while it ran) does, and
+  // the probation's end must not put it back; nor may a bad window inside the
+  // old probation double it again.
+  {
+    AutoRule f;
+    uint64_t t = 1000;
+    climb(f, &t, 2), hold(f, &t), feed(f, &t, kDown, 1), feed(f, &t, kClean, 1);
+    CHECK(f.return_rung(t) == 2 && until_step(f, &t, kClean, 100) == 1 + AutoRule::kProbeWindows && f.rung() == 1);
+    CHECK(until_probe(f, &t, kClean, 100) == 1);  // inside 1's probation
+    CHECK(feed(f, &t, kRetried, 1) == 1 && !f.probing() && f.holdoff_ms() == AutoRule::kUpCleanMs);  // no doubling
+    feed(f, &t, kClean, 1);                                                          // its settle window
+    CHECK(feed(f, &t, kLossy, 1) == 0 && f.holdoff_ms() == AutoRule::kUpCleanMs);  // inside the old probation
+    AutoRule g;
+    climb(g, &t, 2), hold(g, &t), feed(g, &t, kDown, 1), feed(g, &t, kClean, 1);
+    until_step(g, &t, kClean, 100);
+    CHECK(g.rung() == 1 && until_probe(g, &t, kClean, 100) == 1 && g.return_rung(t) == 2);
+    feed(g, &t, kFew, int(AutoRule::kReturnMs / W));  // the return lapses while the probe runs
+    CHECK(g.probing() && g.return_rung(t) == 0);
+    CHECK(feed(g, &t, kRetried, 1) == 1 && g.holdoff_ms() == 2 * AutoRule::kUpCleanMs);
+    feed(g, &t, kClean, 1);  // its settle window
+    CHECK(until_probe(g, &t, kClean, 100) == int(2 * AutoRule::kUpCleanMs / W));  // the 4 s stood
   }
   // A fast return after a blip from a rung that held: back up to it with one
   // clean window before each probe, the probe and its gate unchanged; then
@@ -334,7 +364,7 @@ int main() {
     AutoRule p;
     climb(p, &t, 3), hold(p, &t), feed(p, &t, kSevere, 1), feed(p, &t, kClean, 1);
     CHECK(p.return_rung(t) == 3 && until_probe(p, &t, kClean, 100) == 1);
-    CHECK(feed(p, &t, kRetried, 1) == 0 && p.return_rung(t) == 0 && p.holdoff_ms() == 2 * AutoRule::kUpCleanMs);  // failed
+    CHECK(feed(p, &t, kRetried, 1) == 0 && p.return_rung(t) == 0 && p.holdoff_ms() == AutoRule::kUpCleanMs);  // failed: no doubling
     AutoRule e;
     climb(e, &t, 3), hold(e, &t), feed(e, &t, kSevere, 1);
     CHECK(e.return_rung(t) == 3 && e.return_rung(t + AutoRule::kReturnMs - W) == 3 && e.return_rung(t + AutoRule::kReturnMs) == 0);
@@ -343,6 +373,10 @@ int main() {
     AutoRule o;
     climb(o, &t, 1), hold(o, &t);
     CHECK(feed(o, &t, kSevere, 1) == 0 && o.return_rung(t) == 0);
+    AutoRule k;  // the link going down from rung 1 is a one-rung step too
+    climb(k, &t, 3), hold(k, &t), feed(k, &t, kSevere, 1), feed(k, &t, kClean, 1);
+    CHECK(until_step(k, &t, kClean, 100) > 0 && k.rung() == 1 && k.return_rung(t) == 3);
+    CHECK(feed(k, &t, kDown, 1) == 0 && k.return_rung(t) == 0);
   }
   // A second blip within kReturnMs of the first: one rung lower than that
   // one remembered, and the first one's deadline (never extended); later

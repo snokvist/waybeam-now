@@ -1121,11 +1121,11 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     }
     // Out of auto and back between two ticks: the link starts again on its
     // lowest rung (set_mode), and so does the rule.
+    if (now_ms < st.auto_ms) return out;  // a receipt stamped after this tick's `now` restarted the window
     if (st.auto_rule.rung() != st.link.rung() || st.auto_rule.probing() != st.link.probing()) {
       st.auto_rule = AutoRule{};
       out.reset = true;
     }
-    if (now_ms < st.auto_ms) return out;  // a receipt stamped after this tick's `now` restarted the window
     AutoWindow& w = out.w;
     w.up = st.link.sender().link_up(now_ms);
     w.delivered = uint32_t(c[0] - st.auto_from[0]);
@@ -1329,7 +1329,9 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         if (const uint8_t r = st.auto_rule.return_rung(now / 1000)) ret = r + 1u;
         stmt = st.link.statement(now / 1000);
       }
-      if (at.reset) lines.print("{\"ev\":\"rung\",\"why\":\"reset\",\"rung\":%u}\n", rung);
+      if (at.reset)  // the rule started again (out of auto and back between two ticks)
+        lines.print("{\"ev\":\"rung\",\"rung\":%u,\"probe\":%s,\"mcs\":%u,\"cap\":%u,\"why\":\"reset\"}\n", rung, probe ? "true" : "false", mcs,
+                    cap);
       if (at.set) {
         // why: what moved it; the window that did (judged delivered, lost and
         // retried, handed to the radio, receipts heard); the climb's hold-off;

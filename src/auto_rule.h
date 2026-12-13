@@ -32,25 +32,29 @@
 // - The settle may end before its window does (settled()): when a judged
 //   receipt says the ground heard a frame handed over after the step, the
 //   old-rate frames are done (one counter and one chip queue for video and
-//   control, aired in order). After a failed probe at once, since the cap
-//   did not move; after a one-rung step not before kSettleMinMs, while venc
-//   follows the new cap (its old bitrate at the new MCS is about 1.5 times
-//   the air); after a drop of two rungs or more, or the link going down,
-//   never: the old bitrate does not fit the lowest rung until venc follows,
-//   and that window stays unjudged as before.
+//   control, aired in order). Only after a failed probe, whose cap did not
+//   move. After a step down venc's old bitrate runs at the new MCS (1.5 times
+//   the air for one rung, more for a drop) until it follows the cap, about
+//   100-250 ms, so those windows stay unjudged as before until BENCH A3
+//   measures venc's lag.
 // - A fast return after a blip: a drop of two rungs or more (severe, or the
 //   link going down) remembers the rung that had held, and the climb back up
 //   to it waits kReturnHoldMs of clean windows instead of the hold-off; the
 //   probe and the probation are unchanged. The memory ends at that rung, on
-//   a one-rung step down, on a failed probe, or kReturnMs after it was set
-//   (never extended). A second blip within kReturnMs of the last one
+//   a one-rung step down (the link going down from rung 1 too), on a failed
+//   probe, or kReturnMs after it was set (never extended). A failed return
+//   probe leaves the hold-off as it was: the fade outlasted the fast probe,
+//   which is no failed climb. Any failed probe ends the probation of the
+//   up-step before it (a fast return can probe inside one): the probe has
+//   answered for that climb, and the probation must neither undo its
+//   doubling nor double again. A second blip within kReturnMs of the last one
 //   remembers one rung lower than that one did, so a rung that keeps
 //   collapsing is not returned to at speed.
 //
 // The operator's (2026-12-07): the 2 s climb, the 6-8 % retry band, the
 // probe at +1, a hold-off of at most 10 s. BENCH A4 (#87) checks them and the rung edges against the
 // fade band. The early settle and the fast return are best guesses for BENCH
-// A3 (ARCHITECTURE §9), pending the operator's amendment of D46.
+// A3 (ARCHITECTURE §9); the operator ruled them on 2026-12-13 (D46).
 #pragma once
 #include <algorithm>
 #include <cstdint>
@@ -93,7 +97,6 @@ class AutoRule {
   static constexpr uint32_t kProbePassPermille = 30;                                // a probe window, at most
   static constexpr int kProbeWindows = 3;
   static constexpr uint64_t kUpCleanMs = 2000, kUpProbeMs = 2000, kHoldoffMaxMs = 10000;  // flights are 3-6 min
-  static constexpr uint64_t kSettleMinMs = 150;  // a one-rung step: a statement tick and venc's set
   static constexpr uint64_t kReturnHoldMs = 250, kReturnMs = 10000;  // the fast return: one clean window, for 10 s
 
   uint8_t rung() const { return rung_; }
@@ -136,7 +139,10 @@ class AutoRule {
     const uint8_t held = up_ms_ && rung_ ? rung_ - 1 : rung_;
     if (!w.up) {
       if (rung_ || probe_) {
-        if (rung_ >= 2) arm_return(held, now_ms);
+        if (rung_ >= 2)
+          arm_return(held, now_ms);
+        else
+          ret_rung_ = 0;  // one rung
         why_ = AutoWhy::LinkDown;
         down(0, now_ms);
       }
@@ -164,8 +170,11 @@ class AutoRule {
         }
         return rung_;
       }
-      holdoff_ms_ = std::min(holdoff_ms_ * 2, kHoldoffMaxMs);  // a failed climb
+      // A failed climb doubles the hold-off; a fast return's probe that fails
+      // only ends the return (the fade outlasted it).
+      if (!return_rung(now_ms)) holdoff_ms_ = std::min(holdoff_ms_ * 2, kHoldoffMaxMs);
       ret_rung_ = 0;
+      up_ms_ = 0;  // the probe answered for the last up-step
       why_ = AutoWhy::ProbeFail;
       down(rung_, now_ms);  // the MCS back, however badly the probe failed
       return rung_;
@@ -217,12 +226,10 @@ class AutoRule {
     return blind(w) || over(w.lost, sent(w), kLossSeverePermille) || over(w.retried, w.delivered, kRetrySeverePermille);
   }
 
-  // A step down to `to`, or a probe's end (to the same rung). When the
-  // settle may end early: a probe's at once (the cap did not move), a
-  // one-rung step's after kSettleMinMs, a bigger drop's never.
+  // A step down to `to`, or a probe's end (to the same rung). Only a
+  // probe's settle may end early: its cap did not move.
   void down(uint8_t to, uint64_t now_ms) {
-    const unsigned steps = rung_ - to;
-    settle_at_ms_ = steps == 0 ? now_ms : steps == 1 ? now_ms + kSettleMinMs : UINT64_MAX;
+    settle_at_ms_ = to == rung_ ? now_ms : UINT64_MAX;
     rung_ = to;
     probe_ = false;
     clean_since_ms_ = 0;
