@@ -6,11 +6,11 @@
 // No sockets and no clock of its own: wbn_rc feeds it and sends what
 // rc_osd_tick returns.
 //
-//   row 0   v-31 L100                  VID 100FPS 8.4MBPS   left, the link: DN, the ground's
+//   row 0   v-31 L100                      100FPS 8.4MBPS   left, the link: DN, the ground's
 //   row 1   ^-38                                   CH 44   LINK_STATISTICS; UP, now_link's
 //   row 2   RC 100HZ                               12.6V   report; the RC rate; LINK, its
 //   row 3   LINK RETRIES                                   first reason. Right, the camera:
-//   row 9              RC LOST                             VID from venc's sidecar, CH, and
+//   row 9              RC LOST                             fps from venc's sidecar, CH, and
 //   row 18  A1500 E1500 T1000 R1500                        the battery of a CRSF device on
 //   row 19  5:2000 6:1000 7:1500 8:1500                    the UART. RC LOST blinks red.
 //
