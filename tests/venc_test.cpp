@@ -146,6 +146,15 @@ int main() {
     CHECK(venc_pick_mode(imx335, 2, 0) == -1);
     const venc_mode imx415[] = {{0, 3840, 2160, 1, 30}, {1, 1920, 1080, 1, 90}};  // Star6E: a range holds 50
     CHECK(venc_pick_mode(imx415, 2, 1) == 1 && venc_pick_mode(imx415, 2, 0) == -1);
+    // venc_fps_held: a range with 50 an exact divisor of its top (Star6E); a
+    // fixed rate, or a top 50 does not divide, is left alone.
+    const venc_mode star6e_imx335[] = {{0, 2560, 1920, 3, 30}, {1, 2560, 1920, 3, 60}, {3, 2176, 1224, 3, 100},
+                                       {5, 1600, 900, 3, 144}, {6, 1280, 720, 3, 150}};
+    CHECK(!venc_fps_held(&star6e_imx335[0]) && !venc_fps_held(&star6e_imx335[1]) && venc_fps_held(&star6e_imx335[2]));
+    CHECK(!venc_fps_held(&star6e_imx335[3]) && venc_fps_held(&star6e_imx335[4]));
+    CHECK(!venc_fps_held(&imx662[6]) && !venc_fps_held(&imx662[3]));  // the CV610's fixed 50 and 100
+    const venc_mode above[] = {{0, 1920, 1080, 60, 100}};  // a range that starts above 50
+    CHECK(!venc_fps_held(&above[0]));
   }
   // venc_parse_modes: venc 0.94.0's CV610 answer as .142 gave it (2026-11-28),
   // and a Star6E-like one with two pads that reuse indices: the selected pad's only.
