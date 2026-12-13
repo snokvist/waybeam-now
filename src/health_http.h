@@ -2,7 +2,7 @@
 // The link health page (operator, 2026-11-21): now_link serves its latest
 // per-second report over HTTP.
 //   GET /health  the last per-second line, as JSON
-//   GET /live    a small snapshot every 250 ms: running totals and the last
+//   GET /live    a small snapshot every 50 ms: running totals and the last
 //                per-second verdict (keys in src/now_link.cpp); the page
 //                takes the differences
 //   GET /scan    the last scan (D31), as JSON
