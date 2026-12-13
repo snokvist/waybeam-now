@@ -34,6 +34,12 @@ int until_probe(AutoRule& r, uint64_t* t, const AutoWindow& w, int max) {
     if (r.on_window(w, *t += W), r.probing()) return i;
   return -1;
 }
+// A rung that held: its up-step's probation over, no probe yet (a band
+// window holds the clean run back), the next clean window probes.
+void hold(AutoRule& r, uint64_t* t) {
+  feed(r, t, AutoWindow{true, 100, 0, 7}, 1);
+  feed(r, t, kClean, kUp - 1);
+}
 // Clean windows until rung `g`.
 void climb(AutoRule& r, uint64_t* t, uint8_t g) {
   while (r.rung() < g && until_step(r, t, kClean, 1000) > 0) {
@@ -177,13 +183,14 @@ int main() {
     feed(r, &t, kClean, int(AutoRule::kUpProbeMs / W));
     CHECK(r.holdoff_ms() == AutoRule::kUpCleanMs);
     // So does any other step down: the hold-off is about the rung tried, not
-    // the one fallen to. At the cap, a fade outside the probation: the next
-    // probe kUp windows after its settle window, not a minute.
+    // the one fallen to. At the cap, a fade outside the probation: the
+    // hold-off back to kUpCleanMs, and (a drop of two rungs) a fast return:
+    // the probe one clean window after its settle window, not a minute.
     for (int k = 0; k < 6; k++) until_probe(r, &t, kClean, 1000), feed(r, &t, kRetried, 1);
     CHECK(r.rung() == 2 && r.holdoff_ms() == AutoRule::kHoldoffMaxMs);
     feed(r, &t, kClean, 1);
-    CHECK(feed(r, &t, kSevere, 1) == 0 && r.holdoff_ms() == AutoRule::kUpCleanMs);
-    CHECK(until_probe(r, &t, kClean, 1000) == kUp + 1);
+    CHECK(feed(r, &t, kSevere, 1) == 0 && r.holdoff_ms() == AutoRule::kUpCleanMs && r.return_rung(t) == 2);
+    CHECK(until_probe(r, &t, kClean, 1000) == 2);
   }
   // A failure after the probation is an ordinary down: no doubling. (The
   // probation ends as the next probe could start: a band window delays it.)
@@ -204,7 +211,8 @@ int main() {
     climb(r, &t, 3);
     CHECK(feed(r, &t, kDown, 1) == 0 && feed(r, &t, kDown, 20) == 0);
     CHECK(feed(r, &t, kClean, 1) == 0 && feed(r, &t, kLossy, 1) == 0 && r.holdoff_ms() == AutoRule::kUpCleanMs);
-    CHECK(until_step(r, &t, kClean, 100) == kClimb && r.rung() == 1);
+    // From rung 3 on its probation: a fast return to 2, the rung that had held.
+    CHECK(r.return_rung(t) == 2 && until_step(r, &t, kClean, 100) == 1 + AutoRule::kProbeWindows && r.rung() == 1);
     CHECK(until_probe(r, &t, kClean, 100) > 0 && feed(r, &t, kDown, 1) == 0 && !r.probing());
   }
   // On the lowest rung a bad window steps nowhere: the hold-off a failed
@@ -231,6 +239,157 @@ int main() {
     CHECK(r.rung() == 0 && !r.probing() && r.holdoff_ms() == 2 * AutoRule::kUpCleanMs);
     climb(r, &t, 2);
     CHECK(r.cut_short(kDown) && !r.cut_short(kSevere) && feed(r, &t, kDown, 1) == 0);
+  }
+  // Why each change happened, for the log line.
+  {
+    AutoRule r;
+    uint64_t t = 1000;
+    CHECK(r.why() == AutoWhy::None && until_probe(r, &t, kClean, 100) == kUp && r.why() == AutoWhy::Probe);
+    CHECK(feed(r, &t, kClean, AutoRule::kProbeWindows) == 1 && r.why() == AutoWhy::Up);
+    hold(r, &t);
+    CHECK(feed(r, &t, kLossy, 1) == 0 && r.why() == AutoWhy::Loss);
+    climb(r, &t, 1), hold(r, &t);
+    CHECK(feed(r, &t, kRetried, 1) == 0 && r.why() == AutoWhy::Retry);
+    climb(r, &t, 1), until_probe(r, &t, kClean, 100);
+    CHECK(feed(r, &t, kRetried, 1) == 1 && r.why() == AutoWhy::ProbeFail);
+    const struct {
+      AutoWindow w;
+      AutoWhy why;
+    } sev[] = {{kSevere, AutoWhy::SevereLoss}, {AutoWindow{true, 100, 0, 51}, AutoWhy::SevereRetry},
+               {AutoWindow{true, 0, 0, 0, 180, 12}, AutoWhy::Blind}, {kDown, AutoWhy::LinkDown}};
+    for (const auto& c : sev) {
+      AutoRule s;
+      uint64_t u = 1000;
+      climb(s, &u, 2), hold(s, &u);
+      CHECK(feed(s, &u, c.w, 1) == 0 && s.why() == c.why);
+    }
+  }
+  // A fast return after a blip from a rung that held: back up to it with one
+  // clean window before each probe, the probe and its gate unchanged, no
+  // probation on its up-steps; then the usual hold-off above it.
+  {
+    AutoRule r;
+    uint64_t t = 1000;
+    climb(r, &t, 3), hold(r, &t);  // 3 held (its probation is over)
+    CHECK(feed(r, &t, kSevere, 1) == 0 && r.return_rung(t) == 3);
+    feed(r, &t, kClean, 1);  // the settle window
+    for (int g = 1; g <= 3; g++) CHECK(until_step(r, &t, kClean, 100) == 1 + AutoRule::kProbeWindows && r.rung() == g);
+    CHECK(r.return_rung(t) == 0 && until_probe(r, &t, kClean, 100) == kUp);  // there: the usual pace
+    // A return's up-step has no probation: a bad window right after it is an
+    // ordinary step down, no doubling.
+    AutoRule p;
+    climb(p, &t, 2), hold(p, &t), feed(p, &t, kSevere, 1), feed(p, &t, kClean, 1);
+    CHECK(until_step(p, &t, kClean, 100) > 0 && p.rung() == 1 && p.return_rung(t) == 2);
+    CHECK(feed(p, &t, kLossy, 1) == 0 && p.holdoff_ms() == AutoRule::kUpCleanMs && p.return_rung(t) == 0);
+    // A return's last up-step (to the held rung) has none either.
+    AutoRule q;
+    climb(q, &t, 1), hold(q, &t), climb(q, &t, 2), hold(q, &t), feed(q, &t, kSevere, 1), feed(q, &t, kClean, 1);
+    climb(q, &t, 2);
+    CHECK(q.return_rung(t) == 0 && feed(q, &t, kLossy, 1) == 1 && q.holdoff_ms() == AutoRule::kUpCleanMs);
+  }
+  // The rung that held: an up-step on probation has not (the one below it
+  // is remembered), nor has one whose probation the retry band outlived
+  // (its time decides, not a clean window).
+  {
+    AutoRule r;
+    uint64_t t = 1000;
+    climb(r, &t, 3);  // on probation
+    CHECK(feed(r, &t, kSevere, 1) == 0 && r.return_rung(t) == 2);
+    AutoRule b;
+    climb(b, &t, 3), feed(b, &t, AutoWindow{true, 100, 0, 7}, int(AutoRule::kUpProbeMs / W) + 2);
+    CHECK(feed(b, &t, kSevere, 1) == 0 && b.return_rung(t) == 3);
+  }
+  // What ends a return: a one-rung step (the link going down from rung 1
+  // too), a failed probe (no doubling: the fade outlasted it), or kReturnMs
+  // after the blip; not a bad window on the lowest rung (venc still
+  // following); and a blip from rung 1 arms none.
+  {
+    AutoRule r;
+    uint64_t t = 1000;
+    climb(r, &t, 3), hold(r, &t);
+    CHECK(feed(r, &t, kSevere, 1) == 0 && r.return_rung(t) == 3);
+    feed(r, &t, kClean, 1);
+    CHECK(feed(r, &t, kLossy, 1) == 0 && r.return_rung(t) == 3);  // the lowest rung's bad window
+    CHECK(until_step(r, &t, kClean, 100) == 1 + AutoRule::kProbeWindows && r.rung() == 1);
+    CHECK(feed(r, &t, kLossy, 1) == 0 && r.return_rung(t) == 0);  // a one-rung step: gone
+    AutoRule k;
+    climb(k, &t, 3), hold(k, &t), feed(k, &t, kSevere, 1), feed(k, &t, kClean, 1);
+    CHECK(until_step(k, &t, kClean, 100) > 0 && k.rung() == 1 && k.return_rung(t) == 3);
+    CHECK(feed(k, &t, kDown, 1) == 0 && k.return_rung(t) == 0);  // the link down from rung 1
+    AutoRule p;
+    climb(p, &t, 3), hold(p, &t), feed(p, &t, kSevere, 1), feed(p, &t, kClean, 1);
+    CHECK(p.return_rung(t) == 3 && until_probe(p, &t, kClean, 100) == 1);
+    CHECK(feed(p, &t, kRetried, 1) == 0 && p.return_rung(t) == 0 && p.holdoff_ms() == AutoRule::kUpCleanMs);
+    AutoRule e;
+    climb(e, &t, 3), hold(e, &t), feed(e, &t, kSevere, 1);
+    CHECK(e.return_rung(t) == 3 && e.return_rung(t + AutoRule::kReturnMs - 1) == 3 && e.return_rung(t + AutoRule::kReturnMs) == 0);
+    feed(e, &t, kFew, int(AutoRule::kReturnMs / W));  // a long venc pause: the return lapses
+    CHECK(e.return_rung(t) == 0 && until_probe(e, &t, kClean, 100) == kUp);
+    AutoRule o;
+    climb(o, &t, 1), hold(o, &t);
+    CHECK(feed(o, &t, kSevere, 1) == 0 && o.return_rung(t) == 0);
+  }
+  // Repeat blips within kReturnMs of the last: at most one rung below the
+  // last blip's rung, the 10 s from the latest; the chain ends at none.
+  // Longer apart: as from the start.
+  {
+    AutoRule r;
+    uint64_t t = 1000;
+    climb(r, &t, 4), hold(r, &t);
+    CHECK(feed(r, &t, kSevere, 1) == 0 && r.return_rung(t) == 4);
+    feed(r, &t, kClean, 1), climb(r, &t, 4), hold(r, &t);  // back at 4 (it held) within 10 s
+    CHECK(feed(r, &t, kSevere, 1) == 0 && r.return_rung(t) == 3);  // 4 - 1
+    const uint64_t second = t;
+    CHECK(r.return_rung(second + AutoRule::kReturnMs - 1) == 3 && r.return_rung(second + AutoRule::kReturnMs) == 0);
+    feed(r, &t, kClean, 1), climb(r, &t, 2);
+    CHECK(feed(r, &t, kDown, 1) == 0 && r.return_rung(t) == 2);  // 2 held (a return's up-step): min(2, 3 - 1)
+    feed(r, &t, kClean, 1), climb(r, &t, 2);
+    CHECK(feed(r, &t, kDown, 1) == 0 && r.return_rung(t) == 1);
+    feed(r, &t, kClean, 1), climb(r, &t, 2);
+    CHECK(feed(r, &t, kDown, 1) == 0 && r.return_rung(t) == 0);  // 1 - 1: none
+    AutoRule s;
+    climb(s, &t, 4), hold(s, &t), feed(s, &t, kSevere, 1), feed(s, &t, kClean, 1);
+    climb(s, &t, 4), feed(s, &t, kClean, int(AutoRule::kReturnMs / W));
+    CHECK(feed(s, &t, kSevere, 1) == 0 && s.return_rung(t) == 4);
+  }
+  // Edges: a return that ended early remembers the rung it ended on, so a
+  // blip within kReturnMs returns at most one below it (none after one that
+  // ended on the lowest rung); on the lowest rung the link going down keeps
+  // a return, unless it ends a probe there; a return probe still running
+  // when the return lapses fails as an ordinary one (the hold-off doubles).
+  {
+    AutoRule r;
+    uint64_t t = 1000;
+    climb(r, &t, 4), hold(r, &t), feed(r, &t, kSevere, 1), feed(r, &t, kClean, 1);
+    climb(r, &t, 2);
+    CHECK(r.return_rung(t) == 4 && until_probe(r, &t, kClean, 10) == 1 && feed(r, &t, kRetried, 1) == 2);  // ended on 2
+    feed(r, &t, kClean, 1), climb(r, &t, 3);
+    CHECK(feed(r, &t, kSevere, 1) == 0 && r.return_rung(t) == 1);  // 2 - 1, though 3 was left
+    AutoRule z;
+    climb(z, &t, 3), hold(z, &t), feed(z, &t, kSevere, 1), feed(z, &t, kClean, 1);
+    CHECK(until_probe(z, &t, kClean, 10) == 1 && feed(z, &t, kRetried, 1) == 0 && z.return_rung(t) == 0);  // ended on 0
+    feed(z, &t, kClean, 1), climb(z, &t, 2);
+    CHECK(feed(z, &t, kSevere, 1) == 0 && z.return_rung(t) == 0);  // none
+    AutoRule d;
+    climb(d, &t, 3), hold(d, &t), feed(d, &t, kSevere, 1);
+    CHECK(feed(d, &t, kDown, 2) == 0 && d.return_rung(t) == 3);  // down on the lowest rung: kept
+    feed(d, &t, kClean, 1);
+    CHECK(until_probe(d, &t, kClean, 10) == 1 && feed(d, &t, kDown, 1) == 0 && d.return_rung(t) == 0);  // a probe ended
+    AutoRule l;
+    climb(l, &t, 3), hold(l, &t), feed(l, &t, kSevere, 1), feed(l, &t, kClean, 1);
+    CHECK(until_probe(l, &t, kClean, 10) == 1);
+    feed(l, &t, kFew, int(AutoRule::kReturnMs / W));  // the return lapses during the probe
+    CHECK(l.probing() && feed(l, &t, kRetried, 1) == 0 && l.holdoff_ms() == 2 * AutoRule::kUpCleanMs);
+  }
+  // A return at real window lengths (about 300 ms: the 100 ms tick after
+  // kWindowMs): one clean window and the probe's three per rung.
+  {
+    AutoRule r;
+    uint64_t t = 1000;
+    climb(r, &t, 3), hold(r, &t), feed(r, &t, kSevere, 1);
+    int windows = 0;
+    while (r.rung() < 3 && windows < 100) r.on_window(kClean, t += 300), windows++;
+    CHECK(r.rung() == 3 && windows == 1 + 3 * (1 + AutoRule::kProbeWindows));  // settle, then 4 a rung: 3.9 s
   }
   return check_done("auto_rule");
 }
