@@ -150,8 +150,8 @@ static int venc_hold_mode(const struct sockaddr_in* venc, const venc_rule* r) {
   return venc_set(venc, "/api/v1/set", q);
 }
 
-// Reads what venc has and writes what differs from the rule: the bitrate and
-// payload size in one write, FEC in its own (venc checks a write as a whole,
+// Reads what venc has and writes what differs from the rule: the payload size
+// and bitrate in one write, FEC in its own (venc checks a write as a whole,
 // so a refused FEC must not hold back the bitrate), then the sensor mode
 // once venc has the rest (D44). 1: venc has it all; 0: it refused a write;
 // -1: it did not answer (a failed read ends it).
@@ -170,10 +170,13 @@ static int venc_sync(const struct sockaddr_in* venc, const venc_rule* r) {
     if ((r->fec >= 0 ? r->fec : fec) && !venc_value(venc, "outgoing.fec_percent", &pct)) pct = kVencFecPctDefault;
   }
   const int want_payload = venc_payload(r->bitrate_kbps, r->auto_mode, (unsigned)pct);
-  if ((uint32_t)bitrate != r->bitrate_kbps)
-    n += (size_t)snprintf(q + n, sizeof q - n, "video0.bitrate=%" PRIu32 "&", r->bitrate_kbps);
+  // The payload first: venc applies one write's fields in the order given,
+  // and works the encoder's share of a bitrate out from the payload size in
+  // force when the bitrate lands.
   if (payload != want_payload)
     n += (size_t)snprintf(q + n, sizeof q - n, "outgoing.max_payload_size=%d&", want_payload);
+  if ((uint32_t)bitrate != r->bitrate_kbps)
+    n += (size_t)snprintf(q + n, sizeof q - n, "video0.bitrate=%" PRIu32 "&", r->bitrate_kbps);
   if (n) q[n - 1] = 0;  // the last '&'
   int ok = n ? venc_set(venc, "/api/v1/live/set", q) : 1;
   if (ok >= 0 && r->fec >= 0) {

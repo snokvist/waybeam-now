@@ -165,7 +165,7 @@ def main():
               venc["outgoing.max_payload_size"] == 2200)
         check("back to the 8 mode: its bitrate and payload, in one write",
               until(lambda: statement(1, 8000) or venc["video0.bitrate"] == 8000) and
-              sets[-1] == "video0.bitrate=8000&outgoing.max_payload_size=1400")
+              sets[-1] == "outgoing.max_payload_size=1400&video0.bitrate=8000")
         check("down: FEC on at once", until(lambda: statement(0, 0) or venc["outgoing.fec"] is True, 1.0))
         # venc refuses FEC: the bitrate and payload still go through, and a
         # refusal that repeats every retry is logged once.
@@ -202,7 +202,7 @@ def main():
         n = len(sets)
         check("range: 4000, 833 bytes (venc's parity, 25 % unreported), FEC on, then sensor mode 6 (pad 0's), last",
               until(lambda: statement(1, 4000) or venc["sensor.mode"] == 6) and sets[-1] == "SET sensor.mode=6" and
-              "video0.bitrate=4000&outgoing.max_payload_size=833" in sets[n:] and venc["outgoing.fec"] is True)
+              "outgoing.max_payload_size=833&video0.bitrate=4000" in sets[n:] and venc["outgoing.fec"] is True)
         with open(kept) as f:
             check("venc's own sensor.mode kept: -1", f.read() == "-1\n")
         end = time.time() + 2.5
