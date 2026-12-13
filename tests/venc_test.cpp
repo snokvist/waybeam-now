@@ -20,7 +20,9 @@ int main() {
     CHECK(!venc_rule_statement(&r, 0, 0, NOW_MODE_UNKNOWN, 4 * s) && r.bitrate_kbps == 8000);
     CHECK(venc_rule_statement(&r, 1, 12000, NOW_MODE_UNKNOWN, 5 * s) && r.bitrate_kbps == 12000);
     // The payload: each mode's standard datagram, the 8 mode's before any cap.
-    CHECK(venc_payload(0, 0) == 1400 && venc_payload(8000, 0) == 1400 && venc_payload(12000, 0) == 2200 && venc_payload(4000, 0) == 900);
+    CHECK(venc_payload(0, 0, 25) == 1400 && venc_payload(8000, 0, 25) == 1400 && venc_payload(12000, 0, 25) == 2200 && venc_payload(4000, 0, 25) == 900);
+    // The fixed modes' sizes are the mode's alone, whatever venc's parity.
+    CHECK(venc_payload(8000, 0, 50) == 1400 && venc_payload(4000, 0, 0) == 900);
     // Only the modes' caps are taken: anything else on the socket is not now_link's.
     CHECK(!venc_rule_statement(&r, 1, 4000000, NOW_MODE_UNKNOWN, 6 * s) && !venc_rule_statement(&r, 1, 9000, NOW_MODE_UNKNOWN, 7 * s) && r.bitrate_kbps == 12000);
     CHECK(r.fec == -1);  // not asked to follow the link: never touched, up for any time
@@ -80,22 +82,43 @@ int main() {
     venc_rule_init(&r, 1, kVencFecHoldS);
     const uint8_t A = NOW_MODE_AUTO;
     CHECK(venc_rule_statement(&r, 0, 4000, A, 1 * s) && r.auto_mode && r.bitrate_kbps == 4000 && venc_rule_range(&r));
-    CHECK(venc_payload(r.bitrate_kbps, r.auto_mode) == 833);
+    CHECK(venc_payload(r.bitrate_kbps, r.auto_mode, 25) == 833);
     const int sizes[NOW_RUNGS] = {833, 1250, 1667, 2500, 3750};
     for (int g = 0; g < NOW_RUNGS; g++) {
       venc_rule_statement(&r, 1, now_rungs[g].cap_kbps, A, (2 + uint64_t(g)) * s);
-      CHECK(r.bitrate_kbps == now_rungs[g].cap_kbps && venc_payload(r.bitrate_kbps, r.auto_mode) == sizes[g]);
+      CHECK(r.bitrate_kbps == now_rungs[g].cap_kbps && venc_payload(r.bitrate_kbps, r.auto_mode, 25) == sizes[g]);
       CHECK(r.fec == 1 && venc_rule_range(&r));
     }
     CHECK(!venc_rule_statement(&r, 1, 18000, A, 100 * s) && r.fec == 1);  // up 98 s: FEC still on
     CHECK(!venc_rule_statement(&r, 1, 9000, A, 101 * s) && r.bitrate_kbps == 18000);  // not a rung
     // Out of auto to the 12 mode, up for a long time: its own datagram, FEC off at once, no pin.
     CHECK(venc_rule_statement(&r, 1, 12000, 1, 102 * s) && !r.auto_mode && r.fec == 0 && !venc_rule_range(&r));
-    CHECK(venc_payload(r.bitrate_kbps, r.auto_mode) == 2200);
+    CHECK(venc_payload(r.bitrate_kbps, r.auto_mode, 25) == 2200);
     // The same cap in auto and out of it: the mode alone is a change (the datagram and the pin).
-    CHECK(venc_rule_statement(&r, 1, 12000, A, 103 * s) && r.auto_mode && venc_payload(12000, 1) == 2500);
+    CHECK(venc_rule_statement(&r, 1, 12000, A, 103 * s) && r.auto_mode && venc_payload(12000, 1, 25) == 2500);
     // 6000 and 18000 are auto's alone: outside it, not now_link's.
     CHECK(!venc_rule_statement(&r, 1, 6000, 0, 104 * s) && r.bitrate_kbps == 12000 && r.auto_mode);
+  }
+  // D46, auto's datagram follows venc's FEC parity: 12 video packets a frame
+  // at 50 fps (6 slices in two, a quarter to spare), parity on top. At
+  // venc's default 25 % it is now_rungs' size; never under 700 or over 3780.
+  {
+    for (int g = 0; g < NOW_RUNGS; g++) CHECK(venc_auto_payload(now_rungs[g].cap_kbps, 25) == now_rungs[g].payload);
+    CHECK(venc_auto_payload(8000, 0) == 2083);   // FEC off: the whole cap is video
+    CHECK(venc_auto_payload(8000, 33) == 1566);  // more parity, less video, a smaller datagram
+    CHECK(venc_auto_payload(8000, 50) == 1389);
+    CHECK(venc_auto_payload(4000, 50) == 700);   // 694: the floor
+    CHECK(venc_auto_payload(4000, 60) == 700);   // 651
+    CHECK(venc_auto_payload(18000, 20) == 3780); // 3906: venc's largest with FEC on
+    CHECK(venc_payload(8000, 1, 50) == 1389 && venc_payload(9000, 1, 50) == 2200);  // not a rung: the fixed rule
+    // The video still comes in two per slice across 5..60 %: each slice
+    // (cap / (1 + p) / 50 / 6) is over one datagram and at most two.
+    for (int g = 0; g < NOW_RUNGS; g++)
+      for (unsigned p = 5; p <= 60; p++) {
+        const double slice = now_rungs[g].cap_kbps * 1000.0 / 8 / 50 / 6 / (1 + p / 100.0);
+        const int size = venc_auto_payload(now_rungs[g].cap_kbps, p);
+        CHECK(slice > size && slice <= 2 * size);
+      }
   }
   // D44: the range mode is the 4000 cap, up or down; 8 and 12 are not.
   {

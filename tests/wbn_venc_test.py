@@ -132,6 +132,12 @@ def main():
         except OSError:
             pass  # not bound yet
 
+    def statement_auto(up, cap):  # version 2, auto's mode (D46)
+        try:
+            tx.sendto(struct.pack("<2sBBIIIB", b"WN", 2, up, cap, 0, 0, 3), b"\0" + name[1:].encode())
+        except OSError:
+            pass
+
     try:
         # No statement: no now_link, and venc is left alone.
         time.sleep(0.2)
@@ -248,6 +254,18 @@ def main():
         check("hand-set 1, range, back: 1 again",
               until(lambda: statement(1, 4000) or venc["sensor.mode"] == 6) and
               until(lambda: statement(1, 8000) or venc["sensor.mode"] == 1))
+        # D46, auto's datagram follows venc's FEC parity percent: 50 % gives
+        # 1389 bytes on the 8000 rung; a venc without outgoing.fec_percent
+        # (before 0.96.24) counts as 25 %, the rung's 1667.
+        venc["outgoing.fec_percent"] = 50
+        check("auto: the datagram follows venc's 50 % parity",
+              until(lambda: statement_auto(1, 8000) or venc["outgoing.max_payload_size"] == 1389, 5.0) and
+              venc["outgoing.fec"] is True)
+        del venc["outgoing.fec_percent"]
+        check("auto: a venc without fecPercent gets the 25 % size",
+              until(lambda: statement_auto(1, 8000) or venc["outgoing.max_payload_size"] == 1667, 12.0))
+        check("out of auto: the 8 mode's fixed size",
+              until(lambda: statement(1, 8000) or venc["outgoing.max_payload_size"] == 1400, 12.0))
         # The watchdog. venc dead (no answer, and no process named as venc's):
         # with its pidfile there, started with its init script after 5 s, its
         # log's tail kept first, and with no signal blocked (venc's restart

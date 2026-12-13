@@ -18,7 +18,8 @@
 //   kVencRangeFps, picked by venc_pick_mode(). wbn_venc pins it last, after
 //   the live fields, and puts venc's own sensor.mode back on leaving.
 // - Auto (D46), from a version 2 statement's mode: the bitrate is the rung's
-//   cap and the datagram its size (now_rungs); FEC is always on and the
+//   cap and the datagram the size that cuts a frame into 12 video packets at
+//   venc's FEC parity percent (venc_auto_payload); FEC is always on and the
 //   50 fps pin held, as in the range mode, for the whole of auto.
 #pragma once
 #include <stddef.h>
@@ -34,6 +35,12 @@ extern "C" {
 
 enum { kVencFecHoldS = 10 /* ARCHITECTURE §9 */, kVencRangeFps = 50 /* D44 */ };
 
+// Auto's datagram (D46). kVencPayloadFloor: below it a datagram's fixed air
+// cost (preamble, ACK, backoff) outweighs its bytes. kVencPayloadMax: venc's
+// largest payload with FEC on. kVencFecPctDefault: venc's parity before
+// outgoing.fecPercent (venc 0.96.24), when venc does not report one.
+enum { kVencPayloadFloor = 700, kVencPayloadMax = 3780, kVencFecPctDefault = 25 };
+
 // The rung (now_rungs) with this cap; NULL: none.
 static inline const now_rung* venc_rung(uint32_t cap_kbps) {
   for (int i = 0; i < NOW_RUNGS; i++)
@@ -41,12 +48,25 @@ static inline const now_rung* venc_rung(uint32_t cap_kbps) {
   return NULL;
 }
 
-// The standard datagram for this bitrate: in auto its rung's; else the range
-// mode's at its cap, the 12 mode's above 8000 kbit/s, else the 8 mode's,
-// which also holds before the first cap.
-static inline int venc_payload(uint32_t bitrate_kbps, int auto_mode) {
-  const now_rung* g = auto_mode ? venc_rung(bitrate_kbps) : NULL;
-  if (g) return g->payload;
+// Auto's datagram for a rung's cap: 12 video packets a frame at
+// kVencRangeFps, each of venc's 6 slices in two, with a quarter to spare for
+// a slice that grows. FEC parity counts inside the cap, so the video is
+// cap / (1 + p), p venc's parity percent (0 with FEC off): the size is
+// cap / fps / 8 x 1.25 / (12 (1 + p)), rounded, within kVencPayloadFloor..
+// kVencPayloadMax. At p = 25 it is the rung's now_rungs size. Parity goes on
+// top: about 12 + 12p datagrams a frame (15 at 25 %).
+static inline int venc_auto_payload(uint32_t cap_kbps, unsigned fec_pct) {
+  const uint64_t den = 8ull * kVencRangeFps * 12 * (100 + fec_pct);
+  const uint64_t size = ((uint64_t)cap_kbps * 1000 * 125 + den / 2) / den;
+  return size < kVencPayloadFloor ? kVencPayloadFloor : size > kVencPayloadMax ? kVencPayloadMax : (int)size;
+}
+
+// The standard datagram for this bitrate: in auto its rung's
+// (venc_auto_payload at `fec_pct`, venc's parity percent, 0 with FEC off);
+// else the range mode's at its cap, the 12 mode's above 8000 kbit/s, else the
+// 8 mode's, which also holds before the first cap.
+static inline int venc_payload(uint32_t bitrate_kbps, int auto_mode, unsigned fec_pct) {
+  if (auto_mode && venc_rung(bitrate_kbps)) return venc_auto_payload(bitrate_kbps, fec_pct);
   return bitrate_kbps == NOW_CAP_4_KBPS ? 900 : bitrate_kbps > NOW_CAP_8_KBPS ? 2200 : 1400;
 }
 

@@ -14,6 +14,9 @@
 //   once those are in place. venc's own sensor.mode (-1: venc picks) is kept
 //   in <state>/venc_mode before the pin and put back after the mode, from
 //   any start; outside that, the sensor mode is never touched.
+// - In auto the datagram follows venc's FEC parity percent (venc_rule.h,
+//   venc_auto_payload), read from venc: a change there is followed at the
+//   next read-back.
 // - A venc that does not answer is asked again every kRetryUs; a write it
 //   refuses waits for the next read-back, and is logged once.
 // - The watchdog (venc_rule.h, venc_watch): a venc that died is started
@@ -155,13 +158,21 @@ static int venc_hold_mode(const struct sockaddr_in* venc, const venc_rule* r) {
 static int venc_sync(const struct sockaddr_in* venc, const venc_rule* r) {
   char q[128] = "";
   size_t n = 0;
-  long bitrate = 0, fec, payload;
+  long bitrate = 0, fec = 0, payload, pct = 0;
   if (r->bitrate_kbps && !venc_value(venc, "video0.bitrate", &bitrate)) return -1;
   if (!venc_value(venc, "outgoing.max_payload_size", &payload)) return -1;
+  // Auto's datagram follows venc's parity (D46): the percent once FEC is
+  // on, the one this sync leaves (venc's own when not following the link);
+  // a venc before outgoing.fecPercent sends kVencFecPctDefault.
+  if (r->auto_mode) {
+    if (r->fec < 0 && !venc_value(venc, "outgoing.fec", &fec)) return -1;
+    if ((r->fec >= 0 ? r->fec : fec) && !venc_value(venc, "outgoing.fec_percent", &pct)) pct = kVencFecPctDefault;
+  }
+  const int want_payload = venc_payload(r->bitrate_kbps, r->auto_mode, (unsigned)pct);
   if ((uint32_t)bitrate != r->bitrate_kbps)
     n += (size_t)snprintf(q + n, sizeof q - n, "video0.bitrate=%" PRIu32 "&", r->bitrate_kbps);
-  if (payload != venc_payload(r->bitrate_kbps, r->auto_mode))
-    n += (size_t)snprintf(q + n, sizeof q - n, "outgoing.max_payload_size=%d&", venc_payload(r->bitrate_kbps, r->auto_mode));
+  if (payload != want_payload)
+    n += (size_t)snprintf(q + n, sizeof q - n, "outgoing.max_payload_size=%d&", want_payload);
   if (n) q[n - 1] = 0;  // the last '&'
   int ok = n ? venc_set(venc, "/api/v1/live/set", q) : 1;
   if (ok >= 0 && r->fec >= 0) {
