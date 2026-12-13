@@ -16,7 +16,7 @@ enum { NOW_CAP_8_KBPS = 8000, NOW_CAP_12_KBPS = 12000, NOW_CAP_4_KBPS = 4000 };
 // video MCS, the cap a statement carries on that rung, and venc's datagram
 // size at venc's default 25 % FEC parity (12 video packets a frame at
 // 50 fps; wbn_venc works the size out from venc's actual parity,
-// venc_auto_payload). Shared by the link and wbn_venc.
+// venc_frame_payload in src/venc/venc_rule.h). Shared by the link and wbn_venc.
 enum { NOW_MODE_AUTO = 3, NOW_MODE_UNKNOWN = 0xFF, NOW_RUNGS = 5 };
 typedef struct {
   uint8_t mcs;
