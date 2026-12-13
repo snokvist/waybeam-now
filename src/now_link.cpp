@@ -82,7 +82,7 @@ struct Opts {
   std::string state = kStateDir;       // D30/D31: link_id and channel kept here
   uint8_t mode = 0;  // D39: a camera's throughput mode, from the state directory (kModes)
   std::optional<int> txpwr_qdb;
-  std::string video_in, control_in, video_out, control_out;
+  std::string video_in, control_in, video_out, control_out, live_out;
   std::vector<std::string> statement_out;
   uint16_t http_port = kHealthHttpPort;  // 0: no health page
   bool http_local = false;               // D38: the page on 127.0.0.1 only
@@ -144,6 +144,7 @@ void usage() {
                "  --control-in PATH    bind: datagrams to send on the control stream\n"
                "  --video-out PATH     send received video datagrams to this socket\n"
                "  --control-out PATH   send received control datagrams to this socket\n"
+               "  --live-out PATH      send each /live snapshot (one JSON object, every 50 ms) to this socket\n"
                "  (a PATH may be @name: an abstract socket; waybeam_venc unix://name sends to @name;\n"
                "   an output is an absolute path, @name, or udp://A.B.C.D:PORT, e.g. waybeam-hub's RTP input)\n"
                "  --psk FILE           the pre-shared key: exactly 32 hex digits (trailing newlines ok),\n"
@@ -193,6 +194,7 @@ bool parse(int argc, char** argv, Opts* o) {
     else if (a == "--video-in" && (v = val())) o->video_in = v;
     else if (a == "--control-in" && (v = val())) o->control_in = v;
     else if (a == "--video-out" && (v = val())) o->video_out = v;
+    else if (a == "--live-out" && (v = val())) o->live_out = v;
     else if (a == "--control-out" && (v = val())) o->control_out = v;
     else if (a == "--statement-out" && (v = val())) o->statement_out.push_back(v);
     else if (a == "--http-port" && (v = val())) o->http_port = uint16_t(std::atoi(v));
@@ -421,6 +423,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   std::deque<DgramOut> stmt_out;  // DgramOut does not move; a deque never moves its elements
   for (const auto& p : o.statement_out) stmt_out.emplace_back(p);
   // The camera's link report (WIRE §12) for wbn_rc's OSD; none from a ground.
+  DgramOut live_out(o.live_out);  // D25: each /live snapshot, for a ground app; absent or full: that one is missed
   DgramOut report_out(o.role == 0 ? "udp://127.0.0.1:" + std::to_string(NOW_REPORT_PORT) : "");
   bool bad = false;
   auto check = [&bad](const DgramOut& d, const std::string& name) {
@@ -430,6 +433,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   };
   check(out[0], o.control_out);
   check(out[1], o.video_out);
+  check(live_out, o.live_out);
   for (size_t i = 0; i < stmt_out.size(); i++) check(stmt_out[i], o.statement_out[i]);
   if (bad) return 64;
   // The tunnel before the radio too (D32): no USB is claimed for a run that
@@ -1361,7 +1365,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       }
       static const char* const kJumpName[] = {"idle", "armed", "trial"};
       char live[1280];
-      std::snprintf(live, sizeof live,
+      const int live_n = std::snprintf(live, sizeof live,
           "{\"t\":%" PRIu64 ",\"up\":%s,%s,\"q\":%u,\"d\":%" PRIu64 ",\"l\":%" PRIu64 ",\"b\":%" PRIu64
           ",\"tn\":%" PRIu64 ",\"ta\":%" PRIu64 ",\"cd\":%" PRIu64 ",\"hd\":%" PRIu64 ",\"rv\":%" PRIu64
           ",\"rh\":%" PRIu64 ",\"ru\":%" PRIu64 ",\"rs\":%" PRId64 ",\"rn\":%" PRIu64 ",\"ra\":%" PRIu64
@@ -1376,6 +1380,8 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
           u.rc_replaced, u.rc_expired, u.rc_delivered, u.rc_lost, u.rc_gap_ms, o.role, o.link_id, o.channel,
           scan.running() ? 1 : 0, kJumpName[int(jump.state())], unsigned(jump.channel()), can_cmd ? 1 : 0, key_match_name(km), bp, bt, ear ? 1 : 0, ear_only, late, cam.c_str());
       http.publish_live(live);
+      // Whole objects only: a truncated one is not sent (nor is it served whole, but that is the page's).
+      if (live_n > 0 && size_t(live_n) < sizeof live) live_out.send(reinterpret_cast<const uint8_t*>(live), size_t(live_n));
     }
     if (now < next_sec) continue;
     next_sec += 1000000;
