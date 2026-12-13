@@ -284,10 +284,6 @@ struct State {
   // the judged counters then.
   AutoRule auto_rule;
   uint64_t auto_ms = 0, auto_from[5] = {};  // judged delivered, lost, retried; handed; receipts
-  // The window's counters as they stand (auto_from's order).
-  void auto_counts(uint64_t* c) const {
-    c[0] = judged_delivered, c[1] = judged_lost, c[2] = judged_retried, c[3] = sent[0] + sent[1], c[4] = rcpt_heard;  // RC is never judged
-  }
   uint64_t rx_delivered[2] = {}, rx_dup = 0, heard = 0;
   uint64_t in_bad = 0;         // empty or oversize datagrams (WIRE §4), or not the --tun-udp app's; not sent
   uint64_t in_stale = 0;       // queued in the kernel before the threads started, dropped
@@ -1111,8 +1107,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   };
   auto auto_tick = [&](uint64_t now_ms) -> AutoTick {
     AutoTick out;
-    uint64_t c[5];
-    st.auto_counts(c);
+    const uint64_t c[5] = {st.judged_delivered, st.judged_lost, st.judged_retried, st.sent[0] + st.sent[1], st.rcpt_heard};  // RC is never judged
     if (o.role != 0 || st.link.mode() != NOW_MODE_AUTO) {  // the window starts again with auto
       st.auto_rule = AutoRule{};
       st.auto_ms = now_ms;
@@ -1121,7 +1116,6 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     }
     // Out of auto and back between two ticks: the link starts again on its
     // lowest rung (set_mode), and so does the rule.
-    if (now_ms < st.auto_ms) return out;  // a receipt stamped after this tick's `now` restarted the window
     if (st.auto_rule.rung() != st.link.rung() || st.auto_rule.probing() != st.link.probing()) {
       st.auto_rule = AutoRule{};
       out.reset = true;
@@ -1139,8 +1133,6 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     const uint8_t r = st.auto_rule.on_window(w, now_ms);
     const bool p = st.auto_rule.probing();
     out.set = (r != st.link.rung() || p != st.link.probing()) && st.link.set_rung(r, p);
-    // A step down: frames past this counter go at the new rate.
-    if (st.auto_rule.settling()) st.auto_rule.mark(st.link.sender().counter());
     return out;
   };
   auto mode_tick = [&](uint64_t now) {
@@ -1246,14 +1238,6 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
             st.judged_delivered += j.delivered;
             st.judged_lost += j.lost;
             st.judged_retried += j.retried;
-            // D46: the ground heard a frame sent after the rule's step down,
-            // so the old-rate frames are done: the settle ends, and the next
-            // window starts after this receipt (it still counts some of them).
-            const uint64_t t_ms = fr.t_us / 1000;
-            if (o.role == 0 && st.link.mode() == NOW_MODE_AUTO && st.auto_rule.heard(v.receipt.highest, t_ms)) {
-              st.auto_ms = t_ms;
-              st.auto_counts(st.auto_from);
-            }
           }
         } else if (v.kind == Verdict::Kind::Command) {
           // D32: a JUMP from the ground, authentic (the tag verified); the camera arms.
