@@ -2358,3 +2358,88 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Not reproduced on demand:** the bad state lasted one whole boot and did not come back after the reboot; how often a boot is bad is not known.
 - **Verdict:** this board's second TX chain can come up unable to send STBC that anything decodes, and stays so until a reboot, while plain frames (the first chain) are fine. The Maruko bundle sends without STBC (D26 as amended).
 
+
+### 2026-12-13 #95 with venc #301: the datagram follows the parity percent (CV610 .142)
+
+- **Why:** waybeam-now #95 sizes the datagram in auto and the range mode as cap / 50 / 8 × 1.25 / (12 (1 + p)), floor 700, ceiling 3780, with p venc's new `outgoing.fecPercent` (snokvist/waybeam_venc #301, 0.96.24). This checks the sizes on the camera.
+- **Setup:** CV610 .142 with venc #301 `ae4bea2` (0.96.24, contract 0.48.0) and `wbn_venc` from `a8d637e` (main `80d3650` + #96 `1a63ce8` + #95 `b80bbbe`). The camera's own `now_link` (main `6db464c`) for this cell. Ground MT7612U `0e8d:7612@5-1`, `now_link` from `a8d637e`, ch104, default power. The percent was set on venc with `/api/v1/set`, and venc's `outgoing.maxPayloadSize` read once a second until it changed.
+- **Raw logs:** `bench/logs/2026-12-13-venc301/t5-*.ndjson` (driver `tools/pctfollow.py` beside them).
+- **Numbers** (bytes; seconds from the set to the read-back):
+
+  | Where | 25 % | 33 % | 50 % |
+  |---|---|---|---|
+  | auto, rung 1 (link down, cap 4000) | 833 (9.3 s) | 783 (4.3 s) | 700, the floor (9.3 s) |
+  | auto, rung 2 (cap 6000) | 1250 | 1175 | 1042 |
+  | auto, rung 3 held (cap 8000) | 1667 (0.5 s) | 1566 (8.1 s) | 1389 (9.4 s) |
+  | auto, rung 4 held (cap 12000) | 2500 (0.9 s) | 2350 (7.6 s) | 2083 (8.3 s) |
+  | auto, rung 5 held (cap 18000) | 3750 (0.5 s) | 3524 (8.1 s) | 3125 (8.2 s) |
+  | range mode (`POST /mode?kbps=4000`) | 833 (9.4 s) | 783 (10.6 s) | — |
+  | venc 0.96.13 (no `fecPercent`: 404), rung 1 | 833 | — | — |
+
+  - Every value is the PR's formula, rounded half up. Each change arrived within one 10 s read-back of `wbn_venc`.
+  - Rung 2 is where the camera held with the ground near field: this cell ran the camera's installed `now_link` (main `6db464c`, whose `rung` lines carry no reason), and it never climbed past rung 2 at −47 dBm with no loss. The driver waited for rung 5's sizes, so the rung 2 times were not taken (all arrived within 25 s). Rung 5 at 25 % is from the smoke, with the combined `now_link`.
+  - **Rungs 3–5 held (added the same day):** a bench-only `now_link` for the camera (`bench/rung-hold-2026-12-13`, never pushed: `NOW_BENCH_TOP_RUNG=N` stops auto's climb at rung N; unset, `auto_rule_test` passes 127/127) on top of the combined build, one 80 s run per rung with the MT7612U ground near field. Auto climbed and held the rung (rung 3 in 9 s, 4 in 11 s, 5 in 20 s), with no step down during the percents (each run's `rung` lines: probes, ups and one failed probe on rung 5's climb). The datagram, the venc bitrate (8000/12000/18000) and the percent read back as set. Raw logs: `bench/logs/2026-12-13-auto-trial/hold/` (driver `tools/rungrun.py`, the ceiling as `rung-hold-ceiling.diff`). The rung 4 run overlapped an `rs_bench` run on the camera's CPU; it held all the same.
+  - Video datagrams a frame at 25 % (the combined smoke below, mostly rung 5, the ground's `--video-out`): 6–16, mode 12 (982 of 2956 frames), 11 next (897).
+- **Counterpart:** rungs 3–5 were held by a bench-only ceiling, not by the link's own choice; everything after the climb (statement, `wbn_venc`, venc) is the shipped path. The read-back times are wbn_venc's 10 s poll. The ground forwards no parity, so the 12p parity datagrams a frame were not counted. These runs had `wbn_venc` writing the bitrate before the payload; #95 now writes the payload first (`6b86a4a`). On the CV610, a climb 1 → 5 and 25/33/50 % at rung 5 read back 3750/3524/3125 after that change, the same as before. venc's split (#301) takes a measured parity cost over the payload estimate, and at about 12 datagrams a frame one parity costs about 11 %, under any percent tested, so the order makes no difference in auto mode. It matters only in the first 16 frames after a restart.
+- **Verdict:** the sizes match the PR's formula on every rung and at 25, 33 and 50 %, and an older venc gets the old sizes.
+
+### 2026-12-13 air at the 50 % parity sizes (RTL8812BU → MT7612U)
+
+- **Why:** D46's 2026-12-13 counterpart: a higher parity percent sends smaller datagrams, more fixed air per byte, unmeasured. This repeats A1 (2026-12-06, PR #89) at the lowest and top rungs for 25 % and 50 %. The range mode at 25 % has rung 1's size and rate, so the MCS1 arms stand for it.
+- **Adapters:** sender RTL8812BU `0bda:b812@7-1`, `--tx-report`, −4 qdB; responder MT7612U `0e8d:7612@5-1`, −64 qdB. ch157: 0 foreign frames in an 8 s listen. `now_bench` from PR #88's head `750bd2e` (for `--mcs 1`), 20 s sender, 25 s responder, three rounds with the arms interleaved (the order reversed in rounds 2 and 3). The responder heard the sender at −38.6 to −39.9 dBm.
+- **Power:** set by RSSI. −28 qdB read −45.7 dBm; +16 read −35.3 dBm with 1.20 airings at MCS5; −4 read −39.7 dBm, the A1 level. Those runs are in `setup/`.
+- **Raw logs:** `bench/logs/2026-12-13-t6-air/` (`r0-*` sender, `r1-*` responder, `reduced.txt`, driver `tools/a1run.py`).
+- **Numbers** (kbit/s delivered by the sender's receipts, `tools/summarize.py`; share = rung bitrate ÷ that):
+
+  | Arm | Size | Goodput, 3 runs | Airings | Share |
+  |---|---|---|---|---|
+  | MCS1, 25 % | 833 B | 8369, 8352, 8287 | 1.002–1.005 | 47.8–48.3 % |
+  | MCS1, 50 % | 700 B | 7873, 7863, 7852 | 1.002–1.003 | 50.8–50.9 % |
+  | MCS5, 25 % | 3750 B | ≥ 30081, 29367, 31329 | 1.133–1.208 | at most 57.5–61.3 % |
+  | MCS5, 50 % | 3125 B | ≥ 28567, 29742, 28491 | 1.132–1.181 | at most 60.5–63.2 % |
+
+  - MCS1 is bound by the air (the chip expired about 34 000–40 000 frames a run). MCS5 expired 0–16, so its goodput is "at least" and its share "at most".
+- **Counterpart:** one sender unit, one responder, near field, a quiet channel. MCS5 today ran at 1.13–1.21 airings against A1's 1.00, about 10 points of share worse at 3750 B (A1: at most 50.7 %), at the same RSSI and with no foreign frames. The cause is not found, and it applies to both percents alike. Only the 25 % arm, run in the same session, is the control.
+- **Verdict:** under the 70 % air guard (§3) on every arm. 50 % costs about 3 points at MCS1 and about 2 at MCS5, where the runs overlap.
+
+### 2026-12-13 auto: #96 with #95 against main, smoke, Deck walks and blanks (CV610 .142 RTL8733BU → RTL8812CU Deck, MT7612U)
+
+- **Why:** the hardware trial of #96 (D46 amended 2026-12-13: `why` on every rung line, the fast return after a blip) together with #95, as one change, against main.
+- **Builds:** main `80d3650`; #96 alone `1a63ce8`; combined `a8d637e` (#96, then #95; the only conflict, the D46 row, resolved by keeping #96's row and appending #95's sentence). The camera `now_link` of #96 and combined is the same binary (md5 `853beba`): #95 changes only `wbn_venc`. So the arms compare **main against combined**. Ground `now_link` from the same commit as the camera in each arm. Every arm ran venc #301 at its default 25 % (the same wire as 0.96.13, per venc's own trial) and #95's `wbn_venc`, whose auto sizes at 25 % are main's. `ctest -L now` 24/24; no warnings outside `third_party/`.
+- **Review (one independent agent, before the runs):** no bug that invalidates the trial; the merge is faithful. Findings, with fixes:
+  - `wbn_venc` wrote the bitrate before the payload (the counterpart in the #95 entry above). Fixed in #95 (`6b86a4a`): the payload goes first.
+  - A timed-out percent read was taken as an old venc, so the 25 % size was written for up to 10 s. Fixed in #95 (`e6b88ad`, `4fca106`): only venc's `not_found` counts as an old venc; no answer, or `paused`, retries within a second.
+  - `include/now/statement.h:19` names `venc_auto_payload` (the function is `venc_frame_payload`), and `now_rungs[].payload` is no longer read.
+  - D46 says a return probe still running when the return lapses "fails as an ordinary probe". The code also treats one that passes as ordinary, and the header's "counts as" is the accurate wording.
+  - No holes found in the fast return.
+- **Camera `now_link`:** run by hand from `/tmp` with S96 stopped, stdout (the `rung` lines) to a file, the shipped arguments; the service restarted after each phase.
+- **Smoke (combined, 60 s, Deck ground near field, −39 dBm):** every `rung` line parses with `why`, `link_up`, the counts, `holdoff_ms` and `return`; the climb 1→5 in about 12 s; venc at 18000 kbit/s and 3750 B. Video gaps and the one damaged frame all fall in the first 10 ms of the capture (link start); after that, 0 over 59 s.
+- **Walks (Steam Deck ground, RTL8812CU `0bda:c812`, bus-port not recorded, default power; the operator walked about 30 m indoors through walls to the picture's edge and back, 180 s each, main and combined alternating; walk 2 was restarted at the operator's call, its partial logs kept as `aborted-*`):**
+
+  | Walk | Build | Link up (s of 194) | Rung changes/min | Average rung | Damaged frames | Fast return |
+  |---|---|---|---|---|---|---|
+  | 1 | main | 170 | 6.5 | 2.36 | 414 | — |
+  | 2 | combined | 150 | 6.5 | 2.23 | 166 | 1 (severe 4→1; its probe failed at once) |
+  | 3 | main | 158 | 7.4 | 2.55 | 214 | — |
+  | 4 | combined | 141 | 4.6 | 1.91 | 426 | 0 |
+
+  - The fade steps down one rung a window (5→4→3→2→1 by `loss`) far more often than it drops two at once, so the return rarely starts. From the edge back to rung 5: 9–10 s on main, 10–15 s on combined.
+  - The walk-to-walk spread (damaged frames 166–426, link up 141–170 s) is larger than any difference between the builds.
+  - `rx.rssi` is a slow average: it read −76 dBm with the camera back on rung 5, and moved 0.3 dB in 10 s with the link down. Walks were timed by the receipts, not by it.
+- **Bench (MT7612U ground `0e8d:7612@5-1` near field, ch104, one run per build, main then combined, 185 s each):** at 20 s the ground muted (`--mute-usr1`) for 2, 5 and 2 s, 25 s apart; from 95 s the camera set its own power to −127 qdB (`POST /txpwr`) for 1, 3 and 1 s, then back to −52. Every blank took the camera 5→1 (`link_down`). Seconds from the blank's end to rung 5 again (the ground's per-second rung):
+
+  | Blank | main | combined |
+  |---|---|---|
+  | 2 s | 11 | 4 |
+  | 5 s | 11 | 7 (one return probe failed at 4→5) |
+  | 2 s | 21 | 4 |
+
+  - 0 damaged frames and 0 sequence gaps in both runs (a blank mutes receipts; video still arrives, blind). Combined delivered 101 134 video datagrams against main's 96 183.
+  - **The fades forced nothing:** rung 5 held through all three, with no `rung` line. At this distance the CV610 at −127 qdB keeps the link (the A4 note in #92).
+  - Raw logs: `bench/logs/2026-12-13-auto-trial/{smoke,walk*,bench}/`; drivers and reducers in `tools/` beside them (`walkarm.py`, `walkcap.py`, `walkred.py`, `autoarm.py`, `benchred.py`); damaged frames by `tools/rtpcap.py`.
+- **Probes on combined, every log pooled (smoke, walks 2 and 4, bench):** return probes 13, failed 2 (one the walk's severe drop, one the bench's 5 s blank); normal probes 33, failed 2.
+- **Counterpart:** one run per build on the bench, with no alternation and no repeats. Blanks only; no deep fade with the link up (power could not force one). T1 steady and T4 periodic blips were not run (the operator capped the bench at 10 minutes). The walks are four, with route and pace by hand.
+- **Verdict:**
+  - **Fast return on blanks: works.** Back at the top in 4–7 s against main's 11–21 s, with no damaged frame on either.
+  - **§9 row's checks:** no rung collapsed after a return (each held about 20 s, to the next blank), and the walks show no extra rung changes a minute (combined 6.5 and 4.6 against main's 6.5 and 7.4). A return probe failed 2 of 13 times against 2 of 33 for a normal climb. That points toward the row's first failure, but rests on 2 events each, one a fade that outlasted the return, so the row is left as it is and the question goes to the operator.
+  - **#96's open questions are not answered:** a failed fast probe in a gradual recovery needs a real deep fade (distance or an attenuator); one-rung steps and the 10 s window need T4.
