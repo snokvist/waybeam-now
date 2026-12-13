@@ -2370,15 +2370,18 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   |---|---|---|---|
   | auto, rung 1 (link down, cap 4000) | 833 (9.3 s) | 783 (4.3 s) | 700, the floor (9.3 s) |
   | auto, rung 2 (cap 6000) | 1250 | 1175 | 1042 |
-  | auto, rung 5 (cap 18000; the combined smoke below) | 3750 | — | — |
+  | auto, rung 3 held (cap 8000) | 1667 (0.5 s) | 1566 (8.1 s) | 1389 (9.4 s) |
+  | auto, rung 4 held (cap 12000) | 2500 (0.9 s) | 2350 (7.6 s) | 2083 (8.3 s) |
+  | auto, rung 5 held (cap 18000) | 3750 (0.5 s) | 3524 (8.1 s) | 3125 (8.2 s) |
   | range mode (`POST /mode?kbps=4000`) | 833 (9.4 s) | 783 (10.6 s) | — |
   | venc 0.96.13 (no `fecPercent`: 404), rung 1 | 833 | — | — |
 
   - Every value is the PR's formula, rounded half up. Each change arrived within one 10 s read-back of `wbn_venc`.
   - Rung 2 is where the camera held with the ground near field: this cell ran the camera's installed `now_link` (main `6db464c`, whose `rung` lines carry no reason), and it never climbed past rung 2 at −47 dBm with no loss. The driver waited for rung 5's sizes, so the rung 2 times were not taken (all arrived within 25 s). Rung 5 at 25 % is from the smoke, with the combined `now_link`.
+  - **Rungs 3–5 held (added the same day):** a bench-only `now_link` for the camera (`bench/rung-hold-2026-12-13`, never pushed: `NOW_BENCH_TOP_RUNG=N` stops auto's climb at rung N; unset, `auto_rule_test` passes 127/127) on top of the combined build, one 80 s run per rung with the MT7612U ground near field. Auto climbed and held the rung (rung 3 in 9 s, 4 in 11 s, 5 in 20 s), with no step down during the percents (each run's `rung` lines: probes, ups and one failed probe on rung 5's climb). The datagram, the venc bitrate (8000/12000/18000) and the percent read back as set. Raw logs: `bench/logs/2026-12-13-auto-trial/hold/` (driver `tools/rungrun.py`, the ceiling as `rung-hold-ceiling.diff`). The rung 4 run overlapped an `rs_bench` run on the camera's CPU; it held all the same.
   - Video datagrams a frame at 25 % (the combined smoke below, mostly rung 5, the ground's `--video-out`): 6–16, mode 12 (982 of 2956 frames), 11 next (897).
-- **Counterpart:** rungs 3 and 4 were not held, and rung 5 only at 25 %, so 33 % and 50 % above rung 2 are unchecked on air (holding a chosen rung needs the `bench/87-a2` build's forced mode, or the percents set during a run that sits at rung 5). The ground forwards no parity, so the 12p parity datagrams a frame were not counted. `wbn_venc` writes the bitrate before the payload in one set (`wbn_venc.c:173-176`), and venc #301 re-splits encoder and parity on the bitrate write using the payload then in force. In venc's own trial (#301, Star6E, 1-packet frames) that left the wire 25 % over the bitrate until the next bitrate write. With 12 datagrams a frame the measured parity cost carries over, so the effect is small here, but it is not measured.
-- **Verdict:** the sizes match the PR's table at every point tested, and an older venc gets the old sizes.
+- **Counterpart:** rungs 3–5 were held by a bench-only ceiling, not by the link's own choice; everything after the climb (statement, `wbn_venc`, venc) is the shipped path. The read-back times are wbn_venc's 10 s poll. The ground forwards no parity, so the 12p parity datagrams a frame were not counted. `wbn_venc` writes the bitrate before the payload in one set (`wbn_venc.c:173-176`), and venc #301 re-splits encoder and parity on the bitrate write using the payload then in force. In venc's own trial (#301, Star6E, 1-packet frames) that left the wire 25 % over the bitrate until the next bitrate write. With 12 datagrams a frame the measured parity cost carries over, so the effect is small here, but it is not measured.
+- **Verdict:** the sizes match the PR's formula on every rung and at 25, 33 and 50 %, and an older venc gets the old sizes.
 
 ### 2026-12-13 air at the 50 % parity sizes (RTL8812BU → MT7612U)
 
