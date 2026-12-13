@@ -23,6 +23,8 @@ sets = []       # every /live/set query, in order; an /api/v1/set (D44's sensor 
 stale = [5, 0.0]  # the running mode venc reports, and until when: a pin restarts venc, which reports the old one meanwhile
 answering = True
 refuse_fec = False  # venc refuses FEC writes (it does unless the stream is RTP over udp:// or unix://)
+silent = set()  # /api/v1/get fields venc does not answer (a read that times out)
+reads = {}  # /api/v1/get read times per field
 
 
 def running():
@@ -44,6 +46,10 @@ class Venc(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         path, _, q = self.path.partition("?")
+        if path == "/api/v1/get":
+            reads.setdefault(q, []).append(time.time())
+            if q in silent:
+                return  # the connection closes with no answer
         code, body = 404, '{"ok":false,"error":{"code":"not_found","message":"unknown config field"}}'
         if not answering:
             code, body = 503, '{"ok":false,"error":{"code":"busy","message":"restarting"}}'
@@ -132,6 +138,12 @@ def main():
         except OSError:
             pass  # not bound yet
 
+    def statement_auto(up, cap):  # version 2, auto's mode (D46)
+        try:
+            tx.sendto(struct.pack("<2sBBIIIB", b"WN", 2, up, cap, 0, 0, 3), b"\0" + name[1:].encode())
+        except OSError:
+            pass
+
     try:
         # No statement: no now_link, and venc is left alone.
         time.sleep(0.2)
@@ -159,7 +171,7 @@ def main():
               venc["outgoing.max_payload_size"] == 2200)
         check("back to the 8 mode: its bitrate and payload, in one write",
               until(lambda: statement(1, 8000) or venc["video0.bitrate"] == 8000) and
-              sets[-1] == "video0.bitrate=8000&outgoing.max_payload_size=1400")
+              sets[-1] == "outgoing.max_payload_size=1400&video0.bitrate=8000")
         check("down: FEC on at once", until(lambda: statement(0, 0) or venc["outgoing.fec"] is True, 1.0))
         # venc refuses FEC: the bitrate and payload still go through, and a
         # refusal that repeats every retry is logged once.
@@ -194,9 +206,9 @@ def main():
         # FEC stays on past the hold-off.
         check("no sensor mode written outside the range mode", not any(x.startswith("SET") for x in sets))
         n = len(sets)
-        check("range: 4000, 900 bytes, FEC on, then sensor mode 6 (pad 0's), last",
+        check("range: 4000, 833 bytes (venc's parity, 25 % unreported), FEC on, then sensor mode 6 (pad 0's), last",
               until(lambda: statement(1, 4000) or venc["sensor.mode"] == 6) and sets[-1] == "SET sensor.mode=6" and
-              "video0.bitrate=4000&outgoing.max_payload_size=900" in sets[n:] and venc["outgoing.fec"] is True)
+              "outgoing.max_payload_size=833&video0.bitrate=4000" in sets[n:] and venc["outgoing.fec"] is True)
         with open(kept) as f:
             check("venc's own sensor.mode kept: -1", f.read() == "-1\n")
         end = time.time() + 2.5
@@ -248,6 +260,27 @@ def main():
         check("hand-set 1, range, back: 1 again",
               until(lambda: statement(1, 4000) or venc["sensor.mode"] == 6) and
               until(lambda: statement(1, 8000) or venc["sensor.mode"] == 1))
+        # D46, auto's datagram follows venc's FEC parity percent: 50 % gives
+        # 1389 bytes on the 8000 rung; a venc without outgoing.fec_percent
+        # (before 0.96.24) counts as 25 %, the rung's 1667.
+        venc["outgoing.fec_percent"] = 50
+        check("auto: the datagram follows venc's 50 % parity",
+              until(lambda: statement_auto(1, 8000) or venc["outgoing.max_payload_size"] == 1389, 5.0) and
+              venc["outgoing.fec"] is True)
+        # A percent read with no answer is not a venc without the field: the
+        # 50 % size stays, and the read is tried again within a second.
+        silent.add("outgoing.fec_percent")
+        n, r0 = len(sets), len(reads.get("outgoing.fec_percent", []))
+        t = reads.setdefault("outgoing.fec_percent", [])
+        check("auto: an unanswered percent read keeps the size and retries within a second",
+              until(lambda: statement_auto(1, 8000) or len(t) >= r0 + 2, 13.0) and
+              t[r0 + 1] - t[r0] < 1.5 and venc["outgoing.max_payload_size"] == 1389 and len(sets) == n)
+        silent.clear()
+        del venc["outgoing.fec_percent"]
+        check("auto: a venc without fecPercent gets the 25 % size",
+              until(lambda: statement_auto(1, 8000) or venc["outgoing.max_payload_size"] == 1667, 12.0))
+        check("out of auto: the 8 mode's fixed size",
+              until(lambda: statement(1, 8000) or venc["outgoing.max_payload_size"] == 1400, 12.0))
         # The watchdog. venc dead (no answer, and no process named as venc's):
         # with its pidfile there, started with its init script after 5 s, its
         # log's tail kept first, and with no signal blocked (venc's restart

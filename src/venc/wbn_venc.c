@@ -14,6 +14,9 @@
 //   once those are in place. venc's own sensor.mode (-1: venc picks) is kept
 //   in <state>/venc_mode before the pin and put back after the mode, from
 //   any start; outside that, the sensor mode is never touched.
+// - In the range mode and auto the datagram follows venc's FEC parity
+//   percent (venc_rule.h, venc_frame_payload), read from venc: a change
+//   there is followed at the next read-back.
 // - A venc that does not answer is asked again every kRetryUs; a write it
 //   refuses waits for the next read-back, and is logged once.
 // - The watchdog (venc_rule.h, venc_watch): a venc that died is started
@@ -47,19 +50,21 @@
 
 // The value in venc's answer to /api/v1/get?FIELD, `{"ok":true,"data":
 // {"field":"...","value":V}}`, into *out: a number, or true/false as 1/0.
-// 0: no answer, an error, or neither.
+// 1: a value; 0: venc does not have the field (`not_found`); -1: no
+// answer, or any other refusal (venc answers `paused` while it restarts).
 static int venc_value(const struct sockaddr_in* venc, const char* field, long* out) {
   char path[96], b[512];
   snprintf(path, sizeof path, "/api/v1/get?%s", field);
-  if (!wbn_http_get(venc, path, b, sizeof b) || !strstr(b, "\"ok\":true")) return 0;
-  const char* v = strstr(b, "\"value\":");
-  if (!v) return 0;
+  if (!wbn_http_get(venc, path, b, sizeof b)) return -1;
+  if (strstr(b, "\"ok\":false")) return strstr(b, "\"not_found\"") ? 0 : -1;
+  const char* v = strstr(b, "\"ok\":true") ? strstr(b, "\"value\":") : NULL;
+  if (!v) return -1;
   v += 8;
   if (!strncmp(v, "true", 4)) return *out = 1, 1;
   if (!strncmp(v, "false", 5)) return *out = 0, 1;
   char* end;
   *out = strtol(v, &end, 10);
-  return end != v;
+  return end != v ? 1 : -1;
 }
 
 static int refusing;  // a refusal has been logged since venc last had it all
@@ -119,7 +124,7 @@ static int venc_hold_mode(const struct sockaddr_in* venc, const venc_rule* r) {
   long conf, kept;
   const int range = venc_rule_range(r), has = kept_mode(&kept);
   if (!range && !has) return 1;
-  if (!venc_value(venc, "sensor.mode", &conf)) return -1;
+  if (venc_value(venc, "sensor.mode", &conf) <= 0) return -1;
   char q[32];
   if (!range) {  // put back; venc saves a set before it answers, so the file's work is then done
     snprintf(q, sizeof q, "sensor.mode=%ld", kept);
@@ -147,25 +152,40 @@ static int venc_hold_mode(const struct sockaddr_in* venc, const venc_rule* r) {
   return venc_set(venc, "/api/v1/set", q);
 }
 
-// Reads what venc has and writes what differs from the rule: the bitrate and
-// payload size in one write, FEC in its own (venc checks a write as a whole,
+// Reads what venc has and writes what differs from the rule: the payload size
+// and bitrate in one write, FEC in its own (venc checks a write as a whole,
 // so a refused FEC must not hold back the bitrate), then the sensor mode
 // once venc has the rest (D44). 1: venc has it all; 0: it refused a write;
 // -1: it did not answer (a failed read ends it).
 static int venc_sync(const struct sockaddr_in* venc, const venc_rule* r) {
   char q[128] = "";
   size_t n = 0;
-  long bitrate = 0, fec, payload;
-  if (r->bitrate_kbps && !venc_value(venc, "video0.bitrate", &bitrate)) return -1;
-  if (!venc_value(venc, "outgoing.max_payload_size", &payload)) return -1;
+  long bitrate = 0, fec = 0, payload, pct = 0;
+  if (r->bitrate_kbps && venc_value(venc, "video0.bitrate", &bitrate) <= 0) return -1;
+  if (venc_value(venc, "outgoing.max_payload_size", &payload) <= 0) return -1;
+  // The range mode's and auto's datagram follows venc's parity (D44, D46):
+  // the percent once FEC is on, the one this sync leaves (venc's own when
+  // not following the link); a venc before outgoing.fecPercent sends
+  // kVencFecPctDefault.
+  if (venc_rule_range(r)) {
+    if (r->fec < 0 && venc_value(venc, "outgoing.fec", &fec) <= 0) return -1;
+    // A venc without the field gets 25 %; no answer is not that (try again).
+    const int got = (r->fec >= 0 ? r->fec : fec) ? venc_value(venc, "outgoing.fec_percent", &pct) : 1;
+    if (got < 0) return -1;
+    if (!got) pct = kVencFecPctDefault;
+  }
+  const int want_payload = venc_payload(r->bitrate_kbps, r->auto_mode, (unsigned)pct);
+  // The payload first: venc applies one write's fields in the order given,
+  // and works the encoder's share of a bitrate out from the payload size in
+  // force when the bitrate lands.
+  if (payload != want_payload)
+    n += (size_t)snprintf(q + n, sizeof q - n, "outgoing.max_payload_size=%d&", want_payload);
   if ((uint32_t)bitrate != r->bitrate_kbps)
     n += (size_t)snprintf(q + n, sizeof q - n, "video0.bitrate=%" PRIu32 "&", r->bitrate_kbps);
-  if (payload != venc_payload(r->bitrate_kbps, r->auto_mode))
-    n += (size_t)snprintf(q + n, sizeof q - n, "outgoing.max_payload_size=%d&", venc_payload(r->bitrate_kbps, r->auto_mode));
   if (n) q[n - 1] = 0;  // the last '&'
   int ok = n ? venc_set(venc, "/api/v1/live/set", q) : 1;
   if (ok >= 0 && r->fec >= 0) {
-    if (!venc_value(venc, "outgoing.fec", &fec)) return -1;
+    if (venc_value(venc, "outgoing.fec", &fec) <= 0) return -1;
     if (fec != r->fec) {
       const int f = venc_set(venc, "/api/v1/live/set", r->fec ? "outgoing.fec=true" : "outgoing.fec=false");
       if (f < ok) ok = f;
