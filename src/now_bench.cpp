@@ -62,7 +62,7 @@ void usage() {
                "usage: now_bench --adapter VID:PID[@BUS-PORT] --role 0|1 [options]\n"
                "  --link-id HEX      16-bit link id (default 5742)\n"
                "  --channel N        5 GHz channel, 20 MHz (default 36)\n"
-               "  --mcs 2..5         DATA rate (default 4); receipts always MCS2\n"
+               "  --mcs 1..5         DATA rate (default 4); receipts always MCS2\n"
                "  --pps N|sat        DATA frames/s, or saturate; omit = receipts only\n"
                "  --len N            DATA payload bytes, %zu..%zu (default 1400)\n"
                "  --txpwr-qdb N      TX power offset, quarter dB, relative to the chip default\n"
@@ -107,7 +107,7 @@ bool parse(int argc, char** argv, Opts* o) {
     else return false;
   }
   if (o->adapter.empty() || o->role > 1) return false;
-  if (o->mcs < kFloorMcs || o->mcs > 5) return false;  // D15: MCS2..5 carry the 8 Mbit/s cap
+  if (o->mcs < 1 || o->mcs > 5) return false;  // MCS1 for the range mode (D44) and #87's ladder
   if (o->retry < 1 || o->retry > 63) return false;
   if (o->ack_timeout_us < 64 || o->ack_timeout_us > 255) return false;  // D22 floor
   if (o->len < kMinBenchPayload || o->len > kMaxPayload) return false;
