@@ -1099,31 +1099,41 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   };
   // D46, under st.mu at the statement tick: a camera in auto closes its
   // window every AutoRule::kWindowMs and sets the rung and probe the rule
-  // answers. True: they changed.
-  auto auto_tick = [&](uint64_t now_ms) -> bool {
+  // answers. `set`: they changed; `reset`: the rule started again; the
+  // window and the rule's reason, for the log line.
+  struct AutoTick {
+    bool set = false, reset = false;
+    AutoWindow w;
+  };
+  auto auto_tick = [&](uint64_t now_ms) -> AutoTick {
+    AutoTick out;
     const uint64_t c[5] = {st.judged_delivered, st.judged_lost, st.judged_retried, st.sent[0] + st.sent[1], st.rcpt_heard};  // RC is never judged
     if (o.role != 0 || st.link.mode() != NOW_MODE_AUTO) {  // the window starts again with auto
       st.auto_rule = AutoRule{};
       st.auto_ms = now_ms;
       std::copy(c, c + 5, st.auto_from);
-      return false;
+      return out;
     }
     // Out of auto and back between two ticks: the link starts again on its
     // lowest rung (set_mode), and so does the rule.
-    if (st.auto_rule.rung() != st.link.rung() || st.auto_rule.probing() != st.link.probing()) st.auto_rule = AutoRule{};
-    AutoWindow w;
+    if (st.auto_rule.rung() != st.link.rung() || st.auto_rule.probing() != st.link.probing()) {
+      st.auto_rule = AutoRule{};
+      out.reset = true;
+    }
+    AutoWindow& w = out.w;
     w.up = st.link.sender().link_up(now_ms);
     w.delivered = uint32_t(c[0] - st.auto_from[0]);
     w.lost = uint32_t(c[1] - st.auto_from[1]);
     w.retried = uint32_t(c[2] - st.auto_from[2]);
     w.handed = uint32_t(c[3] - st.auto_from[3]);
     w.receipts = uint32_t(c[4] - st.auto_from[4]);
-    if (now_ms - st.auto_ms < AutoRule::kWindowMs && !st.auto_rule.cut_short(w)) return false;
+    if (now_ms - st.auto_ms < AutoRule::kWindowMs && !st.auto_rule.cut_short(w)) return out;
     st.auto_ms = now_ms;
     std::copy(c, c + 5, st.auto_from);
     const uint8_t r = st.auto_rule.on_window(w, now_ms);
     const bool p = st.auto_rule.probing();
-    return (r != st.link.rung() || p != st.link.probing()) && st.link.set_rung(r, p);
+    out.set = (r != st.link.rung() || p != st.link.probing()) && st.link.set_rung(r, p);
+    return out;
   };
   auto mode_tick = [&](uint64_t now) {
     if (owner.load(std::memory_order_relaxed) != kModeReq) return;
@@ -1290,17 +1300,31 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     if (now >= next_stmt) {
       next_stmt += kStatementIntervalUs;
       if (next_stmt < now) next_stmt = now + kStatementIntervalUs;
-      bool rung_set;  // D46: a new rung or probe, logged after the lock
-      unsigned rung = 0, mcs = 0, cap = 0;
+      AutoTick at;  // D46: a new rung or probe, logged after the lock
+      unsigned rung = 0, mcs = 0, cap = 0, ret = 0;
       bool probe = false;
+      AutoWhy why = AutoWhy::None;
+      uint64_t holdoff = 0;
       {
         std::lock_guard<std::mutex> lk(st.mu);
-        rung_set = auto_tick(now / 1000);
+        at = auto_tick(now / 1000);
         rung = st.link.rung() + 1u, mcs = st.link.video_mcs(), cap = st.link.cap_kbps(), probe = st.link.probing();
+        why = st.auto_rule.why(), holdoff = st.auto_rule.holdoff_ms();
+        if (const uint8_t r = st.auto_rule.return_rung(now / 1000)) ret = r + 1u;
         stmt = st.link.statement(now / 1000);
       }
-      if (rung_set) {
-        lines.print("{\"ev\":\"rung\",\"rung\":%u,\"probe\":%s,\"mcs\":%u,\"cap\":%u}\n", rung, probe ? "true" : "false", mcs, cap);
+      if (at.reset)  // the rule started again (out of auto and back between two ticks)
+        lines.print("{\"ev\":\"rung\",\"rung\":%u,\"probe\":%s,\"mcs\":%u,\"cap\":%u,\"why\":\"reset\"}\n", rung, probe ? "true" : "false", mcs,
+                    cap);
+      if (at.set) {
+        // why: what moved it; the window that did (judged delivered, lost and
+        // retried, handed to the radio, receipts heard); the climb's hold-off;
+        // the rung a fast return climbs back to (0: none).
+        const AutoWindow& w = at.w;
+        lines.print("{\"ev\":\"rung\",\"rung\":%u,\"probe\":%s,\"mcs\":%u,\"cap\":%u,\"why\":\"%s\",\"link_up\":%s,"
+                    "\"delivered\":%u,\"lost\":%u,\"retried\":%u,\"handed\":%u,\"receipts\":%u,\"holdoff_ms\":%" PRIu64 ",\"return\":%u}\n",
+                    rung, probe ? "true" : "false", mcs, cap, auto_why_name(why), w.up ? "true" : "false", unsigned(w.delivered),
+                    unsigned(w.lost), unsigned(w.retried), unsigned(w.handed), unsigned(w.receipts), holdoff, ret);
       }
       uint8_t b[kStatementLen];
       encode_statement(stmt, b);
