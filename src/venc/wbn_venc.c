@@ -15,7 +15,8 @@
 //   in <state>/venc_mode before the pin and put back after the mode, from
 //   any start; outside that, the sensor mode is never touched. On a mode
 //   whose rate is a range (Star6E), video0.fps is set to 50 live after the
-//   mode, venc's own kept in <state>/venc_fps and put back the same way.
+//   mode, venc's own kept in <state>/venc_fps and put back before any
+//   sensor-mode set (a persisting set saves venc's running config).
 // - In the range mode and auto the datagram follows venc's FEC parity
 //   percent (venc_rule.h, venc_frame_payload), read from venc: a change
 //   there is followed at the next read-back.
@@ -148,7 +149,7 @@ static int venc_hold_fps(const struct sockaddr_in* venc, const venc_mode* run) {
 
 // D44: in the range mode, the sensor mode that holds kVencRangeFps, pinned
 // when venc runs another, then its frame rate (venc_hold_fps); outside
-// it, the kept sensor.mode and video0.fps put back. The mode is checked
+// it, the kept video0.fps and then sensor.mode put back. The mode is checked
 // against venc's configured sensor.mode, which a pin sets at once, not its
 // running one, which lags through the restart. 1: venc has it, or there is
 // nothing to do (no mode for the rate, logged once); 0: refused; -1: no

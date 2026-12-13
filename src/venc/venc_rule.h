@@ -22,8 +22,8 @@
 //   (venc_fps_held), set live and put back the same way.
 // - Auto (D46), from a version 2 statement's mode: the bitrate is the rung's
 //   cap and the datagram venc_frame_payload's, as in the range mode; FEC is
-//   always on and the
-//   50 fps pin held, as in the range mode, for the whole of auto.
+//   always on and the 50 fps hold (a sensor-mode pin, or a live video0.fps
+//   on a range mode) kept, as in the range mode, for the whole of auto.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
