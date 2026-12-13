@@ -31,15 +31,21 @@
 //   only the lowest rung's cap fits it; the climb starts again from there.
 // - A fast return after a blip: a drop of two rungs or more (severe, or the
 //   link going down) remembers the rung that had held (an up-step still on
-//   probation has not), and the climb back up to it waits kReturnHoldMs of
-//   clean windows before each probe instead of the hold-off. The probe's gate
+//   probation has not), and the climb back up to it waits one clean window
+//   before each probe instead of the hold-off. The probe's gate
 //   is unchanged; an up-step of the return has no probation (its rung held
 //   before the blip), and its probe failing does not double the hold-off
 //   (the fade outlasted it). The return ends at its rung, on a one-rung step
-//   down (the link going down from rung 1 too), on a failed probe, or
-//   kReturnMs after the latest blip. A blip within kReturnMs of the last
-//   remembers at most one rung below what that one did, so a rung that keeps
-//   collapsing is not returned to at speed, and the chain is bounded.
+//   down (the link going down from the second rung too), on a failed probe
+//   (the link going down during a probe on the lowest rung too), or
+//   kReturnMs after the latest blip; not on the lowest rung otherwise (a bad
+//   window or the link going down there steps nowhere). A return that ended
+//   early remembers the rung it ended on. A blip within kReturnMs of the last
+//   remembers at most one rung below the rung remembered then, so a rung that
+//   keeps collapsing is not returned to at speed, and the chain is bounded
+//   (a return that ended on the lowest rung leaves the next blip none). A
+//   return probe still running when the return lapses counts as an ordinary
+//   probe.
 //
 // The operator's (2026-12-07): the 2 s climb, the 6-8 % retry band, the
 // probe at +1, a hold-off of at most 10 s; and (2026-12-13) the fast
@@ -87,7 +93,7 @@ class AutoRule {
   static constexpr uint32_t kProbePassPermille = 30;                                // a probe window, at most
   static constexpr int kProbeWindows = 3;
   static constexpr uint64_t kUpCleanMs = 2000, kUpProbeMs = 2000, kHoldoffMaxMs = 10000;  // flights are 3-6 min
-  static constexpr uint64_t kReturnHoldMs = 250, kReturnMs = 10000;  // the fast return: one clean window, 10 s
+  static constexpr uint64_t kReturnMs = 10000;  // the fast return lapses this long after the latest blip
 
   uint8_t rung() const { return rung_; }
   bool probing() const { return probe_; }  // video at rung() + 1's MCS, on rung()'s cap
@@ -105,13 +111,10 @@ class AutoRule {
   uint8_t on_window(const AutoWindow& w, uint64_t now_ms) {
     const uint64_t start = last_ms_ ? last_ms_ : now_ms > kWindowMs ? now_ms - kWindowMs : 0;
     last_ms_ = now_ms;
-    // The rung that had held: an up-step still on probation has not. Only a
-    // clean window clears up_ms_, so it can outlive the probation: its time decides.
-    const uint8_t held = up_ms_ && rung_ && now_ms - up_ms_ < kUpProbeMs ? rung_ - 1 : rung_;
     if (!w.up) {
       if (rung_ || probe_) {
         why_ = AutoWhy::LinkDown;
-        step_down(0, held, now_ms);
+        step_down(0, now_ms);
       }
       clean_since_ms_ = 0;
       up_ms_ = 0;  // the up-step, if on probation, is undone already
@@ -146,13 +149,13 @@ class AutoRule {
     if (bad) {
       clean_since_ms_ = 0;
       if (rung_) {  // a step down: on the lowest rung, the hold-off stays
-        holdoff_ms_ = up_ms_ && now_ms - up_ms_ < kUpProbeMs ? std::min(holdoff_ms_ * 2, kHoldoffMaxMs) : kUpCleanMs;
+        holdoff_ms_ = on_probation(now_ms) ? std::min(holdoff_ms_ * 2, kHoldoffMaxMs) : kUpCleanMs;
         why_ = blind(w)                                     ? AutoWhy::Blind
                : over(w.lost, sent(w), kLossSeverePermille) ? AutoWhy::SevereLoss
                : sev                                        ? AutoWhy::SevereRetry
                : over(w.lost, sent(w), kLossDownPermille)   ? AutoWhy::Loss
                                                             : AutoWhy::Retry;
-        step_down(sev ? 0 : rung_ - 1, held, now_ms);
+        step_down(sev ? 0 : rung_ - 1, now_ms);
       }
       up_ms_ = 0;
       return rung_;
@@ -161,9 +164,10 @@ class AutoRule {
       clean_since_ms_ = 0;
       return rung_;
     }
-    if (up_ms_ && now_ms - up_ms_ >= kUpProbeMs) up_ms_ = 0, holdoff_ms_ = kUpCleanMs;  // the last up held
+    if (up_ms_ && !on_probation(now_ms)) up_ms_ = 0, holdoff_ms_ = kUpCleanMs;  // the last up held
     if (!clean_since_ms_) clean_since_ms_ = start ? start : 1;
-    if (rung_ + 1 < NOW_RUNGS && now_ms - clean_since_ms_ >= (returning(now_ms) ? kReturnHoldMs : holdoff_ms_)) {
+    // Returning, one clean window will do (a window is at least kWindowMs).
+    if (rung_ + 1 < NOW_RUNGS && (returning(now_ms) || now_ms - clean_since_ms_ >= holdoff_ms_)) {
       probe_ = true;
       probe_ok_ = 0;
       clean_since_ms_ = 0;
@@ -192,13 +196,17 @@ class AutoRule {
   }
 
   bool returning(uint64_t now_ms) const { return rung_ < ret_rung_ && now_ms - ret_ms_ < kReturnMs; }
+  // The last up-step is still on probation (up_ms_ != 0 implies rung_ >= 1).
+  // Only a clean window clears up_ms_, so it can outlive the probation: its time decides.
+  bool on_probation(uint64_t now_ms) const { return up_ms_ && now_ms - up_ms_ < kUpProbeMs; }
 
-  // A step down to `to` from the rung `held` names as having held. A drop of
-  // two rungs or more is a blip: return fast to `held`, or within kReturnMs
-  // of the last blip to at most one rung below that one's. A one-rung step
-  // ends a return.
-  void step_down(uint8_t to, uint8_t held, uint64_t now_ms) {
+  // A step down to `to`. A drop of two rungs or more is a blip: return fast
+  // to the rung that had held (an up-step on probation has not), or within
+  // kReturnMs of the last blip to at most one rung below the one remembered
+  // then. A one-rung step ends a return.
+  void step_down(uint8_t to, uint64_t now_ms) {
     if (rung_ - to >= 2) {
+      const uint8_t held = on_probation(now_ms) ? rung_ - 1 : rung_;
       const bool recent = ret_ms_ && now_ms - ret_ms_ < kReturnMs;
       ret_rung_ = recent ? std::min<uint8_t>(held, ret_rung_ ? ret_rung_ - 1 : 0) : held;
       ret_ms_ = now_ms;

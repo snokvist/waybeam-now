@@ -352,5 +352,44 @@ int main() {
     climb(s, &t, 4), feed(s, &t, kClean, int(AutoRule::kReturnMs / W));
     CHECK(feed(s, &t, kSevere, 1) == 0 && s.return_rung(t) == 4);
   }
+  // Edges: a return that ended early remembers the rung it ended on, so a
+  // blip within kReturnMs returns at most one below it (none after one that
+  // ended on the lowest rung); on the lowest rung the link going down keeps
+  // a return, unless it ends a probe there; a return probe still running
+  // when the return lapses fails as an ordinary one (the hold-off doubles).
+  {
+    AutoRule r;
+    uint64_t t = 1000;
+    climb(r, &t, 4), hold(r, &t), feed(r, &t, kSevere, 1), feed(r, &t, kClean, 1);
+    climb(r, &t, 2);
+    CHECK(r.return_rung(t) == 4 && until_probe(r, &t, kClean, 10) == 1 && feed(r, &t, kRetried, 1) == 2);  // ended on 2
+    feed(r, &t, kClean, 1), climb(r, &t, 3);
+    CHECK(feed(r, &t, kSevere, 1) == 0 && r.return_rung(t) == 1);  // 2 - 1, though 3 was left
+    AutoRule z;
+    climb(z, &t, 3), hold(z, &t), feed(z, &t, kSevere, 1), feed(z, &t, kClean, 1);
+    CHECK(until_probe(z, &t, kClean, 10) == 1 && feed(z, &t, kRetried, 1) == 0 && z.return_rung(t) == 0);  // ended on 0
+    feed(z, &t, kClean, 1), climb(z, &t, 2);
+    CHECK(feed(z, &t, kSevere, 1) == 0 && z.return_rung(t) == 0);  // none
+    AutoRule d;
+    climb(d, &t, 3), hold(d, &t), feed(d, &t, kSevere, 1);
+    CHECK(feed(d, &t, kDown, 2) == 0 && d.return_rung(t) == 3);  // down on the lowest rung: kept
+    feed(d, &t, kClean, 1);
+    CHECK(until_probe(d, &t, kClean, 10) == 1 && feed(d, &t, kDown, 1) == 0 && d.return_rung(t) == 0);  // a probe ended
+    AutoRule l;
+    climb(l, &t, 3), hold(l, &t), feed(l, &t, kSevere, 1), feed(l, &t, kClean, 1);
+    CHECK(until_probe(l, &t, kClean, 10) == 1);
+    feed(l, &t, kFew, int(AutoRule::kReturnMs / W));  // the return lapses during the probe
+    CHECK(l.probing() && feed(l, &t, kRetried, 1) == 0 && l.holdoff_ms() == 2 * AutoRule::kUpCleanMs);
+  }
+  // A return at real window lengths (about 300 ms: the 100 ms tick after
+  // kWindowMs): one clean window and the probe's three per rung.
+  {
+    AutoRule r;
+    uint64_t t = 1000;
+    climb(r, &t, 3), hold(r, &t), feed(r, &t, kSevere, 1);
+    int windows = 0;
+    while (r.rung() < 3 && windows < 100) r.on_window(kClean, t += 300), windows++;
+    CHECK(r.rung() == 3 && windows == 1 + 3 * (1 + AutoRule::kProbeWindows));  // settle, then 4 a rung: 3.9 s
+  }
   return check_done("auto_rule");
 }

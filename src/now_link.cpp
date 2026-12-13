@@ -1321,7 +1321,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         // retried, handed to the radio, receipts heard); the climb's hold-off;
         // the rung a fast return climbs back to (0: none).
         const AutoWindow& w = at.w;
-        lines.print("{\"ev\":\"rung\",\"rung\":%u,\"probe\":%s,\"mcs\":%u,\"cap\":%u,\"why\":\"%s\",\"up\":%s,"
+        lines.print("{\"ev\":\"rung\",\"rung\":%u,\"probe\":%s,\"mcs\":%u,\"cap\":%u,\"why\":\"%s\",\"link_up\":%s,"
                     "\"delivered\":%u,\"lost\":%u,\"retried\":%u,\"handed\":%u,\"receipts\":%u,\"holdoff_ms\":%" PRIu64 ",\"return\":%u}\n",
                     rung, probe ? "true" : "false", mcs, cap, auto_why_name(why), w.up ? "true" : "false", unsigned(w.delivered),
                     unsigned(w.lost), unsigned(w.retried), unsigned(w.handed), unsigned(w.receipts), holdoff, ret);
