@@ -2359,6 +2359,87 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Verdict:** this board's second TX chain can come up unable to send STBC that anything decodes, and stays so until a reboot, while plain frames (the first chain) are fine. The Maruko bundle sends without STBC (D26 as amended).
 
 
+### 2026-12-06 #87 A1: saturated goodput at the auto ladder's steps (RTL8812BU ×2 → MT7612U)
+- **Why:** issue #87 (a proposal, nothing ruled) puts an `auto` mode on a ladder of (MCS, bitrate, datagram) steps. A1 measures each step's air share instead of scaling it from §3: the step's bitrate ÷ the saturated goodput at the step's rate and size.
+- **Adapters:**
+  - senders: RTL8812BU `0bda:b812@8-1` and RTL8812BU `0bda:b812@2-1` (both USB3), with `--tx-report`;
+  - one fixed responder for every run: MT7612U `0e8d:7612@5-1` (ground only, D10).
+  - The 8733BU, 8812EU and 8812CU were not on the host. **This is one sender chip type, two units.**
+  - ch157, 20 MHz, 20 s senders and 25 s responder. The build is PR #88's head `750bd2e` (`now_bench --mcs 1..5`, otherwise main `dc4c5ac`).
+  - Power: responder −64 qdB, sender −28 qdB (`@8-1`) and +4 qdB (`@2-1`, which sits further away). The responder heard the senders at −37.9 to −40.5 dBm and the senders heard its receipts at −30.9 to −41.7 dBm. One power-setting run per unit is kept in `setup/` (same rate at −41.5 and −46.3 dBm).
+- **Channel:** 8 s listens with the MT7612U: ch157 had 0 foreign frames a second (all 8 s), ch36 had 68–351 (about 140 mean). During the 36 runs the responder counted 0–0.1 foreign frames a second.
+- **Raw logs:** `bench/logs/2026-12-06-87a1-chscan/`, `…-87a1-8812bu8-mt7612u/` and `…-87a1-8812bu2-mt7612u/`, three runs per arm (`r0-*` sender, `r1-*` responder). `reduced.txt` in each holds one row per run, from `tools/summarize.py` plus the per-second minimum and maximum.
+- **Numbers**, Mbit/s delivered by the sender's receipts, recounted from the per-second lines (`tools/summarize.py`), three runs per unit:
+
+  | Arm | `@8-1` | `@2-1` | Airings per frame | Worst chain | Step's bitrate | Air share | 18 Mbit/s would need |
+  |---|---|---|---|---|---|---|---|
+  | MCS1, 900 B | 8.58, 8.59, 8.59 | 8.59, 8.58, 8.59 | 1.001–1.002 | 1 | 4 000 | 46.6 % | — (over 100 %) |
+  | MCS2, 1400 B | 13.24, 13.29, 13.26 | 13.28, 13.29, 13.28 | 1.001–1.002 | 3 | 6 000 | 45.1–45.3 % | — |
+  | MCS3, 1400 B | 16.18, 16.16, 16.16 | 16.16, 16.16, 16.17 | 1.001 | 2 | 8 000 | 49.4–49.5 % | — |
+  | MCS4, 2200 B | 24.63, 24.64, 24.67 | 24.66, 24.63, 24.67 | 1.001–1.002 | 4 | 12 000 | 48.6–48.7 % | 73.0–73.1 % |
+  | MCS5, 2200 B | ≥ 29.41, 29.32, 29.34 | ≥ 29.44, 29.42, 29.39 | 1.001–1.004 | 4 | 16 000 | at most 54.3–54.6 % | at most 61.1–61.4 % |
+  | MCS5, 3000 B | ≥ 33.09, 33.04, 33.10 | ≥ 33.06, 33.10, 33.13 | 1.002–1.004 | 2 | 16 000 | at most 48.3–48.4 % | at most 54.3–54.5 % |
+
+  - **Which runs are bound by the air.** MCS1–3 are: the chip expired 718–2056 frames a second at the 68 ms lifetime. MCS4 at 2200 is too, but only just: 40–43 expired a second of 1442 offered. The MCS5 arms expired **none**, so the sender's send call (`sat` sends as fast as it returns, p50 0.57–0.69 ms) may have set the rate, not the air. Their goodput is "at least" and their share "at most".
+  - The two units agree within 0.1 Mbit/s on every arm. Per-second extremes over all 36 runs are within 1.02 Mbit/s of each run's mean.
+  - The responder's own windows agree with the sender's receipts within 4.3 % (worst on MCS2 and MCS3, where it reads lower); the verdicts below hold on either count.
+  - No retry drops; every frame went at its set rate. devourer logged 18 failed register reads (`LIBUSB_ERROR_PIPE`, a DIG tick skipped each time) on `@8-1` and none on `@2-1`. `@2-1` retried its firmware download once at bring-up of MCS3 run 2 (`DLFW: FW ready check failed`), and that run matches its neighbours.
+  - The 18 Mbit/s column is arithmetic on the same runs (operator, 2026-12-06: 18 Mbit/s is the top of a ladder where MCS and bitrate rise together, not a cap on every step).
+- **Counterpart:**
+  - One sender chip type (two units), one responder, near field, one quiet channel. B1 showed the responder moves MCS3 by about 1 Mbit/s and a channel with about 150 foreign frames a second adds 2–8 points of air.
+  - Every MCS5 figure is a floor on what MCS5 carries, so its share is a ceiling.
+  - The share counts bytes. venc's FEC parity is inside its bitrate target (operator, 2026-12-06), so parity bytes are counted. venc's datagrams are smaller than the step's standard size, though: B13's 715 datagrams a second at 4 Mbit/s average about 700 bytes, not 900. Each datagram carries about 0.3 ms of fixed air (§3), so the range mode's real share at MCS1 is about 51 %. It is 46.6 % counted by bytes, and at most 60 % if each datagram cost a full 900-byte slot (715 of the 1193 a second MCS1 carries). The other steps have no measured datagram rate at 50 fps; B2's 12-mode datagrams were p50 1149 bytes against 2200.
+  - The RC slot (MCS0), receipts and the tunnel add to every step (§3: about 6 %, under 1 % and up to 12 %).
+- **Verdict against A1's line** (pass: at most 55 % on at least three sender chips; kill: over 70 % on a quiet channel):
+  - **No step is killed.** The highest is MCS5 at 2200 bytes, at most 54.6 %.
+  - **No step can pass yet:** every step is at or under 55 % from one chip type. MCS1–4 sit at 45–50 %; MCS5 at 3000 bytes is at most 48.4 %; MCS5 at 2200 bytes is at most 54.6 %, 0.4 points from the pass line.
+  - MCS1 counted by datagrams instead of bytes (about 51 %, at most 60 %) can cross 55 % but not 70 %.
+  - 18 Mbit/s: MCS4 at 2200 bytes would cross the kill line (73 %); MCS5 at 3000 bytes stays under the pass line (at most 54.5 %), and MCS5 at 2200 bytes does not (at most 61.4 %).
+- **Rerun at 12 datagrams a frame** (same day, same rig). The operator set the target to 12 datagrams a frame at 50 fps, which replaces the 1000-a-second figure. Each rung's size is its bitrate ÷ 50 ÷ 12: 600 full-size datagrams a second at every rung. `@2-1` read −43.6 dBm at +4 qdB this time, so it ran at +16 qdB (−40.1 to −40.8 dBm); the +4 run is in `setup/`. Raw logs `…-87a1-12dg-8812bu8-mt7612u/` and `…-87a1-12dg-8812bu2-mt7612u/`, with `reduced.txt`.
+
+  | Arm | `@8-1` | `@2-1` | Expired a second | Step's bitrate | Air share | Ceiling at 55 % | Before (size, share) |
+  |---|---|---|---|---|---|---|---|
+  | MCS1, 833 B | 8.37, 8.37, 8.37 | 8.38, 8.39, 8.40 | about 1990 | 4 000 | 47.6–47.8 % | 4.6 | 900 B, 46.6 % |
+  | MCS2, 1250 B | 12.66, 12.66, 12.65 | 12.68, 12.68, 12.66 | about 1085 | 6 000 | 47.3–47.4 % | 7.0 | 1400 B, 45.1–45.3 % |
+  | MCS3, 1667 B | 17.16, 17.18, 17.16 | 17.20, 17.17, 17.22 | about 565 | 8 000 | 46.5–46.6 % | 9.4 | 1400 B, 49.4–49.5 % |
+  | MCS4, 2500 B | ≥ 25.54, 25.51, 25.50 | ≥ 25.57, 25.55, 25.60 | 0 | 12 000 | at most 46.9–47.1 % | at least 14.0 | 2200 B, 48.6–48.7 % |
+  | MCS5, 3750 B | ≥ 35.51, 35.53, 35.57 | ≥ 35.69, 35.60, 35.63 | 0 | 18 000 | at most 50.4–50.7 % | at least 19.5 | 3000 B, at most 54.3–54.5 % |
+
+  - MCS4 at 2500 bytes now expires nothing, like MCS5, so both are floors on goodput and ceilings on share. 3750 bytes, under the 3800-byte `kMaxPayload`, ran clean.
+  - Airings per frame 1.001–1.006, worst chain 3. The responder's windows agree with the receipts within 5.0 % (again MCS3 reads lowest). 0–0.1 foreign frames a second. devourer logged 17 failed register reads on `@8-1` (8 runs), none on `@2-1`.
+  - Smaller datagrams cost air: MCS1 and MCS2 lose 2–5 % of goodput going down to 833 and 1250 bytes; MCS3–5 gain going up.
+  - **Verdict:** no step is killed; every rung is at most 50.7 % on one chip type, so none passes yet. The top rung, 18 Mbit/s at MCS5, fits with about 4 points to spare under the pass line, where at 3000 bytes it had 0.5.
+- **Docs:** §3's range-mode air (an estimate, 51–56 %) now gives this measured figure, and §3's 2200-byte counterpart names the 8812BU's MCS4 and MCS5 rates. No D row is touched; the ladder and its caps are the operator's.
+
+### 2026-12-06 #87 A2: the top two rungs on the camera (CV610 .142 RTL8733BU → MT7612U and RTL8812BU)
+- **Why:** #87 A2 checks that the camera carries the ladder's top two rungs at 50 fps without damage, control delay or CPU trouble. It ran with the rungs the operator set on 2026-12-06 (12 000 kbit/s at 2500 bytes on MCS4, 18 000 at 3750 on MCS5, from 12 datagrams a frame), not #87's first 16 000 at 3000 and 12 000 at 2200.
+- **Build:** a bench-only `now_link`, branch `bench/87-a2` (`c4ff4d3`, never to merge). Its `kModes` holds the five rungs as modes (8000/MCS3, 12000/MCS4, 4000/MCS1, 6000/MCS2, 18000/MCS5), with receipts, control and blind video at MCS1 on every rung. Camera: `now_link.cv610` (md5 `f86dc4cb`) run from `/tmp`, with its state copied to `/tmp/wbn-state`, so the installed binary and the stored state were never touched. Ground: the same commit, x86.
+- **Camera:** venc 50 fps (sensor mode 6, 1080p50 fast readout, encoded 1280×720; the ISP interrupt gap read 19 990 µs), FEC on, GOP 2 s. `S97wbn-venc` was stopped and venc set by hand through `/api/v1/live/set`; the rung was switched with a camera-local `POST :8093/mode?kbps=`. RTL8733BU `0bda:f72b` at +16 qdB (it reads only about −38 dBm at the MT7612U even there), ch104 from its state, link 5743, `--tun`.
+- **Grounds:** this host, one at a time. MT7612U `0e8d:7612@5-1` at −40 qdB, then RTL8812BU `0bda:b812@8-1` at −28 qdB, each with the camera's key, `--tun` and `--video-out udp://127.0.0.1:5600`.
+- **Per run (60 s):** `tcpdump` of the video output, reduced with `tools/rtpcap.py`; `ping -D -i 0.02` to 10.5.0.1 through the tunnel; `tools/bench_size_arm.py` for the camera's CPU and both ends' `/health`. Three runs per arm.
+- **Raw logs:** `bench/logs/2026-12-06-87a2/`: `<ground>-m<MCS>-<n>.{pcap,ping.txt,arm.txt}`, `arms.ndjson`, `ground-*.ndjson`, `a2-cam.ndjson`, and `reduced.txt` (one row per run).
+- **Numbers**, three runs per cell:
+
+  | Arm | Datagrams a second | Damaged frames | Chip expiries | fps | Control p99 per run (pooled), ms | `now_link` CPU, ms/s | Ground RSSI | Air busy |
+  |---|---|---|---|---|---|---|---|---|
+  | MT7612U, MCS4 12 000 / 2500 | 826–827 | 0 | 0 | 50.0 | 9.8, 10.1, 9.8 (9.9) | 253–255 | −38.4 to −40.2 | 42 % |
+  | MT7612U, MCS5 18 000 / 3750 | 732 | 0 | 0 | 50.0 | 9.5, 9.0, 9.1 (9.3) | 259–261 | −38.2 to −38.3 | 38 % |
+  | 8812BU, MCS5 18 000 / 3750 | 731–735 | 0 | 0 | 50.0 | 9.2, 9.1, 9.4 (9.2) | 259–261 | −36.3 to −36.8 | 32 % |
+  | 8812BU, MCS4 12 000 / 2500 | 522–554 | 0 | 0 | 50.0 | 7.5, 7.5, 7.0 (7.4) | 215–223 | −36.9 to −37.1 | 23 % |
+
+  - No sequence gaps in any run. 1 ping lost in 4 of 12 runs (each about 2900 sent); the camera's chip lost 2 frames in all, both on the 8812BU. Retry share 0.13–0.18 %.
+  - The stream holds no IRAP keyframes (`rtpcap` keyframes 0), so "keyframe tails" reads as chip expiries: 0 of every frame.
+  - venc's CPU was 347–384 ms/s, and the camera's `in.held_ms` 10–56 ms a second.
+  - At MCS5 the datagrams average 2381 bytes at p50 (p90 3342, max 3762); at MCS4 2026 (p90 2324). venc sends about 16.5 datagrams a frame at MCS4 and 14.6 at MCS5, parity included, against the 12 the size targets.
+- **Counterpart:**
+  - **The 8812BU's MCS4 arm ran on a lighter picture.** The camera faces a screen in a dark room. Those three runs carried 522–554 datagrams a second against 826 for the same settings on the MT7612U (26 050 source packets against 39 708 in 62 s), so venc ran well under its cap and the arm's control and CPU figures flatter it. The other three arms ran at the cap. A test pattern put up to fix it opened off the operator's view and was dropped.
+  - One camera, near field, one channel (ch104 was 23–42 % busy, mostly this link), one static scene. The 8733BU was the only camera radio.
+  - Control p99 runs close to its 10 ms line on the busier arms: B2's 12 mode on the same channel read 9.9.
+- **Verdict against A2's kill line** (keyframe tails expiring in more than 1 % of keyframes, control p99 over 10 ms, `now_link` CPU over 700 ms/s, venc not holding 50 fps):
+  - **No arm is killed.** 0 chip expiries; `now_link` at most 261 ms/s; 50.0 fps in every run.
+  - **Control is the close one.** Arm-pooled p99 is 9.9 ms on the MT7612U at MCS4; one of its runs read 10.1. MCS5's arms are 9.2–9.3.
+- **Docs:** none. The operator ruled the ladder on 2026-12-07 (#87); its D row comes with phase B.
+
 ### 2026-12-13 #95 with venc #301: the datagram follows the parity percent (CV610 .142)
 
 - **Why:** waybeam-now #95 sizes the datagram in auto and the range mode as cap / 50 / 8 × 1.25 / (12 (1 + p)), floor 700, ceiling 3780, with p venc's new `outgoing.fecPercent` (snokvist/waybeam_venc #301, 0.96.24). This checks the sizes on the camera.

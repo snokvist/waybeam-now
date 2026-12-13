@@ -125,11 +125,14 @@ Each mode has a standard datagram: 1400 bytes for 8, 2200 for 12, held on
 the camera by `wbn_venc` (D40). The range mode's and auto's follow venc's
 FEC parity percent: 12 video datagrams a frame at 50 fps, 833 bytes in the
 range mode at venc's default 25 % (900 before 2026-12-13; D44, D46). The
-range mode's air is estimated, not yet measured, and was estimated for the
-900-byte size: 51–56 % at MCS1 for 4 Mbit/s of 900-byte
-datagrams with FEC (715 a second), about 6 % more for the ground's RC slot
-at MCS0, under 1 % for receipts, and up to 12 % more if the tunnel runs at
-its caps (D32). Venc at 50 fps sends 14.3 of those datagrams a frame,
+range mode's air at MCS1 is measured from one chip (BENCH 2026-12-06, #87
+A1: RTL8812BU to an MT7612U, a quiet channel): MCS1 carries 8.6 Mbit/s of
+900-byte datagrams, 1193 a second, so 4 Mbit/s with FEC (venc's parity is
+inside its bitrate) is 47 % by bytes, and 47.6–47.8 % at 833 bytes (the
+same day's rerun). Its 715 datagrams a second average about 700 bytes; with
+the fixed cost below that is about 51 %, and at most 60 %. Add about 6 % for
+the ground's RC slot at MCS0, under 1 % for receipts, and up to 12 % if the
+tunnel runs at its caps (D32). Venc at 50 fps sends 14.3 of those datagrams a frame,
 parity included (BENCH, 2026-11-28). Some of each packet's air is fixed cost
 (preamble, ACK, backoff), and a 2200-byte datagram spreads it over 1.6
 times the payload. Before B1 that cost was estimated at 0.19 ms. BENCH
@@ -176,7 +179,9 @@ waits for the link 710 ms of every second against 110.
 Counterparts: blind video at MCS3 has about 3 dB less margin than at MCS2;
 a longer frame is more likely to take a bit error at range (BENCH
 2026-11-21, D27's counterpart); and B1 saturated one sender, the 8812CU:
-the 8733BU, 8812BU and 8812EU at 2200 bytes are not measured.
+at 2200 bytes the 8812BU carries 24.6 Mbit/s at MCS4 and at least 29.4 at
+MCS5 toward an MT7612U (BENCH 2026-12-06), 49 % and at most 41 % of the air
+at 12 Mbit/s; the 8733BU and 8812EU are measured there at MCS3 only.
 
 A link that cannot hold its video rate breaks up rather than slows down
 (D11). If the attenuator (cell 6) shows a useful band where MCS4 fails and
