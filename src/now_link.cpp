@@ -246,7 +246,7 @@ bool parse(int argc, char** argv, Opts* o) {
   return true;
 }
 
-// The health page's /live, every 250 ms. Keys: t ms since start, up, v and r
+// The health page's /live, every 50 ms (D25: a ground app's 15 Hz health bar). Keys: t ms since start, up, v and r
 // (the last per-second verdict and reasons), q queue_ms; running totals d
 // delivered, l lost, b blind, tn/ta TX reports and their airings, cd chip
 // drops, hd host drops, rv video received, rh/ru the receiver's highest and
@@ -265,7 +265,7 @@ bool parse(int argc, char** argv, Opts* o) {
 // the one its camera's frames say, and no key before the first of them);
 // D46: auto, rung and probe; D23: blind, on a ground while its camera's frames
 // come blind (Link::peer_blind).
-constexpr uint64_t kLiveIntervalUs = 250000;
+constexpr uint64_t kLiveIntervalUs = 50000;  // the loop below wakes at least every 20 ms
 
 // Everything the three threads share, under one mutex.
 struct State {
