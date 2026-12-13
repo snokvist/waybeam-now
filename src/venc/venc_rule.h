@@ -17,11 +17,13 @@
 //   on in the range mode (D44): about 10 datagrams a frame, for FEC.
 // - The range mode's frame rate (D44): venc runs a sensor mode that holds
 //   kVencRangeFps, picked by venc_pick_mode(). wbn_venc pins it last, after
-//   the live fields, and puts venc's own sensor.mode back on leaving.
+//   the live fields, and puts venc's own sensor.mode back on leaving. A mode
+//   whose rate is a range (Star6E) runs at kVencRangeFps through video0.fps
+//   (venc_fps_held), set live and put back the same way.
 // - Auto (D46), from a version 2 statement's mode: the bitrate is the rung's
 //   cap and the datagram venc_frame_payload's, as in the range mode; FEC is
-//   always on and the
-//   50 fps pin held, as in the range mode, for the whole of auto.
+//   always on and the 50 fps hold (a sensor-mode pin, or a live video0.fps
+//   on a range mode) kept, as in the range mode, for the whole of auto.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -149,6 +151,16 @@ static inline int venc_pick_mode(const venc_mode* m, size_t n, int from) {
     if (m[i].width == run->width && m[i].height == run->height && m[i].min_fps <= kVencRangeFps && kVencRangeFps <= m[i].max_fps)
       return m[i].index;
   return -1;
+}
+
+// D44 on Star6E: a sensor mode whose frame rate is a range holding
+// kVencRangeFps as an exact divisor of its top runs at it through
+// video0.fps (venc drops frames from the sensor's rate, 100:50 on the
+// SSC338Q's IMX335 mode 3). A fixed rate (the CV610's 50..50 mode 6) is the
+// sensor's own: left alone.
+static inline int venc_fps_held(const venc_mode* m) {
+  return m->min_fps < m->max_fps && m->min_fps <= kVencRangeFps && m->max_fps >= kVencRangeFps &&
+         m->max_fps % kVencRangeFps == 0;
 }
 
 // The watchdog (ARCHITECTURE D40, 2026-12-05): while venc does not answer,
