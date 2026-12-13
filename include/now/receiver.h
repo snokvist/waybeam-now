@@ -49,6 +49,9 @@ struct Verdict {
   bool peer_restarted = false;  // §7.4: tell the sender side (Sender::on_peer_restart)
   bool retry_bit = false;       // the 802.11 Retry bit of THIS copy (any copy, for cell 1)
   uint8_t mode = 0;             // the peer's throughput mode, link header byte 3 (D39); valid while heard()
+  uint8_t rung = 0;             // DATA: the peer's auto rung plus one, flags bits 4-6 (D46); 0: none
+  bool probe = false;           // DATA: and its probe, flags bit 7
+  bool blind = false;           // DATA to the group address, RC aside (always there): the peer sends blind (D23)
   // Deliver: the datagram and its stream.
   bool video = false;
   bool rc = false;  // from the peer's RC slot (D32)
@@ -95,6 +98,10 @@ class Receiver {
     }
     v.retry_bit = f->retry();
     v.mode = h.mode;
+    if (h.type == kTypeData) {
+      v.rung = uint8_t((h.flags & kFlagRungMask) >> kFlagRungShift), v.probe = h.flags & kFlagProbe;
+      v.blind = f->addr1 == group_ && !(h.flags & kFlagRc);
+    }
     // §7.4
     if (!has_peer_ || h.epoch != peer_epoch_) {
       has_peer_ = true;
@@ -126,7 +133,9 @@ class Receiver {
           if (video) seen_[!acker] |= 1;  // video only: control dedupes on its own counter
           highest_ = h.counter;
           unique_++;
-          if (f->retry()) retried_++;
+          // With an ear, `retried` is the acker's: a copy only the ear heard
+          // first would hide the acker's retries from the camera's rule (D46).
+          if (f->retry() && (acker || !video)) retried_++;
         }
         if (!fresh && video) {  // a duplicate still counts as heard (§5)
           // With an ear, below `highest` but never heard (two adapters
@@ -136,6 +145,7 @@ class Receiver {
           const uint32_t d = highest_ - h.counter;
           if (d >= 64 || !h.counter) return drop(v, Drop::Duplicate);
           const bool heard = (seen_[0] | seen_[1]) >> d & 1;
+          if (acker && f->retry() && !(seen_[0] >> d & 1)) retried_++;  // the acker's first copy, as without an ear
           seen_[!acker] |= uint64_t(1) << d;  // this adapter heard it too (ear_only)
           if (heard || !ear_) return drop(v, Drop::Duplicate);
           late_++;
@@ -245,7 +255,7 @@ class Receiver {
   uint32_t ctl_epoch_ = 0, ctl_highest_ = 0, rc_highest_ = 0;  // the control replay state: verified frames only
   uint64_t rc_delivered_ = 0, rc_lost_ = 0;
   bool heard_this_interval_ = false;
-  uint32_t since_heard_ = 1;
+  uint32_t since_heard_ = 255;  // never heard by the acker (an ear alone never marks it, §7.5)
   uint64_t drops_[size_t(Drop::kCount)] = {};
 };
 

@@ -35,8 +35,11 @@ enum : uint8_t { kTypeData = 0, kTypeReceipt = 1 };
 // DATA flags byte (WIRE §3). Trial: reserved, sent as 0. Command: a control
 // frame carrying a link command, JUMP (D32) or MODE (D39); never delivered to
 // the control output. Rc: a control frame from the RC stream, on its own
-// counter (D32).
-enum : uint8_t { kFlagVideo = 0x01, kFlagTrial = 0x02, kFlagCommand = 0x04, kFlagRc = 0x08 };
+// counter (D32). Rung and probe: on a camera's DATA in auto, its rung plus one
+// and whether it probes the next rung's MCS (D46), so a ground can show them;
+// 0 otherwise.
+enum : uint8_t { kFlagVideo = 0x01, kFlagTrial = 0x02, kFlagCommand = 0x04, kFlagRc = 0x08, kFlagProbe = 0x80 };
+constexpr uint8_t kFlagRungShift = 4, kFlagRungMask = 0x70;
 constexpr uint8_t kFcRetry = 0x08;  // frame control byte 1, bit 3
 
 // ---- WIRE §1: addresses, all derived from link_id + role --------------------
@@ -273,22 +276,24 @@ struct Statement {
   uint32_t capacity_kbps = 0;
   uint32_t queue_ms = 0;
   uint32_t expired = 0;
+  uint8_t mode = 0;  // the sender's mode (link.h kModes); NOW_MODE_UNKNOWN from a version 1 statement
 };
 
 inline void encode_statement(const Statement& s, uint8_t* out) {
   out[0] = 0x57;
   out[1] = 0x4E;
-  out[2] = 1;
+  out[2] = 2;
   out[3] = s.link_up ? 1 : 0;
   put_le32(out + 4, s.capacity_kbps);
   put_le32(out + 8, s.queue_ms);
   put_le32(out + 12, s.expired);
+  out[16] = s.mode;
 }
 
 inline std::optional<Statement> decode_statement(const uint8_t* p, size_t len) {
   now_statement c;  // the one reader, shared with wbn_venc (now/statement.h)
   if (!now_statement_decode(p, len, &c)) return std::nullopt;
-  return Statement{c.link_up == 1, c.capacity_kbps, c.queue_ms, c.expired};
+  return Statement{c.link_up == 1, c.capacity_kbps, c.queue_ms, c.expired, c.mode};
 }
 
 // ---- D32, D39: the link commands (WIRE §4) -----------------------------------

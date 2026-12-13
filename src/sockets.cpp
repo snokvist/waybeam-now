@@ -32,10 +32,13 @@ bool fill_addr(const std::string& path, sockaddr_un* a, socklen_t* len) {
 }
 
 // Is something bound at `path`? A connect() reaches a live socket;
-// ECONNREFUSED means a file left by a process that is gone.
-bool socket_is_live(const sockaddr_un& a, socklen_t len) {
+// ECONNREFUSED means a file left by a process that is gone. Without a probe
+// socket (out of fds or memory) nothing is known: treat it as live, never
+// unlink, and say why in `probe_errno` (0 when the probe ran).
+bool socket_is_live(const sockaddr_un& a, socklen_t len, int* probe_errno) {
+  *probe_errno = 0;
   const int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-  if (fd < 0) return false;
+  if (fd < 0) return *probe_errno = errno, true;
   const bool live = connect(fd, reinterpret_cast<const sockaddr*>(&a), len) == 0 || errno != ECONNREFUSED;
   close(fd);
   return live;
@@ -73,8 +76,10 @@ bool DgramIn::bind(const std::string& path, std::string* err) {
       *err = path + " exists and is not a socket";
       return false;
     }
-    if (socket_is_live(a, alen)) {
-      *err = path + " is in use (another now_link?)";
+    int probe_errno;
+    if (socket_is_live(a, alen, &probe_errno)) {
+      *err = probe_errno ? path + " exists; cannot tell if it is in use: " + std::strerror(probe_errno)
+                         : path + " is in use (another now_link?)";
       return false;
     }
     unlink(path.c_str());  // stale, from an earlier run

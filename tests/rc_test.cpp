@@ -298,7 +298,7 @@ int main() {
     udp_counts c{};
     Grid g = draw(tick(&o, &s, 1000));
     CHECK(g.draws == 1 && L(g.row[0]) == " \x76\x01--" && L(g.row[1]) == " \x75\x01--" && g.row[2] == " RC --");
-    CHECK(g.row[0].size() == 52 && R(g.row[0]) == "VID --" && g.page[0][46] == '0' && R(g.row[1]) == "CH --");
+    CHECK(g.row[0].size() == 52 && R(g.row[0]) == "--FPS" && g.page[0][47] == '0' && R(g.row[1]) == "CH --");
     CHECK(g.row[3].empty() && g.row[9].empty() && g.row[18].empty() && g.blink == 0);
     CHECK(tick(&o, &s, 200000).empty());  // the same screen, within the second
     CHECK(!tick(&o, &s, 1001000).empty());  // and again after it
@@ -347,7 +347,7 @@ int main() {
   }
 
   // The camera's own facts, no RC needed: now_link's report (UP, the link
-  // line, CH) and venc's sidecar (VID).
+  // line, CH) and venc's sidecar (the video rate).
   {
     rc_osd o{};
     rc_seen s{};
@@ -373,7 +373,7 @@ int main() {
     CHECK(g.row[3].empty() && R(g.row[1]) == "CH 44");
     g = draw(tick(&o, &s, 2100000));  // stale: UP and CH read "--", the link line goes
     CHECK(L(g.row[1]) == " \x75\x01--" && R(g.row[1]) == "CH --" && g.row[3].empty());
-    CHECK(R(g.row[0]) == "VID --" && g.page[0][46] == '0');  // no frame yet: not red
+    CHECK(R(g.row[0]) == "--FPS" && g.page[0][47] == '0');  // no frame yet: not red
 
     // Sidecar frames (big-endian): 100 in a second, 10000 bytes each.
     auto sidecar = [](uint8_t version, uint8_t type, uint8_t stream, uint8_t flags, size_t n) {
@@ -391,15 +391,15 @@ int main() {
     const Bytes no_size = sidecar(1, 2, 0, 0x01, 52);  // a key frame without ENC_INFO: counted, no bytes
     rc_osd_local(&o, no_size.data(), no_size.size(), t);
     g = draw(tick(&o, &s, 3100000));
-    CHECK(o.vid_n == 101 && R(g.row[0]) == "VID 101FPS 8.0MBPS" && g.row[0].size() == 52 && g.page[0][34] == '0');
+    CHECK(o.vid_n == 101 && R(g.row[0]) == "101FPS 8.0MBPS" && g.row[0].size() == 52 && g.page[0][38] == '0');
     for (int i = 0; i < 100; i++, t += 9000) rc_osd_local(&o, good.data(), good.size(), t);
     g = draw(tick(&o, &s, 5100000));  // 100 frames in a 2 s window
-    CHECK(R(g.row[0]) == "VID 50FPS 4.0MBPS");
+    CHECK(R(g.row[0]) == "50FPS 4.0MBPS");
     for (int i = 0; i < 100; i++, t += 9000) rc_osd_local(&o, good.data(), good.size(), t);
     g = draw(tick(&o, &s, 6100300));  // a tick 300 us late: 100, not 99
-    CHECK(R(g.row[0]) == "VID 100FPS 8.0MBPS");
+    CHECK(R(g.row[0]) == "100FPS 8.0MBPS");
     g = draw(tick(&o, &s, t + 2000000));  // 2 s without a frame: red
-    CHECK(R(g.row[0]) == "VID --" && g.page[0][46] == '3');
+    CHECK(R(g.row[0]) == "--FPS" && g.page[0][47] == '3');
   }
   return check_done("rc");
 }

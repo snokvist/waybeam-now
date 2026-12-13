@@ -321,10 +321,10 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
   it returns. Without RC it still shows the camera's own facts: UP, the mean
   RSSI it heard from the ground, the link line (`LINK` and the first reason of
   `now_link`'s verdict, red when down, amber otherwise) and the channel, from
-  `now_link`'s link report on 127.0.0.1:14654 (WIRE §12); and VID, the
-  encoder's fps and Mbit/s from venc's RTP sidecar (port 5602), red `VID --`
-  when venc goes silent. The link reads down the left (DN, UP, RC, LINK), the
-  camera down the right (VID, CH, the battery); each item keeps its place and
+  `now_link`'s link report on 127.0.0.1:14654 (WIRE §12); and the
+  encoder's fps and Mbit/s from venc's RTP sidecar (port 5602), with no label
+  (`100FPS 8.4MBPS`), red `--FPS` when venc goes silent. The link reads down the left (DN, UP, RC, LINK), the
+  camera down the right (the video rate, CH, the battery); each item keeps its place and
   reads `--` while unknown, only LINK and RC LOST come and go. Symbols and
   colours assume the Betaflight font the bundle ships. `--no-sticks` leaves
   the stick rows off. `tools/crsf_sim.py <camera>` sends RC and link stats
@@ -432,14 +432,15 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     than that is restarted instead, 2 s later. A hand-set value that is no
     step shows in dB. The ground sets its own on its side (now-studio's
     Settings › Ground, or `POST /txpwr` on its health page).
-  - **Link mode:** 4, 8 or 12 Mbit/s (D39, D44; 4 is the range mode), saved as
+  - **Link mode:** 4, 8 or 12 Mbit/s, or auto (D39, D44, D46; 4 is the range mode), saved as
     `now_link`'s own `state/cap` and applied live from the next frame
     (`POST /mode` on 127.0.0.1, D43); the ground follows from the camera's
     link headers. An older `now_link` is restarted instead. The ground can
     also switch it live from its health page.
     - **The range mode** sends everything one rate slower (MCS1, RC at
-      MCS0) with 900-byte datagrams and, with `FEC="auto"`, venc's FEC
-      always on. `wbn_venc`
+      MCS0) with datagrams sized for 12 video packets a frame at venc's
+      FEC parity (833 bytes at venc's default 25 %) and, with
+      `FEC="auto"`, venc's FEC always on. `wbn_venc`
       holds venc to 50 fps while it is on: on the CV610 it pins the 50 fps
       sensor mode (venc 0.94.0 and its `libsns_imx662.so`), a venc restart of
       about 3 s, and puts venc's own sensor mode back (kept in
@@ -492,8 +493,8 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     value is checked against a fixed pattern, and only `MODE=` / `UART=` of
     `wbn_mode.conf`, `ARGS=` of `wbn_rc.conf`, `TXPWR_QDB=` of
     `now_link.conf` (an integer from −127 to 0), `FEC=` and `RECORD_BOOT=` of
-    `wbn_venc.conf` (`auto` or `keep`; `yes` or `no`), `state/cap` (8000 or
-    12000) and the key file are written. Recording itself is venc's API on
+    `wbn_venc.conf` (`auto` or `keep`; `yes` or `no`), `state/cap` (8000,
+    12000, 4000 or auto) and the key file are written. Recording itself is venc's API on
     127.0.0.1.
 - **Before a bench run by hand,** stop the service
   (`/etc/init.d/S96waybeam-now stop`), and pass the run its own `--state`

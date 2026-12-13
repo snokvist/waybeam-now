@@ -14,17 +14,21 @@ int main() {
     venc_rule r;
     venc_rule_init(&r, 0, kVencFecHoldS);
     CHECK(r.bitrate_kbps == 0 && r.fec == -1);
-    CHECK(!venc_rule_statement(&r, 0, 0, 1 * s) && r.bitrate_kbps == 0);
-    CHECK(venc_rule_statement(&r, 1, 12000, 2 * s) && r.bitrate_kbps == 12000);
-    CHECK(venc_rule_statement(&r, 1, 8000, 3 * s) && r.bitrate_kbps == 8000);
-    CHECK(!venc_rule_statement(&r, 0, 0, 4 * s) && r.bitrate_kbps == 8000);
-    CHECK(venc_rule_statement(&r, 1, 12000, 5 * s) && r.bitrate_kbps == 12000);
+    CHECK(!venc_rule_statement(&r, 0, 0, NOW_MODE_UNKNOWN, 1 * s) && r.bitrate_kbps == 0);
+    CHECK(venc_rule_statement(&r, 1, 12000, NOW_MODE_UNKNOWN, 2 * s) && r.bitrate_kbps == 12000);
+    CHECK(venc_rule_statement(&r, 1, 8000, NOW_MODE_UNKNOWN, 3 * s) && r.bitrate_kbps == 8000);
+    CHECK(!venc_rule_statement(&r, 0, 0, NOW_MODE_UNKNOWN, 4 * s) && r.bitrate_kbps == 8000);
+    CHECK(venc_rule_statement(&r, 1, 12000, NOW_MODE_UNKNOWN, 5 * s) && r.bitrate_kbps == 12000);
     // The payload: each mode's standard datagram, the 8 mode's before any cap.
-    CHECK(venc_payload(0) == 1400 && venc_payload(8000) == 1400 && venc_payload(12000) == 2200 && venc_payload(4000) == 900);
+    CHECK(venc_payload(0, 0, 25) == 1400 && venc_payload(8000, 0, 25) == 1400 && venc_payload(12000, 0, 25) == 2200);
+    // The 8 and 12 modes' sizes are the mode's alone, whatever venc's parity;
+    // the range mode's follows it, as auto's does (D44, D46).
+    CHECK(venc_payload(8000, 0, 50) == 1400 && venc_payload(12000, 0, 50) == 2200);
+    CHECK(venc_payload(4000, 0, 25) == 833 && venc_payload(4000, 0, 33) == 783 && venc_payload(4000, 0, 0) == 1042);
     // Only the modes' caps are taken: anything else on the socket is not now_link's.
-    CHECK(!venc_rule_statement(&r, 1, 4000000, 6 * s) && !venc_rule_statement(&r, 1, 9000, 7 * s) && r.bitrate_kbps == 12000);
+    CHECK(!venc_rule_statement(&r, 1, 4000000, NOW_MODE_UNKNOWN, 6 * s) && !venc_rule_statement(&r, 1, 9000, NOW_MODE_UNKNOWN, 7 * s) && r.bitrate_kbps == 12000);
     CHECK(r.fec == -1);  // not asked to follow the link: never touched, up for any time
-    CHECK(!venc_rule_statement(&r, 1, 12000, 60 * s) && r.fec == -1);
+    CHECK(!venc_rule_statement(&r, 1, 12000, NOW_MODE_UNKNOWN, 60 * s) && r.fec == -1);
   }
   // FEC following the link: on at start (a camera boots blind) and while
   // down; off once the link has been up 10 s without a break; on again the
@@ -33,30 +37,30 @@ int main() {
     venc_rule r;
     venc_rule_init(&r, 1, kVencFecHoldS);
     CHECK(r.fec == 1);
-    CHECK(!venc_rule_statement(&r, 0, 0, 1 * s) && r.fec == 1);
-    CHECK(venc_rule_statement(&r, 1, 8000, 2 * s) && r.fec == 1);  // up: the first cap, and the hold-off starts
-    CHECK(!venc_rule_statement(&r, 1, 8000, 11 * s) && r.fec == 1);
-    CHECK(venc_rule_statement(&r, 1, 8000, 12 * s) && r.fec == 0);  // 10 s up
-    CHECK(!venc_rule_statement(&r, 1, 8000, 100 * s) && r.fec == 0);
-    CHECK(venc_rule_statement(&r, 0, 0, 101 * s) && r.fec == 1);  // down: on at once
+    CHECK(!venc_rule_statement(&r, 0, 0, NOW_MODE_UNKNOWN, 1 * s) && r.fec == 1);
+    CHECK(venc_rule_statement(&r, 1, 8000, NOW_MODE_UNKNOWN, 2 * s) && r.fec == 1);  // up: the first cap, and the hold-off starts
+    CHECK(!venc_rule_statement(&r, 1, 8000, NOW_MODE_UNKNOWN, 11 * s) && r.fec == 1);
+    CHECK(venc_rule_statement(&r, 1, 8000, NOW_MODE_UNKNOWN, 12 * s) && r.fec == 0);  // 10 s up
+    CHECK(!venc_rule_statement(&r, 1, 8000, NOW_MODE_UNKNOWN, 100 * s) && r.fec == 0);
+    CHECK(venc_rule_statement(&r, 0, 0, NOW_MODE_UNKNOWN, 101 * s) && r.fec == 1);  // down: on at once
     // Flapping faster than the hold-off: FEC stays on, with no change to write.
     int changes = 0;
-    for (uint64_t t = 102; t < 200; t++) changes += venc_rule_statement(&r, t % 8 != 0, 8000, t * s);
+    for (uint64_t t = 102; t < 200; t++) changes += venc_rule_statement(&r, t % 8 != 0, 8000, NOW_MODE_UNKNOWN, t * s);
     CHECK(changes == 0 && r.fec == 1);
-    for (uint64_t t = 200; t < 203; t++) changes += venc_rule_statement(&r, 1, 8000, t * s);
+    for (uint64_t t = 200; t < 203; t++) changes += venc_rule_statement(&r, 1, 8000, NOW_MODE_UNKNOWN, t * s);
     CHECK(changes == 0 && r.fec == 1);  // the last break was t = 192: up since 193, 9 s at 202
-    for (uint64_t t = 203; t < 215; t++) changes += venc_rule_statement(&r, 1, 8000, t * s);
+    for (uint64_t t = 203; t < 215; t++) changes += venc_rule_statement(&r, 1, 8000, NOW_MODE_UNKNOWN, t * s);
     CHECK(changes == 1 && r.fec == 0);
     // A mode change while up does not restart the hold-off.
-    CHECK(venc_rule_statement(&r, 1, 12000, 215 * s) && r.fec == 0 && r.bitrate_kbps == 12000);
+    CHECK(venc_rule_statement(&r, 1, 12000, NOW_MODE_UNKNOWN, 215 * s) && r.fec == 0 && r.bitrate_kbps == 12000);
   }
   // A clock that reads 0 when the link comes up does not skip the hold-off.
   {
     venc_rule r;
     venc_rule_init(&r, 1, kVencFecHoldS);
-    CHECK(venc_rule_statement(&r, 1, 8000, 0) && r.fec == 1);
-    CHECK(!venc_rule_statement(&r, 1, 8000, 9 * s) && r.fec == 1);
-    CHECK(venc_rule_statement(&r, 1, 8000, 11 * s) && r.fec == 0);
+    CHECK(venc_rule_statement(&r, 1, 8000, NOW_MODE_UNKNOWN, 0) && r.fec == 1);
+    CHECK(!venc_rule_statement(&r, 1, 8000, NOW_MODE_UNKNOWN, 9 * s) && r.fec == 1);
+    CHECK(venc_rule_statement(&r, 1, 8000, NOW_MODE_UNKNOWN, 11 * s) && r.fec == 0);
   }
   // D44, the range mode: its cap is taken while the link is down too (a
   // camera switched or booted into it blind), FEC stays on however long the
@@ -64,21 +68,69 @@ int main() {
   {
     venc_rule r;
     venc_rule_init(&r, 1, kVencFecHoldS);
-    CHECK(venc_rule_statement(&r, 0, 4000, 1 * s) && r.bitrate_kbps == 4000 && r.fec == 1 && venc_rule_range(&r));
-    CHECK(!venc_rule_statement(&r, 1, 4000, 2 * s) && !venc_rule_statement(&r, 1, 4000, 100 * s) && r.fec == 1);
-    CHECK(venc_rule_statement(&r, 1, 8000, 101 * s) && r.fec == 0 && r.bitrate_kbps == 8000);  // up 99 s: off at once
+    CHECK(venc_rule_statement(&r, 0, 4000, NOW_MODE_UNKNOWN, 1 * s) && r.bitrate_kbps == 4000 && r.fec == 1 && venc_rule_range(&r));
+    CHECK(!venc_rule_statement(&r, 1, 4000, NOW_MODE_UNKNOWN, 2 * s) && !venc_rule_statement(&r, 1, 4000, NOW_MODE_UNKNOWN, 100 * s) && r.fec == 1);
+    CHECK(venc_rule_statement(&r, 1, 8000, NOW_MODE_UNKNOWN, 101 * s) && r.fec == 0 && r.bitrate_kbps == 8000);  // up 99 s: off at once
     // Not following the link: FEC left alone in the range mode too.
     venc_rule_init(&r, 0, kVencFecHoldS);
-    CHECK(venc_rule_statement(&r, 1, 4000, 1 * s) && r.fec == -1);
+    CHECK(venc_rule_statement(&r, 1, 4000, NOW_MODE_UNKNOWN, 1 * s) && r.fec == -1);
+  }
+  // D46, auto (a version 2 statement's mode): every rung's cap is taken with
+  // its own datagram, 12 a frame at 50 fps; the 50 fps pin and FEC hold for
+  // the whole of auto, at any rung and however long the link is up; leaving
+  // auto puts the fixed mode's datagram back, and the pin with it.
+  {
+    venc_rule r;
+    venc_rule_init(&r, 1, kVencFecHoldS);
+    const uint8_t A = NOW_MODE_AUTO;
+    CHECK(venc_rule_statement(&r, 0, 4000, A, 1 * s) && r.auto_mode && r.bitrate_kbps == 4000 && venc_rule_range(&r));
+    CHECK(venc_payload(r.bitrate_kbps, r.auto_mode, 25) == 833);
+    const int sizes[NOW_RUNGS] = {833, 1250, 1667, 2500, 3750};
+    for (int g = 0; g < NOW_RUNGS; g++) {
+      venc_rule_statement(&r, 1, now_rungs[g].cap_kbps, A, (2 + uint64_t(g)) * s);
+      CHECK(r.bitrate_kbps == now_rungs[g].cap_kbps && venc_payload(r.bitrate_kbps, r.auto_mode, 25) == sizes[g]);
+      CHECK(r.fec == 1 && venc_rule_range(&r));
+    }
+    CHECK(!venc_rule_statement(&r, 1, 18000, A, 100 * s) && r.fec == 1);  // up 98 s: FEC still on
+    CHECK(!venc_rule_statement(&r, 1, 9000, A, 101 * s) && r.bitrate_kbps == 18000);  // not a rung
+    // Out of auto to the 12 mode, up for a long time: its own datagram, FEC off at once, no pin.
+    CHECK(venc_rule_statement(&r, 1, 12000, 1, 102 * s) && !r.auto_mode && r.fec == 0 && !venc_rule_range(&r));
+    CHECK(venc_payload(r.bitrate_kbps, r.auto_mode, 25) == 2200);
+    // The same cap in auto and out of it: the mode alone is a change (the datagram and the pin).
+    CHECK(venc_rule_statement(&r, 1, 12000, A, 103 * s) && r.auto_mode && venc_payload(12000, 1, 25) == 2500);
+    // 6000 and 18000 are auto's alone: outside it, not now_link's.
+    CHECK(!venc_rule_statement(&r, 1, 6000, 0, 104 * s) && r.bitrate_kbps == 12000 && r.auto_mode);
+  }
+  // D44, D46: the range mode's and auto's datagram follows venc's FEC parity:
+  // 12 video packets a frame at 50 fps (6 slices in two, a quarter to spare),
+  // parity on top. At venc's default 25 % it is now_rungs' size; never under
+  // 700 or over 3780.
+  {
+    for (int g = 0; g < NOW_RUNGS; g++) CHECK(venc_frame_payload(now_rungs[g].cap_kbps, 25) == now_rungs[g].payload);
+    CHECK(venc_frame_payload(8000, 0) == 2083);   // FEC off: the whole cap is video
+    CHECK(venc_frame_payload(8000, 33) == 1566);  // more parity, less video, a smaller datagram
+    CHECK(venc_frame_payload(8000, 50) == 1389);
+    CHECK(venc_frame_payload(4000, 50) == 700);   // 694: the floor
+    CHECK(venc_frame_payload(4000, 60) == 700);   // 651
+    CHECK(venc_frame_payload(18000, 20) == 3780); // 3906: venc's largest with FEC on
+    CHECK(venc_payload(8000, 1, 50) == 1389 && venc_payload(9000, 1, 50) == 2200);  // not a rung: the fixed rule
+    // The video still comes in two per slice across 5..60 %: each slice
+    // (cap / (1 + p) / 50 / 6) is over one datagram and at most two.
+    for (int g = 0; g < NOW_RUNGS; g++)
+      for (unsigned p = 5; p <= 60; p++) {
+        const double slice = now_rungs[g].cap_kbps * 1000.0 / 8 / 50 / 6 / (1 + p / 100.0);
+        const int size = venc_frame_payload(now_rungs[g].cap_kbps, p);
+        CHECK(slice > size && slice <= 2 * size);
+      }
   }
   // D44: the range mode is the 4000 cap, up or down; 8 and 12 are not.
   {
     venc_rule r;
     venc_rule_init(&r, 1, kVencFecHoldS);
     CHECK(!venc_rule_range(&r));
-    CHECK(venc_rule_statement(&r, 0, 4000, 1 * s) && venc_rule_range(&r));
-    CHECK(venc_rule_statement(&r, 1, 12000, 2 * s) && !venc_rule_range(&r));
-    CHECK(venc_rule_statement(&r, 1, 8000, 3 * s) && !venc_rule_range(&r));
+    CHECK(venc_rule_statement(&r, 0, 4000, NOW_MODE_UNKNOWN, 1 * s) && venc_rule_range(&r));
+    CHECK(venc_rule_statement(&r, 1, 12000, NOW_MODE_UNKNOWN, 2 * s) && !venc_rule_range(&r));
+    CHECK(venc_rule_statement(&r, 1, 8000, NOW_MODE_UNKNOWN, 3 * s) && !venc_rule_range(&r));
   }
   // venc_pick_mode against venc 0.94.0's IMX662 table: mode 6 from the 94
   // mode and from itself; an older table, another capture size or an

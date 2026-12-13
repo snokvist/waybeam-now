@@ -100,7 +100,7 @@ struct Air {
     }
     if (t % 100 == 0) {
       stmt = a->statement(t);
-      up_not_cap += stmt.capacity_kbps != kModes[a->mode()].cap_kbps;  // D39, D44: the mode's cap, up or down
+      up_not_cap += stmt.capacity_kbps != want_cap() || stmt.mode != a->mode();  // D39, D44, D46: the mode's cap, up or down
     }
     const bool air_free = handover_every <= 1 || t % uint64_t(handover_every) == 0;
     Handover h;
@@ -110,9 +110,10 @@ struct Air {
       const auto v = view_mpdu(h.mpdu.data(), h.mpdu.size());
       blind_wrong += h.blind == a->sender().link_up(t) || !v ||
                      v->addr1 != (h.blind ? group_addr(0x5742) : node_addr(0x5742, 1));
-      // D23, D39, D44, D45: blind at the mode's video floor; up at the mode's video rate.
+      // D23, D39, D44, D45: blind at the mode's video floor; up at the mode's video rate (D46: auto's rung's).
       const Mode& m = kModes[a->mode()];
-      if (h.stream == Stream::Video) video_not_mode += h.mcs != (h.blind ? m.video_floor : m.video);
+      const uint8_t up_mcs = a->mode() == NOW_MODE_AUTO ? now_rungs[a->rung()].mcs : m.video;
+      if (h.stream == Stream::Video) video_not_mode += h.mcs != (h.blind ? m.video_floor : up_mcs);
       else control_not_floor += h.mcs != m.floor;
       to_b(h.mpdu, true);
       if (handover_every > 1) break;  // one frame per slot on a limited air
@@ -122,6 +123,9 @@ struct Air {
   void run(int ms, int video_every = 2, int control_every = 0) {
     for (int i = 0; i < ms; i++) step(video_every, control_every);
   }
+  uint32_t want_cap() const {
+    return a->mode() == NOW_MODE_AUTO ? now_rungs[a->rung()].cap_kbps : kModes[a->mode()].cap_kbps;
+  }
 };
 
 // Both ends push control every 5 ms and video every 2 ms; every frame and
@@ -130,6 +134,7 @@ struct Duo {
   std::unique_ptr<Link> e[2];
   uint64_t t = 0, ctl[2] = {}, video[2] = {}, rc[2] = {};
   unsigned loss_pct = 0;  // each frame and receipt lost with this probability, both ways
+  bool deaf0 = false;     // the camera (e[0]) hears nothing: its link goes down and it sends blind (D23)
   int rc_every = 0;       // the ground (e[1]) offers an RC datagram every this many ms (0: none)
   uint64_t rc_bad = 0;    // RC frames handed over not one below the floor (D32, D44) or not group-addressed
   uint32_t rng = 1;
@@ -145,7 +150,7 @@ struct Duo {
   }
   void deliver(int to, const std::vector<uint8_t>& f) {
     rng = rng * 1103515245u + 12345u;
-    if (loss_pct && (rng >> 16) % 100 < loss_pct) return;
+    if ((loss_pct && (rng >> 16) % 100 < loss_pct) || (deaf0 && to == 0)) return;
     auto r = e[to]->on_frame(f.data(), f.size(), t);
     if (r.v.kind == Verdict::Kind::Command) {
       if (const auto j = decode_jump(r.v.payload, r.v.payload_len)) jumps[to].push_back({t, *j});
@@ -501,7 +506,9 @@ int main() {
     // floors (D39); the range mode everything at MCS1 (D44).
     CHECK(kModes[0].cap_kbps == 8000 && kModes[0].floor == 2 && kModes[0].video_floor == 2 && kModes[0].video == 4);
     CHECK(kModes[1].cap_kbps == 12000 && kModes[1].floor == 2 && kModes[1].video_floor == 3 && kModes[1].video == 4);
-    CHECK(kNumModes == 3 && kModes[2].cap_kbps == 4000 && kModes[2].floor == 1 && kModes[2].video_floor == 1 && kModes[2].video == 1);
+    CHECK(kModes[2].cap_kbps == 4000 && kModes[2].floor == 1 && kModes[2].video_floor == 1 && kModes[2].video == 1);
+    // D46: auto, the fourth, everything but video at MCS1; its cap and video rate are its rung's.
+    CHECK(kNumModes == 4 && NOW_MODE_AUTO == 3 && kModes[3].floor == 1 && kModes[3].video_floor == 1);
     Air air;
     air.run(1000);
     for (const uint8_t m : {uint8_t(1), uint8_t(0), uint8_t(1)}) {
@@ -525,13 +532,38 @@ int main() {
     CHECK(!range.stmt.link_up && range.blind > 500 && range.stmt.capacity_kbps == 4000);
     CHECK(range.video_not_mode == 0 && range.control_not_floor == 0 && range.up_not_cap == 0 && range.blind_wrong == 0);
   }
+  // D46: auto. The link never picks a rung; the camera sets one, and from the
+  // next frame video goes at its MCS and the statement says its cap, with
+  // nothing lost, held or reordered across a step, up the ladder and down.
+  // Control at MCS1 throughout; blind video at MCS1 with the rung's cap.
+  {
+    Air au(NOW_MODE_AUTO);
+    CHECK(au.a->rung() == 0 && au.a->video_mcs() == 1 && au.a->floor_mcs() == 1);
+    au.run(1000, 2, 100);
+    CHECK(au.stmt.link_up && au.stmt.capacity_kbps == 4000 && au.stmt.mode == NOW_MODE_AUTO);
+    for (const uint8_t g : {1, 2, 3, 4, 3, 2, 1, 0, 4}) {
+      CHECK(au.a->set_rung(g) && au.a->rung() == g && au.a->video_mcs() == now_rungs[g].mcs);
+      au.run(500, 2, 100);
+      CHECK(au.stmt.capacity_kbps == now_rungs[g].cap_kbps && au.a->cap_kbps() == now_rungs[g].cap_kbps);
+    }
+    CHECK(au.video == au.handed[1] && au.in_order && au.max_queue_ms == 0);
+    CHECK(!au.a->set_rung(NOW_RUNGS) && au.a->rung() == 4);  // not a rung: unchanged
+    au.b_to_a = false;  // down on the top rung: blind at MCS1, the rung's cap still stated
+    au.run(3000, 2, 100);
+    CHECK(!au.stmt.link_up && au.blind > 500 && au.stmt.capacity_kbps == 18000);
+    CHECK(au.video_not_mode == 0 && au.control_not_floor == 0 && au.up_not_cap == 0 && au.blind_wrong == 0);
+    // Out of auto and back: the rung has no say outside it, and auto starts on its lowest.
+    CHECK(au.a->set_mode(1) && !au.a->set_rung(2) && au.a->video_mcs() == 4 && au.a->cap_kbps() == 12000);
+    CHECK(au.a->set_mode(NOW_MODE_AUTO) && au.a->rung() == 0 && au.a->cap_kbps() == 4000);
+    CHECK(au.a->set_rung(0, true) && au.a->set_mode(1) && au.a->set_mode(NOW_MODE_AUTO) && !au.a->probing());
+  }
   // The ground's MODE command: repeated like a JUMP, never delivered as
   // control; the camera takes the first copy, and its link headers then tell
   // the ground. The ground has no mode of its own.
   {
     Duo d(cfg(0, 101), cfg(1, 202));
     d.run(300);
-    CHECK(d.e[1]->peer_cap_kbps() == 8000 && d.e[0]->peer_cap_kbps() == 8000);
+    CHECK(d.e[1]->peer_cap_kbps(d.t) == 8000 && d.e[0]->peer_cap_kbps(d.t) == 8000);
     const uint64_t ctl0 = d.ctl[0], t0 = d.t;
     d.e[1]->announce_mode(1, d.t + 500);
     CHECK(d.e[1]->cmd_due_ms(d.t) == d.t);
@@ -540,11 +572,11 @@ int main() {
     bool ok = M.size() == 10 && d.modes[1].empty() && M.front() == t0 + 1;
     for (size_t k = 1; k < M.size(); k++) ok = ok && M[k] - M[k - 1] == Link::kCmdRepeatMs;
     CHECK(ok && d.jumps[0].empty() && d.ctl[0] > ctl0 && d.e[1]->cmd_due_ms(d.t) == 0);
-    CHECK(d.e[0]->mode() == 1 && d.e[0]->cap_kbps() == 12000 && d.e[1]->peer_cap_kbps() == 12000);
-    CHECK(d.e[1]->mode() == 0 && d.e[0]->peer_cap_kbps() == 8000);
+    CHECK(d.e[0]->mode() == 1 && d.e[0]->cap_kbps() == 12000 && d.e[1]->peer_cap_kbps(d.t) == 12000);
+    CHECK(d.e[1]->mode() == 0 && d.e[0]->peer_cap_kbps(d.t) == 8000);
     d.e[1]->announce_mode(0, d.t + 500);  // and back
     d.run(100);
-    CHECK(d.e[0]->mode() == 0 && d.e[1]->peer_cap_kbps() == 8000);
+    CHECK(d.e[0]->mode() == 0 && d.e[1]->peer_cap_kbps(d.t) == 8000);
     d.e[1]->announce_jump(44, d.t + 500);  // one command at a time: a jump replaces the mode's repeats
     d.run(700);
     CHECK(d.modes[0].size() == 12 && d.jumps[0].size() == 10);
@@ -554,7 +586,7 @@ int main() {
     CHECK(d.e[1]->floor_mcs() == 2 && d.e[0]->floor_mcs() == 2);
     d.e[1]->announce_mode(2, d.t + 500);
     d.run(100);
-    CHECK(d.e[0]->mode() == 2 && d.e[1]->peer_cap_kbps() == 4000);
+    CHECK(d.e[0]->mode() == 2 && d.e[1]->peer_cap_kbps(d.t) == 4000);
     CHECK(d.e[0]->floor_mcs() == 1 && d.e[0]->video_mcs() == 1 && d.e[1]->floor_mcs() == 1);
     d.rc_every = 4;
     d.run(200);
@@ -562,22 +594,94 @@ int main() {
     d.e[1]->announce_mode(0, d.t + 500);  // and back: the ground's floor with it
     d.run(100);
     CHECK(d.e[0]->mode() == 0 && d.e[1]->floor_mcs() == 2 && d.rc_bad == 0);
+    // D46: auto, as the range mode: the ground's receipts and control at MCS1
+    // and its RC slot at MCS0 on every rung. The camera's DATA carries its
+    // rung (WIRE §3 flags), which the ground reports and does not follow; the
+    // camera's receipts, which carry none, leave it.
+    CHECK(d.e[1]->peer_rung(d.t) == 0);
+    d.e[1]->announce_mode(NOW_MODE_AUTO, d.t + 500);
+    d.run(100);
+    CHECK(d.e[0]->mode() == NOW_MODE_AUTO && d.e[1]->floor_mcs() == 1 && d.e[0]->floor_mcs() == 1);
+    CHECK(d.e[1]->peer_rung(d.t) == 1 && d.e[1]->peer_cap_kbps(d.t) == 4000);
+    CHECK(d.e[0]->set_rung(4) && d.e[0]->video_mcs() == 5 && d.e[1]->floor_mcs() == 1);
+    const uint64_t rc0 = d.e[1]->rc_sent();
+    d.run(200);
+    CHECK(d.rc_bad == 0 && d.e[1]->rc_sent() > rc0 + 30);
+    CHECK(d.e[1]->peer_rung(d.t) == 5 && d.e[1]->peer_cap_kbps(d.t) == 18000 && d.e[1]->floor_mcs() == 1);
+    CHECK(d.e[0]->set_rung(1));
+    d.run(100);
+    CHECK(d.e[1]->peer_rung(d.t) == 2 && d.e[1]->peer_cap_kbps(d.t) == 6000 && d.e[0]->peer_rung(d.t) == 0);
+    CHECK(!d.e[1]->cam_probing(d.t));
+    // The probe: video at the next rung's MCS on this rung's cap, the ground told.
+    CHECK(d.e[0]->set_rung(1, true) && d.e[0]->video_mcs() == 3 && d.e[0]->cap_kbps() == 6000);
+    d.run(100);
+    CHECK(d.e[1]->peer_rung(d.t) == 2 && d.e[1]->cam_probing(d.t) && d.e[1]->peer_cap_kbps(d.t) == 6000 && d.rc_bad == 0);
+    CHECK(d.e[0]->cam_rung(d.t) == 2 && d.e[0]->cam_probing(d.t) && d.e[1]->cam_rung(d.t) == 2);  // the same on both ends
+    CHECK(!d.e[0]->set_rung(NOW_RUNGS - 1, true) && d.e[0]->probing());  // nothing above the top: unchanged
+    CHECK(d.e[0]->set_rung(1));
+    d.run(100);
+    CHECK(!d.e[1]->cam_probing(d.t) && d.e[0]->video_mcs() == 2);
+    // No DATA frame for kPeerRungMs (a fade: the camera is on its lowest
+    // rung): the ground no longer knows the rung, nor so the cap; the mode stays.
+    CHECK(d.e[1]->peer_rung(d.t + Link::kPeerRungMs) == 0 && d.e[1]->peer_cap_kbps(d.t + Link::kPeerRungMs) == 0);
+    CHECK(d.e[1]->peer_mode() == NOW_MODE_AUTO && !d.e[1]->cam_probing(d.t + Link::kPeerRungMs));
+    d.e[1]->announce_mode(0, d.t + 500);
+    d.run(100);
+    CHECK(d.e[0]->mode() == 0 && d.e[1]->floor_mcs() == 2 && d.rc_bad == 0);
+    CHECK(d.e[1]->peer_rung(d.t) == 0 && d.e[1]->peer_cap_kbps(d.t) == 8000);
+    // D23: a ground knows when its camera sends blind, in any mode, from the
+    // group address of its frames; the RC slot, always group-addressed, does
+    // not make the ground look blind to the camera.
+    CHECK(!d.e[1]->peer_blind(d.t) && !d.e[0]->peer_blind(d.t) && d.e[1]->rc_sent() > 0);
+    d.deaf0 = true;
+    d.run(2000);
+    CHECK(!d.e[0]->sender().link_up(d.t) && d.e[1]->peer_blind(d.t) && !d.e[1]->peer_blind(d.t + Link::kPeerRungMs));
+    d.deaf0 = false;
+    d.run(500);
+    CHECK(d.e[0]->sender().link_up(d.t) && !d.e[1]->peer_blind(d.t));
     // A restarted ground learns the camera's mode from its first frame.
     Link g(cfg(1, 505));
-    CHECK(g.peer_cap_kbps() == 0 && g.floor_mcs() == 2);
+    CHECK(g.peer_cap_kbps(0) == 0 && g.floor_mcs() == 2);
     Link cam(cfg(0, 606, 1));
     const auto rf = cam.receipt_frame();
     g.on_frame(rf.data(), rf.size(), 1);
-    CHECK(g.peer_cap_kbps() == 12000 && g.floor_mcs() == 2);
+    CHECK(g.peer_cap_kbps(1) == 12000 && g.floor_mcs() == 2);
     // ... and its rates with it (D44); a mode this build has not: mode 0's.
     Link far(cfg(0, 707, 2));
     auto ff = far.receipt_frame();
     g.on_frame(ff.data(), ff.size(), 2);
-    CHECK(g.peer_cap_kbps() == 4000 && g.floor_mcs() == 1);
+    CHECK(g.peer_cap_kbps(2) == 4000 && g.floor_mcs() == 1);
     ff = far.receipt_frame();
     ff[kDot11Len + 3] = 9;  // the link header's mode byte (WIRE §3)
     g.on_frame(ff.data(), ff.size(), 3);
-    CHECK(g.peer_cap_kbps() == 0 && g.floor_mcs() == 2);
+    CHECK(g.peer_cap_kbps(3) == 0 && g.floor_mcs() == 2);
+  }
+  // An ear hands every receipt over twice: the stale copy carries no rung or
+  // blind flag and leaves those of the peer's last DATA frame as they were.
+  {
+    Link g(cfg(1, 707));
+    LinkHeader dh;
+    dh.type = kTypeData;
+    dh.flags = uint8_t(kFlagVideo | (3 << kFlagRungShift));
+    dh.mode = NOW_MODE_AUTO;
+    dh.epoch = 0xB1;
+    dh.counter = 1;
+    const uint8_t pl[10] = {};
+    const auto df = build_mpdu(group_addr(0x5742), node_addr(0x5742, 0), link_addr(0x5742), dh, pl, sizeof pl);
+    g.on_frame(df.data(), df.size(), 10);
+    CHECK(g.peer_rung(10) == 3 && g.peer_blind(10));
+    LinkHeader rh;
+    rh.type = kTypeReceipt;
+    rh.mode = NOW_MODE_AUTO;
+    rh.epoch = 0xB1;
+    rh.counter = 1;
+    Receipt r;
+    uint8_t b[kReceiptLen];
+    encode_receipt(r, b);
+    const auto rf = build_mpdu(group_addr(0x5742), node_addr(0x5742, 0), link_addr(0x5742), rh, b, sizeof b);
+    CHECK(g.on_frame(rf.data(), rf.size(), 11).v.kind == Verdict::Kind::Receipt);
+    CHECK(g.on_frame(rf.data(), rf.size(), 12).v.drop == Drop::StaleReceipt);
+    CHECK(g.peer_rung(12) == 3 && g.peer_blind(12));
   }
   return check_done("link");
 }

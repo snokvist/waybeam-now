@@ -11,14 +11,14 @@ using namespace now;
 static const uint16_t kId = 0x1234;
 
 static std::vector<uint8_t> data(uint32_t epoch, uint32_t counter, bool video = true, bool retry = false,
-                                 size_t len = 100, bool trial = false) {
+                                 size_t len = 100, bool trial = false, bool group = false) {
   LinkHeader h;
   h.type = kTypeData;
   h.flags = uint8_t((video ? kFlagVideo : 0) | (trial ? kFlagTrial : 0));
   h.epoch = epoch;
   h.counter = counter;
   std::vector<uint8_t> p(len, 0x5A);
-  auto f = build_mpdu(trial ? group_addr(kId) : node_addr(kId, 1), node_addr(kId, 0), link_addr(kId), h, p.data(),
+  auto f = build_mpdu(trial || group ? group_addr(kId) : node_addr(kId, 1), node_addr(kId, 0), link_addr(kId), h, p.data(),
                       p.size());
   if (retry) f[1] |= kFcRetry;
   return f;
@@ -289,6 +289,7 @@ int main() {
     CHECK(feed(rx, data(0xAAAA, 10)).kind == Verdict::Kind::Deliver);  // video counter 10
     auto v = feed(rx, rcf(0xAAAA, 500));  // a long-running sender: no "lost" before the first
     CHECK(v.kind == Verdict::Kind::Deliver && v.rc && !v.video && v.payload_len == 4 && v.payload[2] == 0x16);
+    CHECK(!v.blind);  // the RC slot always goes to the group address: not blind (D23)
     CHECK(rx.rc_delivered() == 1 && rx.rc_lost() == 0);
     CHECK(rx.highest() == 10 && rx.unique() == 1);  // RC is not in the receipt statistics
     CHECK(feed(rx, rcf(0xAAAA, 500)).drop == Drop::Duplicate);
@@ -338,7 +339,8 @@ int main() {
     CHECK(rx.on_frame(f.data(), f.size(), false).kind == Verdict::Kind::Deliver);
     CHECK(rx.highest() == 1 && rx.unique() == 1);
     Receipt r = rx.make_receipt();
-    CHECK(r.peer_epoch == 0xAAAA && r.highest == 1 && r.heard_ago != 0);
+    CHECK(r.peer_epoch == 0xAAAA && r.highest == 1 && r.heard_ago == 255);  // never heard by the acker
+    CHECK(rx.make_receipt().heard_ago == 255);  // nor counting up from 1: no false up edge (D35)
     f = data(0xAAAA, 2);
     CHECK(rx.on_frame(f.data(), f.size(), true).kind == Verdict::Kind::Deliver);
     CHECK(rx.make_receipt().heard_ago == 0);
@@ -366,6 +368,26 @@ int main() {
     feed(rx, data(0xBBBB, 5));  // a restarted sender: a new window
     CHECK(feed(rx, data(0xBBBB, 4)).kind == Verdict::Kind::Deliver && rx.late() == 3);
   }
+  // retried with an ear: the acker's first copy decides, as without an ear.
+  // The ear's first airing and the acker's retry of it: one retried; the
+  // acker's own copies after its first, and the ear's retries: none.
+  {
+    Receiver rx(kId, 1);
+    auto in = [&rx](uint32_t c, bool acker, bool retry) {
+      auto f = data(0xAAAA, c, true, retry);
+      return rx.on_frame(f.data(), f.size(), acker);
+    };
+    in(1, true, false);
+    in(2, false, false);  // the ear first, no Retry bit
+    CHECK(in(2, true, true).drop == Drop::Duplicate && rx.retried() == 1 && rx.unique() == 2);
+    in(2, true, true);  // the acker again: not its first copy
+    in(3, false, true);  // the ear's retry: the acker never heard 3
+    CHECK(rx.retried() == 1 && rx.unique() == 3);
+    in(4, true, true);  // the acker's fresh retry, as before
+    in(4, false, true);
+    CHECK(rx.retried() == 2 && rx.unique() == 4 && rx.retried() <= rx.unique());
+  }
+
   // ear_only: counters the ear heard and the acker never did, counted as
   // they fall 64 behind `highest` (or at a sender restart).
   {
@@ -403,6 +425,17 @@ int main() {
     CHECK(in(6, true).drop == Drop::Duplicate && rx.acker_top() == 6);
     in(1, true, 0xBBBB);  // a restarted sender starts over
     CHECK(rx.acker_top() == 1);
+  }
+  // D23: DATA to the group address is the peer sending blind; to this end's
+  // address it is not; the RC slot always goes there and is not.
+  {
+    Receiver rx(kId, 1);
+    CHECK(!feed(rx, data(0xAAAA, 1)).blind);
+    Verdict v = feed(rx, data(0xAAAA, 2, true, false, 100, false, true));
+    CHECK(v.kind == Verdict::Kind::Deliver && v.blind);
+    v = feed(rx, data(0xAAAA, 2, true, false, 100, false, true));  // a duplicate still says so
+    CHECK(v.kind == Verdict::Kind::Drop && v.blind);
+    CHECK(feed(rx, data(0xAAAA, 3, false, false, 100, false, true)).blind);  // control too
   }
   return check_done("receiver");
 }

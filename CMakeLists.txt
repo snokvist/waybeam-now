@@ -125,6 +125,11 @@ add_executable(sockets_test tests/sockets_test.cpp)
 target_link_libraries(sockets_test PRIVATE now_io)
 add_test(NAME sockets COMMAND sockets_test)
 set_tests_properties(sockets PROPERTIES LABELS now)
+# The event lines' thread: headless, pipes.
+add_executable(line_out_test tests/line_out_test.cpp)
+target_link_libraries(line_out_test PRIVATE Threads::Threads)
+add_test(NAME line_out COMMAND line_out_test)
+set_tests_properties(line_out PROPERTIES LABELS now)
 # D38: now_link_run runs again in-process and leaves no fd behind.
 add_executable(now_link_test tests/now_link_test.cpp)
 target_link_libraries(now_link_test PRIVATE now_link_lib)
@@ -140,6 +145,11 @@ add_executable(jump_test tests/jump_test.cpp)
 target_include_directories(jump_test PRIVATE include)
 add_test(NAME jump COMMAND jump_test)
 set_tests_properties(jump PROPERTIES LABELS now)
+# The auto mode's rule (D46), without the radio.
+add_executable(auto_rule_test tests/auto_rule_test.cpp)
+target_include_directories(auto_rule_test PRIVATE include)
+add_test(NAME auto_rule COMMAND auto_rule_test)
+set_tests_properties(auto_rule PROPERTIES LABELS now)
 # The scan's schedule and list (D31), without the radio.
 add_executable(scan_test tests/scan_test.cpp src/state.cpp)
 target_link_libraries(scan_test PRIVATE now_core)

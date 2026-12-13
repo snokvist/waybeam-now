@@ -33,8 +33,13 @@ std::optional<uint8_t> parse_channel(const std::string& text);
 // its content is invalid (then `bad` is set, for a warning).
 std::optional<uint16_t> read_link_id(const std::string& dir, bool* bad);
 std::optional<uint8_t> read_channel(const std::string& dir, bool* bad);
-// "12000\n" -> 1: the mode (link.h kModes) with that cap.
+// "12000\n" -> 1: the mode (link.h kModes) with that cap; "auto" -> the auto
+// mode (D46), which the file stores, never its rung.
 std::optional<uint8_t> parse_cap(const std::string& text);
+// A mode as `cap` and /mode name it: its cap, or "auto".
+std::string mode_text(uint8_t mode);
+// The same as a JSON value: a number, or "auto" quoted.
+std::string mode_json(uint8_t mode);
 std::optional<uint8_t> read_mode(const std::string& dir, bool* bad);
 
 // Each creates the directory (and its parents) if needed; false + err on

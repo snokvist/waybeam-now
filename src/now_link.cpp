@@ -15,7 +15,8 @@
 //   hold it causes (D37) are the only backpressure, and the chip expires
 //   what waits too long;
 // - main: the radio's receive queue, the receiver rules, delivery to the
-//   output sockets without blocking, the once-a-second NDJSON line on stdout.
+//   output sockets without blocking, the once-a-second NDJSON line on stdout
+//   (through a thread of its own, src/line_out.h).
 //
 // The capacity statement (§6, WIRE §9) goes every 100 ms to each
 // --statement-out socket, from the main thread, never waiting.
@@ -51,7 +52,9 @@
 
 #include "health_http.h"
 #include "now/now_link.h"
+#include "auto_rule.h"
 #include "jump.h"
+#include "line_out.h"
 #include "scan.h"
 #include "state.h"
 #include "tunnel.h"
@@ -79,7 +82,7 @@ struct Opts {
   std::string state = kStateDir;       // D30/D31: link_id and channel kept here
   uint8_t mode = 0;  // D39: a camera's throughput mode, from the state directory (kModes)
   std::optional<int> txpwr_qdb;
-  std::string video_in, control_in, video_out, control_out;
+  std::string video_in, control_in, video_out, control_out, live_out;
   std::vector<std::string> statement_out;
   uint16_t http_port = kHealthHttpPort;  // 0: no health page
   bool http_local = false;               // D38: the page on 127.0.0.1 only
@@ -141,6 +144,7 @@ void usage() {
                "  --control-in PATH    bind: datagrams to send on the control stream\n"
                "  --video-out PATH     send received video datagrams to this socket\n"
                "  --control-out PATH   send received control datagrams to this socket\n"
+               "  --live-out PATH      send each /live snapshot (one JSON object, every 50 ms) to this socket\n"
                "  (a PATH may be @name: an abstract socket; waybeam_venc unix://name sends to @name;\n"
                "   an output is an absolute path, @name, or udp://A.B.C.D:PORT, e.g. waybeam-hub's RTP input)\n"
                "  --psk FILE           the pre-shared key: exactly 32 hex digits (trailing newlines ok),\n"
@@ -190,6 +194,7 @@ bool parse(int argc, char** argv, Opts* o) {
     else if (a == "--video-in" && (v = val())) o->video_in = v;
     else if (a == "--control-in" && (v = val())) o->control_in = v;
     else if (a == "--video-out" && (v = val())) o->video_out = v;
+    else if (a == "--live-out" && (v = val())) o->live_out = v;
     else if (a == "--control-out" && (v = val())) o->control_out = v;
     else if (a == "--statement-out" && (v = val())) o->statement_out.push_back(v);
     else if (a == "--http-port" && (v = val())) o->http_port = uint16_t(std::atoi(v));
@@ -243,7 +248,7 @@ bool parse(int argc, char** argv, Opts* o) {
   return true;
 }
 
-// The health page's /live, every 250 ms. Keys: t ms since start, up, v and r
+// The health page's /live, every 50 ms (D25: a ground app's 15 Hz health bar). Keys: t ms since start, up, v and r
 // (the last per-second verdict and reasons), q queue_ms; running totals d
 // delivered, l lost, b blind, tn/ta TX reports and their airings, cd chip
 // drops, hd host drops, rv video received, rh/ru the receiver's highest and
@@ -259,8 +264,10 @@ bool parse(int argc, char** argv, Opts* o) {
 // only, -1 none) and bt 1 when this radio sent in those windows; the ear:
 // ea 1 while one runs, eo Receiver::ear_only, lt Receiver::late; D39: cap the
 // camera's throughput mode as its cap in kbit/s (a camera's own; on a ground
-// the one its camera's frames say, and no key before the first of them).
-constexpr uint64_t kLiveIntervalUs = 250000;
+// the one its camera's frames say, and no key before the first of them);
+// D46: auto, rung and probe; D23: blind, on a ground while its camera's frames
+// come blind (Link::peer_blind).
+constexpr uint64_t kLiveIntervalUs = 50000;  // the loop below wakes at least every 20 ms
 
 // Everything the three threads share, under one mutex.
 struct State {
@@ -275,6 +282,10 @@ struct State {
   // Cumulative counters, printed as they stand once a second.
   uint64_t sent[kStreams] = {}, send_fail = 0, blind = 0;  // by Stream
   uint64_t judged_delivered = 0, judged_lost = 0, judged_retried = 0;
+  // D46: a camera in auto. Its rule, and where its window began: the time and
+  // the judged counters then.
+  AutoRule auto_rule;
+  uint64_t auto_ms = 0, auto_from[5] = {};  // judged delivered, lost, retried; handed; receipts
   uint64_t rx_delivered[2] = {}, rx_dup = 0, heard = 0;
   uint64_t in_bad = 0;         // empty or oversize datagrams (WIRE §4), or not the --tun-udp app's; not sent
   uint64_t in_stale = 0;       // queued in the kernel before the threads started, dropped
@@ -326,7 +337,7 @@ const char* resolve_state(Opts* o, bool* saved, Logger& lg) {
   if (bad) lg.warn("{}/channel is not a 5 GHz 20 MHz channel; using {}", o->state, o->channel);
   bad = false;
   if (o->role == 0) o->mode = read_mode(o->state, &bad).value_or(0);  // D39: a ground has none
-  if (bad) lg.warn("{}/cap is not a mode's cap; using {}", o->state, kModes[o->mode].cap_kbps);
+  if (bad) lg.warn("{}/cap is not a mode's cap; using {}", o->state, mode_text(o->mode));
   bad = false;
   *saved = false;
   if (const auto id = read_link_id(o->state, &bad)) {
@@ -412,6 +423,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   std::deque<DgramOut> stmt_out;  // DgramOut does not move; a deque never moves its elements
   for (const auto& p : o.statement_out) stmt_out.emplace_back(p);
   // The camera's link report (WIRE §12) for wbn_rc's OSD; none from a ground.
+  DgramOut live_out(o.live_out);  // D25: each /live snapshot, for a ground app; absent or full: that one is missed
   DgramOut report_out(o.role == 0 ? "udp://127.0.0.1:" + std::to_string(NOW_REPORT_PORT) : "");
   bool bad = false;
   auto check = [&bad](const DgramOut& d, const std::string& name) {
@@ -421,6 +433,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   };
   check(out[0], o.control_out);
   check(out[1], o.video_out);
+  check(live_out, o.live_out);
   for (size_t i = 0; i < stmt_out.size(); i++) check(stmt_out[i], o.statement_out[i]);
   if (bad) return 64;
   // The tunnel before the radio too (D32): no USB is claimed for a run that
@@ -491,13 +504,14 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   std::atomic<int> jump_to{0}, home_ch{o.channel};  // the channel a jump asks for; the stored one
   std::atomic<int> mode_to{0};                      // the mode a /mode asks for
   std::atomic<bool> can_cmd{false};  // link up, the key on both ends (a jump, a mode): published four times a second
+  LineOut lines;  // before http and the sender: they print too
   HealthHttp http;
   // The channels a scan steps through and a jump may go to, for the page (kChannels).
   // And the modes' caps a /mode may ask for (kModes, D39).
   std::string chs = "\"chs\":[";
   for (size_t k = 0; k < kNumChannels; k++) chs += (k ? "," : "") + std::to_string(kChannels[k]);
   chs += "],\"caps\":[";
-  for (size_t k = 0; k < kNumModes; k++) chs += (k ? "," : "") + std::to_string(kModes[k].cap_kbps);
+  for (uint8_t k = 0; k < kNumModes; k++) chs += (k ? "," : "") + mode_json(k);
   chs += "]";
   http.publish_scan("{\"state\":\"idle\",\"hits\":[],\"fail\":[]," + chs + "}");
   http.on_post([&](const std::string& t, bool loopback) -> HttpReply {
@@ -519,7 +533,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     if (o.role == 0) {  // D43: the camera's own mode, from its next frame (mode_tick)
       if (!mode) return {};
       const auto m = parse_cap(arg("kbps="));
-      if (!m) return {"400 Bad Request", "need kbps=N, a mode's cap\n"};
+      if (!m) return {"400 Bad Request", "need kbps=N, a mode's cap, or kbps=auto\n"};
       mode_to = *m;
       owner = kModeReq;
       return {"202 Accepted", "from the next frame\n"};
@@ -533,7 +547,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     // A pick: keep it, then exit so the service loop restarts on it.
     if (mode) {  // D39: the camera changes; nothing is written here
       const auto m = parse_cap(arg("kbps="));
-      if (!m) return {"400 Bad Request", "need kbps=N, a mode's cap\n"};
+      if (!m) return {"400 Bad Request", "need kbps=N, a mode's cap, or kbps=auto\n"};
       if (!can_cmd) return {"409 Conflict", "needs the link up with the key on both ends\n"};
       mode_to = *m;
       owner = kModeReq;
@@ -552,22 +566,20 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     if (!ch || !id) return {"400 Bad Request", "need channel=N&link_id=HHHH\n"};
     std::string werr;
     if (!write_pick(o.state, *ch, *id, &werr)) return {"500 Internal Server Error", werr + "\n"};
-    std::printf("{\"ev\":\"pick\",\"channel\":%u,\"link_id\":\"%04x\"}\n", *ch, *id);
-    std::fflush(stdout);
+    lines.print("{\"ev\":\"pick\",\"channel\":%u,\"link_id\":\"%04x\"}\n", *ch, *id);
     stop = true;  // exit 0; the service loop starts now_link on the pick
     return {"200 OK", "saved; restarting\n"};
   });
   if (o.http_port && !http.start(o.http_port, o.http_local, &err))
     logger->warn("health page off: {}", err);  // the link runs without it
   const uint32_t epoch = draw_epoch();
-  std::printf("{\"ev\":\"up\",\"chip\":\"%s\",\"adapter\":\"%s\",\"role\":%u,\"link_id\":\"%04x\",\"channel\":%u,"
+  lines.print("{\"ev\":\"up\",\"chip\":\"%s\",\"adapter\":\"%s\",\"role\":%u,\"link_id\":\"%04x\",\"channel\":%u,"
               "\"stbc\":%s,\"mute\":%s,\"txpwr_qdb\":%d,\"qlen\":%d,\"state\":\"%s\",\"id_from\":\"%s\","
               "\"id_saved\":%s,\"retry\":%u,\"ear\":\"%s\"%s}\n",
               ad->chip_name(), format_adapter_spec(spec).c_str(), o.role, o.link_id, o.channel,
               ad->stbc() ? "true" : "false", o.mute ? "true" : "false", o.txpwr_qdb.value_or(0), qlen, o.state.c_str(),
               id_from, id_saved ? "true" : "false", o.retry, ear ? format_adapter_spec(ear_spec).c_str() : "",
-              o.role == 0 ? (",\"cap\":" + std::to_string(kModes[o.mode].cap_kbps)).c_str() : "");  // D39: a camera's mode
-  std::fflush(stdout);
+              o.role == 0 ? (",\"cap\":" + mode_json(o.mode)).c_str() : "");  // D39: a camera's mode
 
   LinkConfig lc;
   lc.link_id = o.link_id;
@@ -654,7 +666,17 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         if (const uint64_t due = sh.due_us()) wait_ms = std::min<int>(wait_ms, due > t0 ? int((due - t0 + 999) / 1000) : 0);
       const int pr = poll(p, n, wait_ms);
       const uint64_t t = now_us();
-      if (pr > 0 && tun_fd >= 0 && (p[tun_i].revents & POLLIN)) {
+      // An entry in error without POLLIN (wbn0 deleted: POLLERR on every
+      // poll) would spin this thread: drop it from the poll, once, loudly.
+      // --tun-udp's socket reads a pending error (POLLERR alone) away instead.
+      for (nfds_t i = 0; pr > 0 && i < n; i++) {
+        const short bad = p[i].revents & (POLLERR | POLLHUP | POLLNVAL);
+        if (!bad || (p[i].revents & POLLIN) || (i == tun_i && o.tun_udp && bad == POLLERR)) continue;
+        std::fprintf(stderr, "now_link: %s fd in error (revents 0x%x), no longer read\n",
+                     i == tun_i && tun_fd >= 0 ? "tunnel" : "control-in", unsigned(p[i].revents));
+        p[i].fd = -1, p[i].revents = 0;
+      }
+      if (pr > 0 && tun_fd >= 0 && (p[tun_i].revents & (o.tun_udp ? POLLIN | POLLERR : POLLIN))) {
         long len;
         while ((len = tun_read(buf.data(), buf.size())) > 0) {
           const TunPath path = classify(buf.data(), size_t(len), o.role == 1);
@@ -739,8 +761,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       const uint64_t now = now_us();
       if (o.mute_usr1 && bool(now_link_receipts_off) != usr1_muted) {
         usr1_muted = !usr1_muted;
-        std::printf("{\"ev\":\"mute\",\"on\":%s,\"t_us\":%" PRIu64 "}\n", usr1_muted ? "true" : "false", now);
-        std::fflush(stdout);
+        lines.print("{\"ev\":\"mute\",\"on\":%s,\"t_us\":%" PRIu64 "}\n", usr1_muted ? "true" : "false", now);
       }
       if (const int w = owner.load(std::memory_order_relaxed); w == kScanReq || w == kScan) {  // D31: TX muted
         next_rcpt = now + kReceiptIntervalUs;
@@ -991,15 +1012,13 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
                     e.h.link_id, e.rssi(), e.n);
       raw += b;
     }
-    std::printf("{\"ev\":\"scan\",\"ms\":%" PRIu64 ",%s,\"heard\":[%s]}\n", (now_us() - scan.started_us()) / 1000, j.c_str() + 1,
+    lines.print("{\"ev\":\"scan\",\"ms\":%" PRIu64 ",%s,\"heard\":[%s]}\n", (now_us() - scan.started_us()) / 1000, j.c_str() + 1,
                 raw.c_str());
-    std::fflush(stdout);
   };
   // D32: the synced jump, on this thread too (src/jump.h); the files and the
   // radio calls are here. The revert target is always o.channel, the stored one.
   auto jump_log = [&](const char* what, uint8_t ch) {
-    std::printf("{\"ev\":\"jump\",\"what\":\"%s\",\"ch\":%u,\"home\":%u}\n", what, ch, o.channel);
-    std::fflush(stdout);
+    lines.print("{\"ev\":\"jump\",\"what\":\"%s\",\"ch\":%u,\"home\":%u}\n", what, ch, o.channel);
   };
   // The ear follows the link's channel (a jump, its revert): an RX retune, it
   // never sends. Refused: it would listen on the wrong channel, so it goes.
@@ -1033,7 +1052,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
           st.link.announce_jump(ch, jump.deadline_us() / 1000);
           st.wake();
         }
-        jump_log("announce", ch);  // after the lock: a stalled stdout must not stall the sender
+        jump_log("announce", ch);
       } else {
         owner = kIdle;
         jump_log("refused", ch);
@@ -1080,8 +1099,45 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   auto keep_mode = [&](uint8_t m) {
     std::string e;
     if (!write_mode(o.state, m, &e)) logger->error("mode: {}/cap cannot be kept ({})", o.state, e);
-    std::printf("{\"ev\":\"mode\",\"what\":\"set\",\"cap\":%u}\n", kModes[m].cap_kbps);
-    std::fflush(stdout);
+    lines.print("{\"ev\":\"mode\",\"what\":\"set\",\"cap\":%s}\n", mode_json(m).c_str());
+  };
+  // D46, under st.mu at the statement tick: a camera in auto closes its
+  // window every AutoRule::kWindowMs and sets the rung and probe the rule
+  // answers. `set`: they changed; `reset`: the rule started again; the
+  // window and the rule's reason, for the log line.
+  struct AutoTick {
+    bool set = false, reset = false;
+    AutoWindow w;
+  };
+  auto auto_tick = [&](uint64_t now_ms) -> AutoTick {
+    AutoTick out;
+    const uint64_t c[5] = {st.judged_delivered, st.judged_lost, st.judged_retried, st.sent[0] + st.sent[1], st.rcpt_heard};  // RC is never judged
+    if (o.role != 0 || st.link.mode() != NOW_MODE_AUTO) {  // the window starts again with auto
+      st.auto_rule = AutoRule{};
+      st.auto_ms = now_ms;
+      std::copy(c, c + 5, st.auto_from);
+      return out;
+    }
+    // Out of auto and back between two ticks: the link starts again on its
+    // lowest rung (set_mode), and so does the rule.
+    if (st.auto_rule.rung() != st.link.rung() || st.auto_rule.probing() != st.link.probing()) {
+      st.auto_rule = AutoRule{};
+      out.reset = true;
+    }
+    AutoWindow& w = out.w;
+    w.up = st.link.sender().link_up(now_ms);
+    w.delivered = uint32_t(c[0] - st.auto_from[0]);
+    w.lost = uint32_t(c[1] - st.auto_from[1]);
+    w.retried = uint32_t(c[2] - st.auto_from[2]);
+    w.handed = uint32_t(c[3] - st.auto_from[3]);
+    w.receipts = uint32_t(c[4] - st.auto_from[4]);
+    if (now_ms - st.auto_ms < AutoRule::kWindowMs && !st.auto_rule.cut_short(w)) return out;
+    st.auto_ms = now_ms;
+    std::copy(c, c + 5, st.auto_from);
+    const uint8_t r = st.auto_rule.on_window(w, now_ms);
+    const bool p = st.auto_rule.probing();
+    out.set = (r != st.link.rung() || p != st.link.probing()) && st.link.set_rung(r, p);
+    return out;
   };
   auto mode_tick = [&](uint64_t now) {
     if (owner.load(std::memory_order_relaxed) != kModeReq) return;
@@ -1106,8 +1162,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       }
     }
     owner = kIdle;
-    std::printf("{\"ev\":\"mode\",\"what\":\"%s\",\"cap\":%u}\n", ok ? "announce" : "refused", kModes[m].cap_kbps);
-    std::fflush(stdout);
+    lines.print("{\"ev\":\"mode\",\"what\":\"%s\",\"cap\":%s}\n", ok ? "announce" : "refused", mode_json(m).c_str());
   };
   // What the radio queued before this loop is stale: the RTL8812EU hands up
   // frames it buffered during InitWrite, about 1.2 s older than the live
@@ -1249,9 +1304,31 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     if (now >= next_stmt) {
       next_stmt += kStatementIntervalUs;
       if (next_stmt < now) next_stmt = now + kStatementIntervalUs;
+      AutoTick at;  // D46: a new rung or probe, logged after the lock
+      unsigned rung = 0, mcs = 0, cap = 0, ret = 0;
+      bool probe = false;
+      AutoWhy why = AutoWhy::None;
+      uint64_t holdoff = 0;
       {
         std::lock_guard<std::mutex> lk(st.mu);
+        at = auto_tick(now / 1000);
+        rung = st.link.rung() + 1u, mcs = st.link.video_mcs(), cap = st.link.cap_kbps(), probe = st.link.probing();
+        why = st.auto_rule.why(), holdoff = st.auto_rule.holdoff_ms();
+        if (const uint8_t r = st.auto_rule.return_rung(now / 1000)) ret = r + 1u;
         stmt = st.link.statement(now / 1000);
+      }
+      if (at.reset)  // the rule started again (out of auto and back between two ticks)
+        lines.print("{\"ev\":\"rung\",\"rung\":%u,\"probe\":%s,\"mcs\":%u,\"cap\":%u,\"why\":\"reset\"}\n", rung, probe ? "true" : "false", mcs,
+                    cap);
+      if (at.set) {
+        // why: what moved it; the window that did (judged delivered, lost and
+        // retried, handed to the radio, receipts heard); the climb's hold-off;
+        // the rung a fast return climbs back to (0: none).
+        const AutoWindow& w = at.w;
+        lines.print("{\"ev\":\"rung\",\"rung\":%u,\"probe\":%s,\"mcs\":%u,\"cap\":%u,\"why\":\"%s\",\"link_up\":%s,"
+                    "\"delivered\":%u,\"lost\":%u,\"retried\":%u,\"handed\":%u,\"receipts\":%u,\"holdoff_ms\":%" PRIu64 ",\"return\":%u}\n",
+                    rung, probe ? "true" : "false", mcs, cap, auto_why_name(why), w.up ? "true" : "false", unsigned(w.delivered),
+                    unsigned(w.lost), unsigned(w.retried), unsigned(w.handed), unsigned(w.receipts), holdoff, ret);
       }
       uint8_t b[kStatementLen];
       encode_statement(stmt, b);
@@ -1268,7 +1345,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       TunRc u;
       KeyMatch km;
       uint64_t late, ear_only;
-      uint32_t cam_cap;  // D39: a camera's own, a ground's camera's (0: not known)
+      std::string cam;  // D39, D46: the camera's mode on /live (a camera's own, a ground's camera's)
       {
         std::lock_guard<std::mutex> lk(st.mu);
         s = st.link.statement(now / 1000);
@@ -1280,13 +1357,15 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         late = st.link.receiver().late();
         ear_only = st.link.receiver().ear_only();
         can_cmd = o.role == 1 && s.link_up && st.link.keyed();
-        cam_cap = o.role == 0 ? st.link.cap_kbps() : st.link.peer_cap_kbps();
+        if (const uint32_t c = o.role == 0 ? st.link.cap_kbps() : st.link.peer_cap_kbps(now / 1000)) cam = ",\"cap\":" + std::to_string(c);
+        if ((o.role == 0 ? st.link.mode() : st.link.peer_mode()) == NOW_MODE_AUTO) cam += ",\"auto\":true";
+        // D46: the rung; on a ground its camera's, while its DATA frames come
+        if (const uint8_t r = st.link.cam_rung(now / 1000)) cam += ",\"rung\":" + std::to_string(r) + (st.link.cam_probing(now / 1000) ? ",\"probe\":true" : "");
+        if (o.role == 1 && st.link.peer_blind(now / 1000)) cam += ",\"blind\":true";
       }
-      char cap_key[24] = "";
-      if (cam_cap) std::snprintf(cap_key, sizeof cap_key, ",\"cap\":%u", cam_cap);
       static const char* const kJumpName[] = {"idle", "armed", "trial"};
       char live[1280];
-      std::snprintf(live, sizeof live,
+      const int live_n = std::snprintf(live, sizeof live,
           "{\"t\":%" PRIu64 ",\"up\":%s,%s,\"q\":%u,\"d\":%" PRIu64 ",\"l\":%" PRIu64 ",\"b\":%" PRIu64
           ",\"tn\":%" PRIu64 ",\"ta\":%" PRIu64 ",\"cd\":%" PRIu64 ",\"hd\":%" PRIu64 ",\"rv\":%" PRIu64
           ",\"rh\":%" PRIu64 ",\"ru\":%" PRIu64 ",\"rs\":%" PRId64 ",\"rn\":%" PRIu64 ",\"ra\":%" PRIu64
@@ -1299,8 +1378,10 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
           fec.failed_blocks, fec.parity_pkts, kHealthAiringsMax,
           kHealthReceiptGapMs, ctl_status, tun_fd >= 0, u.tx_bytes, u.rx_bytes, u.drop_cap, u.drop_tel, u.rc_sent,
           u.rc_replaced, u.rc_expired, u.rc_delivered, u.rc_lost, u.rc_gap_ms, o.role, o.link_id, o.channel,
-          scan.running() ? 1 : 0, kJumpName[int(jump.state())], unsigned(jump.channel()), can_cmd ? 1 : 0, key_match_name(km), bp, bt, ear ? 1 : 0, ear_only, late, cap_key);
+          scan.running() ? 1 : 0, kJumpName[int(jump.state())], unsigned(jump.channel()), can_cmd ? 1 : 0, key_match_name(km), bp, bt, ear ? 1 : 0, ear_only, late, cam.c_str());
       http.publish_live(live);
+      // Whole objects only: a truncated one is not sent (nor is it served whole, but that is the page's).
+      if (live_n > 0 && size_t(live_n) < sizeof live) live_out.send(reinterpret_cast<const uint8_t*>(live), size_t(live_n));
     }
     if (now < next_sec) continue;
     next_sec += 1000000;
@@ -1309,8 +1390,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     bt = busy_tx ? 1 : 0;
     busy_sum = busy_n = 0;
     busy_tx = false;
-    // Formatted under the lock, written after it: a stalled stdout must not
-    // stall the reader and sender with it.
+    // Formatted under the lock, printed after it.
     char line[3584];
     uint8_t report[NOW_REPORT_LEN];
     uint64_t stmt_sent = 0, stmt_missed = 0;
@@ -1342,7 +1422,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     }
     const TunRc u = tun_rc();
     std::snprintf(line, sizeof line,
-        "{\"ev\":\"sec\",\"t\":%u,\"link_up\":%s,\"mcs\":%u,\"queue_ms\":%u,\"capacity_kbps\":%u,\"mode_kbps\":%u,"
+        "{\"ev\":\"sec\",\"t\":%u,\"link_up\":%s,\"mcs\":%u,\"queue_ms\":%u,\"capacity_kbps\":%u,\"mode_kbps\":%u,\"rung\":%u,"
         "\"in\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"bad\":%" PRIu64 ",\"stale\":%" PRIu64 ",\"expired_video\":%" PRIu64
         ",\"expired_control\":%" PRIu64 ",\"overflow_video\":%" PRIu64 ",\"overflow_control\":%" PRIu64 ",\"held_ms\":%" PRIu64 ",\"drains\":%" PRIu64 "},"
         "\"tx\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"blind\":%" PRIu64 ",\"send_fail\":%" PRIu64
@@ -1363,7 +1443,8 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         "\"rc\":{\"queued\":%" PRIu64 ",\"replaced\":%" PRIu64 ",\"expired\":%" PRIu64 ",\"sent\":%" PRIu64
         ",\"delivered\":%" PRIu64 ",\"lost\":%" PRIu64 ",\"gap_max_ms\":%" PRIu64 "},",
         sec_n, s.link_up ? "true" : "false", l.video_mcs(), s.queue_ms, s.capacity_kbps,
-        o.role == 0 ? l.cap_kbps() : l.peer_cap_kbps(),  // D39: the camera's mode; 0 = a ground not told yet
+        o.role == 0 ? l.cap_kbps() : l.peer_cap_kbps(now / 1000),  // D39: the camera's mode; 0 = a ground not told yet
+        unsigned(l.cam_rung(now / 1000)),  // D46: auto's rung, 1-5; 0 = not in auto or not known
         qs.queued[1], qs.queued[0], st.in_bad, st.in_stale, qs.expired[1], qs.expired[0], qs.overflow[1], qs.overflow[0], st.in_held_us / 1000, st.in_drains.load(std::memory_order_relaxed),
         st.sent[1], st.sent[0], st.blind, st.send_fail, st.judged_delivered, st.judged_lost, st.judged_retried, st.sec_video_wait_max_ms, st.sec_video_send_max_us,
         ad->usb_frames(), ad->tx_stats().submitted,  // D41
@@ -1407,8 +1488,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     }
     report_out.send(report, sizeof report);  // after the lock, like the statement
     http.publish(line);
-    std::printf("%s\n", line);  // one call: with -v, devourer's event lines come from other threads
-    std::fflush(stdout);
+    lines.print("%s\n", line);  // one call: with -v, devourer's event lines come from other threads
   }
 
   {
