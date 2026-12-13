@@ -14,9 +14,9 @@
 //   once those are in place. venc's own sensor.mode (-1: venc picks) is kept
 //   in <state>/venc_mode before the pin and put back after the mode, from
 //   any start; outside that, the sensor mode is never touched.
-// - In auto the datagram follows venc's FEC parity percent (venc_rule.h,
-//   venc_auto_payload), read from venc: a change there is followed at the
-//   next read-back.
+// - In the range mode and auto the datagram follows venc's FEC parity
+//   percent (venc_rule.h, venc_frame_payload), read from venc: a change
+//   there is followed at the next read-back.
 // - A venc that does not answer is asked again every kRetryUs; a write it
 //   refuses waits for the next read-back, and is logged once.
 // - The watchdog (venc_rule.h, venc_watch): a venc that died is started
@@ -161,10 +161,11 @@ static int venc_sync(const struct sockaddr_in* venc, const venc_rule* r) {
   long bitrate = 0, fec = 0, payload, pct = 0;
   if (r->bitrate_kbps && !venc_value(venc, "video0.bitrate", &bitrate)) return -1;
   if (!venc_value(venc, "outgoing.max_payload_size", &payload)) return -1;
-  // Auto's datagram follows venc's parity (D46): the percent once FEC is
-  // on, the one this sync leaves (venc's own when not following the link);
-  // a venc before outgoing.fecPercent sends kVencFecPctDefault.
-  if (r->auto_mode) {
+  // The range mode's and auto's datagram follows venc's parity (D44, D46):
+  // the percent once FEC is on, the one this sync leaves (venc's own when
+  // not following the link); a venc before outgoing.fecPercent sends
+  // kVencFecPctDefault.
+  if (venc_rule_range(r)) {
     if (r->fec < 0 && !venc_value(venc, "outgoing.fec", &fec)) return -1;
     if ((r->fec >= 0 ? r->fec : fec) && !venc_value(venc, "outgoing.fec_percent", &pct)) pct = kVencFecPctDefault;
   }

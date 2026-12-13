@@ -438,8 +438,9 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     link headers. An older `now_link` is restarted instead. The ground can
     also switch it live from its health page.
     - **The range mode** sends everything one rate slower (MCS1, RC at
-      MCS0) with 900-byte datagrams and, with `FEC="auto"`, venc's FEC
-      always on. `wbn_venc`
+      MCS0) with datagrams sized for 12 video packets a frame at venc's
+      FEC parity (833 bytes at venc's default 25 %) and, with
+      `FEC="auto"`, venc's FEC always on. `wbn_venc`
       holds venc to 50 fps while it is on: on the CV610 it pins the 50 fps
       sensor mode (venc 0.94.0 and its `libsns_imx662.so`), a venc restart of
       about 3 s, and puts venc's own sensor mode back (kept in

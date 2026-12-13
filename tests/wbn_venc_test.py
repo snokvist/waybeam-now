@@ -200,9 +200,9 @@ def main():
         # FEC stays on past the hold-off.
         check("no sensor mode written outside the range mode", not any(x.startswith("SET") for x in sets))
         n = len(sets)
-        check("range: 4000, 900 bytes, FEC on, then sensor mode 6 (pad 0's), last",
+        check("range: 4000, 833 bytes (venc's parity, 25 % unreported), FEC on, then sensor mode 6 (pad 0's), last",
               until(lambda: statement(1, 4000) or venc["sensor.mode"] == 6) and sets[-1] == "SET sensor.mode=6" and
-              "video0.bitrate=4000&outgoing.max_payload_size=900" in sets[n:] and venc["outgoing.fec"] is True)
+              "video0.bitrate=4000&outgoing.max_payload_size=833" in sets[n:] and venc["outgoing.fec"] is True)
         with open(kept) as f:
             check("venc's own sensor.mode kept: -1", f.read() == "-1\n")
         end = time.time() + 2.5
