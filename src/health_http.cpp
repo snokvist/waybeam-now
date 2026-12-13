@@ -15,8 +15,8 @@ namespace now {
 
 namespace {
 
-// The page: polls /live every 250 ms (keys at kLiveIntervalUs in
-// src/now_link.cpp) and graphs the rates over a rolling second.
+// The page: polls /live every 250 ms (rebuilt every kLiveIntervalUs in
+// src/now_link.cpp, 50 ms) and graphs the rates over a rolling second.
 const char kPage[] = R"HTML(<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
