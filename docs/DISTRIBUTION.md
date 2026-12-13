@@ -76,6 +76,7 @@ release notes pin both.
 |---|---|---|
 | `ssc338q_waybeam_lean` | `openipc.ssc338q-nor-lean-split.tgz` (`firmware.bin.ssc338q` inside) | `firmware.bin` 5824K of 15808K (2026-11-28); the kernel is read up to 2048K |
 | `hi3516cv6xx_waybeam_lean` | `fitImage`, `rootfs.squashfs`, `firmware.bin` | FIT 2.05 MB of 2752K; rootfs 3.88 MB of 8 MB (2026-11-22) |
+| `ssc378qe_waybeam_lean` | `openipc.ssc378qe-nor-lean-split.tgz` (`firmware.bin.ssc378qe` inside) | `firmware.bin` 5568K (2026-12-13) |
 
 - **CV610 `firmware.bin`** is the FIT followed by the rootfs at the next
   64 KB block. The fork's sysupgrade and `mkfullimage.sh` read that layout.
@@ -533,8 +534,9 @@ runs that tested it.
 | `openipc.ssc338q-nor-lean-split.tgz`, `firmware.bin.ssc338q` | the SSC338Q lean image (2026.11.22: `uImage.ssc338q`, `rootfs.squashfs.ssc338q`) |
 | `fitImage`, `rootfs.squashfs` | the CV610 lean image |
 | `firmware.bin` | CV610 FIT and rootfs packed (§2: not for raw writes) |
+| `openipc.ssc378qe-nor-lean-split.tgz` | the Maruko lean image (`firmware.bin.ssc378qe` inside, split NOR; from camera-set 2026.12.13) |
 | `openipc.*.tgz` | builder's own archives of the same images |
-| `waybeam-now-<ver>-ssc338q_lean.tar`, `waybeam-now-<ver>-hi3516cv6xx_lean.tar` | the bundles |
+| `waybeam-now-<ver>-ssc338q_lean.tar`, `waybeam-now-<ver>-hi3516cv6xx_lean.tar`, `waybeam-now-<ver>-ssc378qe_lean.tar` | the bundles (SSC338Q, CV610, Maruko) |
 | `MD5SUMS` | every asset |
 
 - **Copies go on the page, not links:** builder's and venc's own release pages

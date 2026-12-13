@@ -141,7 +141,7 @@ int main(int argc, char** argv) {
   if (osd_on) {
     tl.osd = &osd;
     if ((lfd = wbn_udp_bind("wbn_rc", "127.0.0.1", NOW_REPORT_PORT)) < 0)
-      fprintf(stderr, "wbn_rc: the OSD runs without UP, the link line, CH and VID\n");
+      fprintf(stderr, "wbn_rc: the OSD runs without UP, the link line, CH and the fps/Mbit/s line\n");
   }
   uint64_t next_sub = 0;
   uint64_t osd_errors = 0;
