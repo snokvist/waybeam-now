@@ -321,7 +321,27 @@ def main():
             time.sleep(0.1)
         check("Star6E range on 3..60: the rate left as it is", venc["video0.fps"] == 60 and
               not any("video0.fps" in x for x in sets[n:]))
+        # Review of this change: two modes of one size, venc's own (3..30)
+        # not holding 50: the pin, then 50 live. Leaving puts the rate back
+        # before the mode, since venc's persisting /api/v1/set saves its
+        # running config, a live 50 included.
         statement(1, 8000)
+        until(lambda: statement(1, 8000) or venc["sensor.mode"] == 1)
+        MODES[:] = [(0, 1920, 1080, 3, 30), (1, 1920, 1080, 3, 100)]
+        pick[0], venc["video0.fps"], venc["sensor.mode"] = 0, 30, -1
+        p.terminate()
+        p.wait(timeout=5)
+        for f in (kept, kept_fps):
+            if os.path.exists(f):
+                os.unlink(f)
+        p = start()
+        n = len(sets)
+        check("two modes of one size: pinned to 3..100, then 50 live",
+              until(lambda: statement(1, 4000) or venc["video0.fps"] == 50, 13.0) and "SET sensor.mode=1" in sets[n:])
+        n = len(sets)
+        back = until(lambda: statement(1, 8000) or (venc["sensor.mode"] == -1 and venc["video0.fps"] == 30), 13.0)
+        check("leaving: the rate back before the mode", back and "video0.fps=30" in sets[n:] and
+              sets[n:].index("video0.fps=30") < sets[n:].index("SET sensor.mode=-1"))
         MODES[:], pick[0], venc["video0.fps"], venc["sensor.mode"] = cv610, None, 94, -1
         # The watchdog. venc dead (no answer, and no process named as venc's):
         # with its pidfile there, started with its init script after 5 s, its

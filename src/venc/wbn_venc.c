@@ -118,14 +118,15 @@ static int keep_value(const char* file, long v) {
 
 // D44 on Star6E: in the range mode, video0.fps at kVencRangeFps while venc
 // runs `run`, a sensor mode venc_fps_held() takes; venc's own kept first.
-// Outside it (run NULL), the kept one put back. Both live: venc does not
-// save a live set, so a venc restart brings its own back. Answers as
+// With run NULL, the kept one put back. Both live: venc does not save a
+// live set, but a persisting /api/v1/set saves its whole running config, so
+// the kept rate goes back before any (venc_hold_mode). Answers as
 // venc_hold_mode.
 static int venc_hold_fps(const struct sockaddr_in* venc, const venc_mode* run) {
   static int no_file;  // logged since last fine
   long fps, kept;
   const int has = kept_value(fps_file, &kept);
-  if (!run && !has) return 1;
+  if (run ? !venc_fps_held(run) : !has) return 1;  // a fixed rate (CV610): not even read
   if (venc_value(venc, "video0.fps", &fps) <= 0) return -1;
   char q[32];
   if (!run) {
@@ -134,7 +135,7 @@ static int venc_hold_fps(const struct sockaddr_in* venc, const venc_mode* run) {
     if (ok == 1) unlink(fps_file);
     return ok;
   }
-  if (!venc_fps_held(run) || fps == kVencRangeFps) return 1;
+  if (fps == kVencRangeFps) return 1;
   if (!has && !keep_value(fps_file, fps)) {  // no rate it could not undo
     if (!no_file) fprintf(stderr, "wbn_venc: %s: %s: the frame rate is left as it is\n", fps_file, strerror(errno));
     no_file = 1;
@@ -157,15 +158,14 @@ static int venc_hold_mode(const struct sockaddr_in* venc, const venc_rule* r) {
   long conf, kept;
   const int range = venc_rule_range(r), has = kept_value(mode_file, &kept);
   char q[32];
-  if (!range) {  // put back; venc saves a set before it answers, so the file's work is then done
-    int ok = 1;
-    if (has) {
-      if (venc_value(venc, "sensor.mode", &conf) <= 0) return -1;
-      snprintf(q, sizeof q, "sensor.mode=%ld", kept);
-      ok = conf == kept ? 1 : venc_set(venc, "/api/v1/set", q);
-      if (ok == 1) unlink(mode_file);
-    }
-    return ok == 1 ? venc_hold_fps(venc, NULL) : ok;
+  if (!range) {  // put back, the rate first; venc saves a set before it answers, so the file's work is then done
+    int ok = venc_hold_fps(venc, NULL);
+    if (ok != 1 || !has) return ok;
+    if (venc_value(venc, "sensor.mode", &conf) <= 0) return -1;
+    snprintf(q, sizeof q, "sensor.mode=%ld", kept);
+    ok = conf == kept ? 1 : venc_set(venc, "/api/v1/set", q);
+    if (ok == 1) unlink(mode_file);
+    return ok;
   }
   if (venc_value(venc, "sensor.mode", &conf) <= 0) return -1;
   static char b[16384];  // one thread; off the stack
@@ -186,6 +186,8 @@ static int venc_hold_mode(const struct sockaddr_in* venc, const venc_rule* r) {
   // its saved fps, which a live set leaves. Not a fixed rate (CV610): venc
   // reports its old mode for a while after a set, so only a pin holds.
   if (conf == want || (conf < 0 && want == running && run && venc_fps_held(run))) return run ? venc_hold_fps(venc, run) : 1;
+  int ok = venc_hold_fps(venc, NULL);  // a pin saves venc's running config: venc's own rate in it, not a live 50
+  if (ok != 1) return ok;
   if (!has && !keep_value(mode_file, conf)) {  // no pin it could not undo
     if (!no_file) fprintf(stderr, "wbn_venc: %s: %s: the sensor mode is left as it is\n", mode_file, strerror(errno));
     no_file = 1;
