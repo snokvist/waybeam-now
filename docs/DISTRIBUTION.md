@@ -321,10 +321,10 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
   it returns. Without RC it still shows the camera's own facts: UP, the mean
   RSSI it heard from the ground, the link line (`LINK` and the first reason of
   `now_link`'s verdict, red when down, amber otherwise) and the channel, from
-  `now_link`'s link report on 127.0.0.1:14654 (WIRE §12); and VID, the
-  encoder's fps and Mbit/s from venc's RTP sidecar (port 5602), red `VID --`
-  when venc goes silent. The link reads down the left (DN, UP, RC, LINK), the
-  camera down the right (VID, CH, the battery); each item keeps its place and
+  `now_link`'s link report on 127.0.0.1:14654 (WIRE §12); and the
+  encoder's fps and Mbit/s from venc's RTP sidecar (port 5602), with no label
+  (`100FPS 8.4MBPS`), red `--FPS` when venc goes silent. The link reads down the left (DN, UP, RC, LINK), the
+  camera down the right (the video rate, CH, the battery); each item keeps its place and
   reads `--` while unknown, only LINK and RC LOST come and go. Symbols and
   colours assume the Betaflight font the bundle ships. `--no-sticks` leaves
   the stick rows off. `tools/crsf_sim.py <camera>` sends RC and link stats

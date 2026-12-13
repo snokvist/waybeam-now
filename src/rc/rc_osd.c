@@ -110,13 +110,14 @@ size_t rc_osd_tick(rc_osd* o, const rc_seen* s, uint64_t now_us, uint8_t* out) {
       put(&b, DP_WRITE_STRING, 3, 1, (r & 1) ? RC_OSD_RED : RC_OSD_AMBER, l);
     }
   }
-  // Right, the camera: VID, CH, and a CRSF device's battery (mixed).
+  // Right, the camera: the video rate, CH, and a CRSF device's battery (mixed). The video rate has
+  // no label, so its row ends before a ground's own top-centre overlay (now-studio's health bar).
   if (fresh(o->vid_n, o->vid_us, now_us)) {
     const unsigned dm = (o->kbps + 50) / 100;  // 0.1 Mbit/s, rounded
-    snprintf(l, sizeof l, "VID %uFPS %u.%uMBPS", o->fps, dm / 10, dm % 10);
+    snprintf(l, sizeof l, "%uFPS %u.%uMBPS", o->fps, dm / 10, dm % 10);
     put_right(&b, 0, 0, l);
   } else {
-    put_right(&b, 0, o->vid_n ? RC_OSD_RED : 0, "VID --");  // red: the encoder went silent
+    put_right(&b, 0, o->vid_n ? RC_OSD_RED : 0, "--FPS");  // red: the encoder went silent
   }
   if (rep) snprintf(l, sizeof l, "CH %u", o->rep.channel);
   put_right(&b, 1, 0, rep ? l : "CH --");
