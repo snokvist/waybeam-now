@@ -4,7 +4,8 @@
 # - Loads tun for --tun (a module on CV610).
 # - A camera whose wbn_venc.conf says AUTO_FPS="100" runs with --auto-floor 2,
 #   ahead of ARGS: auto at 100 fps has no MCS1 rung, and its blind video goes
-#   at MCS2 (D46). The setting is wbn_venc's; both services read it at start.
+#   at MCS2 (the operator's ruling of 2026-12-14; D46 does not say it yet).
+#   The setting is wbn_venc's; both services read it at start.
 # - Refuses while /etc/waybeam-now/now_link.conf names no adapter, and while
 #   another radio owner runs (waybeam_hub with its in-process link).
 # - Restarts now_link after it exits (an adapter that drops off USB ends it,

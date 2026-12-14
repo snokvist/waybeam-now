@@ -379,7 +379,6 @@ static void usage(void) {
           "  --fec-hold-s N     that hold-off, 1..3600 s (default 10)\n"
           "  --auto-fps 50|100  auto's frame rate: 50, venc held to it (default), or 100, venc's own rate kept\n"
           "                     and the datagram sized for 10 a frame (with now_link --auto-floor 2)\n"
-          "                     (the same datagram: 12 a frame at 50 fps, 6 at 100)\n"
           "  --statement @NAME  the abstract socket now_link sends its statement to (default " NOW_STATEMENT_SOCKET ")\n"
           "  --venc ADDR:PORT   venc's HTTP API (default 127.0.0.1:80)\n"
           "  --state DIR        where venc's sensor mode and frame rate are kept through the range mode (default " NOW_STATE_DIR ")\n"
