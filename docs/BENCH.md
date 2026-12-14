@@ -2584,3 +2584,41 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - **At 50 % it matches 50 fps at 25 %** on rung 3 (2.66 parity a frame; bad frames a minute 0, 0, 6, 34, 99 against 0, 13, 6, 36, 84), for 17 % less video (5499 against 6661 kbit/s) and 26 % more datagrams a second (1025 against 815).
   - **The camera pays**: `now_link` 196–205 → 323–351 ms/s, venc 351–372 → 531–577, busy 19–22 % → 36–42 %.
   - **Found on the way, and larger than the trial:** venc 0.96.33's encoder share after a live write (above). Auto steps rungs with live writes, so a camera in today's 50 fps auto would run at about half the rung's video bitrate after its first step. Not confirmed in venc's source; 2026-12-13's runs on 0.96.24 showed full-size frames on rung 5.
+
+### 2026-12-14 auto at 100 fps, the floor at MCS2: 6, 10 and 12 video datagrams a frame on rung 2 (CV610 .142 RTL8733BU → MT7612U)
+
+- **Why:** the operator's answer to the entry above: no MCS1 rung at 100 fps, and a smaller datagram so a frame is 10–12 video datagrams again and 25 % parity is as many datagrams as at 50 fps. Rung 2 (MCS2, 6000 kbit/s) would be the floor: the smallest datagrams and the most air. venc's `maxPayloadSize` floor is 576 bytes (`VENC_OUTPUT_PAYLOAD_MIN_BYTES`, from the venc session), which rung 1's 417 bytes would break and rung 2's 625 does not.
+- **Setup:** as the entry above, but the ground is the MT7612U `0e8d:7612@5-1` at default power (the operator needed the RTL8812BUs) and the camera at 0 qdB, ch104; the ground heard the camera at −39.9 dBm, the camera the ground at −33.6 to −34.4. `NOW_BENCH_TOP_RUNG=2`. A payload other than `wbn_venc`'s was written by hand with `wbn_venc` stopped. **Every arm was measured after a venc restart that saved its values** (a persisting set of the sensor mode it already had), so none ran on a live write's encoder share: video read 4958–5025 kbit/s at 25 % and 4136 at 50 %, the formula's 4915 and 4096.
+- **Raw logs:** `bench/logs/2026-12-14-auto100/r2-n6-*` (driver `tools/arm100.py`, round 6).
+- **Numbers** (one 40 s arm each; link up, 0.12–0.18 % retried, nothing lost, nothing expired, 0 gaps):
+
+  | Shape | Datagram | Video datagrams a frame (range) | Parity a frame | Datagrams a second | Video kbit/s | Span p50 / p99 ms | Held for the radio ms/s | `now_link` CPU ms/s | Camera busy | Air busy at the ground |
+  |---|---|---|---|---|---|---|---|---|---|---|
+  | 50 fps, 25 % | 1250 B | 12.65 (10–15) | 2.67 | 816 | 4994 | 9.2 / 13.4 | 31 | 213 | 19 % | 42 % |
+  | 100 fps, 25 % | 1250 B | 7.25 (6–11) | 1.34 | 910 | 4958 | 6.3 / 10.6 | 17 | 336 | 33 % | 43 % |
+  | 100 fps, 25 % | 750 B | 11.19 (9–14) | 2.27 | 1397 | 5008 | 6.9 / 11.2 | 104 | 370 | 37 % | 48 % |
+  | 100 fps, 25 % | 625 B | 12.63 (10–16) | 2.61 | 1574 | 5025 | 7.1 / 11.3 | 151 | 381 | 41 % | 50 % |
+  | 100 fps, 50 % | 1042 B | 7.19 (6–11) | 2.75 | 1044 | 4136 | 6.2 / 10.1 | 82 | 358 | 35 % | 44 % |
+
+  Bad frames a minute under the synthetic losses (the shadow filters):
+
+  | Shape | 1 % independent | 3 % independent | Bursts of 2 | Bursts of 3 | Bursts of 4 |
+  |---|---|---|---|---|---|
+  | 50 fps, 25 %, 1250 B | 0 | 8 | 0 | 34 | 76 |
+  | 100 fps, 25 %, 1250 B | 15 | 91 | 71 | 121 | 127 |
+  | 100 fps, 25 %, 750 B | 3 | 21 | 3 | 104 | 177 |
+  | 100 fps, 25 %, 625 B | 0 | 22 | 1 | 70 | 208 |
+  | 100 fps, 50 %, 1042 B | 1 | 10 | 0 | 26 | 98 |
+
+- **Counterpart:**
+  - One arm each, one rung, near field, a still scene, and the MT7612U ground that would not climb past this rung today.
+  - The bursts drop by count: three 625-byte datagrams are a shorter hole in time than three of 1250 bytes, so the burst columns are unfair to the small datagrams, and no arm had a real loss.
+  - Air busy is the ground's own figure, not A1's share of a saturated sender; the 2026-12-06 and 2026-12-13 shares for these rungs were higher than it reads (at most 50.7–61.3 %). Eight points more here does not say where 1574 datagrams a second lands against the 70 % guard on rungs 3–5; the RC slot and the tunnel come on top.
+  - Video waited for the radio 151 ms of each second at 625 bytes against 31 at 50 fps. Nothing expired, but the hold (D37) is that much closer.
+  - Blind video was not run in this shape.
+- **Verdict:**
+  - **12 a frame at 100 fps gives 50 fps's parity at 25 %** (2.61 a frame against 2.67) with the full video bitrate, and stands like 50 fps under independent loss and bursts of 2 (0, 22, 1 bad frames a minute against 0, 8, 0).
+  - **It costs** 93 % more datagrams a second than 50 fps (1574 against 816), 8 points of air at the ground, five times the wait for the radio, and `now_link` at 381 ms/s against 213 (but only 13 % over 100 fps at 6 a frame: the frame rate costs the CPU, not the datagram count).
+  - **10 a frame (750 B)** is between: 2.27 parity, 1397 a second, 48 % air.
+  - **50 % parity at 6–7 a frame** is the other way to the same parity (2.75): 1044 a second and 44 % air, for 17 % less video (4136 against 4994 kbit/s).
+- **venc's bitrate after a live write** (the entry above), after the venc session's probe (`probe/` beside the logs: `/proc/umap/rc` before and after one live `video0.bitrate`): the configured bitrate stays right; the SDK's rate controller restarts with `ip_ratio` 9 at 100 fps and 7 at 50 fps where it was 0, and its instant bitrate falls 3984 → 2761 and 3922 → 2420 kbit/s. With intra refresh no I frame comes to use that share. The fix is venc's (handed to its session).
