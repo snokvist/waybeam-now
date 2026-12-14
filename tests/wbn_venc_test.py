@@ -70,6 +70,15 @@ class Venc(http.server.BaseHTTPRequestHandler):
             stale[:] = [running(), time.time() + 0.5]
             venc["sensor.mode"] = int(q.split("=")[1])
             code, body = 200, '{"ok":true,"data":{"reinit_pending":true}}'
+        elif path == "/api/v1/set" and q.startswith("video0.fps="):  # a live field: saved, no restart
+            sets.append("SET " + q)
+            venc["video0.fps"] = int(q.split("=")[1])
+            code, body = 200, '{"ok":true,"data":{"field":"video0.fps"}}'
+        elif path == "/api/v1/restart":
+            sets.append("RESTART")
+            if pick[0] is not None:  # a Star6E venc picks again from its saved rate (the IMX335 on .119)
+                pick[0] = {50: 1, 100: 3}.get(venc["video0.fps"], pick[0])
+            code, body = 200, '{"ok":true,"data":{"reinit":true}}'
         elif path == "/api/v1/live/set":
             pairs = urllib.parse.parse_qsl(q)
             if refuse_fec and any(k == "outgoing.fec" for k, _ in pairs):
@@ -310,6 +319,26 @@ def main():
         p.wait(timeout=5)
         p = start()
         check("a new wbn_venc leaving auto: 100 back from the file",
+              until(lambda: statement(1, 8000) or venc["video0.fps"] == 100) and
+              until(lambda: statement(1, 8000) or not os.path.exists(kept_fps)))
+        # A persisting set from elsewhere (venc's WebUI) in the range mode
+        # saves the live 50, and venc's next start picks mode 1 (3..60) from
+        # it (.119, 2026-12-14): venc's own 100 saved back and a restart, so
+        # venc picks mode 3 again; never a pin of mode 1.
+        check("Star6E range again: 50 fps live", until(lambda: statement(1, 4000) or venc["video0.fps"] == 50))
+        n = len(sets)
+        pick[0] = 1  # venc restarted from the saved 50
+        check("a saved 50: venc's own rate saved back, restarted, then 50 on mode 3",
+              until(lambda: statement(1, 4000) or (pick[0] == 3 and venc["video0.fps"] == 50), 25.0) and
+              sets[n:][:2] == ["SET video0.fps=100", "RESTART"] and "video0.fps=50" in sets[n:] and
+              venc["sensor.mode"] == -1 and not any(x.startswith("SET sensor.mode") for x in sets[n:]))
+        n = len(sets)
+        end = time.time() + 1.5
+        while time.time() < end:
+            statement(1, 4000)
+            time.sleep(0.1)
+        check("held on mode 3: no second restart", "RESTART" not in sets[n:])
+        check("leaving: 100 back, the file gone",
               until(lambda: statement(1, 8000) or venc["video0.fps"] == 100) and
               until(lambda: statement(1, 8000) or not os.path.exists(kept_fps)))
         venc["video0.fps"] = 60  # a mode-1 range whose top 50 does not divide: left as it is
