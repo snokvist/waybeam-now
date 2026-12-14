@@ -18,7 +18,7 @@
 //   mode, venc's own kept in <state>/venc_fps and put back before any
 //   sensor-mode set (a persisting set saves venc's running config). A 50
 //   that a set from elsewhere saved, which venc then picked its mode from,
-//   is saved back to venc's own rate and venc restarted (venc_leaked_fps).
+//   is saved back to venc's own rate and venc restarted (venc_saved_fps).
 // - In the range mode and auto the datagram follows venc's FEC parity
 //   percent (venc_rule.h, venc_frame_payload), read from venc: a change
 //   there is followed at the next read-back.
@@ -152,18 +152,37 @@ static int venc_hold_fps(const struct sockaddr_in* venc, const venc_mode* run) {
 // D44 on Star6E: a persisting /api/v1/set from elsewhere (venc's WebUI) saves
 // venc's running config, the live 50 of venc_hold_fps included, and venc's
 // next start picks its sensor mode from that 50 (the IMX335: mode 1, 3..60,
-// where 50 is no divisor), which venc_hold_mode would then pin. Told by
-// venc's own pick (sensor.mode -1, read by the caller) of a mode
-// venc_fps_held() does not take, at 50, with another rate kept (*kept).
-// 1: that; 0: not; -1: no answer.
-static int venc_leaked_fps(const struct sockaddr_in* venc, const venc_mode* m, size_t n, int running, long* kept) {
-  long fps;
+// where 50 is no divisor), which venc_hold_mode would then pin. Told, with
+// venc picking its own mode (sensor.mode -1, read by the caller) and venc's
+// own rate `kept` (state/venc_fps, so its own pick was one the hold takes),
+// by a running mode venc_fps_held() does not take at 50: venc's own rate
+// saved back (video0.fps, a live field: no restart) and venc restarted to
+// pick again from it. The restart stays owed until venc answers it, so a
+// dropped answer and a stale running mode just after it (the rate already
+// back) never reach the pin. kGoOn: not that; else venc_hold_mode's answer.
+#define kGoOn 2
+static int venc_saved_fps(const struct sockaddr_in* venc, const venc_mode* m, size_t n, int running, long kept) {
+  static int owed;
   const venc_mode* run = NULL;
   for (size_t i = 0; i < n; i++)
     if (m[i].index == running) run = &m[i];
-  if (!run || venc_fps_held(run) || !kept_value(fps_file, kept) || *kept == kVencRangeFps) return 0;
-  if (venc_value(venc, "video0.fps", &fps) <= 0) return -1;
-  return fps == kVencRangeFps;
+  if (!run) return kGoOn;  // mid-restart: no mode to go by
+  if (venc_fps_held(run)) return owed = 0, kGoOn;
+  if (!owed) {
+    long fps;
+    char q[32];
+    if (venc_value(venc, "video0.fps", &fps) <= 0) return -1;
+    if (fps != kVencRangeFps) return kGoOn;
+    snprintf(q, sizeof q, "video0.fps=%ld", kept);
+    const int ok = venc_set(venc, "/api/v1/set", q);
+    if (ok != 1) return ok;
+    owed = 1;
+    fprintf(stderr, "wbn_venc: venc picked mode %d from a saved %d fps: its own %ld saved back, restarting it\n",
+            running, kVencRangeFps, kept);
+  }
+  const int ok = venc_set(venc, "/api/v1/restart", "");
+  if (ok == 1) owed = 0;
+  return ok;
 }
 
 // D44: in the range mode, the sensor mode that holds kVencRangeFps, pinned
@@ -175,9 +194,21 @@ static int venc_leaked_fps(const struct sockaddr_in* venc, const venc_mode* m, s
 // answer.
 static int venc_hold_mode(const struct sockaddr_in* venc, const venc_rule* r) {
   static int no_mode, no_file;  // logged since last fine
-  long conf, kept;
+  long conf = -1, kept, kept_fps;
   const int range = venc_rule_range(r), has = kept_value(mode_file, &kept);
+  const int has_fps = kept_value(fps_file, &kept_fps) && kept_fps != kVencRangeFps;
   char q[32];
+  static char b[16384];  // one thread; off the stack
+  venc_mode m[16];
+  int running = -1;
+  size_t n = 0;
+  if (range || has_fps) {  // the modes: the range mode's pick, and a saved 50 in or out of it (venc_saved_fps)
+    if (venc_value(venc, "sensor.mode", &conf) <= 0) return -1;
+    if (!wbn_http_get(venc, "/api/v1/modes", b, sizeof b) || !strstr(b, "\"ok\":true")) return -1;
+    n = venc_parse_modes(b, m, sizeof m / sizeof *m, &running);
+    const int saved = conf < 0 && has_fps ? venc_saved_fps(venc, m, n, running, kept_fps) : kGoOn;
+    if (saved != kGoOn) return saved;
+  }
   if (!range) {  // put back, the rate first; venc saves a set before it answers, so the file's work is then done
     int ok = venc_hold_fps(venc, NULL);
     if (ok != 1 || !has) return ok;
@@ -187,26 +218,7 @@ static int venc_hold_mode(const struct sockaddr_in* venc, const venc_rule* r) {
     if (ok == 1) unlink(mode_file);
     return ok;
   }
-  if (venc_value(venc, "sensor.mode", &conf) <= 0) return -1;
-  static char b[16384];  // one thread; off the stack
-  if (!wbn_http_get(venc, "/api/v1/modes", b, sizeof b) || !strstr(b, "\"ok\":true")) return -1;
-  venc_mode m[16];
-  int running;
-  const size_t n = venc_parse_modes(b, m, sizeof m / sizeof *m, &running);
   const int from = conf >= 0 ? (int)conf : running;  // venc's running mode lags a pin; its configured one does not
-  long kept_fps;
-  const int leak = conf < 0 ? venc_leaked_fps(venc, m, n, running, &kept_fps) : 0;
-  if (leak < 0) return -1;
-  if (leak) {  // venc's own rate back on disk, and a restart for venc to pick again from it; the hold follows
-    snprintf(q, sizeof q, "video0.fps=%ld", kept_fps);
-    int ok = venc_set(venc, "/api/v1/set", q);
-    if (ok == 1) {
-      fprintf(stderr, "wbn_venc: venc picked mode %d from a saved %d fps: its own %ld saved back, restarting it\n",
-              running, kVencRangeFps, kept_fps);
-      ok = venc_set(venc, "/api/v1/restart", "");
-    }
-    return ok;
-  }
   const int want = venc_pick_mode(m, n, from);
   if (want < 0 && !no_mode) fprintf(stderr, "wbn_venc: venc has no sensor mode for %d fps beside mode %d: left as it is\n", kVencRangeFps, from);
   no_mode = want < 0;

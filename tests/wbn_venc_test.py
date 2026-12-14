@@ -25,6 +25,7 @@ answering = True
 refuse_fec = False  # venc refuses FEC writes (it does unless the stream is RTP over udp:// or unix://)
 silent = set()  # /api/v1/get fields venc does not answer (a read that times out)
 pick = [None]  # a Star6E venc's own mode: kept through a live video0.fps (None: the CV610's pick by rate)
+drop_restart = [0]  # restarts whose answer venc drops (it reloads before it answers)
 reads = {}  # /api/v1/get read times per field
 
 
@@ -76,8 +77,12 @@ class Venc(http.server.BaseHTTPRequestHandler):
             code, body = 200, '{"ok":true,"data":{"field":"video0.fps"}}'
         elif path == "/api/v1/restart":
             sets.append("RESTART")
+            stale[:] = [running(), time.time() + 1.5]  # the old mode reported for a while after it
             if pick[0] is not None:  # a Star6E venc picks again from its saved rate (the IMX335 on .119)
                 pick[0] = {50: 1, 100: 3}.get(venc["video0.fps"], pick[0])
+            if drop_restart[0]:
+                drop_restart[0] -= 1
+                return  # restarted, but the connection closes with no answer
             code, body = 200, '{"ok":true,"data":{"reinit":true}}'
         elif path == "/api/v1/live/set":
             pairs = urllib.parse.parse_qsl(q)
@@ -341,6 +346,26 @@ def main():
         check("leaving: 100 back, the file gone",
               until(lambda: statement(1, 8000) or venc["video0.fps"] == 100) and
               until(lambda: statement(1, 8000) or not os.path.exists(kept_fps)))
+        # Review: the restart's answer dropped, and venc reporting mode 1
+        # after it with the rate already back: the restart asked again,
+        # never a pin of mode 1.
+        check("Star6E range again: 50 fps live", until(lambda: statement(1, 4000) or venc["video0.fps"] == 50))
+        n = len(sets)
+        pick[0], drop_restart[0] = 1, 1
+        check("a saved 50, the restart's answer dropped: restarted again, no pin, 50 on mode 3",
+              until(lambda: statement(1, 4000) or (pick[0] == 3 and venc["video0.fps"] == 50 and
+                                                   sets[-1] == "video0.fps=50"), 25.0) and
+              sets[n:].count("SET video0.fps=100") == 1 and sets[n:].count("RESTART") == 2 and
+              not any(x.startswith("SET sensor.mode") for x in sets[n:]))
+        # Review: the range mode left right after a saved 50: venc's own
+        # rate saved back and a restart there too, not 100 live on mode 1.
+        n = len(sets)
+        pick[0] = 1
+        check("leaving right after a saved 50: saved back, restarted, mode 3, the file gone",
+              until(lambda: statement(1, 8000) or (pick[0] == 3 and venc["video0.fps"] == 100 and
+                                                   not os.path.exists(kept_fps)), 25.0) and
+              "SET video0.fps=100" in sets[n:] and sets[n:][sets[n:].index("SET video0.fps=100") + 1] == "RESTART" and
+              not any(x.startswith("SET sensor.mode") for x in sets[n:]))
         venc["video0.fps"] = 60  # a mode-1 range whose top 50 does not divide: left as it is
         venc["sensor.mode"] = 1
         n = len(sets)
