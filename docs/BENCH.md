@@ -2662,9 +2662,9 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   | 100 fps, floor 2 | MCS2, 6000, 750 B | 11.08 + 2.15, 11.08 + 2.15 | 4982, 4981 | 4.09 %, 4.17 % | 1632 / 78, 1685 / 80 | 121, 119 |
 
 - **Counterpart:**
-  - One run of each, rungs 1 and 2 only, near field, a still scene. Rungs 3–5 at about 1400 datagrams a second are still not measured against the 70 % air guard: this ground would not hold them.
+  - One run of each, rungs 1 and 2 only, near field, a still scene. Rungs 3–5 at about 1400 datagrams a second this ground would not hold: they are the next entry, on an RTL8812BU.
   - The MCS2 link was poor, so the floor arms carry 3.5–5 % retries the 19:45 run did not (its 750 B arm: 0.13 % retried, 104 ms/s held, 48 % air). The held time and the air here are that link's as well as the shape's.
-  - The blind arms differ in rate on purpose, but the 4.1 % at MCS2 is this evening's link; on a link that carries MCS2 cleanly the two would lose alike. It is one place and one evening.
+  - The blind arms differ in rate on purpose, but the 4.1 % at MCS2 is this evening's link on this ground. On a ground that carried MCS2 cleanly the two lost about alike and the 100 fps shape still left more damaged frames (the next entry). It is one place and one evening.
   - The shadows' bursts drop by count, which is unfair to the smaller datagram (the entry above).
   - The 50 fps arm on the floor is a bench construct (a held rung 2), not a shipped setting.
   - The fix was read at the ground on rung 1 and 2 only; the camera has its 0.96.33 binary back.
@@ -2674,3 +2674,50 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - **Its FEC is between 6 a frame and 50 fps, not equal to 50 fps:** 28–31 bad frames a minute at 3 % independent loss against 9, and 6–10 against 0 under bursts of 2 (6 a frame: 91 and 71).
   - **The floor held rung 2 on a link the rule would not have climbed to:** nothing lost or expired at 3.5–5 % retries. That is the floor doing what was ruled, and also its cost: without the floor this camera sat on rung 1 at 0.1 % retries.
   - **Blind video at MCS2 lost 4.1 % of its datagrams where MCS1 lost 0.05 %,** and FEC left 119–121 damaged frames a minute (2 % of frames; 95 % of the hit blocks were rebuilt) against 0. On a link at the edge of MCS2 the MCS1 blind rung is what the ruling gives up.
+
+### 2026-12-14 auto at 100 fps on rungs 3, 4 and 5, and blind video again on a clean link (CV610 .142 RTL8733BU → RTL8812BU)
+
+- **Why:** the entry above left rungs 3–5 unmeasured at about 1400 datagrams a second (the MT7612U would not hold them) and its blind loss at MCS2 mixed the rate with a poor link. The operator: rungs 3–5 on an RTL8812BU when one is free, and blind video stays at MCS2.
+- **Setup:** as the entry above (`tools/arm100b.py`, each arm measured after a live write, 40 s), with ground RTL8812BU `0bda:b812@2-1` at −16 qdB and the camera at −4 qdB, ch104. The ground heard the camera at −35 dBm, the camera the ground at −34 to −35. The camera's venc is 0.96.36 as installed (OpenIPC/waybeam master, `7db1994`). Each arm is held on its rung by the bench ceiling; the 50 fps arm is the link as shipped (no floor, climbing from rung 1), the 100 fps arm `--auto-floor 2` and `--auto-fps 100`.
+- **Raw logs:** `bench/logs/2026-12-14-auto100/` `hi-*`, `blindbu-*` (and `cam-`, `wv-` with the same names); `reduced.txt`.
+- **Rungs 3–5** (25 %; every arm reached its rung and ended on it; 0 gaps, nothing damaged, nothing expired):
+
+  | Rung | Shape | Datagram | Video datagrams a frame (range) | Parity a frame | Datagrams a second | Video kbit/s | Retried | Lost (link frames) | Span p50 / p99 ms | Late max ms | Held for the radio ms/s | `now_link` CPU ms/s | Camera busy | Air busy at the ground |
+  |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+  | 3 | 50 fps | 1667 B | 12.70 (10–16) | 2.66 | 818 | 6609 | 0.37 % | 2 | 9.2 / 13.0 | 7.4 | 37 | 204 | 21 % | 38 % |
+  | 3 | 100 fps | 1000 B | 11.38 (9–15) | 2.29 | 1417 | 6642 | 0.43 % | 2 | 6.9 / 11.1 | 9.1 | 121 | 377 | 42 % | 41 % |
+  | 4 | 50 fps | 2500 B | 12.33 (8–20) | 2.66 | 801 | 9825 | 0.29 % | 1 | 9.0 / 13.0 | 9.0 | 62 | 211 | 25 % | 37 % |
+  | 4 | 100 fps | 1500 B | 11.31 (10–14) | 2.29 | 1411 | 9906 | 0.27 % | 4 | 6.8 / 12.5 | 13.7 | 133 | 385 | 46 % | 40 % |
+  | 5 | 50 fps | 3750 B | 13.10 (9–16) | 2.71 | 841 | 14938 | 0.43 % | 1 | 10.0 / 13.9 | 8.2 | 136 | 262 | 28 % | 41 % |
+  | 5 | 100 fps | 2250 B | 11.21 (10–13) | 2.28 | 1399 | 14806 | 0.34 % | 0 | 6.7 / 11.1 | 13.1 | 100 | 403 | 47 % | 43 % |
+
+  Bad frames a minute under the synthetic losses (the shadow filters):
+
+  | Rung | Shape | 1 % independent | 3 % independent | Bursts of 2 | Bursts of 3 | Bursts of 4 |
+  |---|---|---|---|---|---|---|
+  | 3 | 50 fps | 0 | 11 | 0 | 32 | 74 |
+  | 3 | 100 fps | 5 | 32 | 8 | 128 | 178 |
+  | 4 | 50 fps | 0 | 12 | 2 | 22 | 92 |
+  | 4 | 100 fps | 3 | 34 | 0 | 113 | 203 |
+  | 5 | 50 fps | 0 | 6 | 1 | 32 | 76 |
+  | 5 | 100 fps | 3 | 26 | 3 | 111 | 165 |
+
+- **The floor on a climb:** the camera's `rung` lines show each 100 fps arm starting on rung 2 (the 50 fps arms on rung 1) and climbing 2, 3, 4, 5 by probe and up-step. In the rung 5 arm the first probe from rung 2 failed and the camera stayed on rung 2, then climbed.
+- **Blind video on this ground** (the ground muted; the arms alternate, two each; 25 %):
+
+  | Shape | Rate, cap, datagram | Video + parity a frame | Video kbit/s | Datagrams lost | Blocks rebuilt / failed | Damaged frames a minute |
+  |---|---|---|---|---|---|---|
+  | 50 fps, no floor (shipped) | MCS1, 4000, 833 B | 12.60 + 2.62, 12.80 + 2.67 | 3323, 3369 | 0.33 %, 0.25 % | 77 / 4, 60 / 1 | 6, 1 |
+  | 100 fps, floor 2 | MCS2, 6000, 750 B | 11.19 + 2.26, 11.25 + 2.27 | 4998, 5001 | 0.47 %, 0.38 % | 145 / 18, 127 / 13 | 23, 19 |
+
+- **Counterpart:**
+  - One run of each arm, near field, a still scene, one evening. No walk, no moving scene, no fade: the rule's behaviour at 100 fps under real loss with the link up is still not measured (the link frames lost here are 0 to 4 an arm).
+  - The air figure is the ground's own busy reading. The docs' air shares for these rungs (#87 A1, up to 50.7 %) were taken another way, so 43 % here is a comparison between the two shapes on one meter, not a margin against the 70 % guard.
+  - The blind arms lost 0.25–0.47 %, a light loss. They say nothing about a link at the edge of MCS2, which is the entry above (4.1 % and 119–121 damaged frames a minute, on the MT7612U).
+  - The shadows' bursts drop by count, which is unfair to the smaller datagram.
+  - The 100 fps arms' latest frame is 9–14 ms late against 7–9 at 50 fps, and one blind 100 fps arm had a single frame 90 ms late.
+- **Verdict:**
+  - **The shape holds on every rung:** 11.2–11.4 video and 2.28–2.29 parity datagrams a frame at the rung's full video bitrate on rungs 3, 4 and 5, as on rung 2 (11.05 and 2.24).
+  - **Its air is 2 to 3 points over 50 fps on each rung** (40–43 % against 37–41 %) for 1399–1417 datagrams a second against 801–841; nothing expired and nothing was damaged. The camera pays: `now_link` 377–403 ms/s against 204–262, the camera 42–47 % busy against 21–28 %, and three times the wait for the radio on rungs 3 and 4 (not on rung 5: 100 against 136).
+  - **Its FEC stays behind 50 fps by the same amount on every rung:** 26–34 bad frames a minute at 3 % independent loss against 6–12, and about four times as many under bursts of 3.
+  - **Blind at MCS2 on a clean link loses about as MCS1 does** (0.38–0.47 % against 0.25–0.33 %) **and still leaves more damaged frames** (19–23 a minute against 1–6; 9–11 % of the hit blocks failed against 2–5 %): fewer parity datagrams a frame, and twice the frames. The operator has ruled it stays at MCS2 (2026-12-14, after the entry above).
