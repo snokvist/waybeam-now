@@ -2622,3 +2622,55 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - **10 a frame (750 B)** is between: 2.27 parity, 1397 a second, 48 % air.
   - **50 % parity at 6–7 a frame** is the other way to the same parity (2.75): 1044 a second and 44 % air, for 17 % less video (4136 against 4994 kbit/s).
 - **venc's bitrate after a live write** (the entry above), after the venc session's probe (`probe/` beside the logs: `/proc/umap/rc` before and after one live `video0.bitrate`): the configured bitrate stays right; the SDK's rate controller restarts with `ip_ratio` 9 at 100 fps and 7 at 50 fps where it was 0, and its instant bitrate falls 3984 → 2761 and 3922 → 2420 kbit/s. With intra refresh no I frame comes to use that share. The venc session found the cause on this camera: the SDK's `rc_adv_param.clear_stats_after_set_attr` defaults to 1, so every `set_chn_attr` (any live bitrate, payload or parity-percent write) clears the rate controller's statistics. Its test build sets it to 0 at channel start and held the rate across live writes (its figures: 3089 kbit/s for a 3120 target, `ip_ratio` 0; 1909 without). The live write is the same code in 0.96.24, so this is not new. The fix is venc's (its PR, 0.96.36); it is not measured at the ground yet.
+
+### 2026-12-14 auto at 100 fps as built: venc's fix at the ground, the shape held on the rung 2 floor, and blind video at MCS2 (CV610 .142 RTL8733BU → MT7612U)
+
+- **Why:** the operator's rulings on the two entries above (10 video datagrams a frame, the floor at rung 2, blind video at MCS2, after venc's fix), built on `feature/auto-100fps` (`b6f1f3e`: `now_link --auto-floor 2`, `wbn_venc --auto-fps 100` sizing for 10 a frame), and venc's fix for the live-write bitrate (OpenIPC/waybeam #205, 0.96.36, `293a908`) put on the camera for the run. Three questions: does the fix hold at the ground, does the shipped path give the shape, and what does blind video at MCS2 cost.
+- **Setup:** ground MT7612U `0e8d:7612@5-1`, default power; camera at 0 qdB, ch104 (0 foreign frames in an 8 s listen); the ground heard the camera at −42 dBm, the camera the ground at −33.4. Both ends the bench build of `b6f1f3e` (the ceiling and the shadow filters of the entries above, `tools/bench-only.diff`). Each arm starts the camera's link and `wbn_venc` afresh, as the services would, `NOW_BENCH_TOP_RUNG` at the arm's own rung so it is held. **Each arm is measured after a live write and no restart since:** once settled, `video0.bitrate` is knocked 100 off the cap by hand and `wbn_venc` writes the cap back at its read-back (seen in its log), the same write as a rung step's. Then 40 s. Driver `tools/arm100b.py`.
+- **The link was poor at MCS2 this evening:** 3.5–5.2 % of frames retried at MCS2 where 19:45 had 0.12–0.18 % on the same pair, place and power; MCS1 was clean (0.09–0.13 %). The first try, which let the camera climb from rung 1, did not hold rung 2 (MCS2 probes 3.3–18.8 % retried; `failed-live-old/`). Not explained: the SDR session at the desk only received, on 2.4 GHz; an ExpressLRS handset was on at the desk (2.4 GHz) and was not switched off to test.
+- **Raw logs:** `bench/logs/2026-12-14-auto100/` `live-old-*`, `live-new-*`, `floor2-*`, `blindf-*` (and `cam-`, `wv-` with the same names); `reduced.txt`.
+- **venc's fix** (rung 1, 4000 kbit/s, 25 %; the same arm on both builds; the formula allows 3277):
+
+  | venc | 50 fps: video kbit/s | video + parity a frame | 100 fps (700 B): video kbit/s | video + parity a frame |
+  |---|---|---|---|---|
+  | 0.96.33 | 2027 | 8.51 + 1.62 | 2335 | 6.74 + 1.23 |
+  | 0.96.36 | 3325 | 12.60 + 2.64 | 3331 | 8.76 + 1.59 |
+
+- **The shape, held on the rung 2 floor** (MCS2, 6000 kbit/s; venc 0.96.36; the datagram is `wbn_venc`'s own; nothing lost, nothing expired, 0 gaps, no rung change in any arm):
+
+  | Shape | Datagram | Video datagrams a frame (range) | Parity a frame | Datagrams a second | Video kbit/s | Retried | Span p50 / p99 ms | Held for the radio ms/s | `now_link` CPU ms/s | Camera busy | Air busy at the ground |
+  |---|---|---|---|---|---|---|---|---|---|---|---|
+  | 50 fps, 25 % | 1250 B | 12.73 (10–16) | 2.66 | 820 | 4998 | 5.23 % | 9.5 / 14.2 | 32 | 214 | 19 % | 45 % |
+  | 100 fps, 25 % | 750 B | 11.05 (9–14) | 2.24 | 1379 | 5005 | 3.90 % | 6.9 / 11.1 | 101 | 375 | 39 % | 51 % |
+  | 100 fps, 25 %, again | 750 B | 11.04 (9–14) | 2.24 | 1379 | 5008 | 3.94 % | 6.9 / 11.0 | 105 | 370 | 47 % | 51 % |
+  | 100 fps, 50 % | 700 B | 10.42 (8–13) | 4.08 | 1501 | 4177 | 3.54 % | 6.1 / 10.4 | 184 | 385 | 43 % | 52 % |
+
+  Bad frames a minute under the synthetic losses (the shadow filters):
+
+  | Shape | 1 % independent | 3 % independent | Bursts of 2 | Bursts of 3 | Bursts of 4 |
+  |---|---|---|---|---|---|
+  | 50 fps, 25 % | 2 | 9 | 0 | 26 | 80 |
+  | 100 fps, 25 % | 4 | 28 | 10 | 130 | 167 |
+  | 100 fps, 25 %, again | 3 | 31 | 6 | 116 | 190 |
+  | 100 fps, 50 % | 0 | 1 | 0 | 3 | 29 |
+
+- **Blind video** (the ground muted, so no ACKs and no retries; the arms alternate, two each; 25 %):
+
+  | Shape | Rate, cap, datagram | Video + parity a frame | Video kbit/s | Datagrams lost | Blocks rebuilt / failed | Damaged frames a minute |
+  |---|---|---|---|---|---|---|
+  | 50 fps, no floor (shipped) | MCS1, 4000, 833 B | 12.54 + 2.61, 12.57 + 2.63 | 3322, 3321 | 0.05 %, 0.05 % | 14 / 0, 11 / 0 | 0, 0 |
+  | 100 fps, floor 2 | MCS2, 6000, 750 B | 11.08 + 2.15, 11.08 + 2.15 | 4982, 4981 | 4.09 %, 4.17 % | 1632 / 78, 1685 / 80 | 121, 119 |
+
+- **Counterpart:**
+  - One run of each, rungs 1 and 2 only, near field, a still scene. Rungs 3–5 at about 1400 datagrams a second are still not measured against the 70 % air guard: this ground would not hold them.
+  - The MCS2 link was poor, so the floor arms carry 3.5–5 % retries the 19:45 run did not (its 750 B arm: 0.13 % retried, 104 ms/s held, 48 % air). The held time and the air here are that link's as well as the shape's.
+  - The blind arms differ in rate on purpose, but the 4.1 % at MCS2 is this evening's link; on a link that carries MCS2 cleanly the two would lose alike. It is one place and one evening.
+  - The shadows' bursts drop by count, which is unfair to the smaller datagram (the entry above).
+  - The 50 fps arm on the floor is a bench construct (a held rung 2), not a shipped setting.
+  - The fix was read at the ground on rung 1 and 2 only; the camera has its 0.96.33 binary back.
+- **Verdict:**
+  - **venc's fix holds at the ground:** after a live write the video is 3325 and 3331 kbit/s for 3277 allowed, against 2027 and 2335 before; on rung 2, 4998–5008 for 4915. With it `wbn_venc`'s size gives the frames it is sized for at both frame rates.
+  - **The built path gives the ruled shape:** 11.05 video and 2.24 parity datagrams a frame at the full video bitrate, twice the same, for 68 % more datagrams a second than 50 fps (1379 against 820), 6 points of air, three times the wait for the radio and `now_link` at 370–375 ms/s against 214.
+  - **Its FEC is between 6 a frame and 50 fps, not equal to 50 fps:** 28–31 bad frames a minute at 3 % independent loss against 9, and 6–10 against 0 under bursts of 2 (6 a frame: 91 and 71).
+  - **The floor held rung 2 on a link the rule would not have climbed to:** nothing lost or expired at 3.5–5 % retries. That is the floor doing what was ruled, and also its cost: without the floor this camera sat on rung 1 at 0.1 % retries.
+  - **Blind video at MCS2 lost 4.1 % of its datagrams where MCS1 lost 0.05 %,** and FEC left 119–121 damaged frames a minute (2 % of frames; 95 % of the hit blocks were rebuilt) against 0. On a link at the edge of MCS2 the MCS1 blind rung is what the ruling gives up.
