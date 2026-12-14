@@ -9,8 +9,8 @@
 // - outgoing.max_payload_size is the mode's standard datagram, 1400 bytes
 //   in the 8 mode and 2200 in the 12 mode: each mode's air is counted with
 //   its size (ARCHITECTURE §3), so a value set elsewhere must not stand. In
-//   the range mode and auto, both at kVencRangeFps, it is the size that cuts
-//   a frame into 12 video packets at venc's FEC parity (venc_frame_payload).
+//   the range mode and auto it is the size that cuts a frame into 12 video
+//   packets at kVencRangeFps and venc's FEC parity (venc_frame_payload).
 // - outgoing.fec, only when asked to follow the link: on while the link is
 //   down (blind video has no retries, D23), off once it has been up for the
 //   hold-off without a break. A link that flaps faster keeps FEC on. Always

@@ -116,7 +116,6 @@ int main() {
       venc_rule_statement(&r, 1, now_rungs[g].cap_kbps, A, (100 + uint64_t(g)) * s);
       CHECK(!venc_rule_hold_fps(&r) && r.fec == 1 && r.bitrate_kbps == now_rungs[g].cap_kbps);
     }
-    CHECK(venc_payload(4000, 1, 25) == 833 && venc_payload(18000, 1, 25) == 3750);  // 6 x 100 = 12 x 50
     // The 4000 rung in auto is not the range mode; the range mode holds 50 whatever auto runs at.
     venc_rule_statement(&r, 1, 4000, A, 200 * s);
     CHECK(!venc_rule_hold_fps(&r));

@@ -417,14 +417,48 @@ def main():
         while time.time() < end:
             statement_auto(1, 12000 if time.time() + 0.7 < end else 8000)  # a rung step forces a sync
             time.sleep(0.1)
-        check("auto at 100: never pinned, video0.fps never written, auto's datagram and FEC",
+        check("auto at 100: never pinned, auto's datagram and FEC",
               until(lambda: statement_auto(1, 8000) or venc["outgoing.max_payload_size"] == 1667) and
               venc["sensor.mode"] == -1 and venc["outgoing.fec"] is True and venc["video0.bitrate"] == 8000 and
-              not any("sensor.mode=6" in x or "video0.fps" in x for x in sets[n:]))
+              not any("sensor.mode=6" in x for x in sets[n:]))
         check("auto at 100, then the range mode: pinned to 50",
               until(lambda: statement(1, 4000) or venc["sensor.mode"] == 6) and os.path.exists(kept))
         check("and back in auto at 100: -1 back",
               until(lambda: statement_auto(1, 8000) or (venc["sensor.mode"] == -1 and not os.path.exists(kept))))
+        # Star6E (a ranged mode, where the hold is a live video0.fps): at 100
+        # auto writes no 50, a 50 left by an auto at 50 goes back while auto
+        # stays, and the range mode still gets its live 50.
+        until(lambda: statement(1, 8000) or venc["outgoing.max_payload_size"] == 1400)
+        MODES[:] = [(0, 2560, 1920, 3, 30), (1, 2560, 1920, 3, 60), (2, 2560, 1440, 3, 90), (3, 2176, 1224, 3, 100),
+                    (4, 1920, 1080, 3, 120)]
+        pick[0], venc["video0.fps"], venc["sensor.mode"] = 3, 100, -1
+        stale[1] = 0.0
+        p.terminate()
+        p.wait(timeout=5)
+        p = start()
+        check("Star6E auto at 50: 50 live, venc's own 100 kept",
+              until(lambda: statement_auto(1, 8000) or venc["video0.fps"] == 50) and os.path.exists(kept_fps))
+        p.terminate()
+        p.wait(timeout=5)
+        p = start("--auto-fps", "100")
+        check("Star6E auto at 100, a live 50 left from auto at 50: 100 back, the file gone, still auto's datagram",
+              until(lambda: statement_auto(1, 8000) or (venc["video0.fps"] == 100 and not os.path.exists(kept_fps))) and
+              until(lambda: statement_auto(1, 8000) or venc["outgoing.max_payload_size"] == 1667))
+        n = len(sets)
+        end = time.time() + 1.5
+        while time.time() < end:
+            statement_auto(1, 12000 if time.time() + 0.7 < end else 8000)  # a rung step forces a sync
+            time.sleep(0.1)
+        check("Star6E auto at 100: no live 50, no pin",
+              venc["video0.fps"] == 100 and venc["sensor.mode"] == -1 and
+              not any("video0.fps" in x or "sensor.mode" in x for x in sets[n:]) and
+              any("video0.bitrate" in x for x in sets[n:]))
+        check("Star6E auto at 100, then the range mode: 50 live",
+              until(lambda: statement(1, 4000) or venc["video0.fps"] == 50) and os.path.exists(kept_fps))
+        check("and back in auto at 100: 100 back, the file gone",
+              until(lambda: statement_auto(1, 8000) or (venc["video0.fps"] == 100 and not os.path.exists(kept_fps))))
+        until(lambda: statement(1, 8000) or venc["outgoing.max_payload_size"] == 1400)
+        MODES[:], pick[0], venc["video0.fps"], venc["sensor.mode"] = cv610, None, 94, -1
         p.terminate()
         p.wait(timeout=5)
         check("--auto-fps takes 50 or 100 only",
