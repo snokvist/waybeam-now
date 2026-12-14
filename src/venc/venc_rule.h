@@ -173,7 +173,7 @@ enum { kVencGoneS = 5, kVencAskedS = 60, kVencStartS = 30, kVencStartsMax = 3 };
 
 typedef struct {
   uint64_t gone_us;     // since when no venc process has run; 0: one runs, or not looked
-  uint64_t asked_us;    // wbn_venc's last restart of venc (/api/v1/set); 0: none
+  uint64_t asked_us;    // wbn_venc's last restart of venc (/api/v1/set or /restart); 0: none
   uint64_t started_us;  // the watchdog's last start; 0: none
   int starts;           // starts since venc last answered (the caller zeroes it then)
   int pidfile_seen;     // venc's init script writes one: an ask then means nothing

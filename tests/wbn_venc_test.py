@@ -333,16 +333,21 @@ def main():
         check("Star6E range again: 50 fps live", until(lambda: statement(1, 4000) or venc["video0.fps"] == 50))
         n = len(sets)
         pick[0] = 1  # venc restarted from the saved 50
+        # Review: a sync forced (auto's statement) right after the restart,
+        # while venc still reports mode 1 with its rate back, is waited out:
+        # no pin.
+        until(lambda: statement(1, 4000) or "RESTART" in sets[n:], 13.0)
         check("a saved 50: venc's own rate saved back, restarted, then 50 on mode 3",
-              until(lambda: statement(1, 4000) or (pick[0] == 3 and venc["video0.fps"] == 50), 25.0) and
-              sets[n:][:2] == ["SET video0.fps=100", "RESTART"] and "video0.fps=50" in sets[n:] and
+              until(lambda: statement_auto(1, 8000) or (pick[0] == 3 and venc["video0.fps"] == 50), 25.0) and
+              sets[n:].index("SET video0.fps=100") + 1 == sets[n:].index("RESTART") and
               venc["sensor.mode"] == -1 and not any(x.startswith("SET sensor.mode") for x in sets[n:]))
         n = len(sets)
-        end = time.time() + 1.5
-        while time.time() < end:
-            statement(1, 4000)
-            time.sleep(0.1)
-        check("held on mode 3: no second restart", "RESTART" not in sets[n:])
+        for i in range(10):  # a sync forced at each statement: range, auto, range...
+            (statement_auto if i % 2 else statement)(1, 8000 if i % 2 else 4000)
+            time.sleep(0.3)
+        check("held on mode 3 through forced syncs: no second restart, no pin",
+              "RESTART" not in sets[n:] and not any(x.startswith("SET sensor.mode") for x in sets[n:]) and
+              any(x.startswith("outgoing.max_payload_size") for x in sets[n:]))
         check("leaving: 100 back, the file gone",
               until(lambda: statement(1, 8000) or venc["video0.fps"] == 100) and
               until(lambda: statement(1, 8000) or not os.path.exists(kept_fps)))
