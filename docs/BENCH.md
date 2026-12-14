@@ -2524,3 +2524,63 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - **Fast return on blanks: works.** Back at the top in 4–7 s against main's 11–21 s, with no damaged frame on either.
   - **§9 row's checks:** no rung collapsed after a return (each held about 20 s, to the next blank), and the walks show no extra rung changes a minute (combined 6.5 and 4.6 against main's 6.5 and 7.4). A return probe failed 2 of 13 times against 2 of 33 for a normal climb. That points toward the row's first failure, but rests on 2 events each, one a fade that outlasted the return, so the row is left as it is and the question goes to the operator.
   - **#96's open questions are not answered:** a failed fast probe in a gradual recovery needs a real deep fade (distance or an attenuator); one-rung steps and the 10 s window need T4.
+
+### 2026-12-14 auto at 100 fps: the stream's shape, FEC and the camera's cost (CV610 .142 RTL8733BU → RTL8812BU)
+
+- **Why:** the operator's trial of auto at 100 fps, 720p, on every rung, chosen by a `wbn_venc` setting (`AUTO_FPS="100"`, `--auto-fps 100`: auto without the 50 fps hold, the same datagram). The question: what 6 video datagrams a frame instead of 12 does to venc's FEC, the air, the timing and the camera.
+- **Builds:** `wbn_venc` from `feature/auto-100fps` `58e2691`. `now_link` on both ends from the same commit with two bench-only changes, never merged (`tools/bench-only.diff`, `tools/bench_shadow.h` beside the logs): the 2026-12-13 `NOW_BENCH_TOP_RUNG` ceiling, and on the ground `NOW_BENCH_SHADOW=1`, six shadow copies of the FEC filter fed the delivered video-stream datagrams through a synthetic loss each (none, 1 % and 3 % independent, bursts of 2, 3 and 4 datagrams started once in 400), their output counted and thrown away. venc 0.96.33 on the camera, set to its 1080p100 sensor mode 3 and `video0.fps` 100 for the trial (it was mode 5, 94 fps; put back after), 1280x720, 6 slices, FEC on.
+- **Adapters:** camera CV610 .142, RTL8733BU `0bda:f72b`, −4 qdB. Ground RTL8812BU `0bda:b812@8-1`, −16 qdB. ch104: 0 foreign frames in an 8 s listen. The ground heard the camera at −33.8 to −37.7 dBm, the camera the ground at −36.6 to −40.2.
+- **Arms:** a shape is a frame rate and venc's parity percent: 50 fps is `wbn_venc` as shipped (the hold), 100 fps is `--auto-fps 100`. One run holds one rung (or the blind rung: the ground started with `--mute`) and puts the shapes on air one after the other, 40 s each between two snapshots of both ends' counters and the camera's CPU ticks, `--video-out` recorded.
+- **Raw logs:** `bench/logs/2026-12-14-auto100/` (`r1-*`, `r3-*`, `blind-*`; `reduced.txt` and `reduced.json` from `tools/red100.py`; drivers `tools/arm100.py` and, for rounds 1–2, `tools/arm100-rounds1-2.py`; the failed first run in `failed-mt7612u/`, the power pilots in `pilot/`).
+- **An arm counts only straight after a venc restart.** After any live write of the bitrate, the payload size or the parity percent, this venc ran the encoder below the share it uses after a restart: 0.71 of it at 100 fps (4692 against 6579 kbit/s of video on rung 3; 0.71 again at 33 % and 50 % on both rungs) and 0.49 at 50 fps on the pinned mode (2023 against 3364 on rung 1, 3995 against 6661 on rung 3). The cause is not found; it is venc's. The arms below are the ones measured straight after a restart (a sensor-mode pin or its undoing), and are marked where one is not.
+- **The shape** (video only, from `--video-out`; parity from the ground's filter; span is a frame's first datagram to its last at the ground):
+
+  | Rung | Shape | Video datagrams a frame (range) | Parity a frame | Datagrams a second | Video kbit/s | Span p50 / p99 ms | `now_link` CPU ms/s | venc CPU ms/s | Camera busy | Air busy at the ground |
+  |---|---|---|---|---|---|---|---|---|---|---|
+  | 1 | 50 fps, 25 % | 12.64 (10–16) | 2.67 | 816 | 3364 | 9.4 / 13.6 | 196 | 351 | 19 % | 39 % |
+  | 1 | 100 fps, 25 % | 7.15 (6–11) | 1.35 | 900 | 3322 | 6.4 / 10.5 | 323 | 533 | 36 % | 39 % |
+  | 1 | 100 fps, 25 %, again | 7.10 (6–11) | 1.34 | 894 | 3320 | 6.3 / 10.2 | 339 | 548 | 38 % | 41 % |
+  | 3 | 50 fps, 25 % | 12.65 (10–16) | 2.65 | 815 | 6661 | 9.4 / 13.5 | 205 | 372 | 22 % | 39 % |
+  | 3 | 100 fps, 25 % | 6.83 (6–11) | 1.34 | 868 | 6579 | 6.2 / 10.6 | 323 | 570 | 37 % | 37 % |
+  | 3 | 100 fps, 50 % | 7.09 (6–11) | 2.66 | 1025 | 5499 | 6.2 / 10.4 | 351 | 577 | 42 % | 39 % |
+  | blind | 50 fps, 50 % | 12.46 (5–17) | 5.16 | 934 | 2782 | 7.7 / 12.1 | 209 | 326 | 19 % | 40 % |
+
+  - 100 fps arrived as 100.0 fps in every arm; no datagram expired on the host or the chip in any arm, and video waited for the radio 13–87 ms of each second (50 fps: 37–40).
+  - Six a frame is the floor: 36–50 % of 100 fps frames were six, the rest seven to eleven, so 100 fps at 25 % sent 6–10 % more datagrams a second than 50 fps, not the same number.
+  - With the link up nothing was damaged in any arm (0 gaps), and at most 8 blocks a 40 s arm were rebuilt.
+- **FEC under synthetic loss** (the shadow filters; bad frames a minute, damaged or missing):
+
+  | Rung | Shape | 1 % independent | 3 % independent | Bursts of 2 | Bursts of 3 | Bursts of 4 |
+  |---|---|---|---|---|---|---|
+  | 1 | 50 fps, 25 % | 0 | 8 | 1 | 41 | 89 |
+  | 1 | 100 fps, 25 % | 8 | 108 | 70 | 117 | 106 |
+  | 1 | 100 fps, 25 %, again | 15 | 75 | 64 | 127 | 126 |
+  | 3 | 50 fps, 25 % | 0 | 13 | 6 | 36 | 84 |
+  | 3 | 100 fps, 25 % | 11 | 89 | 66 | 110 | 100 |
+  | 3 | 100 fps, 50 % | 0 | 0 | 6 | 34 | 99 |
+
+  - A 100 fps frame is 10 ms of picture against 20, but intra refresh makes a break last as long either way.
+- **FEC under real loss** (the blind rung: MCS1, no retries; of the blocks that lost a datagram, those the filter could not rebuild):
+
+  | Shape | Video + parity a frame | Datagrams lost | Rebuilt / failed | Failed |
+  |---|---|---|---|---|
+  | 50 fps, 50 % | 12.5 + 5.2 | 1.36 % | 392 / 2 | 0.5 % |
+  | 50 fps, 25 % | 12.9 + 2.7 | 0.49 % | 88 / 12 | 12 % |
+  | 100 fps, 50 % (not after a restart) | 6.3 + 2.3 | 1.76 %, 2.07 % | 374 / 46, 416 / 67 | 11 %, 14 % |
+  | 100 fps, 33 % (not after a restart) | 6.3 + 1.4 | 2.43 %, 2.57 % | 361 / 125, 396 / 141 | 26 %, 26 % |
+  | 100 fps, 25 % | 7.3 + 1.3 | 0.61 % | 90 / 42 | 32 % |
+
+- **A smaller payload for more parity at 25 %** (operator, during the trial: about 1000 datagrams a second): not measured. On rung 1 venc took 666 bytes (80 % of 833) and refused 541 and 416. The 666-byte arm was written live, so it ran at 0.71 of the encoder's share (2332 kbit/s): the slices shrank under the payload, and it gave 6.80 video and 1.26 parity a frame, no more than before. The rung 3 arms were not reached (the operator needed the adapter).
+- **Counterpart:**
+  - One 40 s run per arm, two for 100 fps at 25 % on rung 1; near field, a bench scene nobody moved.
+  - Rungs 4 and 5 were not measured, so the largest frames, MCS4–5 air and the drain slack at the top are open. MCS5 could not be held today: its probes drew 21–27 % retries, and with the MT7612U `0e8d:7612@5-1` as ground the camera did not climb past rung 2 (MCS2 probes 8–20 % retried at −54.5 dBm, MCS3 21–26 % at −42 dBm, ch104 quiet). On 2026-12-13 the same pair held rung 5. The cause is not found.
+  - The synthetic loss is not the air's: it drops datagrams by count, after delivery. The blind rung's loss is real but not matched between arms (0.49 to 2.57 %), and its 100 fps arms at 33 and 50 % ran on the reduced encoder share.
+  - Rung 1 has no 100 fps arm at 50 % after a restart, so the 50 % row is rung 3's alone.
+  - `now_link`'s CPU rose 65–70 % for 6–10 % more datagrams: it follows the reader's wake-ups (329 a second at 50 fps, 612–627 at 100). For scale, the 8 mode at 720p94 measured 524 ms/s (B2).
+  - The walks were not run.
+- **Verdict:**
+  - **100 fps runs on rungs 1 and 3**: full frame rate, nothing expired, air busy as at 50 fps (37–41 % against 39 %), and a frame's last datagram about 3 ms after its first sooner (6.2–6.4 ms against 9.4).
+  - **At 25 % parity its FEC is much weaker**: 1.34 parity a frame against 2.65, about ten times the bad frames under 1–3 % independent loss and bursts of 2, and 32 % against 12 % of hit blocks lost on the blind rung.
+  - **At 50 % it matches 50 fps at 25 %** on rung 3 (2.66 parity a frame; bad frames a minute 0, 0, 6, 34, 99 against 0, 13, 6, 36, 84), for 17 % less video (5499 against 6661 kbit/s) and 26 % more datagrams a second (1025 against 815).
+  - **The camera pays**: `now_link` 196–205 → 323–351 ms/s, venc 351–372 → 531–577, busy 19–22 % → 36–42 %.
+  - **Found on the way, and larger than the trial:** venc 0.96.33's encoder share after a live write (above). Auto steps rungs with live writes, so a camera in today's 50 fps auto would run at about half the rung's video bitrate after its first step. Not confirmed in venc's source; 2026-12-13's runs on 0.96.24 showed full-size frames on rung 5.
