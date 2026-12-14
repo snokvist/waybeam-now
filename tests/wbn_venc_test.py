@@ -138,9 +138,9 @@ def main():
                 (sys.executable, started))
     os.chmod(init, 0o755)
 
-    def start():
+    def start(*more):
         return subprocess.Popen([sys.argv[1], "--fec-auto", "--fec-hold-s", "1", "--statement", name, "--venc",
-                                 "127.0.0.1:%d" % srv.server_port, "--state", state.name, "--root", root.name],
+                                 "127.0.0.1:%d" % srv.server_port, "--state", state.name, "--root", root.name, *more],
                                 stdout=subprocess.DEVNULL, stderr=err)
     p = start()
 
@@ -402,6 +402,35 @@ def main():
         check("leaving: the rate back before the mode", back and "video0.fps=30" in sets[n:] and
               sets[n:].index("video0.fps=30") < sets[n:].index("SET sensor.mode=-1"))
         MODES[:], pick[0], venc["video0.fps"], venc["sensor.mode"] = cv610, None, 94, -1
+        # Auto at 100 fps (--auto-fps 100): no 50 fps hold in auto, so venc's
+        # own mode stays, and a pin left by an auto at 50 is put back; the
+        # datagram and FEC are auto's all the same. The range mode still pins.
+        check("auto at 50 (the default): pinned", until(lambda: statement_auto(1, 8000) or venc["sensor.mode"] == 6))
+        p.terminate()
+        p.wait(timeout=5)
+        p = start("--auto-fps", "100")
+        n = len(sets)
+        check("auto at 100, a pin left from auto at 50: venc's own -1 back, the file gone",
+              until(lambda: statement_auto(1, 8000) or (venc["sensor.mode"] == -1 and not os.path.exists(kept))) and
+              sets[-1] == "SET sensor.mode=-1")
+        end = time.time() + 1.5  # past the restart venc reports the old mode through
+        while time.time() < end:
+            statement_auto(1, 12000 if time.time() + 0.7 < end else 8000)  # a rung step forces a sync
+            time.sleep(0.1)
+        check("auto at 100: never pinned, video0.fps never written, auto's datagram and FEC",
+              until(lambda: statement_auto(1, 8000) or venc["outgoing.max_payload_size"] == 1667) and
+              venc["sensor.mode"] == -1 and venc["outgoing.fec"] is True and venc["video0.bitrate"] == 8000 and
+              not any("sensor.mode=6" in x or "video0.fps" in x for x in sets[n:]))
+        check("auto at 100, then the range mode: pinned to 50",
+              until(lambda: statement(1, 4000) or venc["sensor.mode"] == 6) and os.path.exists(kept))
+        check("and back in auto at 100: -1 back",
+              until(lambda: statement_auto(1, 8000) or (venc["sensor.mode"] == -1 and not os.path.exists(kept))))
+        p.terminate()
+        p.wait(timeout=5)
+        check("--auto-fps takes 50 or 100 only",
+              subprocess.run([sys.argv[1], "--auto-fps", "60"], stderr=subprocess.DEVNULL).returncode == 2)
+        p = start()
+        until(lambda: statement(1, 8000) or venc["outgoing.max_payload_size"] == 1400)
         # The watchdog. venc dead (no answer, and no process named as venc's):
         # with its pidfile there, started with its init script after 5 s, its
         # log's tail kept first, and with no signal blocked (venc's restart

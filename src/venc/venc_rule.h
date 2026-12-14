@@ -24,6 +24,11 @@
 //   cap and the datagram venc_frame_payload's, as in the range mode; FEC is
 //   always on and the 50 fps hold (a sensor-mode pin, or a live video0.fps
 //   on a range mode) kept, as in the range mode, for the whole of auto.
+// - Auto at 100 fps (auto_fps 100, wbn_venc --auto-fps 100): the same
+//   bitrate, datagram and FEC, and no 50 fps hold: venc keeps its own frame
+//   rate (the images' 720p100), and a hold left from before is put back.
+//   The datagram is the same bytes because it is sized by the second: 600
+//   video datagrams, 12 a frame at 50 fps and 6 at 100 (one a slice).
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -53,7 +58,7 @@ static inline const now_rung* venc_rung(uint32_t cap_kbps) {
 
 // The range mode's and auto's datagram for a cap: 12 video packets a frame at
 // kVencRangeFps, each of venc's 6 slices in two, with a quarter to spare for
-// a slice that grows. FEC parity counts inside the cap, so the video is
+// a slice that grows (at 100 fps the same size is 6 a frame, a slice each). FEC parity counts inside the cap, so the video is
 // cap / (1 + p), p venc's parity percent (0 with FEC off): the size is
 // cap / fps / 8 x 1.25 / (12 (1 + p)), rounded, within kVencPayloadFloor..
 // kVencPayloadMax. At p = 25 it is an auto rung's now_rungs size (833 bytes
@@ -78,6 +83,7 @@ static inline int venc_payload(uint32_t bitrate_kbps, int auto_mode, unsigned fe
 typedef struct {
   uint32_t bitrate_kbps;  // wanted video0.bitrate; 0: venc's own is left alone
   int auto_mode;          // the link is in auto (D46)
+  int auto_fps;           // auto's frame rate: kVencRangeFps (held), or 100 (venc's own, not held)
   int fec;                // wanted outgoing.fec: 1 on, 0 off, -1 venc's own is left alone
   uint64_t up_since_us;   // when the link came up; 0 while it is down
   uint64_t fec_hold_us;   // how long the link is up before FEC goes off
@@ -87,13 +93,18 @@ typedef struct {
 static inline void venc_rule_init(venc_rule* r, int fec_auto, unsigned fec_hold_s) {
   r->bitrate_kbps = 0;
   r->auto_mode = 0;
+  r->auto_fps = kVencRangeFps;
   r->fec = fec_auto ? 1 : -1;
   r->up_since_us = 0;
   r->fec_hold_us = (uint64_t)fec_hold_s * 1000000u;
 }
 
-// venc holds kVencRangeFps and FEC stays on: the range mode (D44) and auto (D46).
+// FEC stays on and the datagram is venc_frame_payload's: the range mode (D44) and auto (D46).
 static inline int venc_rule_range(const venc_rule* r) { return r->auto_mode || r->bitrate_kbps == NOW_CAP_4_KBPS; }
+// venc is held at kVencRangeFps: the range mode, and auto unless it runs at 100 fps.
+static inline int venc_rule_hold_fps(const venc_rule* r) {
+  return r->auto_mode ? r->auto_fps == kVencRangeFps : r->bitrate_kbps == NOW_CAP_4_KBPS;
+}
 
 // A statement received at now_us; `mode`, the link's (NOW_MODE_UNKNOWN from a
 // version 1 statement). 1 when a wanted value changed.

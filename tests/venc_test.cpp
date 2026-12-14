@@ -101,6 +101,28 @@ int main() {
     // 6000 and 18000 are auto's alone: outside it, not now_link's.
     CHECK(!venc_rule_statement(&r, 1, 6000, 0, 104 * s) && r.bitrate_kbps == 12000 && r.auto_mode);
   }
+  // Auto at 100 fps (auto_fps 100): the 50 fps hold is the range mode's
+  // alone; auto's cap, datagram (the same bytes, 6 a frame) and FEC stay.
+  {
+    venc_rule r;
+    venc_rule_init(&r, 1, kVencFecHoldS);
+    const uint8_t A = NOW_MODE_AUTO;
+    CHECK(r.auto_fps == kVencRangeFps && !venc_rule_hold_fps(&r));  // no cap yet: nothing held
+    venc_rule_statement(&r, 1, 8000, A, 1 * s);
+    CHECK(venc_rule_hold_fps(&r));  // the default: auto holds 50
+    r.auto_fps = 100;
+    CHECK(!venc_rule_hold_fps(&r) && venc_rule_range(&r) && r.fec == 1);
+    for (int g = 0; g < NOW_RUNGS; g++) {
+      venc_rule_statement(&r, 1, now_rungs[g].cap_kbps, A, (100 + uint64_t(g)) * s);
+      CHECK(!venc_rule_hold_fps(&r) && r.fec == 1 && r.bitrate_kbps == now_rungs[g].cap_kbps);
+    }
+    CHECK(venc_payload(4000, 1, 25) == 833 && venc_payload(18000, 1, 25) == 3750);  // 6 x 100 = 12 x 50
+    // The 4000 rung in auto is not the range mode; the range mode holds 50 whatever auto runs at.
+    venc_rule_statement(&r, 1, 4000, A, 200 * s);
+    CHECK(!venc_rule_hold_fps(&r));
+    CHECK(venc_rule_statement(&r, 1, 4000, 2, 201 * s) && !r.auto_mode && venc_rule_hold_fps(&r));
+    CHECK(venc_rule_statement(&r, 1, 8000, 0, 202 * s) && !venc_rule_hold_fps(&r));
+  }
   // D44, D46: the range mode's and auto's datagram follows venc's FEC parity:
   // 12 video packets a frame at 50 fps (6 slices in two, a quarter to spare),
   // parity on top. At venc's default 25 % it is now_rungs' size; never under

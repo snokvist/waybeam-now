@@ -19,6 +19,9 @@
 //   sensor-mode set (a persisting set saves venc's running config). A 50
 //   that a set from elsewhere saved, which venc then picked its mode from,
 //   is saved back to venc's own rate and venc restarted (venc_saved_fps).
+// - With --auto-fps 100, auto has no 50 fps hold: venc keeps its own frame
+//   rate (the images' 720p100) at the same datagram, 6 a frame there. A
+//   hold left from the range mode or an earlier run is put back.
 // - In the range mode and auto the datagram follows venc's FEC parity
 //   percent (venc_rule.h, venc_frame_payload), read from venc: a change
 //   there is followed at the next read-back.
@@ -187,7 +190,8 @@ static int venc_saved_fps(const struct sockaddr_in* venc, const venc_mode* m, si
   return ok;
 }
 
-// D44: in the range mode, the sensor mode that holds kVencRangeFps, pinned
+// D44: in the range mode (and auto, unless it runs at 100 fps:
+// venc_rule_hold_fps), the sensor mode that holds kVencRangeFps, pinned
 // when venc runs another, then its frame rate (venc_hold_fps); outside
 // it, the kept video0.fps and then sensor.mode put back. The mode is checked
 // against venc's configured sensor.mode, which a pin sets at once, not its
@@ -197,7 +201,7 @@ static int venc_saved_fps(const struct sockaddr_in* venc, const venc_mode* m, si
 static int venc_hold_mode(const struct sockaddr_in* venc, const venc_rule* r) {
   static int no_mode, no_file;  // logged since last fine
   long conf = -1, kept, kept_fps;
-  const int range = venc_rule_range(r), has = kept_value(mode_file, &kept);
+  const int range = venc_rule_hold_fps(r), has = kept_value(mode_file, &kept);
   const int has_fps = kept_value(fps_file, &kept_fps) && kept_fps != kVencRangeFps;
   char q[32];
   static char b[16384];  // one thread; off the stack
@@ -367,10 +371,13 @@ static pid_t venc_start(int first) {
 
 static void usage(void) {
   fprintf(stderr,
-          "usage: wbn_venc [--fec-auto [--fec-hold-s N]] [--statement @NAME] [--venc ADDR:PORT] [--state DIR]\n"
+          "usage: wbn_venc [--fec-auto [--fec-hold-s N]] [--auto-fps 50|100] [--statement @NAME] [--venc ADDR:PORT]\n"
+          "                [--state DIR]\n"
           "  --fec-auto         venc's FEC follows the link: on while it is down, off once it has been up\n"
           "                     without a break for --fec-hold-s (default: FEC is left as venc has it)\n"
           "  --fec-hold-s N     that hold-off, 1..3600 s (default 10)\n"
+          "  --auto-fps 50|100  auto's frame rate: 50, venc held to it (default), or 100, venc's own rate kept\n"
+          "                     (the same datagram: 12 a frame at 50 fps, 6 at 100)\n"
           "  --statement @NAME  the abstract socket now_link sends its statement to (default " NOW_STATEMENT_SOCKET ")\n"
           "  --venc ADDR:PORT   venc's HTTP API (default 127.0.0.1:80)\n"
           "  --state DIR        where venc's sensor mode and frame rate are kept through the range mode (default " NOW_STATE_DIR ")\n"
@@ -379,7 +386,7 @@ static void usage(void) {
 
 int main(int argc, char** argv) {
   const char *name = NOW_STATEMENT_SOCKET, *venc_arg = "127.0.0.1:80";
-  int fec_auto = 0, hold_given = 0;
+  int fec_auto = 0, hold_given = 0, auto_fps = kVencRangeFps;
   char* end;
   unsigned fec_hold_s = kVencFecHoldS;
   for (int i = 1; i < argc; i++) {
@@ -394,6 +401,11 @@ int main(int argc, char** argv) {
       if (*end || !v || v > 3600) return usage(), 2;
       fec_hold_s = (unsigned)v;
       hold_given = 1;
+    }
+    else if (!strcmp(a, "--auto-fps")) {
+      const char* v = argv[++i];
+      if (strcmp(v, "50") && strcmp(v, "100")) return usage(), 2;
+      auto_fps = atoi(v);
     }
     else if (!strcmp(a, "--statement")) name = argv[++i];
     else if (!strcmp(a, "--venc")) venc_arg = argv[++i];
@@ -422,8 +434,9 @@ int main(int argc, char** argv) {
   }
   venc_rule r;
   venc_rule_init(&r, fec_auto, fec_hold_s);
-  printf("{\"ev\":\"up\",\"statement\":\"%s\",\"venc\":\"%s\",\"fec_auto\":%s,\"fec_hold_s\":%u}\n", name, venc_arg,
-         fec_auto ? "true" : "false", fec_hold_s);
+  r.auto_fps = auto_fps;
+  printf("{\"ev\":\"up\",\"statement\":\"%s\",\"venc\":\"%s\",\"fec_auto\":%s,\"fec_hold_s\":%u,\"auto_fps\":%d}\n", name,
+         venc_arg, fec_auto ? "true" : "false", fec_hold_s, auto_fps);
   fflush(stdout);
 
   uint64_t next = 0;  // when venc is next read back; 0: at once

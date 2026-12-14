@@ -68,4 +68,11 @@ sed -i 's|^FEC=.*|FEC="on"|' "$T/etc/wbn_venc.conf"
 expect "wbn_venc, FEC=on: refused, not started" 0 ""
 sed -i 's|^FEC=.*|FEC="auto"|; s|^ARGS=.*|ARGS="--fec-hold-s 20"|' "$T/etc/wbn_venc.conf"
 expect "wbn_venc, FEC=auto: --fec-auto, then ARGS" 1 "wbn_venc --fec-auto --fec-hold-s 20|"
+# AUTO_FPS (D46): 50, the shipped value and a conf without the line, adds nothing; 100 its option.
+sed -i 's|^AUTO_FPS=.*|AUTO_FPS="100"|' "$T/etc/wbn_venc.conf"
+expect "wbn_venc, AUTO_FPS=100: --auto-fps 100" 1 "wbn_venc --fec-auto --auto-fps 100 --fec-hold-s 20|"
+sed -i 's|^AUTO_FPS=.*|AUTO_FPS="60"|' "$T/etc/wbn_venc.conf"
+expect "wbn_venc, AUTO_FPS=60: refused, not started" 0 ""
+sed -i '/^AUTO_FPS=/d' "$T/etc/wbn_venc.conf"
+expect "wbn_venc, no AUTO_FPS line (an older conf): as 50" 1 "wbn_venc --fec-auto --fec-hold-s 20|"
 exit $fail
