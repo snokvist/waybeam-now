@@ -2546,7 +2546,7 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   | blind | 50 fps, 50 % | 12.46 (5–17) | 5.16 | 934 | 2782 | 7.7 / 12.1 | 209 | 326 | 19 % | 40 % |
 
   - 100 fps arrived as 100.0 fps in every arm; no datagram expired on the host or the chip in any arm, and video waited for the radio 13–87 ms of each second (50 fps: 37–40).
-  - Six a frame is the floor: 36–50 % of 100 fps frames were six, the rest seven to eleven, so 100 fps at 25 % sent 6–10 % more datagrams a second than 50 fps, not the same number.
+  - Six a frame is the floor: 32–54 % of 100 fps frames were six, the rest seven to eleven, so 100 fps at 25 % sent 6–10 % more datagrams a second than 50 fps, not the same number.
   - With the link up nothing was damaged in any arm (0 gaps), and at most 8 blocks a 40 s arm were rebuilt.
 - **FEC under synthetic loss** (the shadow filters; bad frames a minute, damaged or missing):
 
