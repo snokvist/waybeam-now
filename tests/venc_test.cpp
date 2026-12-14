@@ -102,7 +102,8 @@ int main() {
     CHECK(!venc_rule_statement(&r, 1, 6000, 0, 104 * s) && r.bitrate_kbps == 12000 && r.auto_mode);
   }
   // Auto at 100 fps (auto_fps 100): the 50 fps hold is the range mode's
-  // alone; auto's cap, datagram (the same bytes, 6 a frame) and FEC stay.
+  // alone; auto's cap and FEC stay, and the datagram is the size for 10
+  // video packets a 100 fps frame.
   {
     venc_rule r;
     venc_rule_init(&r, 1, kVencFecHoldS);
@@ -115,12 +116,24 @@ int main() {
     for (int g = 0; g < NOW_RUNGS; g++) {
       venc_rule_statement(&r, 1, now_rungs[g].cap_kbps, A, (100 + uint64_t(g)) * s);
       CHECK(!venc_rule_hold_fps(&r) && r.fec == 1 && r.bitrate_kbps == now_rungs[g].cap_kbps);
+      // 0.6 of the 50 fps size: 10 a frame at 100 fps against 12 at 50. The first rung's 500 is under the floor.
+      const int sizes[NOW_RUNGS] = {700, 750, 1000, 1500, 2250};
+      CHECK(venc_rule_payload(&r, 25) == sizes[g]);
+      const int video_a_frame = int(now_rungs[g].cap_kbps) * 1000 / 8 / 100 * 100 / 125;  // bytes, at 25 % parity
+      if (g) CHECK(video_a_frame * 5 / 4 / venc_rule_payload(&r, 25) == 10);
     }
+    CHECK(venc_rule_payload(&r, 0) == 2813 && venc_rule_payload(&r, 50) == 1875);  // rung 5: follows the parity
+    r.bitrate_kbps = 6000;
+    CHECK(venc_rule_payload(&r, 33) == 705 && venc_rule_payload(&r, 50) == 700);  // rung 2 at 50 %: 625, the floor
+    r.auto_fps = kVencRangeFps;
+    CHECK(venc_rule_payload(&r, 25) == 1250);  // at 50 fps: venc_payload's
+    r.auto_fps = 100;
     // The 4000 rung in auto is not the range mode; the range mode holds 50 whatever auto runs at.
     venc_rule_statement(&r, 1, 4000, A, 200 * s);
     CHECK(!venc_rule_hold_fps(&r));
     CHECK(venc_rule_statement(&r, 1, 4000, 2, 201 * s) && !r.auto_mode && venc_rule_hold_fps(&r));
-    CHECK(venc_rule_statement(&r, 1, 8000, 0, 202 * s) && !venc_rule_hold_fps(&r));
+    CHECK(venc_rule_payload(&r, 25) == 833);  // the range mode: its own size, whatever auto runs at
+    CHECK(venc_rule_statement(&r, 1, 8000, 0, 202 * s) && !venc_rule_hold_fps(&r) && venc_rule_payload(&r, 25) == 1400);
   }
   // D44, D46: the range mode's and auto's datagram follows venc's FEC parity:
   // 12 video packets a frame at 50 fps (6 slices in two, a quarter to spare),

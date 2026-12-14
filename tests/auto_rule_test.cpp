@@ -391,5 +391,39 @@ int main() {
     while (r.rung() < 3 && windows < 100) r.on_window(kClean, t += 300), windows++;
     CHECK(r.rung() == 3 && windows == 1 + 3 * (1 + AutoRule::kProbeWindows));  // settle, then 4 a rung: 3.9 s
   }
+  // A floor (AutoRule(floor), auto at 100 fps): the rule starts on it and
+  // never goes below it. A severe window and the link going down step to
+  // it; on it a bad window steps nowhere; the climb and the probe are as
+  // from the lowest rung; a fast return needs a drop of two rungs to it.
+  {
+    AutoRule r(1);
+    uint64_t t = 1000;
+    CHECK(r.floor() == 1 && r.rung() == 1 && !r.probing() && !r.cut_short(kDown));
+    CHECK(feed(r, &t, kSevere, 3) == 1 && feed(r, &t, kLossy, 3) == 1 && feed(r, &t, kDown, 3) == 1);
+    CHECK(r.why() == AutoWhy::None && r.return_rung(t) == 0);  // nothing stepped
+    CHECK(until_probe(r, &t, kClean, 100) == kUp && r.rung() == 1 && r.cut_short(kDown));  // a probe on the floor ends with the link
+    CHECK(feed(r, &t, kClean, AutoRule::kProbeWindows) == 2);
+    CHECK(feed(r, &t, kLossy, 1) == 1 && r.why() == AutoWhy::Loss);  // one rung down, to the floor
+    climb(r, &t, 2), hold(r, &t);
+    CHECK(feed(r, &t, kSevere, 1) == 1 && r.why() == AutoWhy::SevereLoss && r.return_rung(t) == 0);  // one rung: no blip
+    climb(r, &t, 4), hold(r, &t);
+    CHECK(r.cut_short(kDown) && feed(r, &t, kDown, 1) == 1 && r.why() == AutoWhy::LinkDown && r.return_rung(t) == 4);
+    int windows = 0;
+    while (r.rung() < 4 && windows < 100) r.on_window(kClean, t += 300), windows++;
+    CHECK(r.rung() == 4 && windows == 1 + 3 * (1 + AutoRule::kProbeWindows));  // the fast return, from the floor
+    hold(r, &t);
+    CHECK(feed(r, &t, kSevere, 1) == 1 && r.return_rung(t) == 3);  // a blip again within kReturnMs: one rung below
+    feed(r, &t, kClean, 1);  // the settle window
+    for (int i = 0; i < 200 && r.rung() < 3; i++) r.on_window(kClean, t += W);
+    hold(r, &t);
+    CHECK(r.rung() == 3 && feed(r, &t, kSevere, 1) == 1 && r.return_rung(t) == 2);
+    for (int i = 0; i < 200 && r.rung() < 2; i++) r.on_window(kClean, t += W);
+    hold(r, &t);
+    CHECK(r.rung() == 2 && feed(r, &t, kSevere, 1) == 1 && r.return_rung(t) == 0);  // bounded at the floor
+    CHECK(feed(r, &t, kClean, 400) == NOW_RUNGS - 1);  // and up to the top again
+    CHECK(AutoRule(NOW_RUNGS).floor() == 0 && AutoRule(NOW_RUNGS - 1).rung() == NOW_RUNGS - 1);
+    AutoRule top(NOW_RUNGS - 1);  // the floor on the top rung: nothing to probe, nowhere to step
+    CHECK(feed(top, &t, kClean, 50) == NOW_RUNGS - 1 && !top.probing() && feed(top, &t, kSevere, 2) == NOW_RUNGS - 1);
+  }
   return check_done("auto_rule");
 }

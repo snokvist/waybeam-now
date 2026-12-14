@@ -144,6 +144,8 @@ int main() {
   CHECK(refused({"--role", "1", "--ear", "fd:4"}));
   CHECK(!refused({"--role", "1", "--home", "4"}));  // D45: an older conf's --home still starts (ignored)
   CHECK(!refused({"--role", "1", "--no-stbc"}));  // D26
+  for (const char* p : {"0", "6", "2x", ""}) CHECK(refused({"--role", "0", "--auto-floor", p}));  // D46: a rung, 1..5
+  CHECK(!refused({"--role", "0", "--auto-floor", "2"}) && !refused({"--role", "1", "--auto-floor", "5"}));
   CHECK(open_fds() == fds);
   unlink(psk.c_str());
   rmdir(dir);

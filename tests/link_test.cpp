@@ -113,7 +113,8 @@ struct Air {
       // D23, D39, D44, D45: blind at the mode's video floor; up at the mode's video rate (D46: auto's rung's).
       const Mode& m = kModes[a->mode()];
       const uint8_t up_mcs = a->mode() == NOW_MODE_AUTO ? now_rungs[a->rung()].mcs : m.video;
-      if (h.stream == Stream::Video) video_not_mode += h.mcs != (h.blind ? m.video_floor : up_mcs);
+      const uint8_t blind_mcs = a->mode() == NOW_MODE_AUTO ? now_rungs[a->auto_floor()].mcs : m.video_floor;
+      if (h.stream == Stream::Video) video_not_mode += h.mcs != (h.blind ? blind_mcs : up_mcs);
       else control_not_floor += h.mcs != m.floor;
       to_b(h.mpdu, true);
       if (handover_every > 1) break;  // one frame per slot on a limited air
@@ -556,6 +557,35 @@ int main() {
     CHECK(au.a->set_mode(1) && !au.a->set_rung(2) && au.a->video_mcs() == 4 && au.a->cap_kbps() == 12000);
     CHECK(au.a->set_mode(NOW_MODE_AUTO) && au.a->rung() == 0 && au.a->cap_kbps() == 4000);
     CHECK(au.a->set_rung(0, true) && au.a->set_mode(1) && au.a->set_mode(NOW_MODE_AUTO) && !au.a->probing());
+  }
+  // D46, auto with a floor (LinkConfig::auto_floor, auto at 100 fps): auto
+  // starts on it and comes back to it, no rung below it is taken, and blind
+  // video goes at its MCS; control stays at MCS1, and the other modes are as
+  // they were.
+  {
+    LinkConfig c = cfg(0, 0xA1, NOW_MODE_AUTO);
+    c.auto_floor = 1;
+    Air au;
+    au.a = std::make_unique<Link>(c);
+    CHECK(au.a->auto_floor() == 1 && au.a->rung() == 1 && au.a->video_mcs() == 2 && au.a->cap_kbps() == 6000 && au.a->floor_mcs() == 1);
+    au.run(1000, 2, 100);
+    CHECK(au.stmt.link_up && au.stmt.capacity_kbps == 6000);
+    CHECK(!au.a->set_rung(0) && !au.a->set_rung(0, true) && au.a->rung() == 1 && !au.a->probing());
+    CHECK(au.a->set_rung(1, true) && au.a->video_mcs() == 3 && au.a->cap_kbps() == 6000);
+    CHECK(au.a->set_rung(4) && au.a->set_rung(1));
+    au.b_to_a = false;  // down: blind at the floor's MCS2, its cap stated
+    au.run(3000, 2, 100);
+    CHECK(!au.stmt.link_up && au.blind > 500 && au.stmt.capacity_kbps == 6000);
+    CHECK(au.video_not_mode == 0 && au.control_not_floor == 0 && au.up_not_cap == 0 && au.blind_wrong == 0);
+    CHECK(au.a->set_mode(2) && au.a->video_mcs() == 1 && au.a->cap_kbps() == 4000);  // the range mode: MCS1 still
+    au.run(500, 2, 100);
+    CHECK(au.video_not_mode == 0);  // and its blind video at MCS1
+    CHECK(au.a->set_mode(NOW_MODE_AUTO) && au.a->rung() == 1 && au.a->cap_kbps() == 6000);
+    c.auto_floor = NOW_RUNGS;  // not a rung: no floor
+    CHECK(Link(c).auto_floor() == 0 && Link(c).rung() == 0);
+    c.auto_floor = NOW_RUNGS - 1;  // the top rung: nothing to probe
+    Link top(c);
+    CHECK(top.rung() == NOW_RUNGS - 1 && top.video_mcs() == 5 && !top.set_rung(NOW_RUNGS - 1, true) && !top.set_rung(3));
   }
   // The ground's MODE command: repeated like a JUMP, never delivered as
   // control; the camera takes the first copy, and its link headers then tell

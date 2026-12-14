@@ -98,6 +98,7 @@ struct Opts {
   uint16_t tun_udp = 0;    // D38: the tunnel's UDP on this local port, without wbn0 (ground)
   std::string ear;         // D35: a second adapter that only receives (ground)
   bool retired_home = false;  // D45: --home given; ignored so an older conf still starts
+  uint8_t auto_floor = 0;     // D46: auto's lowest rung, an index into now_rungs (--auto-floor N is N - 1)
 };
 
 // D29: a PSK file is 32 hex digits (optionally a trailing newline), readable
@@ -163,6 +164,9 @@ void usage() {
                "  --no-stbc            no STBC (D26), for a board whose second TX chain sends badly\n"
                "  --tx-report N        a chip TX report on every Nth frame, the health report's airings\n"
                "                       and chip-drop sensor (default 8; 0 = off)\n"
+               "  --auto-floor N       camera: auto's lowest rung, 1..5 (default 1, MCS1 and 4000 kbit/s). Auto\n"
+               "                       never runs a rung below it, and blind video goes at its MCS on its\n"
+               "                       cap; 2 is auto at 100 fps (wbn_venc --auto-fps 100)\n"
                "  --mute               bench only: answer no ACKs and send no receipts, so the peer's\n"
                "                       link stays down and its video arrives blind (D23); still delivers\n"
                "  --mute-usr1          bench only: SIGUSR1 turns this end's receipts off, the next one on\n"
@@ -212,6 +216,12 @@ bool parse(int argc, char** argv, Opts* o) {
       const long port = std::strtol(v, &end, 10);
       if (end == v || *end || port < 1 || port > 65535) return false;
       o->tun_udp = uint16_t(port);
+    }
+    else if (a == "--auto-floor" && (v = val())) {
+      char* end = nullptr;
+      const long n = std::strtol(v, &end, 10);
+      if (end == v || *end || n < 1 || n > NOW_RUNGS) return false;
+      o->auto_floor = uint8_t(n - 1);
     }
     else if (a == "--no-stbc") o->stbc = false;
     else if (a == "--mute") o->mute = true;
@@ -311,7 +321,7 @@ struct State {
   uint64_t last_rcpt_us = 0;
   uint64_t sec_rcpt_gap_max_us = 0, sec_rcpt_tx_gap_max_us = 0;
   uint64_t sec_video_wait_max_ms = 0, sec_video_send_max_us = 0;  // queue wait and send() call, video only
-  explicit State(const LinkConfig& c) : link(c) {}
+  explicit State(const LinkConfig& c) : link(c), auto_rule(c.auto_floor) {}
 };
 
 // Closes an fd on every return (D38: now_link_run may run again in-process).
@@ -575,17 +585,19 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   const uint32_t epoch = draw_epoch();
   lines.print("{\"ev\":\"up\",\"chip\":\"%s\",\"adapter\":\"%s\",\"role\":%u,\"link_id\":\"%04x\",\"channel\":%u,"
               "\"stbc\":%s,\"mute\":%s,\"txpwr_qdb\":%d,\"qlen\":%d,\"state\":\"%s\",\"id_from\":\"%s\","
-              "\"id_saved\":%s,\"retry\":%u,\"ear\":\"%s\"%s}\n",
+              "\"id_saved\":%s,\"retry\":%u,\"ear\":\"%s\"%s%s}\n",
               ad->chip_name(), format_adapter_spec(spec).c_str(), o.role, o.link_id, o.channel,
               ad->stbc() ? "true" : "false", o.mute ? "true" : "false", o.txpwr_qdb.value_or(0), qlen, o.state.c_str(),
               id_from, id_saved ? "true" : "false", o.retry, ear ? format_adapter_spec(ear_spec).c_str() : "",
-              o.role == 0 ? (",\"cap\":" + mode_json(o.mode)).c_str() : "");  // D39: a camera's mode
+              o.role == 0 ? (",\"cap\":" + mode_json(o.mode)).c_str() : "",  // D39: a camera's mode
+              o.role == 0 && o.auto_floor ? (",\"auto_floor\":" + std::to_string(o.auto_floor + 1)).c_str() : "");  // D46
 
   LinkConfig lc;
   lc.link_id = o.link_id;
   lc.role = o.role;
   lc.epoch = epoch;
   lc.mode = o.mode;
+  lc.auto_floor = o.role == 0 ? o.auto_floor : 0;
   lc.psk = psk;
   lc.ctl_nonce = draw_epoch();  // random, never 0 (D29)
   State st(lc);
@@ -1113,7 +1125,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     AutoTick out;
     const uint64_t c[5] = {st.judged_delivered, st.judged_lost, st.judged_retried, st.sent[0] + st.sent[1], st.rcpt_heard};  // RC is never judged
     if (o.role != 0 || st.link.mode() != NOW_MODE_AUTO) {  // the window starts again with auto
-      st.auto_rule = AutoRule{};
+      st.auto_rule = AutoRule{st.link.auto_floor()};
       st.auto_ms = now_ms;
       std::copy(c, c + 5, st.auto_from);
       return out;
@@ -1121,7 +1133,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     // Out of auto and back between two ticks: the link starts again on its
     // lowest rung (set_mode), and so does the rule.
     if (st.auto_rule.rung() != st.link.rung() || st.auto_rule.probing() != st.link.probing()) {
-      st.auto_rule = AutoRule{};
+      st.auto_rule = AutoRule{st.link.auto_floor()};
       out.reset = true;
     }
     AutoWindow& w = out.w;

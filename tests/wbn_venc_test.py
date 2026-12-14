@@ -403,8 +403,10 @@ def main():
               sets[n:].index("video0.fps=30") < sets[n:].index("SET sensor.mode=-1"))
         MODES[:], pick[0], venc["video0.fps"], venc["sensor.mode"] = cv610, None, 94, -1
         # Auto at 100 fps (--auto-fps 100): no 50 fps hold in auto, so venc's
-        # own mode stays, and a pin left by an auto at 50 is put back; the
-        # datagram and FEC are auto's all the same. The range mode still pins.
+        # own mode stays, and a pin left by an auto at 50 is put back; FEC is
+        # auto's all the same, and the datagram the size for 10 a 100 fps
+        # frame (1000 bytes on the 8000 rung, not 1667). The range mode still
+        # pins.
         check("auto at 50 (the default): pinned", until(lambda: statement_auto(1, 8000) or venc["sensor.mode"] == 6))
         p.terminate()
         p.wait(timeout=5)
@@ -417,8 +419,8 @@ def main():
         while time.time() < end:
             statement_auto(1, 12000 if time.time() + 0.7 < end else 8000)  # a rung step forces a sync
             time.sleep(0.1)
-        check("auto at 100: never pinned, auto's datagram and FEC",
-              until(lambda: statement_auto(1, 8000) or venc["outgoing.max_payload_size"] == 1667) and
+        check("auto at 100: never pinned, the datagram for 10 a frame, auto's FEC",
+              until(lambda: statement_auto(1, 8000) or venc["outgoing.max_payload_size"] == 1000) and
               venc["sensor.mode"] == -1 and venc["outgoing.fec"] is True and venc["video0.bitrate"] == 8000 and
               not any("sensor.mode=6" in x for x in sets[n:]))
         check("auto at 100, then the range mode: pinned to 50",
@@ -441,9 +443,9 @@ def main():
         p.terminate()
         p.wait(timeout=5)
         p = start("--auto-fps", "100")
-        check("Star6E auto at 100, a live 50 left from auto at 50: 100 back, the file gone, still auto's datagram",
+        check("Star6E auto at 100, a live 50 left from auto at 50: 100 back, the file gone, the datagram for 10 a frame",
               until(lambda: statement_auto(1, 8000) or (venc["video0.fps"] == 100 and not os.path.exists(kept_fps))) and
-              until(lambda: statement_auto(1, 8000) or venc["outgoing.max_payload_size"] == 1667))
+              until(lambda: statement_auto(1, 8000) or venc["outgoing.max_payload_size"] == 1000))
         n = len(sets)
         end = time.time() + 1.5
         while time.time() < end:

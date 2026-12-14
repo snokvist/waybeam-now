@@ -29,6 +29,10 @@
 //   100 ms tick (cut_short): a rate that fails costs pictures.
 // - Link down: the lowest rung, at once (cut_short). Blind video goes at MCS1 in auto (D23), and
 //   only the lowest rung's cap fits it; the climb starts again from there.
+// - The lowest rung is the first unless the rule is made with a floor
+//   (AutoRule(floor), auto at 100 fps: the rungs below it are never run, and
+//   blind video goes at the floor's MCS, Link::blind_mcs). Everything said of
+//   the lowest rung here is said of the floor.
 // - A fast return after a blip: a drop of two rungs or more (severe, or the
 //   link going down) remembers the rung that had held (an up-step still on
 //   probation has not), and the climb back up to it waits one clean window
@@ -95,7 +99,11 @@ class AutoRule {
   static constexpr uint64_t kUpCleanMs = 2000, kUpProbeMs = 2000, kHoldoffMaxMs = 10000;  // flights are 3-6 min
   static constexpr uint64_t kReturnMs = 10000;  // the fast return lapses this long after the latest blip
 
+  // `floor`: the lowest rung, an index into now_rungs (one that is no rung counts as 0).
+  explicit AutoRule(uint8_t floor = 0) : floor_(floor < NOW_RUNGS ? floor : 0), rung_(floor_) {}
+
   uint8_t rung() const { return rung_; }
+  uint8_t floor() const { return floor_; }
   bool probing() const { return probe_; }  // video at rung() + 1's MCS, on rung()'s cap
   uint64_t holdoff_ms() const { return holdoff_ms_; }
   AutoWhy why() const { return why_; }  // of the last change
@@ -104,7 +112,9 @@ class AutoRule {
 
   // Whether to end the window now, short of kWindowMs: the link went down
   // above the lowest rung, or a probe's window is severe already.
-  bool cut_short(const AutoWindow& w) const { return (!w.up && (rung_ || probe_)) || (probe_ && judged(w) && severe(w)); }
+  bool cut_short(const AutoWindow& w) const {
+    return (!w.up && (rung_ > floor_ || probe_)) || (probe_ && judged(w) && severe(w));
+  }
 
   // The window that ends at now_ms (it began at the last call's); the rung to
   // run from now on, and probing() whether to probe the next one's MCS.
@@ -112,9 +122,9 @@ class AutoRule {
     const uint64_t start = last_ms_ ? last_ms_ : now_ms > kWindowMs ? now_ms - kWindowMs : 0;
     last_ms_ = now_ms;
     if (!w.up) {
-      if (rung_ || probe_) {
+      if (rung_ > floor_ || probe_) {
         why_ = AutoWhy::LinkDown;
-        step_down(0, now_ms);
+        step_down(floor_, now_ms);
       }
       clean_since_ms_ = 0;
       up_ms_ = 0;  // the up-step, if on probation, is undone already
@@ -148,14 +158,14 @@ class AutoRule {
     }
     if (bad) {
       clean_since_ms_ = 0;
-      if (rung_) {  // a step down: on the lowest rung, the hold-off stays
+      if (rung_ > floor_) {  // a step down: on the lowest rung, the hold-off stays
         holdoff_ms_ = on_probation(now_ms) ? std::min(holdoff_ms_ * 2, kHoldoffMaxMs) : kUpCleanMs;
         why_ = blind(w)                                     ? AutoWhy::Blind
                : over(w.lost, sent(w), kLossSeverePermille) ? AutoWhy::SevereLoss
                : sev                                        ? AutoWhy::SevereRetry
                : over(w.lost, sent(w), kLossDownPermille)   ? AutoWhy::Loss
                                                             : AutoWhy::Retry;
-        step_down(sev ? 0 : rung_ - 1, now_ms);
+        step_down(sev ? floor_ : rung_ - 1, now_ms);
       }
       up_ms_ = 0;
       return rung_;
@@ -196,7 +206,7 @@ class AutoRule {
   }
 
   bool returning(uint64_t now_ms) const { return rung_ < ret_rung_ && now_ms - ret_ms_ < kReturnMs; }
-  // The last up-step is still on probation (up_ms_ != 0 implies rung_ >= 1).
+  // The last up-step is still on probation (up_ms_ != 0 implies rung_ > floor_).
   // Only a clean window clears up_ms_, so it can outlive the probation: its time decides.
   bool on_probation(uint64_t now_ms) const { return up_ms_ && now_ms - up_ms_ < kUpProbeMs; }
 
@@ -208,7 +218,7 @@ class AutoRule {
     if (rung_ - to >= 2) {
       const uint8_t held = on_probation(now_ms) ? rung_ - 1 : rung_;
       const bool recent = ret_ms_ && now_ms - ret_ms_ < kReturnMs;
-      ret_rung_ = recent ? std::min<uint8_t>(held, ret_rung_ ? ret_rung_ - 1 : 0) : held;
+      ret_rung_ = recent ? std::min<uint8_t>(held, ret_rung_ > floor_ ? ret_rung_ - 1 : floor_) : held;
       ret_ms_ = now_ms;
     } else {
       ret_rung_ = std::min(ret_rung_, to);
@@ -216,6 +226,7 @@ class AutoRule {
     down(to);
   }
 
+  uint8_t floor_ = 0;            // the lowest rung
   uint8_t rung_ = 0;
   bool probe_ = false;
   int probe_ok_ = 0;             // the probe's passing windows so far

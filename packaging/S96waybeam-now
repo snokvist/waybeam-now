@@ -2,6 +2,9 @@
 # waybeam-now's now_link at boot (docs/DISTRIBUTION.md §4-5), after S95waybeam.
 #
 # - Loads tun for --tun (a module on CV610).
+# - A camera whose wbn_venc.conf says AUTO_FPS="100" runs with --auto-floor 2,
+#   ahead of ARGS: auto at 100 fps has no MCS1 rung, and its blind video goes
+#   at MCS2 (D46). The setting is wbn_venc's; both services read it at start.
 # - Refuses while /etc/waybeam-now/now_link.conf names no adapter, and while
 #   another radio owner runs (waybeam_hub with its in-process link).
 # - Restarts now_link after it exits (an adapter that drops off USB ends it,
@@ -13,6 +16,7 @@
 #   it never escalates. A now_link still running is reported and stop exits 1.
 
 CONF=/etc/waybeam-now/now_link.conf
+VENC_CONF=/etc/waybeam-now/wbn_venc.conf
 DAEMON=/usr/bin/now_link
 LOG=/tmp/now_link.log
 STOPFLAG=/tmp/now_link.stop
@@ -34,14 +38,17 @@ start() {
 		return 0
 	fi
 	modprobe tun 2>/dev/null
+	FLOOR=
+	# shellcheck source=/dev/null
+	[ "$ROLE" = 0 ] && [ "$( (AUTO_FPS=; [ -f "$VENC_CONF" ] && . "$VENC_CONF"; echo "$AUTO_FPS") )" = 100 ] && FLOOR="--auto-floor 2"
 	printf "Starting now_link: "
 	rm -f "$STOPFLAG"
 	(
 		while [ ! -f "$STOPFLAG" ]; do
 			[ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 65536 ] && tail -c 16384 "$LOG" > "$LOG.1" && mv "$LOG.1" "$LOG"
 			t0=$(date +%s)
-			# shellcheck disable=SC2086 # ARGS is a list of options
-			"$DAEMON" --adapter "$ADAPTER" --role "$ROLE" --txpwr-qdb "$TXPWR_QDB" $ARGS > /dev/null 2>> "$LOG"
+			# shellcheck disable=SC2086 # FLOOR and ARGS are lists of options
+			"$DAEMON" --adapter "$ADAPTER" --role "$ROLE" --txpwr-qdb "$TXPWR_QDB" $FLOOR $ARGS > /dev/null 2>> "$LOG"
 			echo "$(date) now_link exited $?" >> "$LOG"
 			# Restart at once after a long run (video is black meanwhile); 2 s after a short one, so it can't spin.
 			d=2; [ $(($(date +%s) - t0)) -ge 10 ] && d=0.2

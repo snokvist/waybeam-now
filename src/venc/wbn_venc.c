@@ -20,8 +20,9 @@
 //   that a set from elsewhere saved, which venc then picked its mode from,
 //   is saved back to venc's own rate and venc restarted (venc_saved_fps).
 // - With --auto-fps 100, auto has no 50 fps hold: venc keeps its own frame
-//   rate (the images' 720p100) at the same datagram, 6 a frame there. A
-//   hold left from the range mode or an earlier run is put back.
+//   rate (the images' 720p100), with the datagram that cuts a 100 fps frame
+//   into 10 (venc_rule_payload). A hold left from the range mode or an
+//   earlier run is put back. now_link runs with --auto-floor 2 beside it.
 // - In the range mode and auto the datagram follows venc's FEC parity
 //   percent (venc_rule.h, venc_frame_payload), read from venc: a change
 //   there is followed at the next read-back.
@@ -272,7 +273,7 @@ static int venc_sync(const struct sockaddr_in* venc, const venc_rule* r) {
     if (got < 0) return -1;
     if (!got) pct = kVencFecPctDefault;
   }
-  const int want_payload = venc_payload(r->bitrate_kbps, r->auto_mode, (unsigned)pct);
+  const int want_payload = venc_rule_payload(r, (unsigned)pct);
   // The payload first: venc applies one write's fields in the order given,
   // and works the encoder's share of a bitrate out from the payload size in
   // force when the bitrate lands.
@@ -377,6 +378,7 @@ static void usage(void) {
           "                     without a break for --fec-hold-s (default: FEC is left as venc has it)\n"
           "  --fec-hold-s N     that hold-off, 1..3600 s (default 10)\n"
           "  --auto-fps 50|100  auto's frame rate: 50, venc held to it (default), or 100, venc's own rate kept\n"
+          "                     and the datagram sized for 10 a frame (with now_link --auto-floor 2)\n"
           "                     (the same datagram: 12 a frame at 50 fps, 6 at 100)\n"
           "  --statement @NAME  the abstract socket now_link sends its statement to (default " NOW_STATEMENT_SOCKET ")\n"
           "  --venc ADDR:PORT   venc's HTTP API (default 127.0.0.1:80)\n"

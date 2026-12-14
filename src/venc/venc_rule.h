@@ -25,10 +25,14 @@
 //   always on and the 50 fps hold (a sensor-mode pin, or a live video0.fps
 //   on a range mode) kept, as in the range mode, for the whole of auto.
 // - Auto at 100 fps (auto_fps 100, wbn_venc --auto-fps 100): the same
-//   bitrate, datagram and FEC, and no 50 fps hold: venc keeps its own frame
-//   rate (the images' 720p100), and a hold left from before is put back.
-//   The datagram is the same bytes because it is sized by the second: 600
-//   video datagrams, 12 a frame at 50 fps and 6 at 100 (one a slice).
+//   bitrate and FEC, and no 50 fps hold: venc keeps its own frame rate (the
+//   images' 720p100), and a hold left from before is put back. The datagram
+//   is the size that cuts a 100 fps frame into kVencAuto100Pkts video
+//   packets (venc_rule_payload): 0.6 of the 50 fps size, 1000 video
+//   datagrams a second, so 25 % parity is 2 to 3 datagrams a frame (BENCH
+//   2026-12-14: at the 50 fps size it is 6 a frame and 1.3). It goes with
+//   now_link --auto-floor 2: on the first rung that size is under the floor
+//   (500 bytes), and the 700 it gets is 7 a frame.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -42,6 +46,8 @@ extern "C" {
 #endif
 
 enum { kVencFecHoldS = 10 /* ARCHITECTURE §9 */, kVencRangeFps = 50 /* D44 */ };
+// Auto at 100 fps: its frame rate, and the video packets a frame its datagram is sized for.
+enum { kVencAuto100Fps = 100, kVencAuto100Pkts = 10 };
 
 // The range mode's and auto's datagram (D44, D46). kVencPayloadFloor: below it a datagram's fixed air
 // cost (preamble, ACK, backoff) outweighs its bytes. kVencPayloadMax: venc's
@@ -58,16 +64,20 @@ static inline const now_rung* venc_rung(uint32_t cap_kbps) {
 
 // The range mode's and auto's datagram for a cap: 12 video packets a frame at
 // kVencRangeFps, each of venc's 6 slices in two, with a quarter to spare for
-// a slice that grows (at 100 fps the same size is 6 a frame, a slice each). FEC parity counts inside the cap, so the video is
+// a slice that grows. FEC parity counts inside the cap, so the video is
 // cap / (1 + p), p venc's parity percent (0 with FEC off): the size is
 // cap / fps / 8 x 1.25 / (12 (1 + p)), rounded, within kVencPayloadFloor..
 // kVencPayloadMax. At p = 25 it is an auto rung's now_rungs size (833 bytes
 // at the range mode's 4000). Parity goes on top: about 12 + 12p datagrams a
-// frame (15 at 25 %).
-static inline int venc_frame_payload(uint32_t cap_kbps, unsigned fec_pct) {
-  const uint64_t den = 8ull * kVencRangeFps * 12 * (100 + fec_pct);
+// frame (15 at 25 %). venc_frame_payload_at: the same for `pkts` video
+// packets a frame at `fps`.
+static inline int venc_frame_payload_at(uint32_t cap_kbps, unsigned fec_pct, unsigned fps, unsigned pkts) {
+  const uint64_t den = 8ull * fps * pkts * (100 + fec_pct);
   const uint64_t size = ((uint64_t)cap_kbps * 1000 * 125 + den / 2) / den;
   return size < kVencPayloadFloor ? kVencPayloadFloor : size > kVencPayloadMax ? kVencPayloadMax : (int)size;
+}
+static inline int venc_frame_payload(uint32_t cap_kbps, unsigned fec_pct) {
+  return venc_frame_payload_at(cap_kbps, fec_pct, kVencRangeFps, 12);
 }
 
 // The standard datagram for this bitrate: in auto (a rung's cap) and the
@@ -104,6 +114,14 @@ static inline int venc_rule_range(const venc_rule* r) { return r->auto_mode || r
 // venc is held at kVencRangeFps: the range mode, and auto unless it runs at 100 fps.
 static inline int venc_rule_hold_fps(const venc_rule* r) {
   return r->auto_mode ? r->auto_fps == kVencRangeFps : r->bitrate_kbps == NOW_CAP_4_KBPS;
+}
+
+// The datagram the rule wants at `fec_pct`: venc_payload's, but on a rung of auto at 100 fps the size for
+// kVencAuto100Pkts video packets a 100 fps frame.
+static inline int venc_rule_payload(const venc_rule* r, unsigned fec_pct) {
+  if (r->auto_mode && r->auto_fps == kVencAuto100Fps && venc_rung(r->bitrate_kbps))
+    return venc_frame_payload_at(r->bitrate_kbps, fec_pct, kVencAuto100Fps, kVencAuto100Pkts);
+  return venc_payload(r->bitrate_kbps, r->auto_mode, fec_pct);
 }
 
 // A statement received at now_us; `mode`, the link's (NOW_MODE_UNKNOWN from a
