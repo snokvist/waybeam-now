@@ -491,6 +491,18 @@ def main():
                                                    not os.path.exists(kept_fps) and
                                                    not os.path.exists(kept_pct)), 8.0) and
               venc["video0.fps"] == 100 and venc["outgoing.fec_percent"] == 25 and saved.get("video0.fps") == 100)
+        # Review: venc's own mode 4 (top 120) holds 60 live with no pin, and has
+        # no 50; AUTO 50 then leaves venc's own rate, not AUTO 60's live 60.
+        pick[0], venc["video0.fps"] = 4, 120
+        n = len(sets)
+        check("Star6E on 3..120, AUTO 60: 60 live, no pin, venc's own 120 kept",
+              until(lambda: statement_auto60(1, 8000) or venc["video0.fps"] == 60, 8.0) and
+              venc["sensor.mode"] == -1 and open(kept_fps).read().strip() == "120")
+        check("then AUTO 50, which mode 4 does not hold: venc's own 120 back, the file gone, no pin",
+              until(lambda: statement_auto(1, 8000) or (venc["video0.fps"] == 120 and not os.path.exists(kept_fps)), 8.0) and
+              not any("sensor.mode" in x for x in sets[n:]))
+        until(lambda: statement(1, 8000) or venc["outgoing.max_payload_size"] == 1400)
+        pick[0], venc["video0.fps"] = 3, 100
         # A venc without outgoing.fecPercent: AUTO 60 leaves the parity alone (and keeps no file); counted
         # as 25 %, its datagram on the 8000 rung is 2778.
         del venc["outgoing.fec_percent"]

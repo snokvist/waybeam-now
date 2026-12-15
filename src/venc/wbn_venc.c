@@ -258,7 +258,7 @@ static int venc_hold_mode(const struct sockaddr_in* venc, const venc_rule* r) {
   }
   if (want < 0 && !no_mode) fprintf(stderr, "wbn_venc: venc has no sensor mode for %d fps beside mode %d: left as it is\n", hold, from);
   no_mode = want < 0;
-  if (want < 0) return 1;
+  if (want < 0) return venc_hold_fps(venc, NULL, 0);  // venc's own stands: not the other auto's live rate either
   const venc_mode* run = NULL;
   for (size_t i = 0; i < n; i++)
     if (m[i].index == want) run = &m[i];
