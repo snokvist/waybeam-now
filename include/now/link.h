@@ -55,13 +55,12 @@ struct Mode {
 // D46: an auto mode (now_mode_auto) has no cap or video rate of its own:
 // they are its rung's (now_rungs). Its floor, for receipts, control and
 // commands, is MCS1 as in the range mode; its video floor (blind video) is
-// its lowest rung's MCS: MCS1 in AUTO 50, MCS2 in AUTO 100, whose rungs
-// start at the second (now_auto_floor).
+// its lowest rung's MCS (now_auto_floor): MCS1 in both autos.
 inline constexpr Mode kModes[] = {{NOW_CAP_8_KBPS, 2, 2, 4},
                                   {NOW_CAP_12_KBPS, 2, 3, 4},
                                   {NOW_CAP_4_KBPS, 1, 1, 1},
                                   {0, 1, 1, 1},
-                                  {0, 1, 2, 2}};  // the caps also in packaging/www (settings, dashboard.html) and in ground apps' mode lists
+                                  {0, 1, 1, 1}};  // the caps also in packaging/www (settings, dashboard.html) and in ground apps' mode lists
 inline constexpr uint8_t kNumModes = std::size(kModes);
 static_assert(NOW_MODE_AUTO100 == kNumModes - 1);  // an auto's video floor is its lowest rung's MCS: link_test
 
@@ -146,7 +145,7 @@ class Link {
   }
   uint8_t rung() const { return rung_; }
   bool probing() const { return probe_; }
-  // The mode's lowest rung (now_auto_floor): 1 in AUTO 100, else 0.
+  // The mode's lowest rung (now_auto_floor).
   uint8_t auto_floor() const { return now_auto_floor(mode_); }
   // The cap of the mode in the peer's last link header, a camera's; 0 before
   // any frame of it, or for a mode this build has not. Untagged, like video

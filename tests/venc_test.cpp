@@ -128,6 +128,9 @@ int main() {
     CHECK(venc_rule_payload(&r, 0) == kVencPayloadMax && venc_rule_payload(&r, 50) == 3125);  // rung 5: follows the parity
     r.bitrate_kbps = 6000;
     CHECK(venc_rule_payload(&r, 33) == 1175 && venc_rule_payload(&r, 50) == 1042);  // rung 2
+    r.bitrate_kbps = 4000;
+    CHECK(venc_rule_payload(&r, 33) == 783 && venc_rule_payload(&r, 33) >= kVencPayloadFloor);  // rung 1: over the floor at 6 a frame
+    r.bitrate_kbps = 6000;
     CHECK(venc_rule_fec_pct(&r) == kVencAuto100FecPct && venc_rule_payload(&r, kVencAuto100FecPct) == 1175);  // 33 % (2026-12-15)
     {
       // The datagram budget (kVencMaxDatagramsPerS) on every rung of both autos, with venc's packing:
@@ -142,11 +145,11 @@ int main() {
       for (int g = 0; g < NOW_RUNGS; g++) {
         const uint32_t cap = now_rungs[g].cap_kbps;
         CHECK(per_s(cap, kVencFecPctDefault, kVencRangeFps, venc_frame_payload(cap, kVencFecPctDefault)) <= double(kVencMaxDatagramsPerS));
-        if (g < now_auto_floor(NOW_MODE_AUTO100)) continue;
         const int p = venc_frame_payload_at(cap, kVencAuto100FecPct, kVencAuto100Fps, kVencAuto100Pkts);
         CHECK(per_s(cap, kVencAuto100FecPct, kVencAuto100Fps, p) <= double(kVencMaxDatagramsPerS));
-        CHECK(per_s(cap, kVencAuto100FecPct, kVencAuto100Fps,
-                    venc_frame_payload_at(cap, kVencAuto100FecPct, kVencAuto100Fps, 10)) > 1200);  // the old shape
+        if (g)  // the old shape, which had no rung 1 (470 bytes there, under kVencPayloadFloor)
+          CHECK(per_s(cap, kVencAuto100FecPct, kVencAuto100Fps,
+                      venc_frame_payload_at(cap, kVencAuto100FecPct, kVencAuto100Fps, 10)) > 1200);
       }
     }
     CHECK(venc_rule_statement(&r, 1, 6000, A, 200 * s) && venc_rule_payload(&r, 25) == 1250);  // back to 50: venc_payload's

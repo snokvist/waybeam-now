@@ -30,8 +30,8 @@
 // - Link down: the lowest rung, at once (cut_short). Blind video goes at MCS1 in auto (D23), and
 //   only the lowest rung's cap fits it; the climb starts again from there.
 // - The lowest rung is the first unless the rule is made with a floor
-//   (AutoRule(floor), auto at 100 fps: the rungs below it are never run, and
-//   blind video goes at the floor's MCS, Link::blind_mcs). Everything said of
+//   (AutoRule(floor), now_auto_floor, 0 in both autos today: the rungs below
+//   it are never run, and blind video goes at the floor's MCS). Everything said of
 //   the lowest rung here is said of the floor.
 // - A fast return after a blip: a drop of two rungs or more (severe, or the
 //   link going down) remembers the rung that had held (an up-step still on

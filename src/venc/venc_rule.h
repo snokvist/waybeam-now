@@ -31,8 +31,9 @@
 //   (venc_rule_payload): 600 video datagrams a second, AUTO 50's rate
 //   (operator, 2026-12-15, after the Deck walk: at 10 a frame rung 2 sent
 //   1415 datagrams a second, and the resends at the edge filled the air
-//   until venc's socket stalled). Its rungs start at the second
-//   (now_auto_floor). Its FEC parity is kVencAuto100FecPct
+//   until venc's socket stalled). At 6 a frame the first rung's datagram
+//   is 783 bytes at 33 %, so AUTO 100 has all five rungs (at 10 a frame it
+//   was 470, under kVencPayloadFloor). Its FEC parity is kVencAuto100FecPct
 //   (venc_rule_fec_pct; operator, 2026-12-15): about 2 parity datagrams a
 //   frame where venc's default 25 % gives 1.5 (BENCH 2026-12-14 measured 6 a
 //   frame at 25 % weaker under loss than 10); venc's own is put back after.
