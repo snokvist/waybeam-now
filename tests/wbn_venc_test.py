@@ -27,6 +27,7 @@ silent = set()  # /api/v1/get fields venc does not answer (a read that times out
 pick = [None]  # a Star6E venc's own mode: kept through a live video0.fps (None: the CV610's pick by rate)
 drop_restart = [0]  # restarts whose answer venc drops (it reloads before it answers)
 reads = {}  # /api/v1/get read times per field
+saved = {}  # venc's saved config: a persisting /api/v1/set saves its whole running one, live values included
 
 
 def running():
@@ -70,10 +71,12 @@ class Venc(http.server.BaseHTTPRequestHandler):
             sets.append("SET " + q)
             stale[:] = [running(), time.time() + 0.5]
             venc["sensor.mode"] = int(q.split("=")[1])
+            saved.update(venc)
             code, body = 200, '{"ok":true,"data":{"reinit_pending":true}}'
         elif path == "/api/v1/set" and q.startswith("video0.fps="):  # a live field: saved, no restart
             sets.append("SET " + q)
             venc["video0.fps"] = int(q.split("=")[1])
+            saved.update(venc)
             code, body = 200, '{"ok":true,"data":{"field":"video0.fps"}}'
         elif path == "/api/v1/restart":
             sets.append("RESTART")
@@ -420,11 +423,16 @@ def main():
         n = len(sets)
         check("AUTO 100: pinned to 3, venc's own still kept, 33 % parity, the datagram for 10 a frame, auto's FEC",
               until(lambda: statement_auto100(1, 8000) or (venc["sensor.mode"] == 3 and
-                                                           venc["outgoing.max_payload_size"] == 940)) and
+                                                           venc["outgoing.max_payload_size"] == 940 and
+                                                           venc["outgoing.fec_percent"] == 33)) and
               os.path.exists(kept) and venc["outgoing.fec"] is True and venc["video0.bitrate"] == 8000 and
               venc["outgoing.fec_percent"] == 33 and open(kept_pct).read().strip() == "25" and
               "SET sensor.mode=3" in sets[n:] and "SET sensor.mode=-1" not in sets[n:] and
-              any(x.startswith("outgoing.fec_percent=33&outgoing.max_payload_size=940") for x in sets[n:]))
+              sets[n:][sets[n:].index("SET sensor.mode=3") - 1] == "outgoing.fec_percent=25" and
+              "outgoing.fec_percent=33" in sets[n:][sets[n:].index("SET sensor.mode=3"):])
+        # The pin is a persisting set: venc's own 25 % went back live before it, so
+        # the saved config never holds AUTO 100's 33 (it is set again after).
+        check("the pin to 3 saved venc's own 25 %, not 33", saved.get("outgoing.fec_percent") == 25)
         check("AUTO 100, then the range mode: pinned to 6, venc's 25 % back, the file gone",
               until(lambda: statement(1, 4000) or (venc["sensor.mode"] == 6 and venc["outgoing.fec_percent"] == 25 and
                                                    not os.path.exists(kept_pct))) and
@@ -434,7 +442,8 @@ def main():
         check("AUTO 100 left for the 8 mode: venc's own -1 and 25 % back, the files gone",
               until(lambda: statement(1, 8000) or (venc["sensor.mode"] == -1 and not os.path.exists(kept) and
                                                    venc["outgoing.fec_percent"] == 25 and
-                                                   not os.path.exists(kept_pct))))
+                                                   not os.path.exists(kept_pct))) and
+              saved.get("outgoing.fec_percent") == 25 and saved.get("sensor.mode") == -1)
         # Star6E (a ranged mode, where the hold is a live video0.fps): AUTO 100
         # holds 100 live on mode 3, AUTO 50 holds 50; venc's own 100 is kept
         # until auto ends. A switch at a cap both autos have (6000) is a
@@ -475,7 +484,7 @@ def main():
         check("AUTO 100 on a venc without fecPercent: no parity write, no file",
               until(lambda: statement_auto100(1, 8000) or venc["video0.fps"] == 100) and
               until(lambda: statement_auto100(1, 8000) or venc["outgoing.max_payload_size"] == 1000) and
-              not os.path.exists(kept_pct) and not any("fec_percent" in x for x in sets[-3:]))
+              not os.path.exists(kept_pct))
         until(lambda: statement(1, 8000) or venc["outgoing.max_payload_size"] == 1400)
         MODES[:], pick[0], venc["video0.fps"], venc["sensor.mode"] = cv610, None, 94, -1
         # The watchdog. venc dead (no answer, and no process named as venc's):

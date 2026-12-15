@@ -158,6 +158,21 @@ static int venc_hold_fps(const struct sockaddr_in* venc, const venc_mode* run, i
   return venc_set(venc, "/api/v1/live/set", q);
 }
 
+// Before a persisting /api/v1/set: venc saves its whole running config, so
+// AUTO 100's live parity goes back to venc's own first, as the fps hold does
+// (venc_hold_fps). The kept file stays; the next sync sets 33 % again. 1:
+// venc has its own (or there is none kept); 0: refused; -1: no answer.
+static int venc_unhold_pct(const struct sockaddr_in* venc) {
+  long kept, cur;
+  char q[48];
+  if (!kept_value(pct_file, &kept)) return 1;
+  const int got = venc_value(venc, "outgoing.fec_percent", &cur);
+  if (got <= 0) return got < 0 ? -1 : 1;
+  if (cur == kept) return 1;
+  snprintf(q, sizeof q, "outgoing.fec_percent=%ld", kept);
+  return venc_set(venc, "/api/v1/live/set", q);
+}
+
 // D44 on Star6E: a 50 a set from elsewhere saved (venc's WebUI; a persisting
 // set saves venc's running config, our live 50 included), which venc's next
 // start picked its mode from (the IMX335: mode 1, 3..60, no divisor of it).
@@ -185,7 +200,8 @@ static int venc_saved_fps(const struct sockaddr_in* venc, const venc_mode* m, si
     if (venc_value(venc, "video0.fps", &fps) <= 0) return -1;
     if (fps != kVencRangeFps) return kVencGoOn;  // venc's own pick at its own rate: the pin's case
     snprintf(q, sizeof q, "video0.fps=%ld", kept);
-    const int ok = venc_set(venc, "/api/v1/set", q);
+    int ok = venc_unhold_pct(venc);
+    if (ok == 1) ok = venc_set(venc, "/api/v1/set", q);
     if (ok != 1) return ok;
     restart_owed = 1;
     fprintf(stderr, "wbn_venc: venc picked mode %d from a saved %d fps: its own %ld saved back, restarting it\n",
@@ -227,7 +243,7 @@ static int venc_hold_mode(const struct sockaddr_in* venc, const venc_rule* r) {
     int ok = venc_hold_fps(venc, NULL, 0);
     if (ok != 1 || !has) return ok;
     snprintf(q, sizeof q, "sensor.mode=%ld", kept);
-    ok = conf == kept ? 1 : venc_set(venc, "/api/v1/set", q);
+    if (conf != kept && (ok = venc_unhold_pct(venc)) == 1) ok = venc_set(venc, "/api/v1/set", q);
     if (ok == 1) unlink(mode_file);
     return ok;
   }
@@ -252,6 +268,7 @@ static int venc_hold_mode(const struct sockaddr_in* venc, const venc_rule* r) {
     return 1;
   }
   no_file = 0;
+  if ((ok = venc_unhold_pct(venc)) != 1) return ok;  // a pin saves venc's running config: venc's own parity in it
   snprintf(q, sizeof q, "sensor.mode=%d", want);
   return venc_set(venc, "/api/v1/set", q);
 }
@@ -268,7 +285,10 @@ static int venc_sync(const struct sockaddr_in* venc, const venc_rule* r) {
   if (r->bitrate_kbps && venc_value(venc, "video0.bitrate", &bitrate) <= 0) return -1;
   if (venc_value(venc, "outgoing.max_payload_size", &payload) <= 0) return -1;
   // AUTO 100's parity (D46, 2026-12-15): venc's own kept first, and put back
-  // once AUTO 100 ends. A venc without the field is left alone.
+  // once AUTO 100 ends. A venc without the field is left alone. Its own
+  // write, ahead of the read-back below, so the datagram is sized for the
+  // percent in force and a refused percent holds back no bitrate.
+  int ok = 1;
   static int no_pct_file;  // logged since last fine
   long cur_pct = 0, kept_pct = 0, set_pct = 0;
   const int want_pct = venc_rule_fec_pct(r), has_pct = kept_value(pct_file, &kept_pct);
@@ -286,6 +306,12 @@ static int venc_sync(const struct sockaddr_in* venc, const venc_rule* r) {
       set_pct = target;
     }
   }
+  if (set_pct) {
+    char pq[48];
+    snprintf(pq, sizeof pq, "outgoing.fec_percent=%ld", set_pct);
+    if ((ok = venc_set(venc, "/api/v1/live/set", pq)) < 0) return -1;
+    if (ok == 1 && !want_pct) unlink(pct_file);  // venc's own is back
+  }
   // The range mode's and auto's datagram follows venc's parity (D44, D46):
   // the percent once FEC is on, the one this sync leaves (venc's own when
   // not following the link); a venc before outgoing.fecPercent sends
@@ -296,20 +322,18 @@ static int venc_sync(const struct sockaddr_in* venc, const venc_rule* r) {
     const int got = (r->fec >= 0 ? r->fec : fec) ? venc_value(venc, "outgoing.fec_percent", &pct) : 1;
     if (got < 0) return -1;
     if (!got) pct = kVencFecPctDefault;
-    if (pct && set_pct) pct = set_pct;  // FEC on: sized for the percent this write sets
   }
   const int want_payload = venc_rule_payload(r, (unsigned)pct);
-  // The percent, then the payload: venc applies one write's fields in the
-  // order given, and works the encoder's share of a bitrate out from the
-  // percent and payload size in force when the bitrate lands.
-  if (set_pct) n += (size_t)snprintf(q + n, sizeof q - n, "outgoing.fec_percent=%ld&", set_pct);
+  // The payload first: venc applies one write's fields in the order given,
+  // and works the encoder's share of a bitrate out from the payload size in
+  // force when the bitrate lands.
   if (payload != want_payload)
     n += (size_t)snprintf(q + n, sizeof q - n, "outgoing.max_payload_size=%d&", want_payload);
   if ((uint32_t)bitrate != r->bitrate_kbps)
     n += (size_t)snprintf(q + n, sizeof q - n, "video0.bitrate=%" PRIu32 "&", r->bitrate_kbps);
   if (n) q[n - 1] = 0;  // the last '&'
-  int ok = n ? venc_set(venc, "/api/v1/live/set", q) : 1;
-  if (ok == 1 && set_pct && !want_pct) unlink(pct_file);  // venc's own is back
+  const int w = n ? venc_set(venc, "/api/v1/live/set", q) : 1;
+  if (w < ok) ok = w;
   if (ok >= 0 && r->fec >= 0) {
     if (venc_value(venc, "outgoing.fec", &fec) <= 0) return -1;
     if (fec != r->fec) {
@@ -492,7 +516,11 @@ int main(int argc, char** argv) {
         fflush(stdout);
         starting = venc_start(watch.starts == 1);
       }
-      next = wbn_now_us() + (ok < 0 ? kRetryUs : kCheckUs);  // from the sync's end: a venc that hangs is not asked back to back
+      // From the sync's end: a venc that hangs is not asked back to back. Soon
+      // after a set or restart of ours, again in kRetryUs: venc restarts from
+      // its saved config, without the live values (AUTO 100's parity) to put back.
+      const uint64_t done = wbn_now_us();
+      next = done + (ok < 0 || (watch.asked_us && done - watch.asked_us < kCheckUs) ? kRetryUs : kCheckUs);
     }
     struct pollfd p = {fd, POLLIN, 0};
     const uint64_t t = wbn_now_us(), until = next < last + kStaleUs ? next : last + kStaleUs;
