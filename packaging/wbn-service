@@ -119,11 +119,6 @@ start() {
 			keep) ;;
 			*) echo "$NAME: FEC=\"$FEC\" in $CONF is not auto or keep, not starting"; return 1 ;;
 		esac
-		case "${AUTO_FPS:-50}" in
-			50) ;;
-			100) set -- "$@" --auto-fps 100 ;;
-			*) echo "$NAME: AUTO_FPS=\"$AUTO_FPS\" in $CONF is not 50 or 100, not starting"; return 1 ;;
-		esac
 	elif [ "$NAME" = wbn_rc ]; then
 		set --
 		[ -n "$UART" ] && set -- --uart "$UART"

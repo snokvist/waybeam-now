@@ -68,40 +68,4 @@ sed -i 's|^FEC=.*|FEC="on"|' "$T/etc/wbn_venc.conf"
 expect "wbn_venc, FEC=on: refused, not started" 0 ""
 sed -i 's|^FEC=.*|FEC="auto"|; s|^ARGS=.*|ARGS="--fec-hold-s 20"|' "$T/etc/wbn_venc.conf"
 expect "wbn_venc, FEC=auto: --fec-auto, then ARGS" 1 "wbn_venc --fec-auto --fec-hold-s 20|"
-# AUTO_FPS (D46): 50, the shipped value and a conf without the line, adds nothing; 100 its option.
-sed -i 's|^AUTO_FPS=.*|AUTO_FPS="100"|' "$T/etc/wbn_venc.conf"
-expect "wbn_venc, AUTO_FPS=100: --auto-fps 100" 1 "wbn_venc --fec-auto --auto-fps 100 --fec-hold-s 20|"
-sed -i 's|^AUTO_FPS=.*|AUTO_FPS="60"|' "$T/etc/wbn_venc.conf"
-expect "wbn_venc, AUTO_FPS=60: refused, not started" 0 ""
-sed -i '/^AUTO_FPS=/d' "$T/etc/wbn_venc.conf"
-expect "wbn_venc, no AUTO_FPS line (an older conf): as 50" 1 "wbn_venc --fec-auto --fec-hold-s 20|"
-
-# packaging/S96waybeam-now: a camera's now_link gets --auto-floor 2, ahead of ARGS, only while
-# wbn_venc.conf says AUTO_FPS="100". The stand-in exits at once; the loop is ended in its 2 s sleep.
-printf '#!/bin/sh\necho "now_link $*" >> %s/args\nexit 2\n' "$T" > "$T/bin/now_link"
-chmod 755 "$T/bin/now_link"
-sed -e "s|=/tmp/|=$T/tmp/|" -e "s|^CONF=.*|CONF=$T/etc/now_link.conf|" -e "s|^VENC_CONF=.*|VENC_CONF=$T/etc/wbn_venc.conf|" \
-	-e "s|^DAEMON=.*|DAEMON=$T/bin/now_link|" "$PKG/S96waybeam-now" > "$T/S96waybeam-now"
-link() {  # $1: ROLE; the stand-in's arguments
-	printf 'ADAPTER="0bda:f72b"\nROLE=%s\nTXPWR_QDB=-8\nARGS="--tun"\n' "$1" > "$T/etc/now_link.conf"
-	rm -f "$T/args" "$T"/tmp/*
-	sh "$T/S96waybeam-now" start > /dev/null
-	i=0
-	while [ $i -lt 20 ] && [ ! -s "$T/args" ]; do sleep 0.1; i=$((i + 1)); done
-	touch "$T/tmp/now_link.stop"
-	kill "$(cat "$T/tmp/now_link.loop.pid")" 2>/dev/null
-	head -1 "$T/args" 2>/dev/null
-}
-expect_link() {
-	got=$(link "$2")
-	if [ "$got" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: $got"; fail=1; fi
-}
-expect_link "now_link, no AUTO_FPS line: no floor" 0 "now_link --adapter 0bda:f72b --role 0 --txpwr-qdb -8 --tun"
-cp "$PKG/wbn_venc.conf" "$T/etc/"
-expect_link "now_link, AUTO_FPS=50 (as shipped): no floor" 0 "now_link --adapter 0bda:f72b --role 0 --txpwr-qdb -8 --tun"
-sed -i 's|^AUTO_FPS=.*|AUTO_FPS="100"|' "$T/etc/wbn_venc.conf"
-expect_link "now_link, AUTO_FPS=100: --auto-floor 2, ahead of ARGS" 0 "now_link --adapter 0bda:f72b --role 0 --txpwr-qdb -8 --auto-floor 2 --tun"
-expect_link "now_link, AUTO_FPS=100 on a ground: no floor" 1 "now_link --adapter 0bda:f72b --role 1 --txpwr-qdb -8 --tun"
-rm -f "$T/etc/wbn_venc.conf"
-expect_link "now_link, no wbn_venc.conf: no floor" 0 "now_link --adapter 0bda:f72b --role 0 --txpwr-qdb -8 --tun"
 exit $fail
