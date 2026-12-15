@@ -124,7 +124,7 @@ std::optional<uint8_t> parse_channel(const std::string& text) {
 std::optional<uint8_t> parse_cap(const std::string& text) {
   const auto t = value_of(text);
   if (t && *t == "auto") return NOW_MODE_AUTO;  // D46
-  if (t && *t == "auto100") return NOW_MODE_AUTO100;
+  if (t && *t == "auto60") return NOW_MODE_AUTO60;
   const auto v = t ? whole_number(*t, 10) : std::nullopt;
   for (uint8_t m = 0; v && *v && m < kNumModes; m++)
     if (kModes[m].cap_kbps == *v) return m;
@@ -133,7 +133,7 @@ std::optional<uint8_t> parse_cap(const std::string& text) {
 
 std::string mode_text(uint8_t mode) {
   return mode == NOW_MODE_AUTO      ? "auto"
-         : mode == NOW_MODE_AUTO100 ? "auto100"
+         : mode == NOW_MODE_AUTO60 ? "auto60"
                                     : std::to_string(kModes[mode].cap_kbps);
 }
 

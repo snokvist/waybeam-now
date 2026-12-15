@@ -158,13 +158,13 @@ def main():
         except OSError:
             pass  # not bound yet
 
-    def statement_auto(up, cap, mode=3):  # version 2, auto's mode (D46): 3 AUTO 50, 4 AUTO 100
+    def statement_auto(up, cap, mode=3):  # version 2, auto's mode (D46): 3 AUTO 50, 4 AUTO 60
         try:
             tx.sendto(struct.pack("<2sBBIIIB", b"WN", 2, up, cap, 0, 0, mode), b"\0" + name[1:].encode())
         except OSError:
             pass
 
-    def statement_auto100(up, cap):
+    def statement_auto60(up, cap):
         statement_auto(up, cap, 4)
 
     try:
@@ -408,12 +408,12 @@ def main():
         check("leaving: the rate back before the mode", back and "video0.fps=30" in sets[n:] and
               sets[n:].index("video0.fps=30") < sets[n:].index("SET sensor.mode=-1"))
         MODES[:], pick[0], venc["video0.fps"], venc["sensor.mode"] = cv610, None, 94, -1
-        # AUTO 100 (mode 4, D46 2026-12-15), switched to and from AUTO 50 with
+        # AUTO 60 (mode 4, D46 2026-12-15), switched to and from AUTO 50 with
         # no restart of wbn_venc. CV610: the hold is a pin of the sensor mode
-        # that holds the rate, mode 3 for 100 and mode 6 for 50; venc's own -1
+        # that holds the rate, mode 1 for 60 and mode 6 for 50; venc's own -1
         # stays kept until auto ends. FEC is auto's at 33 % parity (venc's own
-        # 25 kept in venc_fec_pct and put back when AUTO 100 ends), and the
-        # datagram the size for 6 a 100 fps frame at that parity (1566 bytes
+        # 25 kept in venc_fec_pct and put back when AUTO 60 ends), and the
+        # datagram the size for 6 a 60 fps frame at that parity (2611 bytes
         # on the 8000 rung, not 1667), set in one write after the percent.
         kept_pct = os.path.join(state.name, "venc_fec_pct")
         venc["outgoing.fec_percent"] = 25
@@ -421,33 +421,36 @@ def main():
               until(lambda: statement_auto(1, 8000) or venc["sensor.mode"] == 6) and
               venc["outgoing.fec_percent"] == 25 and not os.path.exists(kept_pct))
         n = len(sets)
-        check("AUTO 100: pinned to 3, venc's own still kept, 33 % parity, the datagram for 6 a frame, auto's FEC",
-              until(lambda: statement_auto100(1, 8000) or (venc["sensor.mode"] == 3 and
-                                                           venc["outgoing.max_payload_size"] == 1566 and
+        check("AUTO 60: pinned to 1, venc's own still kept, 33 % parity, the datagram for 6 a frame, auto's FEC",
+              until(lambda: statement_auto60(1, 8000) or (venc["sensor.mode"] == 1 and
+                                                           venc["outgoing.max_payload_size"] == 2611 and
                                                            venc["outgoing.fec_percent"] == 33)) and
               os.path.exists(kept) and venc["outgoing.fec"] is True and venc["video0.bitrate"] == 8000 and
               venc["outgoing.fec_percent"] == 33 and open(kept_pct).read().strip() == "25" and
-              "SET sensor.mode=3" in sets[n:] and "SET sensor.mode=-1" not in sets[n:] and
-              sets[n:][sets[n:].index("SET sensor.mode=3") - 1] == "outgoing.fec_percent=25" and
-              "outgoing.fec_percent=33" in sets[n:][sets[n:].index("SET sensor.mode=3"):])
+              "SET sensor.mode=1" in sets[n:] and "SET sensor.mode=-1" not in sets[n:] and
+              sets[n:][sets[n:].index("SET sensor.mode=1") - 1] == "outgoing.fec_percent=25" and
+              "outgoing.fec_percent=33" in sets[n:][sets[n:].index("SET sensor.mode=1"):])
         # The pin is a persisting set: venc's own 25 % went back live before it, so
-        # the saved config never holds AUTO 100's 33 (it is set again after).
-        check("the pin to 3 saved venc's own 25 %, not 33", saved.get("outgoing.fec_percent") == 25)
-        check("AUTO 100, then the range mode: pinned to 6, venc's 25 % back, the file gone",
+        # the saved config never holds AUTO 60's 33 (it is set again after).
+        check("the pin to 1 saved venc's own 25 %, not 33", saved.get("outgoing.fec_percent") == 25)
+        check("AUTO 60, then the range mode: pinned to 6, venc's 25 % back, the file gone",
               until(lambda: statement(1, 4000) or (venc["sensor.mode"] == 6 and venc["outgoing.fec_percent"] == 25 and
                                                    not os.path.exists(kept_pct))) and
               os.path.exists(kept) and venc["outgoing.max_payload_size"] == 833)
-        check("and back in AUTO 100: 3, 33 %", until(lambda: statement_auto100(1, 8000) or (
-            venc["sensor.mode"] == 3 and venc["outgoing.fec_percent"] == 33 and os.path.exists(kept_pct))))
-        check("AUTO 100 left for the 8 mode: venc's own -1 and 25 % back, the files gone",
+        check("and back in AUTO 60: 1, 33 %", until(lambda: statement_auto60(1, 8000) or (
+            venc["sensor.mode"] == 1 and venc["outgoing.fec_percent"] == 33 and os.path.exists(kept_pct))))
+        check("AUTO 60 left for the 8 mode: venc's own -1 and 25 % back, the files gone",
               until(lambda: statement(1, 8000) or (venc["sensor.mode"] == -1 and not os.path.exists(kept) and
                                                    venc["outgoing.fec_percent"] == 25 and
                                                    not os.path.exists(kept_pct))) and
               saved.get("outgoing.fec_percent") == 25 and saved.get("sensor.mode") == -1)
-        # Star6E (a ranged mode, where the hold is a live video0.fps): AUTO 100
-        # holds 100 live on mode 3, AUTO 50 holds 50; venc's own 100 is kept
-        # until auto ends. A switch at a cap both autos have (6000) is a
-        # change too: the datagram moves from 1250 to 1175 (6 a frame at 33 %).
+        # Star6E (ranged modes, where the hold is a live video0.fps). AUTO 50
+        # holds 50 live on venc's own mode 3 (top 100). 60 does not divide
+        # 100, so AUTO 60 pins mode 1 (2560x1920, top 60: operator,
+        # 2026-12-15), venc's own 100 put back before the pin (which saves
+        # venc's running config) and 60 set live after it. The 50 hold has no
+        # mode of that capture size: venc's own mode goes back, and 50 is held
+        # on it. A switch at a cap both autos have (6000) is a change too.
         MODES[:] = [(0, 2560, 1920, 3, 30), (1, 2560, 1920, 3, 60), (2, 2560, 1440, 3, 90), (3, 2176, 1224, 3, 100),
                     (4, 1920, 1080, 3, 120)]
         pick[0], venc["video0.fps"], venc["sensor.mode"] = 3, 100, -1
@@ -455,38 +458,47 @@ def main():
         check("Star6E AUTO 50: 50 live, venc's own 100 kept",
               until(lambda: statement_auto(1, 6000) or (venc["video0.fps"] == 50 and
                                                         venc["outgoing.max_payload_size"] == 1250)) and
-              os.path.exists(kept_fps))
+              os.path.exists(kept_fps) and venc["sensor.mode"] == -1)
         n = len(sets)
-        check("Star6E AUTO 100 at the same cap: 100 live, 33 %, the datagram for 6 a frame, no pin",
-              until(lambda: statement_auto100(1, 6000) or (venc["video0.fps"] == 100 and
-                                                           venc["outgoing.max_payload_size"] == 1175)) and
-              venc["outgoing.fec_percent"] == 33 and
-              venc["sensor.mode"] == -1 and not any("sensor.mode" in x for x in sets[n:]))
+        check("Star6E AUTO 60 at the same cap: pinned to 1, 60 live, 33 %, the datagram for 6 a frame",
+              until(lambda: statement_auto60(1, 6000) or (venc["sensor.mode"] == 1 and venc["video0.fps"] == 60 and
+                                                           venc["outgoing.max_payload_size"] == 1958), 8.0) and
+              venc["outgoing.fec_percent"] == 33 and open(kept).read().strip() == "-1" and
+              open(kept_fps).read().strip() == "100")
+        check("the pin to 1 saved venc's own 100 fps and 25 %, not a live hold",
+              saved.get("video0.fps") == 100 and saved.get("outgoing.fec_percent") == 25 and
+              sets[n:].index("video0.fps=100") < sets[n:].index("SET sensor.mode=1") < sets[n:].index("video0.fps=60"))
         n = len(sets)
         end = time.time() + 1.5
         while time.time() < end:
-            statement_auto100(1, 12000 if time.time() + 0.7 < end else 8000)  # a rung step forces a sync
+            statement_auto60(1, 12000 if time.time() + 0.7 < end else 8000)  # a rung step forces a sync
             time.sleep(0.1)
-        check("Star6E AUTO 100: rung steps write no rate, no mode and no parity",
-              venc["video0.fps"] == 100 and
+        check("Star6E AUTO 60: rung steps write no rate, no mode and no parity",
+              venc["video0.fps"] == 60 and venc["sensor.mode"] == 1 and
               not any("video0.fps" in x or "sensor.mode" in x or "fec_percent" in x for x in sets[n:]) and
               any("video0.bitrate" in x for x in sets[n:]))
-        check("Star6E AUTO 100, then the range mode: 50 live",
-              until(lambda: statement(1, 4000) or venc["video0.fps"] == 50) and os.path.exists(kept_fps))
-        check("and back in AUTO 100: 100", until(lambda: statement_auto100(1, 8000) or venc["video0.fps"] == 100))
-        check("Star6E AUTO 100 left for the 8 mode: venc's own 100 and 25 %, the files gone",
+        n = len(sets)
+        check("Star6E AUTO 60, then the range mode: venc's own mode back, 50 live on it",
+              until(lambda: statement(1, 4000) or (venc["sensor.mode"] == -1 and venc["video0.fps"] == 50 and
+                                                   not os.path.exists(kept)), 8.0) and
+              os.path.exists(kept_fps) and saved.get("video0.fps") == 100 and
+              sets[n:].index("video0.fps=100") < sets[n:].index("SET sensor.mode=-1") < sets[n:].index("video0.fps=50"))
+        check("and back in AUTO 60: 1, 60", until(lambda: statement_auto60(1, 8000) or (
+            venc["sensor.mode"] == 1 and venc["video0.fps"] == 60 and venc["outgoing.max_payload_size"] == 2611), 8.0))
+        check("Star6E AUTO 60 left for the 8 mode: venc's own mode, 100 and 25 %, the files gone",
               until(lambda: statement(1, 8000) or (venc["outgoing.max_payload_size"] == 1400 and
+                                                   venc["sensor.mode"] == -1 and not os.path.exists(kept) and
                                                    not os.path.exists(kept_fps) and
-                                                   not os.path.exists(kept_pct))) and
-              venc["video0.fps"] == 100 and venc["outgoing.fec_percent"] == 25)
-        # A venc without outgoing.fecPercent: AUTO 100 leaves the parity alone (and keeps no file); counted
-        # as 25 %, its datagram is AUTO 50's (1667 on the 8000 rung: 6 a frame at 100 fps, 12 at 50).
+                                                   not os.path.exists(kept_pct)), 8.0) and
+              venc["video0.fps"] == 100 and venc["outgoing.fec_percent"] == 25 and saved.get("video0.fps") == 100)
+        # A venc without outgoing.fecPercent: AUTO 60 leaves the parity alone (and keeps no file); counted
+        # as 25 %, its datagram on the 8000 rung is 2778.
         del venc["outgoing.fec_percent"]
-        check("AUTO 100 on a venc without fecPercent: no parity write, no file",
-              until(lambda: statement_auto100(1, 8000) or venc["video0.fps"] == 100) and
-              until(lambda: statement_auto100(1, 8000) or venc["outgoing.max_payload_size"] == 1667) and
+        check("AUTO 60 on a venc without fecPercent: no parity write, no file",
+              until(lambda: statement_auto60(1, 8000) or venc["video0.fps"] == 60, 8.0) and
+              until(lambda: statement_auto60(1, 8000) or venc["outgoing.max_payload_size"] == 2778) and
               not os.path.exists(kept_pct))
-        until(lambda: statement(1, 8000) or venc["outgoing.max_payload_size"] == 1400)
+        until(lambda: statement(1, 8000) or (venc["outgoing.max_payload_size"] == 1400 and venc["sensor.mode"] == -1), 8.0)
         MODES[:], pick[0], venc["video0.fps"], venc["sensor.mode"] = cv610, None, 94, -1
         # The watchdog. venc dead (no answer, and no process named as venc's):
         # with its pidfile there, started with its init script after 5 s, its

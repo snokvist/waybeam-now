@@ -62,7 +62,7 @@ inline constexpr Mode kModes[] = {{NOW_CAP_8_KBPS, 2, 2, 4},
                                   {0, 1, 1, 1},
                                   {0, 1, 1, 1}};  // the caps also in packaging/www (settings, dashboard.html) and in ground apps' mode lists
 inline constexpr uint8_t kNumModes = std::size(kModes);
-static_assert(NOW_MODE_AUTO100 == kNumModes - 1);  // an auto's video floor is its lowest rung's MCS: link_test
+static_assert(NOW_MODE_AUTO60 == kNumModes - 1);  // an auto's video floor is its lowest rung's MCS: link_test
 
 struct Handover {
   Stream stream = Stream::Video;

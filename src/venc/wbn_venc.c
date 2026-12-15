@@ -9,8 +9,8 @@
 //   only those that differ, through /api/v1/live/set (applied at once, never
 //   saved). A restarted venc is put right, and a value venc has is not
 //   written again (a bitrate write is an IDR on Star6E).
-// - The range mode's and auto's frame rate (D44, D46: 50, or 100 in AUTO
-//   100; venc_rule_hold_fps) is a sensor mode, pinned through
+// - The range mode's and auto's frame rate (D44, D46: 50, or 60 in AUTO
+//   60; venc_rule_hold_fps) is a sensor mode, pinned through
 //   /api/v1/set: a venc restart, and saved with the live fields, so only
 //   once those are in place. venc's own sensor.mode (-1: venc picks) is kept
 //   in <state>/venc_mode before the pin and put back after the mode, from
@@ -20,13 +20,16 @@
 //   sensor-mode set (a persisting set saves venc's running config). A 50
 //   that a set from elsewhere saved, which venc then picked its mode from,
 //   is saved back to venc's own rate and venc restarted (venc_saved_fps).
-// - AUTO 100 (mode 4) holds 100 the same way, with the datagram that cuts a
-//   100 fps frame into 6 (venc_rule_payload), and sets venc's FEC parity to
+// - AUTO 60 (mode 4) holds 60 the same way, with the datagram that cuts a
+//   60 fps frame into 6 (venc_rule_payload), and sets venc's FEC parity to
 //   33 % (venc_rule_fec_pct): venc's own outgoing.fecPercent kept in
-//   <state>/venc_fec_pct before and put back once AUTO 100 ends, in the
+//   <state>/venc_fec_pct before and put back once AUTO 60 ends, in the
 //   same live write as the datagram it sizes. A switch between the two
-//   autos moves the hold: a live video0.fps on Star6E, a sensor-mode pin
-//   (a venc restart) on CV610; venc's own values stay kept until auto ends.
+//   autos moves the hold, a sensor-mode pin (a venc restart): on CV610
+//   between modes 6 and 1; on Star6E, whose mode 3 (top 100) holds 50 but
+//   not 60 evenly, AUTO 60 pins the IMX335's mode 1 (2560x1920, top 60) and
+//   the 50 hold puts venc's own mode back first (venc_hold_mode). venc's
+//   own values stay kept until auto ends.
 // - In the range mode and auto the datagram follows venc's FEC parity
 //   percent (venc_rule.h, venc_frame_payload), read from venc: a change
 //   there is followed at the next read-back.
@@ -104,7 +107,7 @@ static int venc_set(const struct sockaddr_in* venc, const char* api, const char*
 static const char* state_dir = NOW_STATE_DIR;
 static char mode_file[256];  // <state>/venc_mode: venc's sensor.mode from before the range mode's pin
 static char fps_file[256];   // <state>/venc_fps: venc's video0.fps from before the range mode's or auto's hold (Star6E)
-static char pct_file[256];   // <state>/venc_fec_pct: venc's outgoing.fecPercent from before AUTO 100's
+static char pct_file[256];   // <state>/venc_fec_pct: venc's outgoing.fecPercent from before AUTO 60's
 
 // The value kept in `file`; 0: none.
 static int kept_value(const char* file, long* v) {
@@ -159,7 +162,7 @@ static int venc_hold_fps(const struct sockaddr_in* venc, const venc_mode* run, i
 }
 
 // Before a persisting /api/v1/set: venc saves its whole running config, so
-// AUTO 100's live parity goes back to venc's own first, as the fps hold does
+// AUTO 60's live parity goes back to venc's own first, as the fps hold does
 // (venc_hold_fps). The kept file stays; the next sync sets 33 % again. 1:
 // venc has its own (or there is none kept); 0: refused; -1: no answer.
 static int venc_unhold_pct(const struct sockaddr_in* venc) {
@@ -213,7 +216,7 @@ static int venc_saved_fps(const struct sockaddr_in* venc, const venc_mode* m, si
 }
 
 // D44, D46: in the range mode and auto, the sensor mode that holds their
-// rate (venc_rule_hold_fps: 50, or 100 in AUTO 100), pinned when venc runs
+// rate (venc_rule_hold_fps: 50, or 60 in AUTO 60), pinned when venc runs
 // another, then its frame rate (venc_hold_fps); outside
 // it, the kept video0.fps and then sensor.mode put back. The mode is checked
 // against venc's configured sensor.mode, which a pin sets at once, not its
@@ -239,7 +242,13 @@ static int venc_hold_mode(const struct sockaddr_in* venc, const venc_rule* r) {
     const int ok = saved_50 ? venc_saved_fps(venc, m, n, running, kept_fps) : kVencGoOn;
     if (ok != kVencGoOn) return ok;
   }
-  if (!range) {  // put back, the rate first; venc saves a set before it answers, so the file's work is then done
+  // venc's running mode lags a pin; its configured one does not.
+  const int from = conf >= 0 ? (int)conf : running;
+  const int want = range ? venc_pick_mode(m, n, from, hold, hold == kVencAuto60Fps) : -1;
+  // Put back, the rate first; venc saves a set before it answers, so the file's work is then done. Also
+  // a pin of another capture size (AUTO 60 on Star6E) that the 50 fps hold has no mode beside: venc's
+  // own first, and the hold is picked from it at the next sync.
+  if (!range || (want < 0 && has && conf != kept)) {
     int ok = venc_hold_fps(venc, NULL, 0);
     if (ok != 1 || !has) return ok;
     snprintf(q, sizeof q, "sensor.mode=%ld", kept);
@@ -247,8 +256,6 @@ static int venc_hold_mode(const struct sockaddr_in* venc, const venc_rule* r) {
     if (ok == 1) unlink(mode_file);
     return ok;
   }
-  const int from = conf >= 0 ? (int)conf : running;  // venc's running mode lags a pin; its configured one does not
-  const int want = venc_pick_mode(m, n, from, hold);
   if (want < 0 && !no_mode) fprintf(stderr, "wbn_venc: venc has no sensor mode for %d fps beside mode %d: left as it is\n", hold, from);
   no_mode = want < 0;
   if (want < 0) return 1;
@@ -284,8 +291,8 @@ static int venc_sync(const struct sockaddr_in* venc, const venc_rule* r) {
   long bitrate = 0, fec = 0, payload, pct = 0;
   if (r->bitrate_kbps && venc_value(venc, "video0.bitrate", &bitrate) <= 0) return -1;
   if (venc_value(venc, "outgoing.max_payload_size", &payload) <= 0) return -1;
-  // AUTO 100's parity (D46, 2026-12-15): venc's own kept first, and put back
-  // once AUTO 100 ends. A venc without the field is left alone. Its own
+  // AUTO 60's parity (D46, 2026-12-15): venc's own kept first, and put back
+  // once AUTO 60 ends. A venc without the field is left alone. Its own
   // write, ahead of the read-back below, so the datagram is sized for the
   // percent in force and a refused percent holds back no bitrate.
   int ok = 1;
@@ -518,7 +525,7 @@ int main(int argc, char** argv) {
       }
       // From the sync's end: a venc that hangs is not asked back to back. Soon
       // after a set or restart of ours, again in kRetryUs: venc restarts from
-      // its saved config, without the live values (AUTO 100's parity) to put back.
+      // its saved config, without the live values (AUTO 60's parity) to put back.
       const uint64_t done = wbn_now_us();
       next = done + (ok < 0 || (watch.asked_us && done - watch.asked_us < kCheckUs) ? kRetryUs : kCheckUs);
     }

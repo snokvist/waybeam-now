@@ -103,40 +103,39 @@ int main() {
     // 6000 and 18000 are auto's alone: outside it, not now_link's.
     CHECK(!venc_rule_statement(&r, 1, 6000, 0, 104 * s) && r.bitrate_kbps == 12000 && r.auto_mode);
   }
-  // AUTO 100 (mode 4, D46 2026-12-15): the same cap and FEC as AUTO 50,
-  // held at 100 fps, and the datagram is the size for 10 video packets a
-  // 100 fps frame. A switch between the two autos is a change, even at a
+  // AUTO 60 (mode 4, D46 2026-12-15): the same cap and FEC as AUTO 50,
+  // held at 60 fps, and the datagram is the size for 6 video packets a
+  // 60 fps frame. A switch between the two autos is a change, even at a
   // cap both have.
   {
     venc_rule r;
     venc_rule_init(&r, 1, kVencFecHoldS);
-    const uint8_t A = NOW_MODE_AUTO, H = NOW_MODE_AUTO100;
+    const uint8_t A = NOW_MODE_AUTO, H = NOW_MODE_AUTO60;
     CHECK(r.auto_fps == kVencRangeFps && !venc_rule_hold_fps(&r));  // no cap yet: nothing held
     CHECK(venc_rule_statement(&r, 1, 6000, A, 1 * s) && venc_rule_hold_fps(&r) == kVencRangeFps);
-    CHECK(venc_rule_statement(&r, 1, 6000, H, 2 * s) && venc_rule_hold_fps(&r) == kVencAuto100Fps);  // same cap
+    CHECK(venc_rule_statement(&r, 1, 6000, H, 2 * s) && venc_rule_hold_fps(&r) == kVencAuto60Fps);  // same cap
     CHECK(!venc_rule_statement(&r, 1, 6000, H, 3 * s));  // nothing new
     CHECK(venc_rule_range(&r) && r.fec == 1 && r.auto_mode);
     for (int g = 0; g < NOW_RUNGS; g++) {
       venc_rule_statement(&r, 1, now_rungs[g].cap_kbps, H, (100 + uint64_t(g)) * s);
-      CHECK(venc_rule_hold_fps(&r) == 100 && r.fec == 1 && r.bitrate_kbps == now_rungs[g].cap_kbps);
-      // 6 a frame at 100 fps, 12 at 50: the same datagrams a second, so at 25 % the 50 fps size (now_rungs).
-      CHECK(venc_rule_payload(&r, 25) == now_rungs[g].payload);
-      const int video_a_frame = int(now_rungs[g].cap_kbps) * 1000 / 8 / 100 * 100 / 125;  // bytes, at 25 % parity
-      const int p = venc_rule_payload(&r, 25);
-      CHECK((video_a_frame * 5 / 4 + p / 2) / p == 6);
+      CHECK(venc_rule_hold_fps(&r) == 60 && r.fec == 1 && r.bitrate_kbps == now_rungs[g].cap_kbps);
+      // 6 a frame at 60 fps: a slice with a quarter to spare, up to venc's largest (the two top rungs).
+      const int video_a_frame = int(now_rungs[g].cap_kbps) * 1000 / 8 / 60 * 100 / 133;  // bytes, at 33 % parity
+      const int p = venc_rule_payload(&r, 33);
+      CHECK(g < 3 ? (video_a_frame * 5 / 4 + p / 2) / p == 6 : p == kVencPayloadMax);
     }
-    CHECK(venc_rule_payload(&r, 0) == kVencPayloadMax && venc_rule_payload(&r, 50) == 3125);  // rung 5: follows the parity
-    r.bitrate_kbps = 6000;
-    CHECK(venc_rule_payload(&r, 33) == 1175 && venc_rule_payload(&r, 50) == 1042);  // rung 2
+    CHECK(venc_rule_payload(&r, 0) == kVencPayloadMax && venc_rule_payload(&r, 100) == kVencPayloadMax);  // rung 5: venc's largest at any parity
+    r.bitrate_kbps = 8000;
+    CHECK(venc_rule_payload(&r, 33) == 2611 && venc_rule_payload(&r, 25) == 2778);  // rung 3: follows the parity
     r.bitrate_kbps = 4000;
-    CHECK(venc_rule_payload(&r, 33) == 783 && venc_rule_payload(&r, 33) >= kVencPayloadFloor);  // rung 1: over the floor at 6 a frame
+    CHECK(venc_rule_payload(&r, 33) == 1305 && venc_rule_payload(&r, 25) == 1389);  // rung 1
     r.bitrate_kbps = 6000;
-    CHECK(venc_rule_fec_pct(&r) == kVencAuto100FecPct && venc_rule_payload(&r, kVencAuto100FecPct) == 1175);  // 33 % (2026-12-15)
+    CHECK(venc_rule_fec_pct(&r) == kVencAuto60FecPct && venc_rule_payload(&r, kVencAuto60FecPct) == 1958);  // rung 2, 33 % (2026-12-15)
     {
       // The datagram budget (kVencMaxDatagramsPerS) on every rung of both autos, with venc's packing:
       // each slice in ceil(slice / payload) datagrams, parity pct of the frame's bytes in payload-sized
-      // datagrams, at least one. The 10-a-frame shape the Deck walk ran (2026-12-15) breaks it: about
-      // 1460 a second on every rung, where the ground heard about 1500 at rung 5.
+      // datagrams, at least one. AUTO 100 at 10 a frame, the shape the Deck walk ran (2026-12-15), breaks
+      // it: about 1460 a second on every rung, where the ground heard about 1500 at rung 5.
       auto per_s = [](uint32_t cap, unsigned pct, unsigned fps, int payload) {
         const double frame = cap * 1000.0 / 8 / fps * 100 / (100 + pct), slice = frame / double(kVencSlices);
         const double video = double(kVencSlices) * std::ceil(slice / payload), parity = std::max(1.0, frame * pct / 100 / payload);
@@ -145,17 +144,16 @@ int main() {
       for (int g = 0; g < NOW_RUNGS; g++) {
         const uint32_t cap = now_rungs[g].cap_kbps;
         CHECK(per_s(cap, kVencFecPctDefault, kVencRangeFps, venc_frame_payload(cap, kVencFecPctDefault)) <= double(kVencMaxDatagramsPerS));
-        const int p = venc_frame_payload_at(cap, kVencAuto100FecPct, kVencAuto100Fps, kVencAuto100Pkts);
-        CHECK(per_s(cap, kVencAuto100FecPct, kVencAuto100Fps, p) <= double(kVencMaxDatagramsPerS));
-        if (g)  // the old shape, which had no rung 1 (470 bytes there, under kVencPayloadFloor)
-          CHECK(per_s(cap, kVencAuto100FecPct, kVencAuto100Fps,
-                      venc_frame_payload_at(cap, kVencAuto100FecPct, kVencAuto100Fps, 10)) > 1200);
+        const int p = venc_frame_payload_at(cap, kVencAuto60FecPct, kVencAuto60Fps, kVencAuto60Pkts);
+        CHECK(per_s(cap, kVencAuto60FecPct, kVencAuto60Fps, p) <= double(kVencMaxDatagramsPerS));
+        if (g)  // AUTO 100's old shape, which had no rung 1 (470 bytes there, under kVencPayloadFloor)
+          CHECK(per_s(cap, kVencAuto60FecPct, 100, venc_frame_payload_at(cap, kVencAuto60FecPct, 100, 10)) > 1200);
       }
     }
     CHECK(venc_rule_statement(&r, 1, 6000, A, 200 * s) && venc_rule_payload(&r, 25) == 1250);  // back to 50: venc_payload's
     CHECK(!venc_rule_fec_pct(&r));  // AUTO 50: venc's own parity
     // The range mode holds 50 whatever auto ran at; a static mode holds nothing.
-    CHECK(venc_rule_statement(&r, 1, 4000, H, 201 * s) && venc_rule_hold_fps(&r) == 100);
+    CHECK(venc_rule_statement(&r, 1, 4000, H, 201 * s) && venc_rule_hold_fps(&r) == 60);
     CHECK(venc_rule_statement(&r, 1, 4000, 2, 202 * s) && !r.auto_mode && venc_rule_hold_fps(&r) == kVencRangeFps);
     CHECK(venc_rule_payload(&r, 25) == 833 && !venc_rule_fec_pct(&r));  // the range mode: its own size, venc's parity
     CHECK(venc_rule_statement(&r, 1, 8000, 0, 203 * s) && !venc_rule_hold_fps(&r) && venc_rule_payload(&r, 25) == 1400);
@@ -192,21 +190,23 @@ int main() {
     CHECK(venc_rule_statement(&r, 1, 8000, NOW_MODE_UNKNOWN, 3 * s) && !venc_rule_range(&r));
   }
   // venc_pick_mode against venc 0.94.0's IMX662 table: for 50, mode 6 from
-  // the 94 mode and from itself; for 100 (AUTO 100), mode 3; an older table,
-  // another capture size or an unlisted mode: -1; a Star6E range that holds
-  // the rate keeps its mode.
+  // the 94 mode and from itself; for 60 (AUTO 60), mode 1; an older table,
+  // or an unlisted mode: -1; a Star6E range keeps its mode when the rate
+  // divides its top, else the first that takes it, of another capture size
+  // when its own has none.
   {
     const venc_mode imx662[] = {{0, 1920, 1080, 30, 30},   {1, 1920, 1080, 60, 60},  {2, 1920, 1080, 90, 90},
                                 {3, 1920, 1080, 100, 100}, {4, 1920, 1080, 95, 95}, {5, 1920, 1080, 94, 94},
                                 {6, 1920, 1080, 50, 50}};
-    CHECK(venc_pick_mode(imx662, 7, 5, 50) == 6 && venc_pick_mode(imx662, 7, 1, 50) == 6 && venc_pick_mode(imx662, 7, 6, 50) == 6);
-    CHECK(venc_pick_mode(imx662, 6, 5, 50) == -1);  // venc 0.93.0: no 50
-    CHECK(venc_pick_mode(imx662, 7, 9, 50) == -1);  // not listed
-    CHECK(venc_pick_mode(imx662, 7, 5, 100) == 3 && venc_pick_mode(imx662, 7, 6, 100) == 3 && venc_pick_mode(imx662, 7, 3, 100) == 3);
+    CHECK(venc_pick_mode(imx662, 7, 5, 50, 0) == 6 && venc_pick_mode(imx662, 7, 1, 50, 0) == 6 && venc_pick_mode(imx662, 7, 6, 50, 0) == 6);
+    CHECK(venc_pick_mode(imx662, 6, 5, 50, 0) == -1);  // venc 0.93.0: no 50
+    CHECK(venc_pick_mode(imx662, 7, 9, 50, 0) == -1);  // not listed
+    CHECK(venc_pick_mode(imx662, 7, 5, 60, 0) == 1 && venc_pick_mode(imx662, 7, 6, 60, 0) == 1 && venc_pick_mode(imx662, 7, 1, 60, 0) == 1);
     const venc_mode imx335[] = {{0, 2592, 1944, 30, 30}, {1, 2560, 1440, 45, 45}};
-    CHECK(venc_pick_mode(imx335, 2, 0, 50) == -1);
-    const venc_mode imx415[] = {{0, 3840, 2160, 1, 30}, {1, 1920, 1080, 1, 90}};  // Star6E: a range holds 50
-    CHECK(venc_pick_mode(imx415, 2, 1, 50) == 1 && venc_pick_mode(imx415, 2, 0, 50) == -1 && venc_pick_mode(imx415, 2, 1, 100) == -1);
+    CHECK(venc_pick_mode(imx335, 2, 0, 50, 0) == -1);
+    const venc_mode imx415[] = {{0, 3840, 2160, 1, 30}, {1, 1920, 1080, 1, 90}};  // Star6E: 90 and 30 hold 45 and 30 evenly, not 50
+    CHECK(venc_pick_mode(imx415, 2, 1, 50, 0) == -1 && venc_pick_mode(imx415, 2, 0, 50, 0) == -1 && venc_pick_mode(imx415, 2, 1, 100, 0) == -1);
+    CHECK(venc_pick_mode(imx415, 2, 1, 45, 0) == 1 && venc_pick_mode(imx415, 2, 0, 45, 0) == -1 && venc_pick_mode(imx415, 2, 0, 45, 1) == 1);
     // venc_fps_held: a range with 50 an exact divisor of its top (Star6E); a
     // fixed rate, or a top 50 does not divide, is left alone.
     const venc_mode star6e_imx335[] = {{0, 2560, 1920, 3, 30}, {1, 2560, 1920, 3, 60}, {3, 2176, 1224, 3, 100},
@@ -214,9 +214,16 @@ int main() {
     CHECK(!venc_fps_held(&star6e_imx335[0], 50) && !venc_fps_held(&star6e_imx335[1], 50) && venc_fps_held(&star6e_imx335[2], 50));
     CHECK(!venc_fps_held(&star6e_imx335[3], 50) && venc_fps_held(&star6e_imx335[4], 50));
     CHECK(!venc_fps_held(&imx662[6], 50) && !venc_fps_held(&imx662[3], 50));  // the CV610's fixed 50 and 100
-    // AUTO 100 on Star6E: mode 3's top is 100 (a live 100); 144 and 150 are not multiples; CV610's fixed 100 is its own.
-    CHECK(venc_fps_held(&star6e_imx335[2], 100) && !venc_fps_held(&star6e_imx335[3], 100) && !venc_fps_held(&star6e_imx335[4], 100));
-    CHECK(!venc_fps_held(&imx662[3], 100) && !venc_fps_held(&star6e_imx335[1], 100));
+    // AUTO 60 on Star6E (.119's table, 2026-12-15): mode 3's top of 100 does not hold 60 evenly, so from it
+    // the pick is mode 1, 2560x1920 at 60, held live (mode 4's 120 holds it too, when venc runs that).
+    // The CV610's fixed 60 is its own.
+    const venc_mode s119[] = {{0, 2560, 1920, 3, 30}, {1, 2560, 1920, 3, 60}, {2, 2560, 1440, 3, 90},
+                              {3, 2176, 1224, 3, 100}, {4, 1920, 1080, 3, 120}, {5, 1600, 900, 3, 144}};
+    CHECK(venc_pick_mode(s119, 6, 3, 60, 1) == 1 && venc_pick_mode(s119, 6, 1, 60, 1) == 1 && venc_pick_mode(s119, 6, 0, 60, 1) == 1);
+    CHECK(venc_pick_mode(s119, 6, 4, 60, 1) == 4 && venc_pick_mode(s119, 6, 1, 50, 0) == -1 && venc_pick_mode(s119, 6, 3, 50, 0) == 3);
+    CHECK(venc_pick_mode(s119, 6, 3, 60, 0) == -1 && venc_pick_mode(s119, 6, 4, 50, 0) == -1);  // the 50 hold keeps the capture size
+    CHECK(venc_fps_held(&s119[1], 60) && venc_fps_held(&s119[4], 60) && !venc_fps_held(&s119[3], 60) && !venc_fps_held(&s119[2], 60));
+    CHECK(!venc_fps_held(&imx662[1], 60) && venc_mode_takes(&imx662[1], 60) && !venc_mode_takes(&imx662[3], 60));
     const venc_mode above[] = {{0, 1920, 1080, 60, 100}};  // a range that starts above 50
     CHECK(!venc_fps_held(&above[0], 50) && venc_fps_held(&above[0], 100));
   }

@@ -34,9 +34,9 @@ std::optional<uint8_t> parse_channel(const std::string& text);
 std::optional<uint16_t> read_link_id(const std::string& dir, bool* bad);
 std::optional<uint8_t> read_channel(const std::string& dir, bool* bad);
 // "12000\n" -> 1: the mode (link.h kModes) with that cap; "auto" and
-// "auto100" -> the two auto modes (D46), which the file stores, never a rung.
+// "auto60" -> the two auto modes (D46), which the file stores, never a rung.
 std::optional<uint8_t> parse_cap(const std::string& text);
-// A mode as `cap` and /mode name it: its cap, "auto" or "auto100".
+// A mode as `cap` and /mode name it: its cap, "auto" or "auto60".
 std::string mode_text(uint8_t mode);
 // The same as a JSON value: a number, or an auto's name quoted.
 std::string mode_json(uint8_t mode);

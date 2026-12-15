@@ -10,7 +10,7 @@
 #        the camera control mode (wbn_mode.conf); uart for fc and mixed
 #   POST action=key&key=<32 hex>   (the page generates a new key itself)
 #   POST action=txpwr&qdb=<-127..0>  the link's TX power (TXPWR_QDB, D19)
-#   POST action=linkmode&kbps=8000|12000|4000|auto|auto100  the link's mode (state/cap, D39, D44, D46)
+#   POST action=linkmode&kbps=8000|12000|4000|auto|auto60  the link's mode (state/cap, D39, D44, D46)
 #   POST action=fec&fec=auto|keep  wbn_venc's FEC (wbn_venc.conf FEC=, D40);
 #        with keep the page sets venc's own outgoing.fec itself
 #   POST action=record&on=1|0    venc records to the SD card (the first FAT
@@ -64,7 +64,7 @@ svc() { case $1 in rc) echo S97wbn-rc ;; osd) echo S98wbn-osd ;; venc) echo S97w
 # A TX power offset now_link.conf may hold: an integer from -127 to 0 (qdB).
 qdb_ok() { case $1 in 0 | -[1-9] | -[1-9][0-9] | -1[01][0-9] | -12[0-7]) ;; *) return 1 ;; esac; }
 # A link mode's cap (include/now/link.h kModes, D39, D44).
-kbps_ok() { case $1 in 8000 | 12000 | 4000 | auto | auto100) ;; *) return 1 ;; esac; }
+kbps_ok() { case $1 in 8000 | 12000 | 4000 | auto | auto60) ;; *) return 1 ;; esac; }
 # A request to a program on this camera, its reply or a failure. Under ROOT it
 # reaches nothing unless the test brings its own WGET.
 local_get() {
@@ -96,7 +96,7 @@ state() {
 	k=
 	{ read -r k < "$ETC/state/cap"; } 2>/dev/null
 	kbps_ok "$k" || k=auto  # no file, or not a mode: now_link's default (AUTO 50, D46)
-	case $k in auto | auto100) k="\"$k\"" ;; esac
+	case $k in auto | auto60) k="\"$k\"" ;; esac
 	printf ',"link_kbps":%s' "$k"
 	fec=$(conf_get venc FEC)
 	[ -f "$(conf venc)" ] && printf ',"fec":"%s"' "$(esc "${fec:-auto}")"
@@ -225,7 +225,7 @@ txpwr)
 	;;
 linkmode)
 	k=$(field kbps)
-	kbps_ok "$k" || reply false "kbps: 8000, 12000, 4000, auto or auto100"
+	kbps_ok "$k" || reply false "kbps: 8000, 12000, 4000, auto or auto60"
 	if ! (mkdir -p "$ETC/state" && echo "$k" > "$ETC/state/cap.new" && mv "$ETC/state/cap.new" "$ETC/state/cap" && sync); then
 		reply false "could not write the mode"
 	fi

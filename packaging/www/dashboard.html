@@ -333,7 +333,7 @@ const LINKM = [
   [8000, "8 Mbit/s", "1400-byte datagrams, at the camera's own frame rate."],
   [12000, "12 Mbit/s", "More video: 2200-byte datagrams, a faster slowest rate, so less reach."],
   ["auto", "Auto 50", "The default. The camera picks its rate from the ground's receipts: 4 to 18 Mbit/s, MCS1 to MCS5, at 50 fps, starting low after every link loss. Everything but video one rate slower (MCS1), FEC always on (with FEC auto)."],
-  ["auto100", "Auto 100", "Auto at 100 fps: 4 to 18 Mbit/s, MCS1 to MCS5, half the bits a frame and 6 datagrams a frame, FEC parity 33 %, blind video at MCS1. Everything else as Auto 50. On a CV610 a switch between the two autos restarts the encoder: a few seconds without video."],
+  ["auto60", "Auto 60", "Auto at 60 fps: 4 to 18 Mbit/s, MCS1 to MCS5, 6 datagrams a frame (one a slice), FEC parity 33 %, blind video at MCS1. Everything else as Auto 50. A switch between the two autos restarts the encoder: a few seconds without video. On a Star6E it also changes the sensor mode, so the view."],
 ];
 let lkChosen = null;
 function renderLink() {

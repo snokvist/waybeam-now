@@ -56,10 +56,10 @@ echo 9000 > "$C"
 check "GET: a cap that is not a mode reads AUTO 50" '[ "$(get | js "d[\"link_kbps\"]")" = auto ]'
 r=$(post 'action=linkmode&kbps=4000')
 check "link mode 4000 (range, D44) saved and shown" 'okis "$r" True && [ "$(cat "$C")" = 4000 ] && [ "$(get | js "d[\"link_kbps\"]")" = 4000 ]'
-r=$(post 'action=linkmode&kbps=auto100')
-check "link mode auto100 (AUTO 100, D46) saved and shown" 'okis "$r" True && [ "$(cat "$C")" = auto100 ] && [ "$(get | js "d[\"link_kbps\"]")" = auto100 ]'
+r=$(post 'action=linkmode&kbps=auto60')
+check "link mode auto60 (AUTO 60, D46) saved and shown" 'okis "$r" True && [ "$(cat "$C")" = auto60 ] && [ "$(get | js "d[\"link_kbps\"]")" = auto60 ]'
 r=$(post 'action=linkmode&kbps=auto50')
-check "auto50 is not a mode" 'okis "$r" False && [ "$(cat "$C")" = auto100 ]'
+check "auto50 is not a mode" 'okis "$r" False && [ "$(cat "$C")" = auto60 ]'
 post 'action=linkmode&kbps=8000' > /dev/null
 check "link mode 8000 saved" '[ "$(cat "$C")" = 8000 ] && [ ! -e "$C.new" ]'
 

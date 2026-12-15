@@ -61,10 +61,10 @@ int main() {
   CHECK(!read_mode(dir, &bad) && !bad);
   CHECK(write_mode(dir, 1, &err) && read_mode(dir, &bad) == uint8_t(1) && !bad);
   CHECK(write_mode(dir, NOW_MODE_AUTO, &err) && read_mode(dir, &bad) == uint8_t(NOW_MODE_AUTO) && !bad);
-  // D46 (2026-12-15): AUTO 100 by name.
-  CHECK(parse_cap("auto100\n") == uint8_t(NOW_MODE_AUTO100) && !parse_cap("auto50") && !parse_cap("auto 100"));
-  CHECK(mode_text(NOW_MODE_AUTO100) == "auto100" && mode_json(NOW_MODE_AUTO100) == "\"auto100\"");
-  CHECK(write_mode(dir, NOW_MODE_AUTO100, &err) && read_mode(dir, &bad) == uint8_t(NOW_MODE_AUTO100) && !bad);
+  // D46 (2026-12-15): AUTO 60 by name.
+  CHECK(parse_cap("auto60\n") == uint8_t(NOW_MODE_AUTO60) && !parse_cap("auto50") && !parse_cap("auto 60"));
+  CHECK(mode_text(NOW_MODE_AUTO60) == "auto60" && mode_json(NOW_MODE_AUTO60) == "\"auto60\"");
+  CHECK(write_mode(dir, NOW_MODE_AUTO60, &err) && read_mode(dir, &bad) == uint8_t(NOW_MODE_AUTO60) && !bad);
   CHECK(write_mode(dir, 0, &err) && read_mode(dir, &bad) == uint8_t(0) && !bad);
   put(dir + "/cap", "9000\n");
   CHECK(!read_mode(dir, &bad) && bad);
