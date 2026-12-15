@@ -21,7 +21,10 @@
 //   that a set from elsewhere saved, which venc then picked its mode from,
 //   is saved back to venc's own rate and venc restarted (venc_saved_fps).
 // - AUTO 100 (mode 4) holds 100 the same way, with the datagram that cuts a
-//   100 fps frame into 10 (venc_rule_payload). A switch between the two
+//   100 fps frame into 10 (venc_rule_payload), and sets venc's FEC parity to
+//   33 % (venc_rule_fec_pct): venc's own outgoing.fecPercent kept in
+//   <state>/venc_fec_pct before and put back once AUTO 100 ends, in the
+//   same live write as the datagram it sizes. A switch between the two
 //   autos moves the hold: a live video0.fps on Star6E, a sensor-mode pin
 //   (a venc restart) on CV610; venc's own values stay kept until auto ends.
 // - In the range mode and auto the datagram follows venc's FEC parity
@@ -101,6 +104,7 @@ static int venc_set(const struct sockaddr_in* venc, const char* api, const char*
 static const char* state_dir = NOW_STATE_DIR;
 static char mode_file[256];  // <state>/venc_mode: venc's sensor.mode from before the range mode's pin
 static char fps_file[256];   // <state>/venc_fps: venc's video0.fps from before the range mode's or auto's hold (Star6E)
+static char pct_file[256];   // <state>/venc_fec_pct: venc's outgoing.fecPercent from before AUTO 100's
 
 // The value kept in `file`; 0: none.
 static int kept_value(const char* file, long* v) {
@@ -263,6 +267,25 @@ static int venc_sync(const struct sockaddr_in* venc, const venc_rule* r) {
   long bitrate = 0, fec = 0, payload, pct = 0;
   if (r->bitrate_kbps && venc_value(venc, "video0.bitrate", &bitrate) <= 0) return -1;
   if (venc_value(venc, "outgoing.max_payload_size", &payload) <= 0) return -1;
+  // AUTO 100's parity (D46, 2026-12-15): venc's own kept first, and put back
+  // once AUTO 100 ends. A venc without the field is left alone.
+  static int no_pct_file;  // logged since last fine
+  long cur_pct = 0, kept_pct = 0, set_pct = 0;
+  const int want_pct = venc_rule_fec_pct(r), has_pct = kept_value(pct_file, &kept_pct);
+  if (want_pct || has_pct) {
+    const int got = venc_value(venc, "outgoing.fec_percent", &cur_pct);
+    if (got < 0) return -1;
+    const long target = want_pct ? want_pct : kept_pct;
+    if (!got || cur_pct == target) {
+      if (!want_pct) unlink(pct_file);
+    } else if (want_pct && !has_pct && !keep_value(pct_file, cur_pct)) {  // no percent it could not undo
+      if (!no_pct_file) fprintf(stderr, "wbn_venc: %s: %s: the FEC parity is left as it is\n", pct_file, strerror(errno));
+      no_pct_file = 1;
+    } else {
+      no_pct_file = 0;
+      set_pct = target;
+    }
+  }
   // The range mode's and auto's datagram follows venc's parity (D44, D46):
   // the percent once FEC is on, the one this sync leaves (venc's own when
   // not following the link); a venc before outgoing.fecPercent sends
@@ -273,17 +296,20 @@ static int venc_sync(const struct sockaddr_in* venc, const venc_rule* r) {
     const int got = (r->fec >= 0 ? r->fec : fec) ? venc_value(venc, "outgoing.fec_percent", &pct) : 1;
     if (got < 0) return -1;
     if (!got) pct = kVencFecPctDefault;
+    if (pct && set_pct) pct = set_pct;  // FEC on: sized for the percent this write sets
   }
   const int want_payload = venc_rule_payload(r, (unsigned)pct);
-  // The payload first: venc applies one write's fields in the order given,
-  // and works the encoder's share of a bitrate out from the payload size in
-  // force when the bitrate lands.
+  // The percent, then the payload: venc applies one write's fields in the
+  // order given, and works the encoder's share of a bitrate out from the
+  // percent and payload size in force when the bitrate lands.
+  if (set_pct) n += (size_t)snprintf(q + n, sizeof q - n, "outgoing.fec_percent=%ld&", set_pct);
   if (payload != want_payload)
     n += (size_t)snprintf(q + n, sizeof q - n, "outgoing.max_payload_size=%d&", want_payload);
   if ((uint32_t)bitrate != r->bitrate_kbps)
     n += (size_t)snprintf(q + n, sizeof q - n, "video0.bitrate=%" PRIu32 "&", r->bitrate_kbps);
   if (n) q[n - 1] = 0;  // the last '&'
   int ok = n ? venc_set(venc, "/api/v1/live/set", q) : 1;
+  if (ok == 1 && set_pct && !want_pct) unlink(pct_file);  // venc's own is back
   if (ok >= 0 && r->fec >= 0) {
     if (venc_value(venc, "outgoing.fec", &fec) <= 0) return -1;
     if (fec != r->fec) {
@@ -413,7 +439,8 @@ int main(int argc, char** argv) {
   const size_t nl = strlen(name);
   if (name[0] != '@' || nl < 2 || nl >= sizeof un.sun_path || (hold_given && !fec_auto) ||
       (size_t)snprintf(mode_file, sizeof mode_file, "%s/venc_mode", state_dir) >= sizeof mode_file ||
-      (size_t)snprintf(fps_file, sizeof fps_file, "%s/venc_fps", state_dir) >= sizeof fps_file)
+      (size_t)snprintf(fps_file, sizeof fps_file, "%s/venc_fps", state_dir) >= sizeof fps_file ||
+      (size_t)snprintf(pct_file, sizeof pct_file, "%s/venc_fec_pct", state_dir) >= sizeof pct_file)
     return usage(), 2;
 
   sigset_t wait_mask;

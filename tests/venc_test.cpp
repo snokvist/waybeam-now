@@ -126,11 +126,13 @@ int main() {
     CHECK(venc_rule_payload(&r, 0) == 2813 && venc_rule_payload(&r, 50) == 1875);  // rung 5: follows the parity
     r.bitrate_kbps = 6000;
     CHECK(venc_rule_payload(&r, 33) == 705 && venc_rule_payload(&r, 50) == 700);  // rung 2 at 50 %: 625, the floor
+    CHECK(venc_rule_fec_pct(&r) == kVencAuto100FecPct && venc_rule_payload(&r, kVencAuto100FecPct) == 705);  // 33 % (2026-12-15)
     CHECK(venc_rule_statement(&r, 1, 6000, A, 200 * s) && venc_rule_payload(&r, 25) == 1250);  // back to 50: venc_payload's
+    CHECK(!venc_rule_fec_pct(&r));  // AUTO 50: venc's own parity
     // The range mode holds 50 whatever auto ran at; a static mode holds nothing.
     CHECK(venc_rule_statement(&r, 1, 4000, H, 201 * s) && venc_rule_hold_fps(&r) == 100);
     CHECK(venc_rule_statement(&r, 1, 4000, 2, 202 * s) && !r.auto_mode && venc_rule_hold_fps(&r) == kVencRangeFps);
-    CHECK(venc_rule_payload(&r, 25) == 833);  // the range mode: its own size
+    CHECK(venc_rule_payload(&r, 25) == 833 && !venc_rule_fec_pct(&r));  // the range mode: its own size, venc's parity
     CHECK(venc_rule_statement(&r, 1, 8000, 0, 203 * s) && !venc_rule_hold_fps(&r) && venc_rule_payload(&r, 25) == 1400);
   }
   // D44, D46: the range mode's and auto's datagram follows venc's FEC parity:

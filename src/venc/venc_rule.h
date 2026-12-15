@@ -32,7 +32,9 @@
 //   second, so 25 % parity is 2 to 3 datagrams a frame (BENCH 2026-12-14: at
 //   the 50 fps size it is 6 a frame and 1.3). Its rungs start at the second
 //   (now_auto_floor): on the first that size is under the floor (500 bytes),
-//   and the 700 it gets is 7 a frame.
+//   and the 700 it gets is 7 a frame. Its FEC parity is kVencAuto100FecPct
+//   (venc_rule_fec_pct; operator, 2026-12-15): about 3 parity datagrams a
+//   frame where venc's default 25 % gives 2.3; venc's own is put back after.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -46,8 +48,8 @@ extern "C" {
 #endif
 
 enum { kVencFecHoldS = 10 /* ARCHITECTURE §9 */, kVencRangeFps = 50 /* D44 */ };
-// AUTO 100: its frame rate, and the video packets a frame its datagram is sized for.
-enum { kVencAuto100Fps = 100, kVencAuto100Pkts = 10 };
+// AUTO 100: its frame rate, the video packets a frame its datagram is sized for, and its FEC parity percent.
+enum { kVencAuto100Fps = 100, kVencAuto100Pkts = 10, kVencAuto100FecPct = 33 };
 
 // The range mode's and auto's datagram (D44, D46). kVencPayloadFloor: below it a datagram's fixed air
 // cost (preamble, ACK, backoff) outweighs its bytes. kVencPayloadMax: venc's
@@ -115,6 +117,12 @@ static inline int venc_rule_range(const venc_rule* r) { return r->auto_mode || r
 // auto; 0: none (venc's own stands).
 static inline int venc_rule_hold_fps(const venc_rule* r) {
   return r->auto_mode ? r->auto_fps : r->bitrate_kbps == NOW_CAP_4_KBPS ? kVencRangeFps : 0;
+}
+
+// The FEC parity percent the rule sets: kVencAuto100FecPct in AUTO 100; 0:
+// none (venc's own stands, and a kept one goes back).
+static inline int venc_rule_fec_pct(const venc_rule* r) {
+  return r->auto_mode && r->auto_fps == kVencAuto100Fps ? kVencAuto100FecPct : 0;
 }
 
 // The datagram the rule wants at `fec_pct`: venc_payload's, but on a rung of AUTO 100 the size for
