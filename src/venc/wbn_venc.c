@@ -9,20 +9,21 @@
 //   only those that differ, through /api/v1/live/set (applied at once, never
 //   saved). A restarted venc is put right, and a value venc has is not
 //   written again (a bitrate write is an IDR on Star6E).
-// - The range mode's frame rate (D44) is a sensor mode, pinned through
+// - The range mode's and auto's frame rate (D44, D46: 50, or 100 in AUTO
+//   100; venc_rule_hold_fps) is a sensor mode, pinned through
 //   /api/v1/set: a venc restart, and saved with the live fields, so only
 //   once those are in place. venc's own sensor.mode (-1: venc picks) is kept
 //   in <state>/venc_mode before the pin and put back after the mode, from
 //   any start; outside that, the sensor mode is never touched. On a mode
-//   whose rate is a range (Star6E), video0.fps is set to 50 live after the
-//   mode, venc's own kept in <state>/venc_fps and put back before any
+//   whose rate is a range (Star6E), video0.fps is set to that rate live after
+//   the mode, venc's own kept in <state>/venc_fps and put back before any
 //   sensor-mode set (a persisting set saves venc's running config). A 50
 //   that a set from elsewhere saved, which venc then picked its mode from,
 //   is saved back to venc's own rate and venc restarted (venc_saved_fps).
-// - With --auto-fps 100, auto has no 50 fps hold: venc keeps its own frame
-//   rate (the images' 720p100), with the datagram that cuts a 100 fps frame
-//   into 10 (venc_rule_payload). A hold left from the range mode or an
-//   earlier run is put back. now_link runs with --auto-floor 2 beside it.
+// - AUTO 100 (mode 4) holds 100 the same way, with the datagram that cuts a
+//   100 fps frame into 10 (venc_rule_payload). A switch between the two
+//   autos moves the hold: a live video0.fps on Star6E, a sensor-mode pin
+//   (a venc restart) on CV610; venc's own values stay kept until auto ends.
 // - In the range mode and auto the datagram follows venc's FEC parity
 //   percent (venc_rule.h, venc_frame_payload), read from venc: a change
 //   there is followed at the next read-back.
@@ -99,7 +100,7 @@ static int venc_set(const struct sockaddr_in* venc, const char* api, const char*
 
 static const char* state_dir = NOW_STATE_DIR;
 static char mode_file[256];  // <state>/venc_mode: venc's sensor.mode from before the range mode's pin
-static char fps_file[256];   // <state>/venc_fps: venc's video0.fps from before the range mode's 50 (Star6E)
+static char fps_file[256];   // <state>/venc_fps: venc's video0.fps from before the range mode's or auto's hold (Star6E)
 
 // The value kept in `file`; 0: none.
 static int kept_value(const char* file, long* v) {
@@ -123,17 +124,17 @@ static int keep_value(const char* file, long v) {
   return synced;
 }
 
-// D44 on Star6E: in the range mode, video0.fps at kVencRangeFps while venc
+// D44 on Star6E: in the range mode and auto, video0.fps at `fps` while venc
 // runs `run`, a sensor mode venc_fps_held() takes; venc's own kept first.
 // With run NULL, the kept one put back. Both live: venc does not save a
 // live set, but a persisting /api/v1/set saves its whole running config, so
 // the kept rate goes back before any (venc_hold_mode). Answers as
 // venc_hold_mode.
-static int venc_hold_fps(const struct sockaddr_in* venc, const venc_mode* run) {
+static int venc_hold_fps(const struct sockaddr_in* venc, const venc_mode* run, int want) {
   static int no_file;  // logged since last fine
   long fps, kept;
   const int has = kept_value(fps_file, &kept);
-  if (run ? !venc_fps_held(run) : !has) return 1;  // a fixed rate (CV610): not even read
+  if (run ? !venc_fps_held(run, want) : !has) return 1;  // a fixed rate (CV610): not even read
   if (venc_value(venc, "video0.fps", &fps) <= 0) return -1;
   char q[32];
   if (!run) {
@@ -142,14 +143,14 @@ static int venc_hold_fps(const struct sockaddr_in* venc, const venc_mode* run) {
     if (ok == 1) unlink(fps_file);
     return ok;
   }
-  if (fps == kVencRangeFps) return 1;
+  if (fps == want) return 1;
   if (!has && !keep_value(fps_file, fps)) {  // no rate it could not undo
     if (!no_file) fprintf(stderr, "wbn_venc: %s: %s: the frame rate is left as it is\n", fps_file, strerror(errno));
     no_file = 1;
     return 1;
   }
   no_file = 0;
-  snprintf(q, sizeof q, "video0.fps=%d", kVencRangeFps);
+  snprintf(q, sizeof q, "video0.fps=%d", want);
   return venc_set(venc, "/api/v1/live/set", q);
 }
 
@@ -171,7 +172,7 @@ static int venc_saved_fps(const struct sockaddr_in* venc, const venc_mode* m, si
   const venc_mode* run = NULL;
   for (size_t i = 0; i < n; i++)
     if (m[i].index == running) run = &m[i];
-  if (run && venc_fps_held(run)) return restart_owed = 0, settle_until_us = 0, kVencGoOn;
+  if (run && venc_fps_held(run, kVencRangeFps)) return restart_owed = 0, settle_until_us = 0, kVencGoOn;
   if (wbn_now_us() < settle_until_us) return 1;
   if (!run) return kVencGoOn;  // mid-restart: no mode to go by
   if (!restart_owed) {
@@ -191,9 +192,9 @@ static int venc_saved_fps(const struct sockaddr_in* venc, const venc_mode* m, si
   return ok;
 }
 
-// D44: in the range mode (and auto, unless it runs at 100 fps:
-// venc_rule_hold_fps), the sensor mode that holds kVencRangeFps, pinned
-// when venc runs another, then its frame rate (venc_hold_fps); outside
+// D44, D46: in the range mode and auto, the sensor mode that holds their
+// rate (venc_rule_hold_fps: 50, or 100 in AUTO 100), pinned when venc runs
+// another, then its frame rate (venc_hold_fps); outside
 // it, the kept video0.fps and then sensor.mode put back. The mode is checked
 // against venc's configured sensor.mode, which a pin sets at once, not its
 // running one, which lags through the restart. 1: venc has it, or there is
@@ -202,7 +203,7 @@ static int venc_saved_fps(const struct sockaddr_in* venc, const venc_mode* m, si
 static int venc_hold_mode(const struct sockaddr_in* venc, const venc_rule* r) {
   static int no_mode, no_file;  // logged since last fine
   long conf = -1, kept, kept_fps;
-  const int range = venc_rule_hold_fps(r), has = kept_value(mode_file, &kept);
+  const int hold = venc_rule_hold_fps(r), range = hold > 0, has = kept_value(mode_file, &kept);
   const int has_fps = kept_value(fps_file, &kept_fps) && kept_fps != kVencRangeFps;
   char q[32];
   static char b[16384];  // one thread; off the stack
@@ -219,7 +220,7 @@ static int venc_hold_mode(const struct sockaddr_in* venc, const venc_rule* r) {
     if (ok != kVencGoOn) return ok;
   }
   if (!range) {  // put back, the rate first; venc saves a set before it answers, so the file's work is then done
-    int ok = venc_hold_fps(venc, NULL);
+    int ok = venc_hold_fps(venc, NULL, 0);
     if (ok != 1 || !has) return ok;
     snprintf(q, sizeof q, "sensor.mode=%ld", kept);
     ok = conf == kept ? 1 : venc_set(venc, "/api/v1/set", q);
@@ -227,8 +228,8 @@ static int venc_hold_mode(const struct sockaddr_in* venc, const venc_rule* r) {
     return ok;
   }
   const int from = conf >= 0 ? (int)conf : running;  // venc's running mode lags a pin; its configured one does not
-  const int want = venc_pick_mode(m, n, from);
-  if (want < 0 && !no_mode) fprintf(stderr, "wbn_venc: venc has no sensor mode for %d fps beside mode %d: left as it is\n", kVencRangeFps, from);
+  const int want = venc_pick_mode(m, n, from, hold);
+  if (want < 0 && !no_mode) fprintf(stderr, "wbn_venc: venc has no sensor mode for %d fps beside mode %d: left as it is\n", hold, from);
   no_mode = want < 0;
   if (want < 0) return 1;
   const venc_mode* run = NULL;
@@ -238,8 +239,8 @@ static int venc_hold_mode(const struct sockaddr_in* venc, const venc_rule* r) {
   // whose rate is a range (Star6E): no pin, so no restart; venc picks from
   // its saved fps, which a live set leaves. Not a fixed rate (CV610): venc
   // reports its old mode for a while after a set, so only a pin holds.
-  if (conf == want || (conf < 0 && want == running && run && venc_fps_held(run))) return run ? venc_hold_fps(venc, run) : 1;
-  int ok = venc_hold_fps(venc, NULL);  // a pin saves venc's running config: venc's own rate in it, not a live 50
+  if (conf == want || (conf < 0 && want == running && run && venc_fps_held(run, hold))) return run ? venc_hold_fps(venc, run, hold) : 1;
+  int ok = venc_hold_fps(venc, NULL, 0);  // a pin saves venc's running config: venc's own rate in it, not a live hold
   if (ok != 1) return ok;
   if (!has && !keep_value(mode_file, conf)) {  // no pin it could not undo
     if (!no_file) fprintf(stderr, "wbn_venc: %s: %s: the sensor mode is left as it is\n", mode_file, strerror(errno));
@@ -372,13 +373,10 @@ static pid_t venc_start(int first) {
 
 static void usage(void) {
   fprintf(stderr,
-          "usage: wbn_venc [--fec-auto [--fec-hold-s N]] [--auto-fps 50|100] [--statement @NAME] [--venc ADDR:PORT]\n"
-          "                [--state DIR]\n"
+          "usage: wbn_venc [--fec-auto [--fec-hold-s N]] [--statement @NAME] [--venc ADDR:PORT] [--state DIR]\n"
           "  --fec-auto         venc's FEC follows the link: on while it is down, off once it has been up\n"
           "                     without a break for --fec-hold-s (default: FEC is left as venc has it)\n"
           "  --fec-hold-s N     that hold-off, 1..3600 s (default 10)\n"
-          "  --auto-fps 50|100  auto's frame rate: 50, venc held to it (default), or 100, venc's own rate kept\n"
-          "                     and the datagram sized for 10 a frame (with now_link --auto-floor 2)\n"
           "  --statement @NAME  the abstract socket now_link sends its statement to (default " NOW_STATEMENT_SOCKET ")\n"
           "  --venc ADDR:PORT   venc's HTTP API (default 127.0.0.1:80)\n"
           "  --state DIR        where venc's sensor mode and frame rate are kept through the range mode (default " NOW_STATE_DIR ")\n"
@@ -387,7 +385,7 @@ static void usage(void) {
 
 int main(int argc, char** argv) {
   const char *name = NOW_STATEMENT_SOCKET, *venc_arg = "127.0.0.1:80";
-  int fec_auto = 0, hold_given = 0, auto_fps = kVencRangeFps;
+  int fec_auto = 0, hold_given = 0;
   char* end;
   unsigned fec_hold_s = kVencFecHoldS;
   for (int i = 1; i < argc; i++) {
@@ -402,11 +400,6 @@ int main(int argc, char** argv) {
       if (*end || !v || v > 3600) return usage(), 2;
       fec_hold_s = (unsigned)v;
       hold_given = 1;
-    }
-    else if (!strcmp(a, "--auto-fps")) {
-      const char* v = argv[++i];
-      if (strcmp(v, "50") && strcmp(v, "100")) return usage(), 2;
-      auto_fps = atoi(v);
     }
     else if (!strcmp(a, "--statement")) name = argv[++i];
     else if (!strcmp(a, "--venc")) venc_arg = argv[++i];
@@ -435,9 +428,8 @@ int main(int argc, char** argv) {
   }
   venc_rule r;
   venc_rule_init(&r, fec_auto, fec_hold_s);
-  r.auto_fps = auto_fps;
-  printf("{\"ev\":\"up\",\"statement\":\"%s\",\"venc\":\"%s\",\"fec_auto\":%s,\"fec_hold_s\":%u,\"auto_fps\":%d}\n", name,
-         venc_arg, fec_auto ? "true" : "false", fec_hold_s, auto_fps);
+  printf("{\"ev\":\"up\",\"statement\":\"%s\",\"venc\":\"%s\",\"fec_auto\":%s,\"fec_hold_s\":%u}\n", name, venc_arg,
+         fec_auto ? "true" : "false", fec_hold_s);
   fflush(stdout);
 
   uint64_t next = 0;  // when venc is next read back; 0: at once

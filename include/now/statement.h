@@ -17,7 +17,13 @@ enum { NOW_CAP_8_KBPS = 8000, NOW_CAP_12_KBPS = 12000, NOW_CAP_4_KBPS = 4000 };
 // size at venc's default 25 % FEC parity (12 video packets a frame at
 // 50 fps; wbn_venc works the size out from venc's actual parity,
 // venc_frame_payload in src/venc/venc_rule.h). Shared by the link and wbn_venc.
-enum { NOW_MODE_AUTO = 3, NOW_MODE_UNKNOWN = 0xFF, NOW_RUNGS = 5 };
+enum { NOW_MODE_AUTO = 3, NOW_MODE_AUTO100 = 4, NOW_MODE_UNKNOWN = 0xFF, NOW_RUNGS = 5 };
+// D46 (2026-12-15): the two autos, AUTO 50 (mode 3) and AUTO 100 (mode 4),
+// share the rungs and the rule. AUTO 100 has no MCS1 rung: its lowest is
+// the second (MCS2, 6000 kbit/s), where its blind video goes too.
+static inline int now_mode_auto(uint8_t mode) { return mode == NOW_MODE_AUTO || mode == NOW_MODE_AUTO100; }
+// An auto mode's lowest rung, an index into now_rungs; 0 for any other mode.
+static inline uint8_t now_auto_floor(uint8_t mode) { return mode == NOW_MODE_AUTO100 ? 1 : 0; }
 typedef struct {
   uint8_t mcs;
   uint32_t cap_kbps;

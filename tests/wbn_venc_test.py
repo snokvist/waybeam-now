@@ -138,9 +138,9 @@ def main():
                 (sys.executable, started))
     os.chmod(init, 0o755)
 
-    def start(*more):
+    def start():
         return subprocess.Popen([sys.argv[1], "--fec-auto", "--fec-hold-s", "1", "--statement", name, "--venc",
-                                 "127.0.0.1:%d" % srv.server_port, "--state", state.name, "--root", root.name, *more],
+                                 "127.0.0.1:%d" % srv.server_port, "--state", state.name, "--root", root.name],
                                 stdout=subprocess.DEVNULL, stderr=err)
     p = start()
 
@@ -155,11 +155,14 @@ def main():
         except OSError:
             pass  # not bound yet
 
-    def statement_auto(up, cap):  # version 2, auto's mode (D46)
+    def statement_auto(up, cap, mode=3):  # version 2, auto's mode (D46): 3 AUTO 50, 4 AUTO 100
         try:
-            tx.sendto(struct.pack("<2sBBIIIB", b"WN", 2, up, cap, 0, 0, 3), b"\0" + name[1:].encode())
+            tx.sendto(struct.pack("<2sBBIIIB", b"WN", 2, up, cap, 0, 0, mode), b"\0" + name[1:].encode())
         except OSError:
             pass
+
+    def statement_auto100(up, cap):
+        statement_auto(up, cap, 4)
 
     try:
         # No statement: no now_link, and venc is left alone.
@@ -402,71 +405,55 @@ def main():
         check("leaving: the rate back before the mode", back and "video0.fps=30" in sets[n:] and
               sets[n:].index("video0.fps=30") < sets[n:].index("SET sensor.mode=-1"))
         MODES[:], pick[0], venc["video0.fps"], venc["sensor.mode"] = cv610, None, 94, -1
-        # Auto at 100 fps (--auto-fps 100): no 50 fps hold in auto, so venc's
-        # own mode stays, and a pin left by an auto at 50 is put back; FEC is
-        # auto's all the same, and the datagram the size for 10 a 100 fps
-        # frame (1000 bytes on the 8000 rung, not 1667). The range mode still
-        # pins.
-        check("auto at 50 (the default): pinned", until(lambda: statement_auto(1, 8000) or venc["sensor.mode"] == 6))
-        p.terminate()
-        p.wait(timeout=5)
-        p = start("--auto-fps", "100")
+        # AUTO 100 (mode 4, D46 2026-12-15), switched to and from AUTO 50 with
+        # no restart of wbn_venc. CV610: the hold is a pin of the sensor mode
+        # that holds the rate, mode 3 for 100 and mode 6 for 50; venc's own -1
+        # stays kept until auto ends. FEC is auto's, and the datagram the size
+        # for 10 a 100 fps frame (1000 bytes on the 8000 rung, not 1667).
+        check("AUTO 50: pinned to 6", until(lambda: statement_auto(1, 8000) or venc["sensor.mode"] == 6))
         n = len(sets)
-        check("auto at 100, a pin left from auto at 50: venc's own -1 back, the file gone",
-              until(lambda: statement_auto(1, 8000) or (venc["sensor.mode"] == -1 and not os.path.exists(kept))) and
-              sets[-1] == "SET sensor.mode=-1")
-        end = time.time() + 1.5  # past the restart venc reports the old mode through
-        while time.time() < end:
-            statement_auto(1, 12000 if time.time() + 0.7 < end else 8000)  # a rung step forces a sync
-            time.sleep(0.1)
-        check("auto at 100: never pinned, the datagram for 10 a frame, auto's FEC",
-              until(lambda: statement_auto(1, 8000) or venc["outgoing.max_payload_size"] == 1000) and
-              venc["sensor.mode"] == -1 and venc["outgoing.fec"] is True and venc["video0.bitrate"] == 8000 and
-              not any("sensor.mode=6" in x for x in sets[n:]))
-        check("auto at 100, then the range mode: pinned to 50",
+        check("AUTO 100: pinned to 3, venc's own still kept, the datagram for 10 a frame, auto's FEC",
+              until(lambda: statement_auto100(1, 8000) or (venc["sensor.mode"] == 3 and
+                                                           venc["outgoing.max_payload_size"] == 1000)) and
+              os.path.exists(kept) and venc["outgoing.fec"] is True and venc["video0.bitrate"] == 8000 and
+              "SET sensor.mode=3" in sets[n:] and "SET sensor.mode=-1" not in sets[n:])
+        check("AUTO 100, then the range mode: pinned to 6",
               until(lambda: statement(1, 4000) or venc["sensor.mode"] == 6) and os.path.exists(kept))
-        check("and back in auto at 100: -1 back",
-              until(lambda: statement_auto(1, 8000) or (venc["sensor.mode"] == -1 and not os.path.exists(kept))))
-        # Star6E (a ranged mode, where the hold is a live video0.fps): at 100
-        # auto writes no 50, a 50 left by an auto at 50 goes back while auto
-        # stays, and the range mode still gets its live 50.
-        until(lambda: statement(1, 8000) or venc["outgoing.max_payload_size"] == 1400)
+        check("and back in AUTO 100: 3", until(lambda: statement_auto100(1, 8000) or venc["sensor.mode"] == 3))
+        check("AUTO 100 left for the 8 mode: venc's own -1 back, the file gone",
+              until(lambda: statement(1, 8000) or (venc["sensor.mode"] == -1 and not os.path.exists(kept))))
+        # Star6E (a ranged mode, where the hold is a live video0.fps): AUTO 100
+        # holds 100 live on mode 3, AUTO 50 holds 50; venc's own 100 is kept
+        # until auto ends. A switch at a cap both autos have (6000) is a
+        # change too: the datagram moves from 1250 to 750.
         MODES[:] = [(0, 2560, 1920, 3, 30), (1, 2560, 1920, 3, 60), (2, 2560, 1440, 3, 90), (3, 2176, 1224, 3, 100),
                     (4, 1920, 1080, 3, 120)]
         pick[0], venc["video0.fps"], venc["sensor.mode"] = 3, 100, -1
         stale[1] = 0.0
-        p.terminate()
-        p.wait(timeout=5)
-        p = start()
-        check("Star6E auto at 50: 50 live, venc's own 100 kept",
-              until(lambda: statement_auto(1, 8000) or venc["video0.fps"] == 50) and os.path.exists(kept_fps))
-        p.terminate()
-        p.wait(timeout=5)
-        p = start("--auto-fps", "100")
-        check("Star6E auto at 100, a live 50 left from auto at 50: 100 back, the file gone, the datagram for 10 a frame",
-              until(lambda: statement_auto(1, 8000) or (venc["video0.fps"] == 100 and not os.path.exists(kept_fps))) and
-              until(lambda: statement_auto(1, 8000) or venc["outgoing.max_payload_size"] == 1000))
+        check("Star6E AUTO 50: 50 live, venc's own 100 kept",
+              until(lambda: statement_auto(1, 6000) or (venc["video0.fps"] == 50 and
+                                                        venc["outgoing.max_payload_size"] == 1250)) and
+              os.path.exists(kept_fps))
+        n = len(sets)
+        check("Star6E AUTO 100 at the same cap: 100 live, the datagram for 10 a frame, no pin",
+              until(lambda: statement_auto100(1, 6000) or (venc["video0.fps"] == 100 and
+                                                           venc["outgoing.max_payload_size"] == 750)) and
+              venc["sensor.mode"] == -1 and not any("sensor.mode" in x for x in sets[n:]))
         n = len(sets)
         end = time.time() + 1.5
         while time.time() < end:
-            statement_auto(1, 12000 if time.time() + 0.7 < end else 8000)  # a rung step forces a sync
+            statement_auto100(1, 12000 if time.time() + 0.7 < end else 8000)  # a rung step forces a sync
             time.sleep(0.1)
-        check("Star6E auto at 100: no live 50, no pin",
-              venc["video0.fps"] == 100 and venc["sensor.mode"] == -1 and
-              not any("video0.fps" in x or "sensor.mode" in x for x in sets[n:]) and
+        check("Star6E AUTO 100: rung steps write no rate and no mode",
+              venc["video0.fps"] == 100 and not any("video0.fps" in x or "sensor.mode" in x for x in sets[n:]) and
               any("video0.bitrate" in x for x in sets[n:]))
-        check("Star6E auto at 100, then the range mode: 50 live",
+        check("Star6E AUTO 100, then the range mode: 50 live",
               until(lambda: statement(1, 4000) or venc["video0.fps"] == 50) and os.path.exists(kept_fps))
-        check("and back in auto at 100: 100 back, the file gone",
-              until(lambda: statement_auto(1, 8000) or (venc["video0.fps"] == 100 and not os.path.exists(kept_fps))))
-        until(lambda: statement(1, 8000) or venc["outgoing.max_payload_size"] == 1400)
+        check("and back in AUTO 100: 100", until(lambda: statement_auto100(1, 8000) or venc["video0.fps"] == 100))
+        check("Star6E AUTO 100 left for the 8 mode: venc's own 100, the file gone",
+              until(lambda: statement(1, 8000) or (venc["outgoing.max_payload_size"] == 1400 and
+                                                   not os.path.exists(kept_fps))) and venc["video0.fps"] == 100)
         MODES[:], pick[0], venc["video0.fps"], venc["sensor.mode"] = cv610, None, 94, -1
-        p.terminate()
-        p.wait(timeout=5)
-        check("--auto-fps takes 50 or 100 only",
-              subprocess.run([sys.argv[1], "--auto-fps", "60"], stderr=subprocess.DEVNULL).returncode == 2)
-        p = start()
-        until(lambda: statement(1, 8000) or venc["outgoing.max_payload_size"] == 1400)
         # The watchdog. venc dead (no answer, and no process named as venc's):
         # with its pidfile there, started with its init script after 5 s, its
         # log's tail kept first, and with no signal blocked (venc's restart
