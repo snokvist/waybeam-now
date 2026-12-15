@@ -21,7 +21,7 @@
 //   that a set from elsewhere saved, which venc then picked its mode from,
 //   is saved back to venc's own rate and venc restarted (venc_saved_fps).
 // - AUTO 100 (mode 4) holds 100 the same way, with the datagram that cuts a
-//   100 fps frame into 10 (venc_rule_payload), and sets venc's FEC parity to
+//   100 fps frame into 6 (venc_rule_payload), and sets venc's FEC parity to
 //   33 % (venc_rule_fec_pct): venc's own outgoing.fecPercent kept in
 //   <state>/venc_fec_pct before and put back once AUTO 100 ends, in the
 //   same live write as the datagram it sizes. A switch between the two

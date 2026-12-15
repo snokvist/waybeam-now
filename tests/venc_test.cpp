@@ -2,6 +2,8 @@
 // wbn_venc's rule (src/venc/venc_rule.h, ARCHITECTURE D40): the bitrate
 // follows the stated cap and survives a link that is down, and FEC follows
 // the link with its hold-off.
+#include <algorithm>
+#include <cmath>
 #include "check.h"
 #include "venc_rule.h"
 
@@ -117,16 +119,36 @@ int main() {
     for (int g = 0; g < NOW_RUNGS; g++) {
       venc_rule_statement(&r, 1, now_rungs[g].cap_kbps, H, (100 + uint64_t(g)) * s);
       CHECK(venc_rule_hold_fps(&r) == 100 && r.fec == 1 && r.bitrate_kbps == now_rungs[g].cap_kbps);
-      // 0.6 of the 50 fps size: 10 a frame at 100 fps against 12 at 50. The first rung's 500 is under the floor.
-      const int sizes[NOW_RUNGS] = {700, 750, 1000, 1500, 2250};
-      CHECK(venc_rule_payload(&r, 25) == sizes[g]);
+      // 6 a frame at 100 fps, 12 at 50: the same datagrams a second, so at 25 % the 50 fps size (now_rungs).
+      CHECK(venc_rule_payload(&r, 25) == now_rungs[g].payload);
       const int video_a_frame = int(now_rungs[g].cap_kbps) * 1000 / 8 / 100 * 100 / 125;  // bytes, at 25 % parity
-      if (g) CHECK(video_a_frame * 5 / 4 / venc_rule_payload(&r, 25) == 10);
+      const int p = venc_rule_payload(&r, 25);
+      CHECK((video_a_frame * 5 / 4 + p / 2) / p == 6);
     }
-    CHECK(venc_rule_payload(&r, 0) == 2813 && venc_rule_payload(&r, 50) == 1875);  // rung 5: follows the parity
+    CHECK(venc_rule_payload(&r, 0) == kVencPayloadMax && venc_rule_payload(&r, 50) == 3125);  // rung 5: follows the parity
     r.bitrate_kbps = 6000;
-    CHECK(venc_rule_payload(&r, 33) == 705 && venc_rule_payload(&r, 50) == 700);  // rung 2 at 50 %: 625, the floor
-    CHECK(venc_rule_fec_pct(&r) == kVencAuto100FecPct && venc_rule_payload(&r, kVencAuto100FecPct) == 705);  // 33 % (2026-12-15)
+    CHECK(venc_rule_payload(&r, 33) == 1175 && venc_rule_payload(&r, 50) == 1042);  // rung 2
+    CHECK(venc_rule_fec_pct(&r) == kVencAuto100FecPct && venc_rule_payload(&r, kVencAuto100FecPct) == 1175);  // 33 % (2026-12-15)
+    {
+      // The datagram budget (kVencMaxDatagramsPerS) on every rung of both autos, with venc's packing:
+      // each slice in ceil(slice / payload) datagrams, parity pct of the frame's bytes in payload-sized
+      // datagrams, at least one. The 10-a-frame shape the Deck walk ran (2026-12-15) breaks it: about
+      // 1460 a second on every rung, where the ground heard about 1500 at rung 5.
+      auto per_s = [](uint32_t cap, unsigned pct, unsigned fps, int payload) {
+        const double frame = cap * 1000.0 / 8 / fps * 100 / (100 + pct), slice = frame / double(kVencSlices);
+        const double video = double(kVencSlices) * std::ceil(slice / payload), parity = std::max(1.0, frame * pct / 100 / payload);
+        return (video + parity) * fps;
+      };
+      for (int g = 0; g < NOW_RUNGS; g++) {
+        const uint32_t cap = now_rungs[g].cap_kbps;
+        CHECK(per_s(cap, kVencFecPctDefault, kVencRangeFps, venc_frame_payload(cap, kVencFecPctDefault)) <= double(kVencMaxDatagramsPerS));
+        if (g < now_auto_floor(NOW_MODE_AUTO100)) continue;
+        const int p = venc_frame_payload_at(cap, kVencAuto100FecPct, kVencAuto100Fps, kVencAuto100Pkts);
+        CHECK(per_s(cap, kVencAuto100FecPct, kVencAuto100Fps, p) <= double(kVencMaxDatagramsPerS));
+        CHECK(per_s(cap, kVencAuto100FecPct, kVencAuto100Fps,
+                    venc_frame_payload_at(cap, kVencAuto100FecPct, kVencAuto100Fps, 10)) > 1200);  // the old shape
+      }
+    }
     CHECK(venc_rule_statement(&r, 1, 6000, A, 200 * s) && venc_rule_payload(&r, 25) == 1250);  // back to 50: venc_payload's
     CHECK(!venc_rule_fec_pct(&r));  // AUTO 50: venc's own parity
     // The range mode holds 50 whatever auto ran at; a static mode holds nothing.

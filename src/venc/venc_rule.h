@@ -28,13 +28,14 @@
 //   100 fps the same way (a sensor mode that holds 100: the CV610's mode 3,
 //   a live video0.fps on Star6E's mode 3). The datagram is the size that
 //   cuts a 100 fps frame into kVencAuto100Pkts video packets
-//   (venc_rule_payload): 0.6 of the 50 fps size, 1000 video datagrams a
-//   second, so 25 % parity is 2 to 3 datagrams a frame (BENCH 2026-12-14: at
-//   the 50 fps size it is 6 a frame and 1.3). Its rungs start at the second
-//   (now_auto_floor): on the first that size is under the floor (500 bytes),
-//   and the 700 it gets is 7 a frame. Its FEC parity is kVencAuto100FecPct
-//   (venc_rule_fec_pct; operator, 2026-12-15): about 3 parity datagrams a
-//   frame where venc's default 25 % gives 2.3; venc's own is put back after.
+//   (venc_rule_payload): 600 video datagrams a second, AUTO 50's rate
+//   (operator, 2026-12-15, after the Deck walk: at 10 a frame rung 2 sent
+//   1415 datagrams a second, and the resends at the edge filled the air
+//   until venc's socket stalled). Its rungs start at the second
+//   (now_auto_floor). Its FEC parity is kVencAuto100FecPct
+//   (venc_rule_fec_pct; operator, 2026-12-15): about 2 parity datagrams a
+//   frame where venc's default 25 % gives 1.5 (BENCH 2026-12-14 measured 6 a
+//   frame at 25 % weaker under loss than 10); venc's own is put back after.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -49,7 +50,12 @@ extern "C" {
 
 enum { kVencFecHoldS = 10 /* ARCHITECTURE §9 */, kVencRangeFps = 50 /* D44 */ };
 // AUTO 100: its frame rate, the video packets a frame its datagram is sized for, and its FEC parity percent.
-enum { kVencAuto100Fps = 100, kVencAuto100Pkts = 10, kVencAuto100FecPct = 33 };
+enum { kVencAuto100Fps = 100, kVencAuto100Pkts = 6, kVencAuto100FecPct = 33 };
+// The datagrams a second, parity included, no rung of either auto may need (operator, 2026-12-15:
+// 1000 to 1200; above it the air slots go and the camera works hard). tests/venc_test.cpp holds
+// every rung to it with venc's packing: a datagram never spans venc's kVencSlices slices, and
+// parity is the percent of the frame's bytes in datagrams of the payload size, at least one.
+enum { kVencMaxDatagramsPerS = 1000, kVencSlices = 6 };
 
 // The range mode's and auto's datagram (D44, D46). kVencPayloadFloor: below it a datagram's fixed air
 // cost (preamble, ACK, backoff) outweighs its bytes. kVencPayloadMax: venc's
