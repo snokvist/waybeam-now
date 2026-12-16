@@ -54,6 +54,8 @@ check "link mode 12000 saved to state/cap" 'okis "$r" True && [ "$(cat "$C")" = 
 check "GET shows it" '[ "$(get | js "d[\"link_kbps\"]")" = 12000 ]'
 echo 9000 > "$C"
 check "GET: a cap that is not a mode reads AUTO 50" '[ "$(get | js "d[\"link_kbps\"]")" = auto ]'
+echo auto100 > "$C"
+check "GET: a stored auto100 (mode 4's old name) reads AUTO 50" '[ "$(get | js "d[\"link_kbps\"]")" = auto ]'
 r=$(post 'action=linkmode&kbps=4000')
 check "link mode 4000 (range, D44) saved and shown" 'okis "$r" True && [ "$(cat "$C")" = 4000 ] && [ "$(get | js "d[\"link_kbps\"]")" = 4000 ]'
 r=$(post 'action=linkmode&kbps=auto60')

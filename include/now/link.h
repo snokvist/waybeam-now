@@ -55,7 +55,7 @@ struct Mode {
 // D46: an auto mode (now_mode_auto) has no cap or video rate of its own:
 // they are its rung's (now_rungs). Its floor, for receipts, control and
 // commands, is MCS1 as in the range mode; its video floor (blind video) is
-// its lowest rung's MCS (now_auto_floor): MCS1 in both autos.
+// its lowest rung's MCS: MCS1 in both autos.
 inline constexpr Mode kModes[] = {{NOW_CAP_8_KBPS, 2, 2, 4},
                                   {NOW_CAP_12_KBPS, 2, 3, 4},
                                   {NOW_CAP_4_KBPS, 1, 1, 1},
@@ -91,7 +91,7 @@ class Link {
   explicit Link(const LinkConfig& c)
       : c_(c), own_(node_addr(c.link_id, c.role)), peer_(node_addr(c.link_id, c.role ? 0 : 1)),
         group_(group_addr(c.link_id)), link_(link_addr(c.link_id)), rx_(c.link_id, c.role, c.psk, c.ctl_nonce), tx_(c.epoch),
-        mode_(c.mode < kNumModes ? c.mode : 0), rung_(auto_floor()) {}
+        mode_(c.mode < kNumModes ? c.mode : 0) {}
 
   // The RECEIPT for the interval that ends now, with the next sequence
   // number: group-addressed, at the floor rate (D16).
@@ -128,25 +128,22 @@ class Link {
   // Auto starts on its lowest rung.
   bool set_mode(uint8_t mode) {
     if (mode >= kNumModes) return false;
-    if (mode != mode_) rung_ = now_auto_floor(mode), probe_ = false;
+    if (mode != mode_) rung_ = 0, probe_ = false;
     mode_ = mode;
     return true;
   }
   uint8_t mode() const { return mode_; }
   // D46 (camera, auto): the rung, an index into now_rungs, from the next
   // frame on; with `probe`, video at the next rung's MCS on this rung's cap.
-  // The link never picks one itself. False: not a rung (one below
-  // auto_floor() is not), or not auto.
+  // The link never picks one itself. False: not a rung, or not auto.
   bool set_rung(uint8_t rung, bool probe = false) {
-    if (!now_mode_auto(mode_) || rung + probe >= NOW_RUNGS || rung < auto_floor()) return false;
+    if (!now_mode_auto(mode_) || rung + probe >= NOW_RUNGS) return false;
     rung_ = rung;
     probe_ = probe;
     return true;
   }
   uint8_t rung() const { return rung_; }
   bool probing() const { return probe_; }
-  // The mode's lowest rung (now_auto_floor).
-  uint8_t auto_floor() const { return now_auto_floor(mode_); }
   // The cap of the mode in the peer's last link header, a camera's; 0 before
   // any frame of it, or for a mode this build has not. Untagged, like video
   // (D28): a ground's rates follow it (D44), and a forged header moves them
