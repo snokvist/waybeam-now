@@ -90,6 +90,7 @@ struct Opts {
   unsigned retry = RadioCfg{}.retry_limit;  // the chip's retry limit (D33)
   int aifs_us = -1, cw = -1, fast_edca = -1;  // D47: -1 = the chip's own
   bool stbc = true;        // D26; --no-stbc for a board with a bad second TX chain
+  bool fast_ack = false;   // D48
   bool mute = false;       // bench: no ACKs, no receipts, so the peer stays down and sends blind (D23)
   bool mute_usr1 = false;  // bench: SIGUSR1 toggles the receipts at run time (B3)
   int8_t usb_agg = -1;     // D41: 1 on, 0 off, -1 on for an RTL8733B camera (RadioCfg)
@@ -165,12 +166,15 @@ void usage() {
                "                       camera that owns its channel, with --cw 0: shorter than the ground's,\n"
                "                       so the two never start together. On a ground: longer than the\n"
                "                       camera's by a slot (9) and 7 for each km of range, and no more\n"
-               "                       than 220 (a stock camera waits 250 itself)\n"
+               "                       than 220 (a stock camera waits 250 itself). An MT7612U's own is 34;\n"
+               "                       it takes whole slots, rounded up, and 151 at most\n"
                "  --cw N               D47, camera only: its contention window in slots, 0, 1, 3, 7 .. 1023\n"
                "                       (default 15)\n"
                "  --fast-edca N        D47, camera only: the chip waits about 250 µs before it contends\n"
                "                       again while N or fewer frames are queued, 0..127 (the chip's own:\n"
                "                       6); 0 = no wait\n"
+               "  --fast-ack           D48: ACKs of frames at MCS3 and up go at 24 Mbit/s, not 6 (16 µs less\n"
+               "                       an airing). Both ends need it; it does nothing on one alone\n"
                "  --no-stbc            no STBC (D26), for a board whose second TX chain sends badly\n"
                "  --tx-report N        a chip TX report on every Nth frame, the health report's airings\n"
                "                       and chip-drop sensor (default 8; 0 = off)\n"
@@ -232,6 +236,7 @@ bool parse(int argc, char** argv, Opts* o) {
       o->tun_udp = uint16_t(port);
     }
     else if (a == "--no-stbc") o->stbc = false;
+    else if (a == "--fast-ack") o->fast_ack = true;
     else if (a == "--mute") o->mute = true;
     else if (a == "--mute-usr1") o->mute_usr1 = true;
     else if (a == "--usb-agg" && (v = val())) {
@@ -495,6 +500,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   cfg.cw = o.cw;
   cfg.fast_edca = o.fast_edca;
   cfg.stbc = o.stbc;
+  cfg.fast_ack = o.fast_ack;
   cfg.sends_video = o.role == 0;
   cfg.usb_agg = o.usb_agg;
   cfg.log_level = o.verbose ? Logger::Level::Info : Logger::Level::Warn;
@@ -518,6 +524,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     ec.tx_report = 0;
     ec.usb_agg = 0;  // it never sends
     ec.aifs_us = -1;  // so no AIFS of its own either (D47): with no lifetime the radio would refuse it
+    ec.fast_ack = false;  // nor ACKs (D48)
     if ((ear = Adapter::open(ear_spec, ec, logger, &err)) && !ear->bring_up(&err)) ear.reset();
     if (!ear) logger->error("ear {}: {}; running without it", o.ear, err);
   }
@@ -601,10 +608,10 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   const uint32_t epoch = draw_epoch();
   lines.print("{\"ev\":\"up\",\"chip\":\"%s\",\"adapter\":\"%s\",\"role\":%u,\"link_id\":\"%04x\",\"channel\":%u,"
               "\"stbc\":%s,\"mute\":%s,\"txpwr_qdb\":%d,\"qlen\":%d,\"state\":\"%s\",\"id_from\":\"%s\","
-              "\"id_saved\":%s,\"retry\":%u,\"aifs\":%d,\"cw\":%d,\"fast_edca\":%d,\"ear\":\"%s\"%s}\n",
+              "\"id_saved\":%s,\"retry\":%u,\"aifs\":%d,\"cw\":%d,\"fast_edca\":%d,\"fast_ack\":%s,\"ear\":\"%s\"%s}\n",
               ad->chip_name(), format_adapter_spec(spec).c_str(), o.role, o.link_id, o.channel,
               ad->stbc() ? "true" : "false", o.mute ? "true" : "false", o.txpwr_qdb.value_or(0), qlen, o.state.c_str(),
-              id_from, id_saved ? "true" : "false", o.retry, o.aifs_us, o.cw, o.fast_edca, ear ? format_adapter_spec(ear_spec).c_str() : "",
+              id_from, id_saved ? "true" : "false", o.retry, o.aifs_us, o.cw, o.fast_edca, o.fast_ack ? "true" : "false", ear ? format_adapter_spec(ear_spec).c_str() : "",
               o.role == 0 ? (",\"cap\":" + mode_json(o.mode)).c_str() : "");  // D39: a camera's mode
 
   LinkConfig lc;

@@ -299,7 +299,8 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
   through the keyed tunnel (camera 10.5.0.1, ground 10.5.0.2).
   A camera that has its channel to itself may add `--fast-edca 0 --cw 0
   --aifs 34` there (D47); its ground then runs with `--aifs`, 43 and 7 more
-  for each km of range, and never with the other two.
+  for each km of range, and never with the other two. `--fast-ack` (D48)
+  goes on both ends or neither.
 - **`S96waybeam-now`** does the following before now_link starts:
   - loads `tun`, which is a module on CV610;
   - refuses to start while `waybeam_hub` runs;

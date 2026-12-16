@@ -65,6 +65,8 @@ struct RadioCfg {
   // = CWmax), and the chip's Fast EDCA packet threshold (0: no wait for more
   // frames before it contends). devourer's tx.be_aifs_us, be_cw, be_fast_edca_th.
   int aifs_us = -1, cw = -1, fast_edca = -1;
+  // D48: ACKs of frames at MCS3 and up go at 24 Mbit/s, not 6; both ends need it.
+  bool fast_ack = false;
   // D22: how long the MAC waits for an ACK before it retries (64..255 µs).
   // Every failed attempt waits all of it; below 64 the chip saves nothing.
   unsigned ack_timeout_us = 64;

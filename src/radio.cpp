@@ -25,6 +25,7 @@
 #include "DeviceConfig.h"
 #include "DeviceSession.h"  // examples/common: the teardown-order holder
 #include "IRadio.h"
+#include "mt7612u/Mt7612uUsbIds.h"
 #include "rtl8733b/Rtl8733bUsbIds.h"
 #include "RadiotapBuilder.h"
 #include "RxPacket.h"
@@ -358,6 +359,11 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   // A ground never batches (only video does): the setting is a camera's.
   im.usb_agg = cfg.sends_video && (cfg.usb_agg > 0 || (cfg.usb_agg < 0 && rtl8733b::is_usb_id(ud.idVendor, ud.idProduct)));
   dc.tx.usb_agg_max = im.usb_agg ? unsigned(kUsbAggMax) : 0;  // D41
+  // D48: the rates an ACK may go at, 1 and 6 Mbit/s, with --fast-ack 24 as
+  // well. The Realtek parts come up with 1 and 6; the MT7612U with 12 and 24
+  // too, and is set to this link's, so both ends expect the same ACK.
+  if (cfg.fast_ack) dc.tx.response_rates = 0x111;
+  else if (mt7612u::is_usb_id(ud.idVendor, ud.idProduct)) dc.tx.response_rates = 0x011;
   dc.rx.enable_with_tx = true;
   // devourer's zero-copy RX (usbfs DMA memory) handed up stale 64-byte lines
   // behind a clean CRC bit on the SSC338Q: 275 of 160 000 frames failed a
@@ -389,11 +395,15 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   using Gen = devourer::ChipGeneration;
   const Gen g = caps.generation;
   im.busy_src = !caps.busy_airtime_ok ? nullptr : g == Gen::Mt7612u ? "chtime" : "clm";
-  // D47: devourer applies them where it applies fast retry, and they reach
-  // video only where DATA rides the BE queue (lifetime); elsewhere they
-  // would be dropped without a word.
-  if ((cfg.aifs_us >= 0 || cfg.cw >= 0 || cfg.fast_edca >= 0) && !(caps.tx_be_fast_retry_ok && lifetime && cfg.lifetime_us != 0))
+  // D47: on a Realtek part devourer applies them where it applies fast
+  // retry, and they reach video only where DATA rides the BE queue
+  // (lifetime); elsewhere they would be dropped without a word. The MT7612U
+  // (a ground) applies the AIFS and the window to the one queue it sends on.
+  const bool on_be = caps.tx_be_fast_retry_ok && lifetime && cfg.lifetime_us != 0;
+  if ((cfg.fast_edca >= 0 && !on_be) ||
+      ((cfg.aifs_us >= 0 || cfg.cw >= 0) && !(on_be || (g == Gen::Mt7612u && caps.tx_be_aifs_ok))))
     return fail("--aifs/--cw/--fast-edca: " + im.chip + " does not apply them (D47)");
+  if (cfg.fast_ack && !caps.tx_response_rates_ok) return fail("--fast-ack: " + im.chip + " does not apply it (D48)");
   // D41: only where packed frames were shown to air once each (distinct
   // frames counted at a witness): RTL8733B and RTL8822E (devourer#400),
   // RTL8822B (devourer's Jaguar2 bench). Jaguar1 re-airs or drops them; the
