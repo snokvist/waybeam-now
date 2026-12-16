@@ -298,7 +298,8 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
 - **The default `ARGS`** carry `--psk /etc/waybeam-now/psk --tun`: control
   through the keyed tunnel (camera 10.5.0.1, ground 10.5.0.2).
   A camera that has its channel to itself may add `--fast-edca 0 --cw 0
-  --aifs 34` there (D47); a ground never.
+  --aifs 34` there (D47); its ground then runs with `--aifs`, 43 and 7 more
+  for each km of range, and never with the other two.
 - **`S96waybeam-now`** does the following before now_link starts:
   - loads `tun`, which is a module on CV610;
   - refuses to start while `waybeam_hub` runs;

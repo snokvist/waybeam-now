@@ -161,13 +161,16 @@ void usage() {
                "  --http-port N        the link health page and /health JSON (default 8093; 0 = off)\n"
                "  --http-local         the health page on 127.0.0.1 only, not every network (D38)\n"
                "  --retry N            the chip's retry limit, 1..16 (default 7, D33)\n"
-               "  --aifs US            D47, a camera that owns its channel: the data queue's AIFS in µs,\n"
-               "                       0..255 (the chip's own: 43). The ground keeps its own, so with\n"
-               "                       --cw 0 a shorter one here means the two never start together\n"
-               "  --cw N               D47: its contention window in slots, 0, 1, 3, 7 .. 1023 (default 15)\n"
-               "  --fast-edca N        D47: the chip waits about 250 µs before it contends again while N\n"
-               "                       or fewer frames are queued, 0..127 (the chip's own: 6); 0 = no wait.\n"
-               "                       All three are refused on a ground\n"
+               "  --aifs US            D47: the data queue's AIFS in µs, 0..255 (the chip's own: 43). On a\n"
+               "                       camera that owns its channel, with --cw 0: shorter than the ground's,\n"
+               "                       so the two never start together. On a ground: longer than the\n"
+               "                       camera's by a slot (9) and 7 for each km of range, and no more\n"
+               "                       than 220 (a stock camera waits 250 itself)\n"
+               "  --cw N               D47, camera only: its contention window in slots, 0, 1, 3, 7 .. 1023\n"
+               "                       (default 15)\n"
+               "  --fast-edca N        D47, camera only: the chip waits about 250 µs before it contends\n"
+               "                       again while N or fewer frames are queued, 0..127 (the chip's own:\n"
+               "                       6); 0 = no wait\n"
                "  --no-stbc            no STBC (D26), for a board whose second TX chain sends badly\n"
                "  --tx-report N        a chip TX report on every Nth frame, the health report's airings\n"
                "                       and chip-drop sensor (default 8; 0 = off)\n"
@@ -244,8 +247,8 @@ bool parse(int argc, char** argv, Opts* o) {
   // D40: a camera's statement always goes to wbn_venc's socket, flag or not
   // (as D36's report: nobody listening costs one datagram).
   if (o->role == 0) o->statement_out.push_back(NOW_STATEMENT_SOCKET);  // the last one
-  if (o->role == 1 && (o->aifs_us >= 0 || o->cw >= 0 || o->fast_edca >= 0)) {
-    std::fprintf(stderr, "--aifs/--cw/--fast-edca are the camera's (--role 0): a ground set alike collides with it (D47)\n");
+  if (o->role == 1 && (o->cw >= 0 || o->fast_edca >= 0)) {
+    std::fprintf(stderr, "--cw/--fast-edca are the camera's (--role 0): a ground set alike collides with it (D47)\n");
     return false;
   }
   if (!o->ear.empty() && (o->role != 1 || o->ear == o->adapter)) {
@@ -514,6 +517,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     ec.lifetime_us = 0;
     ec.tx_report = 0;
     ec.usb_agg = 0;  // it never sends
+    ec.aifs_us = -1;  // so no AIFS of its own either (D47): with no lifetime the radio would refuse it
     if ((ear = Adapter::open(ear_spec, ec, logger, &err)) && !ear->bring_up(&err)) ear.reset();
     if (!ear) logger->error("ear {}: {}; running without it", o.ear, err);
   }
