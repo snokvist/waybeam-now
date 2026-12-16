@@ -204,6 +204,7 @@ struct Adapter::Impl {
   devourer::DeviceSession session;  // device, lock, handle, context — dies in that order
   IRadio* dev = nullptr;
   bool stbc = false;  // D26: set on every frame sent
+  bool be_access = false;  // D47: the chip applies RadioCfg's access values
   bool usb_agg = false;  // D41: devourer packs send_batch's frames
   RadioCfg cfg;
   AdapterSpec spec;
@@ -400,9 +401,12 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   // (lifetime); elsewhere they would be dropped without a word. The MT7612U
   // (a ground) applies the AIFS and the window to the one queue it sends on.
   const bool on_be = caps.tx_be_fast_retry_ok && lifetime && cfg.lifetime_us != 0;
-  if ((cfg.fast_edca >= 0 && !on_be) ||
-      ((cfg.aifs_us >= 0 || cfg.cw >= 0) && !(on_be || (g == Gen::Mt7612u && caps.tx_be_aifs_ok))))
-    return fail("--aifs/--cw/--fast-edca: " + im.chip + " does not apply them (D47)");
+  im.be_access = !((cfg.fast_edca >= 0 && !on_be) ||
+                   ((cfg.aifs_us >= 0 || cfg.cw >= 0) && !(on_be || (g == Gen::Mt7612u && caps.tx_be_aifs_ok))));
+  if (!im.be_access) {
+    if (cfg.access_asked) return fail("--aifs/--cw/--fast-edca: " + im.chip + " does not apply them (D47)");
+    if (lifetime) logger->warn("now: {} keeps its own channel access: it does not apply the camera's defaults (D47)", im.chip);
+  }
   if (cfg.fast_ack && !caps.tx_response_rates_ok) return fail("--fast-ack: " + im.chip + " does not apply it (D48)");
   // D41: only where packed frames were shown to air once each (distinct
   // frames counted at a witness): RTL8733B and RTL8822E (devourer#400),
@@ -681,6 +685,7 @@ void Adapter::set_tx_report_sink(std::function<void(const devourer::TxReport&)> 
 
 const char* Adapter::chip_name() const { return impl_->chip.c_str(); }
 bool Adapter::stbc() const { return impl_->stbc; }
+bool Adapter::be_access() const { return impl_->be_access; }
 
 std::optional<int> Adapter::set_txpwr_qdb(int qdb) {
   Impl& im = *impl_;

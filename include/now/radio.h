@@ -65,6 +65,9 @@ struct RadioCfg {
   // = CWmax), and the chip's Fast EDCA packet threshold (0: no wait for more
   // frames before it contends). devourer's tx.be_aifs_us, be_cw, be_fast_edca_th.
   int aifs_us = -1, cw = -1, fast_edca = -1;
+  // They were asked for: open() fails on a chip that does not apply them. False: a camera's
+  // defaults, which such a chip skips with a log line (Adapter::be_access says which).
+  bool access_asked = false;
   // D48: ACKs of frames at MCS3 and up go at 24 Mbit/s, not 6; both ends need it.
   bool fast_ack = false;
   // D22: how long the MAC waits for an ACK before it retries (64..255 µs).
@@ -175,6 +178,7 @@ class Adapter {
 
   const char* chip_name() const;
   bool stbc() const;  // RadioCfg::stbc and the chip can (TxCaps::stbc_ok)
+  bool be_access() const;  // RadioCfg's aifs_us, cw and fast_edca are in effect (D47)
   // D43: the TX power offset (D19) now, in qdB vs the chip default: the
   // applied qdB (devourer quantizes and clamps; 0 where unsupported or
   // refused), or nullopt when the radio is not up or the call failed.
