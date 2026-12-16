@@ -347,6 +347,9 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   dc.tx.be_fast_retry = cfg.lifetime_us != 0;
   dc.tx.ac_lifetime_us = cfg.lifetime_us;
   dc.tx.retry_fallback = devourer::RetryFallback::Off;        // §5.2 retries at the frame's rate
+  dc.tx.be_aifs_us = cfg.aifs_us;                             // D47
+  dc.tx.be_cw = cfg.cw;
+  dc.tx.be_fast_edca_th = cfg.fast_edca;
   dc.tx.ack_timeout_us = int(cfg.ack_timeout_us);
   dc.tx.report = int(cfg.tx_report);
   dc.tx.no_cancel_multipkt = true;                            // §5.6
@@ -386,6 +389,11 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   using Gen = devourer::ChipGeneration;
   const Gen g = caps.generation;
   im.busy_src = !caps.busy_airtime_ok ? nullptr : g == Gen::Mt7612u ? "chtime" : "clm";
+  // D47: devourer applies them where it applies fast retry, and they reach
+  // video only where DATA rides the BE queue (lifetime); elsewhere they
+  // would be dropped without a word.
+  if ((cfg.aifs_us >= 0 || cfg.cw >= 0 || cfg.fast_edca >= 0) && !(caps.tx_be_fast_retry_ok && lifetime && cfg.lifetime_us != 0))
+    return fail("--aifs/--cw/--fast-edca: " + im.chip + " does not apply them (D47)");
   // D41: only where packed frames were shown to air once each (distinct
   // frames counted at a witness): RTL8733B and RTL8822E (devourer#400),
   // RTL8822B (devourer's Jaguar2 bench). Jaguar1 re-airs or drops them; the
