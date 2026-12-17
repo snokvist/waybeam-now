@@ -2524,3 +2524,43 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - **Fast return on blanks: works.** Back at the top in 4–7 s against main's 11–21 s, with no damaged frame on either.
   - **§9 row's checks:** no rung collapsed after a return (each held about 20 s, to the next blank), and the walks show no extra rung changes a minute (combined 6.5 and 4.6 against main's 6.5 and 7.4). A return probe failed 2 of 13 times against 2 of 33 for a normal climb. That points toward the row's first failure, but rests on 2 events each, one a fade that outlasted the return, so the row is left as it is and the question goes to the operator.
   - **#96's open questions are not answered:** a failed fast probe in a gradual recovery needs a real deep fade (distance or an attenuator); one-rung steps and the 10 s window need T4.
+
+### 2026-12-17 the return path cut: what a camera sends into silence, and the early link-down (CV610 .142 RTL8733BU → RTL8812BU, a silent MT7612U counting)
+
+- **Why:** §5.5 said that declaring the link down slowly "costs little". The question was what a ground's video looks like in the second between its return path dying and the camera going blind (D23), and whether going blind sooner helps. Asked after a day of bench runs in which the camera's own chip reported 1.7 to 1.9 airings a frame while the receipts showed 0.5 % retried.
+- **Builds:** the camera ran the trial tree `b5ec8c9` (#103's AUTO 60 with #104's D47 and D48 picked on top; camera `now_link` md5 `dc960165`), "old", and that tree with this branch's code applied (md5 `fe5778f2`), "new". Both grounds ran the x86 build of `b5ec8c9`. **This branch is cut from main `692d3ec` and its own build was not run on hardware:** the patch applies cleanly to both trees, and `ctest -L now` (24 of 24) ran on the branch.
+- **Setup:** channel 140, near field. Ground A, RTL8812BU `0bda:b812@1-1`, `--aifs 148`, acknowledges and sends receipts (it heard the camera at −33 dBm). Ground B, MT7612U `0e8d:7612@5-1`, `--mute`: no ACK responder and no receipts, the same link id, so it hears what A hears (−39 dBm) and answers nothing; its `--video-out` goes to a logger that stamps every RTP packet. The camera at `TXPWR_QDB=-9`, the grounds at chip default. A is stopped by its `timeout` (SIGTERM; the process was gone 0.13 to 0.14 s later) after 18 s in the 4 Mbit/s mode and after 34 to 36 s in the autos (rung 5 reached); B runs 10 s longer. The camera's `/live` was polled at 14 to 25 Hz. T0 is the SIGTERM.
+- **A frame is whole** when its video packets (PT 97) are consecutive, end in the marker, and follow the frame before without a gap. Late is its last packet's arrival against its RTP timestamp, zeroed on the earliest frame of the 7.5 s before T0. "Full rate again" is the first of 10 whole frames in a row at the frame interval, none over 30 ms late.
+- **Result:**
+
+  | Mode | Build | Link down at | Frames due until then | Whole | Broken | Latest whole frame | Full rate again |
+  |---|---|---|---|---|---|---|---|
+  | 4 Mbit/s | old | 1.05 s | 53 | 11 | 17 | 379 ms late | 1.24 s |
+  | 4 Mbit/s | old | 1.05 s | 52 | 14 | 13 | 377 ms | 1.22 s |
+  | 4 Mbit/s | old, after the new runs | 1.08 s | 54 | 16 | 12 | 357 ms | 1.28 s |
+  | AUTO 50, rung 5 | old | 1.02 s | 51 | 14 | 0 | 684 ms | 1.37 s |
+  | AUTO 60, rung 5 | old | 1.04 s | 63 | 15 | 0 | 630 ms | 1.30 s |
+  | 4 Mbit/s | new | 0.34 s | 17 | 5 | 4 | 52 ms | 0.51 s |
+  | 4 Mbit/s | new | 0.36 s | 18 | 5 | 5 | 46 ms | 0.50 s |
+  | 4 Mbit/s | new | 0.34 s | 17 | 6 | 4 | 131 ms | 0.51 s |
+  | AUTO 50, rung 5 | new | 0.40 s | 20 | 7 | 0 | 242 ms | 0.60 s |
+  | AUTO 60, rung 5 | new | 0.32 s | 19 | 6 | 0 | 194 ms | 0.53 s |
+
+  - **During the wait** the camera's sampled TX reports all ended without an ACK: 8.00 airings a report in the autos (the retry limit, 7 resends), 2.9 to 6.3 in the 4 Mbit/s mode, where the 68 ms lifetime ends a frame first. B got 13 to 39 video packets per 100 ms where it had 55 to 68. The camera's queue stayed at 19 ms or less and `host_drops` at 0: what is lost is lost in the chip.
+  - **In the autos no frame arrived broken**, with a third of the frames arriving: the packet numbers have no gap, so the missing frames were never packetised (venc held by the full socket, D37; inferred from the numbering, venc's own counters were not read).
+  - **Blind video was whole at once** in every run: the frame rate is back within the 100 ms after the link goes down, first a burst of the queued frames (7 to 9 frames in 100 ms), then the frame interval.
+  - **Before T0** every run had the full frame rate and no broken frame.
+  - **A synced jump with the new build** (one ground, 140 → 132 → 140, 14 s apart): both committed, the camera's link up throughout.
+- **Review (one independent agent, before the runs):** reading the two failure counters and the report count apart could turn a failed report into an ACKed one (the counts are separate atomics), which would have put the early down off by up to 250 ms; fixed with a count of ACKed reports, so each report is counted in exactly one. Tests added for a receipt clearing the count, and for an ACK and failures in one call. Nothing found in the locking; no report comes while the link is down (receipts and blind video are group-addressed), so the count cannot hold the link down.
+- **Raw logs:** `bench/logs/2026-12-17-early-blind/out/` (`v-*.csv` B's video packets, `cam-*.ndjson` the camera's `/live`, `a-*`/`b-*` the grounds; `eb-` is the new build, `ctl-` the old build's control after it, the rest the old build); the driver and reducers in `tools/` beside them (`t2.sh`, `rtpwatch.py`, `t2sum.py`, `t2an.py`); `summary.txt` is `t2sum.py` over all ten.
+- **Counterpart:**
+  - An abrupt cut, near field, one camera chip. A fade takes the return path away over seconds, and between "some ACKs lost" and "none" the early rule has not been run at all.
+  - **The false-down side is not measured.** A jammed uplink (the camera losing 16 to 37 % of receipts and about 40 % of ACKs while all video arrived, seen earlier the same day with the second camera sending blind beside this one) is the case that must not trip it; the second camera was off for these runs. Only unit tests cover it.
+  - One run per auto per build; the 4 Mbit/s mode has three each.
+  - Frame lateness before T0 read higher in the new runs (p99 4.8 to 10.5 ms, max 10.6 to 14.4) than in the first old ones (p99 3.8 to 4.7, max 4.4 to 6.3). The host ran another session's jobs during the new runs (load average 7 to 16, where the first runs' was not recorded), and the old build's control under that load also rose (p99 5.7, max 8.9). The logger and both grounds are on that host. One control does not separate the build from the load.
+  - 250 ms and 4 reports are a first guess; neither was swept.
+  - B is the adapter that kept this camera on rung 1 when it was the acknowledging ground earlier the same day (not understood); here it only listens.
+- **Verdict:**
+  - **§5.5's "declaring down slowly costs little" is overturned:** the second costs about three quarters of the video, and what arrives is late (0.36 to 0.68 s) or broken. Changed in the same commit.
+  - **The early link-down works on an abrupt cut:** the hole is 0.50 to 0.60 s where it was 1.22 to 1.37 s, in all five runs.
+  - **Not yet shown safe:** no run on a jammed or fading return path. That run comes before this ships.

@@ -225,7 +225,7 @@ struct Adapter::Impl {
   std::deque<RxFrame> q;
   int evfd = -1;
   std::atomic<uint64_t> c_frames{0}, c_crc{0}, c_foreign{0}, c_dropped{0}, c_fcs_host{0}, c_unverified{0}, c_stbc{0};
-  std::atomic<uint64_t> c_txr_n{0}, c_txr_airings{0}, c_txr_retry_drops{0}, c_txr_expired{0};
+  std::atomic<uint64_t> c_txr_n{0}, c_txr_airings{0}, c_txr_acked{0}, c_txr_retry_drops{0}, c_txr_expired{0};
   std::function<void(const devourer::TxReport&)> txr_sink;  // set before bring_up
 
   std::thread rx_thread;
@@ -499,6 +499,7 @@ bool Adapter::bring_up(std::string* err) {
       if (!r.valid || r.bmc) return;  // a blind (group) frame expects no ACK
       im.c_txr_n.fetch_add(1, std::memory_order_relaxed);
       im.c_txr_airings.fetch_add(uint64_t(r.data_retries) + 1, std::memory_order_relaxed);
+      if (r.state == 0) im.c_txr_acked.fetch_add(1, std::memory_order_relaxed);
       if (r.state == 1) im.c_txr_retry_drops.fetch_add(1, std::memory_order_relaxed);
       if (r.state >= 2) im.c_txr_expired.fetch_add(1, std::memory_order_relaxed);
     });
@@ -697,6 +698,7 @@ Adapter::Counters Adapter::counters() const {
   c.rx_dropped_q = im.c_dropped.load(std::memory_order_relaxed);
   c.txr_n = im.c_txr_n.load(std::memory_order_relaxed);
   c.txr_airings = im.c_txr_airings.load(std::memory_order_relaxed);
+  c.txr_acked = im.c_txr_acked.load(std::memory_order_relaxed);
   c.txr_retry_drops = im.c_txr_retry_drops.load(std::memory_order_relaxed);
   c.txr_expired = im.c_txr_expired.load(std::memory_order_relaxed);
   return c;

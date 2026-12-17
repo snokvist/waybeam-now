@@ -169,6 +169,9 @@ class Link {
   uint8_t cam_rung(uint64_t now_ms) const { return c_.role == 0 ? (mode_ == NOW_MODE_AUTO ? rung_ + 1 : 0) : peer_rung(now_ms); }
   bool cam_probing(uint64_t now_ms) const { return cam_rung(now_ms) && (c_.role == 0 ? probe_ : peer_probe_); }
 
+  // The chip's TX reports since the last call, for the early link-down (sender.h).
+  void on_tx_reports(uint32_t acked, uint32_t failed, uint64_t now_ms) { tx_.on_tx_reports(acked, failed, now_ms); }
+
   // What to hand over now, if anything: a due command, then RC (paced, one
   // below the floor, always to the group address, its own counter), then
   // control at the floor, then video at video_mcs(), or at the mode's video

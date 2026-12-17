@@ -198,6 +198,7 @@ class Adapter {
     // frame expects no ACK):
     uint64_t txr_n = 0;            // reports
     uint64_t txr_airings = 0;      // sum of attempts (retries + 1)
+    uint64_t txr_acked = 0;        // done (state 0); each report counts in exactly one of this and the two below
     uint64_t txr_retry_drops = 0;  // retry limit reached without an ACK (state 1)
     uint64_t txr_expired = 0;      // dropped in the chip, mostly the AC lifetime (state 2/3)
   };

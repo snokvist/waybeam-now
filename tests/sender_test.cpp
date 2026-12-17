@@ -25,6 +25,89 @@ static void send(Sender& s, int n) {
 }
 
 int main() {
+  // The early link-down: kQuietMs with neither a receipt nor an ACKed TX
+  // report, and kQuietReports sampled frames the chip gave up on since.
+  {
+    const uint64_t q = Sender::kQuietMs;
+    auto up_at = [](Sender& s, uint64_t t) {
+      s.on_receipt(rcpt(0, 0), t);
+      CHECK(s.link_up(t));
+    };
+    {  // both conditions met: down at kQuietMs, not a millisecond before
+      Sender s(kEpoch);
+      up_at(s, 1000);
+      s.on_tx_reports(0, Sender::kQuietReports, 1100);
+      CHECK(s.link_up(1000 + q - 1));
+      CHECK(!s.link_up(1000 + q));
+      // Up again only on fresh news, as after any down (§5.5).
+      s.on_receipt(rcpt(0, 0, 0, 5), 2000);
+      CHECK(!s.link_up(2000));
+      s.on_receipt(rcpt(0, 0, 0, 1), 2025);
+      CHECK(s.link_up(2025));
+      CHECK(s.link_up(2025 + q));  // the receipt cleared the run
+    }
+    {  // too few failed reports: the 1 s rule alone
+      Sender s(kEpoch);
+      up_at(s, 1000);
+      s.on_tx_reports(0, Sender::kQuietReports - 1, 1100);
+      CHECK(s.link_up(1000 + Sender::kUpWindowMs));
+      CHECK(!s.link_up(1000 + Sender::kUpWindowMs + 1));
+    }
+    {  // an ACKed report restarts both the time and the run
+      Sender s(kEpoch);
+      up_at(s, 1000);
+      s.on_tx_reports(0, Sender::kQuietReports, 1100);
+      s.on_tx_reports(1, 3, 1200);  // one ACK among failures: the return path lives
+      CHECK(s.link_up(1000 + q));
+      s.on_tx_reports(0, Sender::kQuietReports - 1, 1300);
+      CHECK(s.link_up(1200 + q));  // a run of 3 since the ACK
+      s.on_tx_reports(0, 1, 1400);
+      CHECK(s.link_up(1200 + q - 1));
+      CHECK(!s.link_up(1200 + q));
+    }
+    {  // receipts keep coming while every frame fails (the peer hears, ACKs lost): up
+      Sender s(kEpoch);
+      up_at(s, 1000);
+      for (uint64_t t = 1025; t <= 3000; t += 25) {
+        s.on_tx_reports(0, 2, t);
+        if (t % 200 == 0) s.on_receipt(rcpt(0, 0), t);  // one receipt in eight gets through
+        CHECK(s.link_up(t));
+      }
+    }
+    {  // a receipt clears the run, not only the time: failures before it never count after it
+      Sender s(kEpoch);
+      up_at(s, 1000);
+      s.on_tx_reports(0, 100, 1100);
+      s.on_receipt(rcpt(0, 0), 1200);
+      s.on_tx_reports(0, Sender::kQuietReports - 1, 1210);  // stale reports of frames sent before it
+      CHECK(s.link_up(1200 + q));
+      CHECK(s.link_up(1200 + Sender::kUpWindowMs));  // the 1 s rule alone
+      CHECK(!s.link_up(1200 + Sender::kUpWindowMs + 1));
+    }
+    {  // an ACK and failures in one call: their order is lost, so the ACK wins and the failures are dropped
+      Sender s(kEpoch);
+      up_at(s, 1000);
+      s.on_tx_reports(1, 100, 1100);
+      CHECK(s.link_up(1100 + q));
+      s.on_tx_reports(0, Sender::kQuietReports, 1100 + q);
+      CHECK(!s.link_up(1100 + q));  // quiet since the ACK at 1100, and a run since
+    }
+    {  // the failures came, then silence from the chip too (venc paused): down once kQuietMs has passed
+      Sender s(kEpoch);
+      up_at(s, 1000);
+      s.on_tx_reports(0, Sender::kQuietReports, 1010);
+      for (uint64_t t = 1025; t < 1000 + q; t += 25) {
+        s.on_tx_reports(0, 0, t);
+        CHECK(s.link_up(t));
+      }
+      CHECK(!s.link_up(1000 + q));
+    }
+    {  // no reports at all (a ground, or --tx-report 0): nothing changes
+      Sender s(kEpoch);
+      up_at(s, 1000);
+      CHECK(s.link_up(1000 + Sender::kUpWindowMs));
+    }
+  }
   // Link up, baseline, a clean interval, a lossy one.
   {
     Sender s(kEpoch);
