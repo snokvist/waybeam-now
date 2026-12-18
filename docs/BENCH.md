@@ -2564,3 +2564,47 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - **§5.5's "declaring down slowly costs little" is overturned:** the second costs about three quarters of the video, and what arrives is late (0.36 to 0.68 s) or broken. Changed in the same commit.
   - **The early link-down works on an abrupt cut:** the hole is 0.50 to 0.60 s where it was 1.22 to 1.37 s, in all five runs.
   - **Not yet shown safe:** no run on a jammed or fading return path. That run comes before this ships.
+
+### 2026-12-18 the early link-down with a second camera jamming the return path (CV610 .142 RTL8733BU → RTL8812BU; Star6E .119 blind beside it)
+
+- **Why:** the run the 2026-12-17 entry left open: does the early link-down (D49) take a link down that is lossy but alive?
+- **Builds:** the camera ran the same two as on 2026-12-17: `dc960165` (trial tree `b5ec8c9`, "old") and `fe5778f2` (the same tree with the early link-down, "new"). Not this branch's own build. Ground: the x86 build of `b5ec8c9`, RTL8812BU `0bda:b812@1-1`, `--aifs 148`.
+- **Setup:** camera .142 on channel 140, 60 % power, near field (the ground heard it at −38 dBm). Camera .119 (RTL8812EU), no ground linked, sending blind video on channel 124 beside it, 4 Mbit/s mode, about 780 datagrams a second. The camera's `/live` read from the LAN every 41 ms; the ground's video output logged per datagram. `b` in `/live` counts blind datagrams, so a link-down shorter than a sample still shows. Each arm is judged from 6 s after the ground's start to 4 s before its end.
+- **What the jam is here:** with .119 running the camera lost 4.2 to 4.8 % of the ground's receipts in the 4 Mbit/s mode (1.03 airings a frame); with .119's link service stopped, 1.0 % (1.00 airings), one 50 s arm. The ground's power made no difference from the chip default down to 40 dB less (3.5 to 4.6 %, five 20 s arms). .119 at chip-default power: 2.2 % (one 30 s arm); .119 in its 12 Mbit/s mode: 6.3 % (one).
+- **Results, .119 jamming:**
+
+  | Arm | Build | Judged | Receipts lost | Link-downs | Blind datagrams | Video lost | Frames at the ground: whole / broken | Lateness p99 / max | Longest wait for a whole frame |
+  |---|---|---|---|---|---|---|---|---|---|
+  | 4 Mbit/s | old | 110 s | 4.8 % | 0 | 0 | 0.01 % | 5503 / 0 | 5.8 / 9.8 ms | 29 ms |
+  | 4 Mbit/s | old | 110 s | 4.3 % | 0 | 0 | 0.00 % | 5502 / 1 | 5.8 / 11.3 ms | 29 ms |
+  | 4 Mbit/s | old, after the new arms | 110 s | 4.2 % | 0 | 0 | 0.00 % | 5503 / 0 | 5.9 / 12.7 ms | 28 ms |
+  | AUTO 50 | old | 110 s | 3.7 % | 0 | 0 | 0.01 % | 5502 / 1 | 7.1 / 12.7 ms | 30 ms |
+  | AUTO 60 | old | 110 s | 2.2 % | 0 | 0 | 0.01 % | 6601 / 1 | 4.5 / 7.8 ms | 23 ms |
+  | 4 Mbit/s | new | 110 s | 4.8 % | 0 | 0 | 0.00 % | 5502 / 1 | 6.2 / 12.4 ms | 30 ms |
+  | 4 Mbit/s | new | 110 s | 4.3 % | 0 | 0 | 0.00 % | 5502 / 1 | 5.9 / 11.9 ms | 29 ms |
+  | AUTO 50 | new | 110 s | 4.1 % | 0 | 0 | 0.00 % | 5502 / 1 | 6.3 / 11.8 ms | 30 ms |
+  | AUTO 60 | new | 110 s | 2.5 % | 0 | 0 | 0.01 % | 6600 / 1 | 4.8 / 10.6 ms | 27 ms |
+
+  The autos spent most of each arm on rung 4 (AUTO 50: old 58 % on 4 and 31 % on 5, new 74 % and 19 %; AUTO 60: 93 % and 84 % on 4), two steps down in each AUTO 50 arm and none in AUTO 60, either build.
+- **Receipts switched off at the ground** (`--mute-usr1`, every 5 s, ten or eleven times an arm; its ACK responder stays on), .119 jamming, 4 Mbit/s, 60 s judged:
+
+  | Off for | Build | Link-downs | Time down | Blind datagrams | Frames whole / broken |
+  |---|---|---|---|---|---|
+  | 0.5 s | old | 0 | 0 | 0 | 3001 / 1 |
+  | 0.5 s | new | 0 | 0 | 0 | 3002 / 0 |
+  | 0.8 s | old | 0 | 0 | 0 | 3002 / 0 |
+  | 0.8 s | new | 0 | 0 | 0 | 3001 / 1 |
+  | 1.3 s (**control: past the 1 s rule**) | old | 9 | 2.85 s | 2433 | 2999 / 3 |
+  | 1.3 s (control) | new | 9 | 3.14 s | 2520 | 3002 / 0 |
+
+- **Raw logs:** `bench/logs/2026-12-18-jam-uplink/` (`jam.sh`, `jaman.py`, `batch.sh`, `summary.txt`, `out/`). `out/void/` holds three burst arms in which the signal never reached the ground (the script looked for the wrong process name); they are not counted.
+- **Counterpart:**
+  - **The jam was light.** 2 to 6 % of receipts lost and 1.03 airings a frame, where the 2026-12-17 entry names 16 to 37 % and about 40 % of ACKs as the case that must not trip the rule. Those figures came with the Steam Deck as the ground; it was off the network, and this host's ground could not be made to lose more (power, .119's power and .119's mode all tried, above).
+  - At this level the rule cannot trip by arithmetic: it needs ten receipts lost in a row and no reported frame ACKed in the same 250 ms. So these arms show that nothing else takes the link down, not that the margin holds under a heavy jam.
+  - The bursts take the receipts away and leave the ACKs. Nothing here takes both away for 250 ms to 1 s and gives them back, which is where the two builds differ by design; the cut of 2026-12-17 is the only run of that.
+  - No fade, one camera chip, near field, one arm per auto per build.
+  - The 1.3 s control shows the logging sees a link-down; it is not a test of the early rule (both builds go down by the 1 s rule there).
+- **Verdict:**
+  - **No false link-down** in 4 arms of the new build under a light jam (440 s judged), nor with the receipts off for 0.5 and 0.8 s while ACKs arrive. The stream at the ground is the same in both builds.
+  - **A reported frame the chip saw ACKed does hold the link up, on air:** 0.8 s without a receipt, no early down.
+  - **Still open:** a heavy jam (the Deck as ground beside a blind camera), and a fade.
