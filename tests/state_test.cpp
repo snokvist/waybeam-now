@@ -63,6 +63,7 @@ int main() {
   CHECK(write_mode(dir, NOW_MODE_AUTO, &err) && read_mode(dir, &bad) == uint8_t(NOW_MODE_AUTO) && !bad);
   // D46 (2026-12-15): AUTO 60 by name.
   CHECK(parse_cap("auto60\n") == uint8_t(NOW_MODE_AUTO60) && !parse_cap("auto50") && !parse_cap("auto 60"));
+  CHECK(!parse_cap("auto100"));  // mode 4's name until 2026-12-15: a stored one is no mode, so AUTO 50 at start
   CHECK(mode_text(NOW_MODE_AUTO60) == "auto60" && mode_json(NOW_MODE_AUTO60) == "\"auto60\"");
   CHECK(write_mode(dir, NOW_MODE_AUTO60, &err) && read_mode(dir, &bad) == uint8_t(NOW_MODE_AUTO60) && !bad);
   CHECK(write_mode(dir, 0, &err) && read_mode(dir, &bad) == uint8_t(0) && !bad);

@@ -29,7 +29,9 @@
 //   60: the CV610's mode 1, Star6E's IMX335 mode 1 with a live video0.fps).
 //   The datagram is the size that cuts a 60 fps frame into kVencAuto60Pkts
 //   video packets (venc_rule_payload), one for each of venc's slices: about
-//   510 video and parity datagrams a second, where AUTO 50 sends about 750. Its FEC parity is kVencAuto60FecPct
+//   510 video and parity datagrams a second on rungs 1 to 4 and 860 on rung
+//   5, whose datagram is at its 3780 byte top (measured, D46). Its FEC
+//   parity is kVencAuto60FecPct
 //   (venc_rule_fec_pct; operator, 2026-12-15): about 2 parity datagrams a
 //   frame where venc's default 25 % gives 1.5 (BENCH 2026-12-14 measured 6 a
 //   frame at 25 % weaker under loss than 10); venc's own is put back after.

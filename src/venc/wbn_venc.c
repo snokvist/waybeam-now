@@ -242,12 +242,16 @@ static int venc_hold_mode(const struct sockaddr_in* venc, const venc_rule* r) {
     const int ok = saved_50 ? venc_saved_fps(venc, m, n, running, kept_fps) : kVencGoOn;
     if (ok != kVencGoOn) return ok;
   }
+  if (range && !n) return 1;  // no mode list to judge by: leave venc as it is, a pin too
   // venc's running mode lags a pin; its configured one does not.
   const int from = conf >= 0 ? (int)conf : running;
-  const int want = range ? venc_pick_mode(m, n, from, hold, hold == kVencAuto60Fps) : -1;
+  const int any_size = hold == kVencAuto60Fps;  // D46: only AUTO 60 moves to another capture size
+  const int want = range ? venc_pick_mode(m, n, from, hold, any_size) : -1;
   // Put back, the rate first; venc saves a set before it answers, so the file's work is then done. Also
   // a pin of another capture size (AUTO 60 on Star6E) that the 50 fps hold has no mode beside: venc's
-  // own first, and the hold is picked from it at the next sync.
+  // own first, and the hold is picked from it at the next sync. (A pin whose capture size does have a
+  // 50 fps mode keeps that size: venc's own pick is not known while a pin stands. No sensor table in
+  // use has one: the IMX335 has none at 2560x1920, the IMX662's modes are one size.)
   if (!range || (want < 0 && has && conf != kept)) {
     int ok = venc_hold_fps(venc, NULL, 0);
     if (ok != 1 || !has) return ok;

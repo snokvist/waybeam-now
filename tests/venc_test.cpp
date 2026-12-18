@@ -134,8 +134,7 @@ int main() {
     {
       // The datagram budget (kVencMaxDatagramsPerS) on every rung of both autos, with venc's packing:
       // each slice in ceil(slice / payload) datagrams, parity pct of the frame's bytes in payload-sized
-      // datagrams, at least one. AUTO 100 at 10 a frame, the shape the Deck walk ran (2026-12-15), breaks
-      // it: about 1460 a second on every rung, where the ground heard about 1500 at rung 5.
+      // datagrams, at least one.
       auto per_s = [](uint32_t cap, unsigned pct, unsigned fps, int payload) {
         const double frame = cap * 1000.0 / 8 / fps * 100 / (100 + pct), slice = frame / double(kVencSlices);
         const double video = double(kVencSlices) * std::ceil(slice / payload), parity = std::max(1.0, frame * pct / 100 / payload);
@@ -146,8 +145,6 @@ int main() {
         CHECK(per_s(cap, kVencFecPctDefault, kVencRangeFps, venc_frame_payload(cap, kVencFecPctDefault)) <= double(kVencMaxDatagramsPerS));
         const int p = venc_frame_payload_at(cap, kVencAuto60FecPct, kVencAuto60Fps, kVencAuto60Pkts);
         CHECK(per_s(cap, kVencAuto60FecPct, kVencAuto60Fps, p) <= double(kVencMaxDatagramsPerS));
-        if (g)  // AUTO 100's old shape, which had no rung 1 (470 bytes there, under kVencPayloadFloor)
-          CHECK(per_s(cap, kVencAuto60FecPct, 100, venc_frame_payload_at(cap, kVencAuto60FecPct, 100, 10)) > 1200);
       }
     }
     CHECK(venc_rule_statement(&r, 1, 6000, A, 200 * s) && venc_rule_payload(&r, 25) == 1250);  // back to 50: venc_payload's

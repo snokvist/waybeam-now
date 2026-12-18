@@ -20,12 +20,8 @@ enum { NOW_CAP_8_KBPS = 8000, NOW_CAP_12_KBPS = 12000, NOW_CAP_4_KBPS = 4000 };
 enum { NOW_MODE_AUTO = 3, NOW_MODE_AUTO60 = 4, NOW_MODE_UNKNOWN = 0xFF, NOW_RUNGS = 5 };
 // D46 (2026-12-15): the two autos, AUTO 50 (mode 3) and AUTO 60 (mode 4),
 // share the rungs and the rule, from the first (MCS1, 4000 kbit/s), where
-// blind video goes too. Mode 4 was AUTO 100 at first, and started at the
-// second while it cut a frame into 10 datagrams: the first rung's were
-// under venc's smallest.
+// blind video goes too.
 static inline int now_mode_auto(uint8_t mode) { return mode == NOW_MODE_AUTO || mode == NOW_MODE_AUTO60; }
-// An auto mode's lowest rung, an index into now_rungs; 0 for any other mode.
-static inline uint8_t now_auto_floor(uint8_t mode) { (void)mode; return 0; }
 typedef struct {
   uint8_t mcs;
   uint32_t cap_kbps;

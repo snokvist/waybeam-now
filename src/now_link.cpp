@@ -352,7 +352,7 @@ struct State {
   uint64_t last_rcpt_us = 0;
   uint64_t sec_rcpt_gap_max_us = 0, sec_rcpt_tx_gap_max_us = 0;
   uint64_t sec_video_wait_max_ms = 0, sec_video_send_max_us = 0;  // queue wait and send() call, video only
-  explicit State(const LinkConfig& c) : link(c), auto_rule(now_auto_floor(c.mode)) {}
+  explicit State(const LinkConfig& c) : link(c) {}
 };
 
 // Closes an fd on every return (D38: now_link_run may run again in-process).
@@ -1162,17 +1162,15 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     AutoTick out;
     const uint64_t c[5] = {st.judged_delivered, st.judged_lost, st.judged_retried, st.sent[0] + st.sent[1], st.rcpt_heard};  // RC is never judged
     if (o.role != 0 || !now_mode_auto(st.link.mode())) {  // the window starts again with auto
-      st.auto_rule = AutoRule{st.link.auto_floor()};
+      st.auto_rule = AutoRule{};
       st.auto_ms = now_ms;
       std::copy(c, c + 5, st.auto_from);
       return out;
     }
     // Out of auto and back between two ticks: the link starts again on its
     // lowest rung (set_mode), and so does the rule.
-    // Or from one auto to the other: the rule takes the new mode's floor.
-    if (st.auto_rule.rung() != st.link.rung() || st.auto_rule.probing() != st.link.probing() ||
-        st.auto_rule.floor() != st.link.auto_floor()) {
-      st.auto_rule = AutoRule{st.link.auto_floor()};
+    if (st.auto_rule.rung() != st.link.rung() || st.auto_rule.probing() != st.link.probing()) {
+      st.auto_rule = AutoRule{};
       out.reset = true;
     }
     AutoWindow& w = out.w;
