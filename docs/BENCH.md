@@ -2721,3 +2721,21 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - **Its air is 2 to 3 points over 50 fps on each rung** (40–43 % against 37–41 %) for 1399–1417 datagrams a second against 801–841; nothing expired and nothing was damaged. The camera pays: `now_link` 377–403 ms/s against 204–262, the camera 42–47 % busy against 21–28 %, and three times the wait for the radio on rungs 3 and 4 (not on rung 5: 100 against 136).
   - **Its FEC stays behind 50 fps by the same amount on every rung:** 26–34 bad frames a minute at 3 % independent loss against 6–12, and about four times as many under bursts of 3.
   - **Blind at MCS2 on a clean link loses about as MCS1 does** (0.38–0.47 % against 0.25–0.33 %) **and still leaves more damaged frames** (19–23 a minute against 1–6; 9–11 % of the hit blocks failed against 2–5 %): fewer parity datagrams a frame, and twice the frames. The operator has ruled it stays at MCS2 (2026-12-14, after the entry above).
+
+### 2026-12-18 an MT7612U ground at its own 34 µs and at 43, against a camera at 25 (CV610 .142 RTL8733BU → MT7612U)
+
+- **Why:** D47's three 13 s arms against a camera at 34 had the MT7612U lose fewer receipts at 43 than at its own 34 (0.5 to 1.8 % against 2.0 to 6.8), and a second session's one arm against a camera at 25 read 5.6 % with no `--aifs`. The proposal was to set an MT7612U ground that is given no `--aifs` to the Realtek parts' 43.
+- **Setup:** the camera on the trial build `b5ec8c9` with its default access (AIFS 25, no backoff, no wait), fixed 4 Mbit/s mode (MCS1, about 815 datagrams a second), channel 140, near field (it heard the ground at −30 to −32 dBm). Ground MT7612U `0e8d:7612@5-1` at chip-default power: the x86 build of `b5ec8c9`, and this branch with the proposal applied (its up line read `"aifs":43` with no flag). 26 s an arm, 719 to 761 receipts each, the waits taken in turn over about 25 minutes.
+- **Receipts the camera lost:**
+
+  | Ground's AIFS | Arms | Lost |
+  |---|---|---|
+  | 34 (no flag, or `--aifs 34`) | 6 | 1.1, 1.1, 1.3, 2.2, 2.8, 6.4 % |
+  | 43 (`--aifs 43`, or the proposal with no flag) | 10 | 0.1, 0.6, 0.8, 1.1, 1.1, 1.2, 1.5, 5.1, 5.8, 7.6 % |
+  | 148 | 3 | 0.0, 0.0, 0.8 % |
+  | control: RTL8812BU `0bda:b812@2-1`, no flag (its own 43) | 1 | 1.1 % |
+
+  No video was lost in any arm; video sent again was 0.0 to 0.4 %.
+- **Raw logs:** `bench/logs/2026-12-18-mt7612u-aifs43/` (the driver `pcarm.sh` and the proposal as a patch beside them).
+- **Counterpart:** one camera and one mode (MCS1; rung 5, where D47's arms ran, was not repeated), near field. Why an arm lands at 1 to 3 % or at 5 to 8 % is not known; a guess, not measured, is the phase of the ground's 25 ms receipts against the camera's 20 ms frames. The host's load moved between arms (load average 0.4 to 12, another session's jobs). The RTL8812BU has one arm.
+- **Verdict:** 34 and 43 cannot be told apart here: either gives 1 to 3 % or 5 to 8 %. Only the long wait was clean in all of its arms. The proposal is dropped (operator, 2026-12-18); the patch is not in the tree.

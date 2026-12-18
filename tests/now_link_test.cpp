@@ -144,8 +144,24 @@ int main() {
   CHECK(refused({"--role", "1", "--ear", "fd:4"}));
   CHECK(!refused({"--role", "1", "--home", "4"}));  // D45: an older conf's --home still starts (ignored)
   CHECK(!refused({"--role", "1", "--no-stbc"}));  // D26
+  // D47: a ground takes --aifs only; each value has its range; --cw is 2^k - 1.
+  CHECK(refused({"--role", "1", "--cw", "0"}));
+  CHECK(refused({"--role", "1", "--fast-edca", "0"}));
+  CHECK(refused({"--role", "1", "--aifs", "148", "--cw", "15"}));
+  for (const char* v : {"256", "-1", "25us", ""}) CHECK(refused({"--role", "1", "--aifs", v}));
+  CHECK(refused({"--role", "0", "--aifs", "256"}));
+  for (const char* v : {"2", "1022", "1024", "-1", "x"}) CHECK(refused({"--role", "0", "--cw", v}));
+  CHECK(refused({"--role", "0", "--cw"}));  // no value
+  for (const char* v : {"128", "-1", "x"}) CHECK(refused({"--role", "0", "--fast-edca", v}));
+  CHECK(!refused({"--role", "1", "--aifs", "148"}));
+  CHECK(!refused({"--role", "1", "--aifs", "255"}));
+  CHECK(!refused({"--role", "0", "--aifs", "0", "--cw", "0", "--fast-edca", "0"}));
+  CHECK(!refused({"--role", "0", "--aifs", "16", "--cw", "1023", "--fast-edca", "127"}));
+  CHECK(!refused({"--role", "0", "--shared-channel"}));
+  CHECK(!refused({"--role", "1", "--fast-ack"}));  // D48
   CHECK(open_fds() == fds);
   unlink(psk.c_str());
-  rmdir(dir);
+  unlink((std::string(dir) + "/link_id").c_str());  // a run saves the id it drew
+  CHECK(rmdir(dir) == 0);
   return check_done("now_link");
 }
