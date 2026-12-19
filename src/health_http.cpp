@@ -186,14 +186,14 @@ function head(s){
  const u=document.getElementById("tun");u.textContent=s.un?"tunnel on":"tunnel off";u.className="tag"+(s.un?" on":"");
  CH.forEach((ch,i)=>{if(ch.opt)document.getElementById("cv"+i).parentElement.style.display=s[ch.opt]?"":"none";});
  document.getElementById("why").textContent=stale?"":(s.r.length?s.r.join(", "):(s.up?"link up":"link down"));
- document.getElementById("meta").textContent=`ch ${s.ch} · id ${s.id} · up ${Math.floor(s.t/1000)} s · rcpt ${s.ra} ms · q ${s.q} ms${s.auto?" · auto":""}${s.cap?` · cap ${s.cap/1000} Mbit/s`:""}`;
+ document.getElementById("meta").textContent=`ch ${s.ch} · id ${s.id} · up ${Math.floor(s.t/1000)} s · rcpt ${s.ra} ms · q ${s.q} ms${s.auto?(s.auto60?" · auto 60":" · auto 50"):""}${s.cap?` · cap ${s.cap/1000} Mbit/s`:""}`;
  if(s.sc){pill.textContent="scanning";pill.className="pill";if(!scanLoop)scanShow();}
  if(s.jp!=="idle"){pill.textContent=`moving to ${s.jc}`;pill.className="pill";}
  if(s.ro===1){document.getElementById("mv").style.display="";
   document.getElementById("mvbtn").disabled=!s.cj;
   document.getElementById("mvst").textContent=s.jp==="armed"?`announced: ${s.jc}`:s.jp==="trial"?`on ${s.jc}, keeping it once the link holds 2 s`:s.cj?"":"needs the link up with the key on both ends";
   document.getElementById("md").style.display="";document.getElementById("mdbtn").disabled=!s.cj;   // D39
-  document.getElementById("mdst").textContent=Date.now()<mdUntil?mdMsg:s.auto?`camera in auto${s.cap?`, at ${s.cap/1000} Mbit/s`:""}`:s.cap?`camera at ${s.cap/1000} Mbit/s`:"the camera does not say";}
+  document.getElementById("mdst").textContent=Date.now()<mdUntil?mdMsg:s.auto?`camera in ${s.auto60?"Auto 60":"Auto 50"}${s.cap?`, at ${s.cap/1000} Mbit/s`:""}`:s.cap?`camera at ${s.cap/1000} Mbit/s`:"the camera does not say";}
  const sp=document.getElementById("scan");if(s.ro===1&&sp.style.display){sp.style.display="";scanShow();}
  cur={ch:s.ch,id:s.id};
 }
@@ -256,7 +256,7 @@ document.getElementById("mdbtn").onclick=async()=>{
  mdUntil=Date.now()+2000;};
 fetch("/scan",{cache:"no-store"}).then(r=>r.json()).then(r=>{   // the channels and the modes' caps, from the link (kChannels, kModes)
  document.getElementById("mvch").innerHTML=(r.chs||[]).map(c=>`<option>${+c}</option>`).join("");
- document.getElementById("mdk").innerHTML=(r.caps||[]).map(c=>c==="auto"?`<option value="auto">Auto</option>`:`<option value="${+c}">${c/1000} Mbit/s</option>`).join("");}).catch(()=>{});
+ document.getElementById("mdk").innerHTML=(r.caps||[]).map(c=>c==="auto"?`<option value="auto">Auto 50</option>`:c==="auto60"?`<option value="auto60">Auto 60</option>`:`<option value="${+c}">${c/1000} Mbit/s</option>`).join("");}).catch(()=>{});
 window.addEventListener("resize",draw);
 poll();
 </script></body></html>

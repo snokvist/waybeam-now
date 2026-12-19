@@ -52,15 +52,17 @@ struct Mode {
   uint32_t cap_kbps;
   uint8_t floor, video_floor, video;
 };
-// D46: auto (NOW_MODE_AUTO) has no cap or video rate of its own: they are
-// its rung's (now_rungs), and its floor and blind video are MCS1 as in the
-// range mode.
+// D46: an auto mode (now_mode_auto) has no cap or video rate of its own:
+// they are its rung's (now_rungs). Its floor, for receipts, control and
+// commands, is MCS1 as in the range mode; its video floor (blind video) is
+// its lowest rung's MCS: MCS1 in both autos.
 inline constexpr Mode kModes[] = {{NOW_CAP_8_KBPS, 2, 2, 4},
                                   {NOW_CAP_12_KBPS, 2, 3, 4},
                                   {NOW_CAP_4_KBPS, 1, 1, 1},
+                                  {0, 1, 1, 1},
                                   {0, 1, 1, 1}};  // the caps also in packaging/www (settings, dashboard.html) and in ground apps' mode lists
 inline constexpr uint8_t kNumModes = std::size(kModes);
-static_assert(NOW_MODE_AUTO == kNumModes - 1);
+static_assert(NOW_MODE_AUTO60 == kNumModes - 1);  // an auto's video floor is its lowest rung's MCS: link_test
 
 struct Handover {
   Stream stream = Stream::Video;
@@ -135,7 +137,7 @@ class Link {
   // frame on; with `probe`, video at the next rung's MCS on this rung's cap.
   // The link never picks one itself. False: not a rung, or not auto.
   bool set_rung(uint8_t rung, bool probe = false) {
-    if (mode_ != NOW_MODE_AUTO || rung + probe >= NOW_RUNGS) return false;
+    if (!now_mode_auto(mode_) || rung + probe >= NOW_RUNGS) return false;
     rung_ = rung;
     probe_ = probe;
     return true;
@@ -160,13 +162,13 @@ class Link {
   // ground's link is never up, and it still hears the camera.
   static constexpr uint64_t kPeerRungMs = 1000;
   uint8_t peer_rung(uint64_t now_ms) const {
-    return peer_fresh(now_ms) && peer_mode_ == NOW_MODE_AUTO && peer_rung_ <= NOW_RUNGS ? peer_rung_ : 0;
+    return peer_fresh(now_ms) && now_mode_auto(peer_mode_) && peer_rung_ <= NOW_RUNGS ? peer_rung_ : 0;
   }
   // D23: the peer's last DATA frame came blind (to the group address), in any
   // mode; false once none came for kPeerRungMs, as peer_rung.
   bool peer_blind(uint64_t now_ms) const { return peer_fresh(now_ms) && peer_blind_; }
   // The camera's rung and probe: a camera's own, a ground's its camera's.
-  uint8_t cam_rung(uint64_t now_ms) const { return c_.role == 0 ? (mode_ == NOW_MODE_AUTO ? rung_ + 1 : 0) : peer_rung(now_ms); }
+  uint8_t cam_rung(uint64_t now_ms) const { return c_.role == 0 ? (now_mode_auto(mode_) ? rung_ + 1 : 0) : peer_rung(now_ms); }
   bool cam_probing(uint64_t now_ms) const { return cam_rung(now_ms) && (c_.role == 0 ? probe_ : peer_probe_); }
 
   // The chip's TX reports since the last call, for the early link-down (sender.h).
@@ -175,7 +177,7 @@ class Link {
   // What to hand over now, if anything: a due command, then RC (paced, one
   // below the floor, always to the group address, its own counter), then
   // control at the floor, then video at video_mcs(), or at the mode's video
-  // floor while blind (D23, D39, D44). Up: to the peer; down: to the group address. Wrap: a
+  // floor while blind (D23, D39, D44; in auto, its lowest rung's MCS). Up: to the peer; down: to the group address. Wrap: a
   // counter would wrap; the process must exit and be restarted (WIRE §3).
   Next next(uint64_t now_ms, Handover* out) {
     const bool up = tx_.link_up(now_ms);
@@ -256,9 +258,9 @@ class Link {
   }
 
   // D14, D39; in auto its rung's (D46).
-  uint32_t cap_kbps() const { return mode_ == NOW_MODE_AUTO ? now_rungs[rung_].cap_kbps : kModes[mode_].cap_kbps; }
+  uint32_t cap_kbps() const { return now_mode_auto(mode_) ? now_rungs[rung_].cap_kbps : kModes[mode_].cap_kbps; }
   // The video rate while up: the mode's (D45); a camera's in auto, its rung's (D46).
-  uint8_t video_mcs() const { return c_.role == 0 && mode_ == NOW_MODE_AUTO ? now_rungs[rung_ + probe_].mcs : rates().video; }
+  uint8_t video_mcs() const { return c_.role == 0 && now_mode_auto(mode_) ? now_rungs[rung_ + probe_].mcs : rates().video; }
   // Receipts, control and commands (D16, D44); the RC slot one below (D32).
   uint8_t floor_mcs() const { return rates().floor; }
   uint32_t peer_nonce() const { return peer_nonce_; }  // 0: unknown, or the peer holds no PSK
@@ -278,7 +280,7 @@ class Link {
     LinkHeader h;
     h.type = type;
     h.flags = flags;
-    if (type == kTypeData && c_.role == 0 && mode_ == NOW_MODE_AUTO)  // D46
+    if (type == kTypeData && c_.role == 0 && now_mode_auto(mode_))  // D46
       h.flags |= uint8_t((rung_ + 1) << kFlagRungShift | (probe_ ? kFlagProbe : 0));
     h.mode = mode_;
     h.epoch = c_.epoch;

@@ -297,6 +297,12 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
   refuses to start while it names no adapter.
 - **The default `ARGS`** carry `--psk /etc/waybeam-now/psk --tun`: control
   through the keyed tunnel (camera 10.5.0.1, ground 10.5.0.2).
+  A camera takes the air at once by default (D47: no wait, no backoff,
+  AIFS 25); where another link uses its channel, add `--shared-channel`
+  there. Its ground runs with `--aifs`, 43 and 7 more for each km of
+  range, and never with the other two. `--fast-ack` (D48)
+  goes on both ends or neither. Update a camera and its ground together:
+  a ground set for 10 km or more costs a stock RTL8812EU camera receipts.
 - **`S96waybeam-now`** does the following before now_link starts:
   - loads `tun`, which is a module on CV610;
   - refuses to start while `waybeam_hub` runs;
@@ -433,7 +439,7 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     than that is restarted instead, 2 s later. A hand-set value that is no
     step shows in dB. The ground sets its own on its side (now-studio's
     Settings › Ground, or `POST /txpwr` on its health page).
-  - **Link mode:** 4, 8 or 12 Mbit/s, or auto (D39, D44, D46; 4 is the range mode), saved as
+  - **Link mode:** 4, 8 or 12 Mbit/s, Auto 50 or Auto 60 (D39, D44, D46; 4 is the range mode; Auto 50 the default), saved as
     `now_link`'s own `state/cap` and applied live from the next frame
     (`POST /mode` on 127.0.0.1, D43); the ground follows from the camera's
     link headers. An older `now_link` is restarted instead. The ground can
@@ -495,7 +501,7 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     `wbn_mode.conf`, `ARGS=` of `wbn_rc.conf`, `TXPWR_QDB=` of
     `now_link.conf` (an integer from −127 to 0), `FEC=` and `RECORD_BOOT=` of
     `wbn_venc.conf` (`auto` or `keep`; `yes` or `no`), `state/cap` (8000,
-    12000, 4000 or auto) and the key file are written. Recording itself is venc's API on
+    12000, 4000, auto or auto60) and the key file are written. Recording itself is venc's API on
     127.0.0.1.
 - **Before a bench run by hand,** stop the service
   (`/etc/init.d/S96waybeam-now stop`), and pass the run its own `--state`

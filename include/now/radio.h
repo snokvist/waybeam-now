@@ -60,6 +60,16 @@ struct RadioCfg {
   bool stbc = true;                // STBC on every frame when the chip has two TX chains (D26)
   unsigned tx_report = 0;          // DeviceConfig tx.report: 0 off, N = a CCX report on every Nth frame
   uint8_t retry_limit = 7;         // D33 (D21 was 16)
+  // D47: how soon the data queue takes the air again after a frame; each
+  // -1 = the chip's own. AIFS in µs, the contention window in slots (CWmin
+  // = CWmax), and the chip's Fast EDCA packet threshold (0: no wait for more
+  // frames before it contends). devourer's tx.be_aifs_us, be_cw, be_fast_edca_th.
+  int aifs_us = -1, cw = -1, fast_edca = -1;
+  // They were asked for: open() fails on a chip that does not apply them. False: a camera's
+  // defaults, which such a chip skips with a log line (Adapter::be_access says which).
+  bool access_asked = false;
+  // D48: ACKs of frames at MCS3 and up go at 24 Mbit/s, not 6; both ends need it.
+  bool fast_ack = false;
   // D22: how long the MAC waits for an ACK before it retries (64..255 µs).
   // Every failed attempt waits all of it; below 64 the chip saves nothing.
   unsigned ack_timeout_us = 64;
@@ -168,6 +178,7 @@ class Adapter {
 
   const char* chip_name() const;
   bool stbc() const;  // RadioCfg::stbc and the chip can (TxCaps::stbc_ok)
+  bool be_access() const;  // RadioCfg's aifs_us, cw and fast_edca are in effect (D47)
   // D43: the TX power offset (D19) now, in qdB vs the chip default: the
   // applied qdB (devourer quantizes and clamps; 0 where unsupported or
   // refused), or nullopt when the radio is not up or the call failed.
