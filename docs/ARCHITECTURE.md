@@ -686,10 +686,11 @@ the radio.
   - A full-screen change (the FC's menu, its stats screen) costs the encoder
     one large frame, a burst on the link. It is not capped (operator choice).
 - **`wbn_venc`** (`src/venc/`, D40) reads the capacity statement on the
-  abstract socket `@now-stmt` and sets venc through its API on
-  127.0.0.1:80. What it sets is D40; the rule itself is
-  `src/venc/venc_rule.h`, and how it writes is the head of
-  `src/venc/wbn_venc.c`. It also starts a venc that died (D40, 2026-12-05;
-  `venc_watch` in the rule).
+  abstract socket `@now-stmt` and sets venc through its API: over venc's
+  control socket when it is at `/var/run/waybeam.ctl` (venc 0.97.0's
+  `system.ctlSocket`, off by default), else HTTP on 127.0.0.1:80. What it
+  sets is D40; the rule itself is `src/venc/venc_rule.h`, and how it writes
+  is the head of `src/venc/wbn_venc.c`. It also starts a venc that died (D40,
+  2026-12-05; `venc_watch` in the rule).
 - **One UART, one program.** A camera with one FC UART runs one of them; the
   init scripts refuse a shared UART (DISTRIBUTION.md §4).

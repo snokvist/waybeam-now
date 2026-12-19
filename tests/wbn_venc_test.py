@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """wbn_venc against a stand-in venc and hand-sent statements (no radio, no
 camera): what only the process shows. Its rule is tests/venc_test.cpp.
-Usage: wbn_venc_test.py <path to wbn_venc>."""
+Usage: wbn_venc_test.py <path to wbn_venc> [ctl]. ctl: venc has its control
+socket; every check is the same, and none of it goes over HTTP."""
 import http.server
 import os
 import socket
@@ -45,61 +46,90 @@ def js(v):
     return "true" if v is True else "false" if v is False else str(v)
 
 
+def answer(target):
+    """venc's (status, body) for a request; None: it does not answer."""
+    path, _, q = target.partition("?")
+    if path == "/api/v1/get":
+        reads.setdefault(q, []).append(time.time())
+        if q in silent:
+            return None
+    code, body = 404, '{"ok":false,"error":{"code":"not_found","message":"unknown config field"}}'
+    if not answering:
+        code, body = 503, '{"ok":false,"error":{"code":"busy","message":"restarting"}}'
+    elif path == "/api/v1/get" and q in venc:
+        code, body = 200, '{"ok":true,"data":{"field":"%s","value":%s}}' % (q, js(venc[q]))
+    elif path == "/api/v1/modes":
+        ms = ",".join('{"index":%d,"width":%d,"height":%d,"min_fps":%d,"max_fps":%d,"desc":"m","selected":%s}' %
+                      (m + (js(m[0] == running()),)) for m in MODES)
+        # a second pad after it, as a Star6E lists: its mode 5 would hold 50
+        code, body = 200, ('{"ok":true,"data":{"selected_pad":0,"selected_mode":%d,"pads":[{"pad":0,"modes":[%s]},'
+                           '{"pad":1,"modes":[{"index":5,"width":1920,"height":1080,"min_fps":30,"max_fps":120}]}]}}' %
+                           (running(), ms))
+    elif path == "/api/v1/set" and q.startswith("sensor.mode="):
+        sets.append("SET " + q)
+        stale[:] = [running(), time.time() + 0.5]
+        venc["sensor.mode"] = int(q.split("=")[1])
+        saved.update(venc)
+        code, body = 200, '{"ok":true,"data":{"reinit_pending":true}}'
+    elif path == "/api/v1/set" and q.startswith("video0.fps="):  # a live field: saved, no restart
+        sets.append("SET " + q)
+        venc["video0.fps"] = int(q.split("=")[1])
+        saved.update(venc)
+        code, body = 200, '{"ok":true,"data":{"field":"video0.fps"}}'
+    elif path == "/api/v1/restart":
+        sets.append("RESTART")
+        stale[:] = [running(), time.time() + (3.0 if drop_restart[0] else 1.5)]  # the old mode reported for a while after it
+        if pick[0] is not None:  # a Star6E venc picks again from its saved rate (the IMX335 on .119)
+            pick[0] = {50: 1, 100: 3}.get(venc["video0.fps"], pick[0])
+        if drop_restart[0]:
+            drop_restart[0] -= 1
+            return None  # restarted, but no answer
+        code, body = 200, '{"ok":true,"data":{"reinit":true}}'
+    elif path == "/api/v1/live/set":
+        pairs = urllib.parse.parse_qsl(q)
+        if refuse_fec and any(k == "outgoing.fec" for k, _ in pairs):
+            code, body = 400, '{"ok":false,"error":{"code":"invalid","message":"fec needs rtp"}}'
+        elif pairs and all(k in venc for k, _ in pairs):
+            sets.append(q)
+            for k, v in pairs:
+                venc[k] = v == "true" if isinstance(venc[k], bool) else int(v)
+            code, body = 200, '{"ok":true,"data":{"applied":%d}}' % len(pairs)
+    return code, body
+
+
+http_gets = [0]
+
+
 class Venc(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
     def do_GET(self):
-        path, _, q = self.path.partition("?")
-        if path == "/api/v1/get":
-            reads.setdefault(q, []).append(time.time())
-            if q in silent:
-                return  # the connection closes with no answer
-        code, body = 404, '{"ok":false,"error":{"code":"not_found","message":"unknown config field"}}'
-        if not answering:
-            code, body = 503, '{"ok":false,"error":{"code":"busy","message":"restarting"}}'
-        elif path == "/api/v1/get" and q in venc:
-            code, body = 200, '{"ok":true,"data":{"field":"%s","value":%s}}' % (q, js(venc[q]))
-        elif path == "/api/v1/modes":
-            ms = ",".join('{"index":%d,"width":%d,"height":%d,"min_fps":%d,"max_fps":%d,"desc":"m","selected":%s}' %
-                          (m + (js(m[0] == running()),)) for m in MODES)
-            # a second pad after it, as a Star6E lists: its mode 5 would hold 50
-            code, body = 200, ('{"ok":true,"data":{"selected_pad":0,"selected_mode":%d,"pads":[{"pad":0,"modes":[%s]},'
-                               '{"pad":1,"modes":[{"index":5,"width":1920,"height":1080,"min_fps":30,"max_fps":120}]}]}}' %
-                               (running(), ms))
-        elif path == "/api/v1/set" and q.startswith("sensor.mode="):
-            sets.append("SET " + q)
-            stale[:] = [running(), time.time() + 0.5]
-            venc["sensor.mode"] = int(q.split("=")[1])
-            saved.update(venc)
-            code, body = 200, '{"ok":true,"data":{"reinit_pending":true}}'
-        elif path == "/api/v1/set" and q.startswith("video0.fps="):  # a live field: saved, no restart
-            sets.append("SET " + q)
-            venc["video0.fps"] = int(q.split("=")[1])
-            saved.update(venc)
-            code, body = 200, '{"ok":true,"data":{"field":"video0.fps"}}'
-        elif path == "/api/v1/restart":
-            sets.append("RESTART")
-            stale[:] = [running(), time.time() + 1.5]  # the old mode reported for a while after it
-            if pick[0] is not None:  # a Star6E venc picks again from its saved rate (the IMX335 on .119)
-                pick[0] = {50: 1, 100: 3}.get(venc["video0.fps"], pick[0])
-            if drop_restart[0]:
-                drop_restart[0] -= 1
-                return  # restarted, but the connection closes with no answer
-            code, body = 200, '{"ok":true,"data":{"reinit":true}}'
-        elif path == "/api/v1/live/set":
-            pairs = urllib.parse.parse_qsl(q)
-            if refuse_fec and any(k == "outgoing.fec" for k, _ in pairs):
-                code, body = 400, '{"ok":false,"error":{"code":"invalid","message":"fec needs rtp"}}'
-            elif pairs and all(k in venc for k, _ in pairs):
-                sets.append(q)
-                for k, v in pairs:
-                    venc[k] = v == "true" if isinstance(venc[k], bool) else int(v)
-                code, body = 200, '{"ok":true,"data":{"applied":%d}}' % len(pairs)
-        self.send_response(code)
+        http_gets[0] += 1
+        a = answer(self.path)
+        if a is None:
+            return  # the connection closes with no answer
+        self.send_response(a[0])
         self.send_header("Content-Type", "application/json")
         self.end_headers()
-        self.wfile.write(body.encode())
+        self.wfile.write(a[1].encode())
+
+
+def serve_ctl(path):
+    """venc's control socket: "<status> <json>", a datagram each way."""
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    s.bind(path)
+
+    def run():
+        while True:
+            req, peer = s.recvfrom(1024)
+            a = answer(req.decode()) if peer else None
+            try:
+                if a:
+                    s.sendto(b"%d %s" % (a[0], a[1].encode()), peer)
+            except OSError:
+                pass  # the client gave up
+    threading.Thread(target=run, daemon=True).start()
 
 
 fails = 0
@@ -141,7 +171,15 @@ def main():
                 (sys.executable, started))
     os.chmod(init, 0o755)
 
+    ctl = "ctl" in sys.argv[2:]
+    ctl_path = os.path.join(root.name, "var/run/waybeam.ctl")
+    if ctl:
+        serve_ctl(ctl_path)
+
+    starts_of = [0]  # wbn_venc's own
+
     def start():
+        starts_of[0] += 1
         return subprocess.Popen([sys.argv[1], "--fec-auto", "--fec-hold-s", "1", "--statement", name, "--venc",
                                  "127.0.0.1:%d" % srv.server_port, "--state", state.name, "--root", root.name],
                                 stdout=subprocess.DEVNULL, stderr=err)
@@ -291,13 +329,14 @@ def main():
               until(lambda: statement_auto(1, 8000) or venc["outgoing.max_payload_size"] == 1389, 5.0) and
               venc["outgoing.fec"] is True)
         # A percent read with no answer is not a venc without the field: the
-        # 50 % size stays, and the read is tried again within a second.
+        # 50 % size stays, and the read is tried again a second after it was
+        # given up (0.5 s over the socket; here HTTP hangs up at once).
         silent.add("outgoing.fec_percent")
         n, r0 = len(sets), len(reads.get("outgoing.fec_percent", []))
         t = reads.setdefault("outgoing.fec_percent", [])
-        check("auto: an unanswered percent read keeps the size and retries within a second",
+        check("auto: an unanswered percent read keeps the size and retries a second later",
               until(lambda: statement_auto(1, 8000) or len(t) >= r0 + 2, 13.0) and
-              t[r0 + 1] - t[r0] < 1.5 and venc["outgoing.max_payload_size"] == 1389 and len(sets) == n)
+              t[r0 + 1] - t[r0] < 2.0 and venc["outgoing.max_payload_size"] == 1389 and len(sets) == n)
         silent.clear()
         del venc["outgoing.fec_percent"]
         check("auto: a venc without fecPercent gets the 25 % size",
@@ -567,6 +606,19 @@ def main():
         check("dead after its pin, no pidfile: started",
               until(lambda: statement(1, 4000) or starts() > n, 18.0))
         answering = True
+        if ctl:
+            check("all of it over the socket, none over HTTP", http_gets[0] == 0)
+            # A dead venc's socket file: nobody serves it, so HTTP.
+            os.unlink(ctl_path)
+            with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as dead:
+                dead.bind(ctl_path)
+            check("a socket nobody serves: HTTP", until(lambda: statement(1, 12000) or venc["video0.bitrate"] == 12000))
+            os.unlink(ctl_path)
+            serve_ctl(ctl_path)
+            n = http_gets[0]
+            check("served again: the socket", until(lambda: statement(1, 8000) or venc["video0.bitrate"] == 8000))
+            check("and nothing more over HTTP", http_gets[0] == n)
+        check("the route is logged when it changes", log_lines("venc over") == starts_of[0] + (2 if ctl else 0))
     finally:
         p.terminate()
         check("stops on SIGTERM", p.wait(timeout=5) == 0)
