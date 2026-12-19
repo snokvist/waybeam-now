@@ -2739,3 +2739,160 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Raw logs:** `bench/logs/2026-12-18-mt7612u-aifs43/` (the driver `pcarm.sh` and the proposal as a patch beside them).
 - **Counterpart:** one camera and one mode (MCS1; rung 5, where D47's arms ran, was not repeated), near field. Why an arm lands at 1 to 3 % or at 5 to 8 % is not known; a guess, not measured, is the phase of the ground's 25 ms receipts against the camera's 20 ms frames. The host's load moved between arms (load average 0.4 to 12, another session's jobs). The RTL8812BU has one arm.
 - **Verdict:** 34 and 43 cannot be told apart here: either gives 1 to 3 % or 5 to 8 %. Only the long wait was clean in all of its arms. The proposal is dropped (operator, 2026-12-18); the patch is not in the tree.
+
+### 2026-12-17 the return path cut: what a camera sends into silence, and the early link-down (CV610 .142 RTL8733BU → RTL8812BU, a silent MT7612U counting)
+
+- **Why:** §5.5 said that declaring the link down slowly "costs little". The question was what a ground's video looks like in the second between its return path dying and the camera going blind (D23), and whether going blind sooner helps. Asked after a day of bench runs in which the camera's own chip reported 1.7 to 1.9 airings a frame while the receipts showed 0.5 % retried.
+- **Builds:** the camera ran the trial tree `b5ec8c9` (#103's AUTO 60 with #104's D47 and D48 picked on top; camera `now_link` md5 `dc960165`), "old", and that tree with this branch's code applied (md5 `fe5778f2`), "new". Both grounds ran the x86 build of `b5ec8c9`. **This branch is cut from main `692d3ec` and its own build was not run on hardware:** the patch applies cleanly to both trees, and `ctest -L now` (24 of 24) ran on the branch.
+- **Setup:** channel 140, near field. Ground A, RTL8812BU `0bda:b812@1-1`, `--aifs 148`, acknowledges and sends receipts (it heard the camera at −33 dBm). Ground B, MT7612U `0e8d:7612@5-1`, `--mute`: no ACK responder and no receipts, the same link id, so it hears what A hears (−39 dBm) and answers nothing; its `--video-out` goes to a logger that stamps every RTP packet. The camera at `TXPWR_QDB=-9`, the grounds at chip default. A is stopped by its `timeout` (SIGTERM; the process was gone 0.13 to 0.14 s later) after 18 s in the 4 Mbit/s mode and after 34 to 36 s in the autos (rung 5 reached); B runs 10 s longer. The camera's `/live` was polled at 14 to 25 Hz. T0 is the SIGTERM.
+- **A frame is whole** when its video packets (PT 97) are consecutive, end in the marker, and follow the frame before without a gap. Late is its last packet's arrival against its RTP timestamp, zeroed on the earliest frame of the 7.5 s before T0. "Full rate again" is the first of 10 whole frames in a row at the frame interval, none over 30 ms late.
+- **Result:**
+
+  | Mode | Build | Link down at | Frames due until then | Whole | Broken | Latest whole frame | Full rate again |
+  |---|---|---|---|---|---|---|---|
+  | 4 Mbit/s | old | 1.05 s | 53 | 11 | 17 | 379 ms late | 1.24 s |
+  | 4 Mbit/s | old | 1.05 s | 52 | 14 | 13 | 377 ms | 1.22 s |
+  | 4 Mbit/s | old, after the new runs | 1.08 s | 54 | 16 | 12 | 357 ms | 1.28 s |
+  | AUTO 50, rung 5 | old | 1.02 s | 51 | 14 | 0 | 684 ms | 1.37 s |
+  | AUTO 60, rung 5 | old | 1.04 s | 63 | 15 | 0 | 630 ms | 1.30 s |
+  | 4 Mbit/s | new | 0.34 s | 17 | 5 | 4 | 52 ms | 0.51 s |
+  | 4 Mbit/s | new | 0.36 s | 18 | 5 | 5 | 46 ms | 0.50 s |
+  | 4 Mbit/s | new | 0.34 s | 17 | 6 | 4 | 131 ms | 0.51 s |
+  | AUTO 50, rung 5 | new | 0.40 s | 20 | 7 | 0 | 242 ms | 0.60 s |
+  | AUTO 60, rung 5 | new | 0.32 s | 19 | 6 | 0 | 194 ms | 0.53 s |
+
+  - **During the wait** the camera's sampled TX reports all ended without an ACK: 8.00 airings a report in the autos (the retry limit, 7 resends), 2.9 to 6.3 in the 4 Mbit/s mode, where the 68 ms lifetime ends a frame first. B got 13 to 39 video packets per 100 ms where it had 55 to 68. The camera's queue stayed at 19 ms or less and `host_drops` at 0: what is lost is lost in the chip.
+  - **In the autos no frame arrived broken**, with a third of the frames arriving: the packet numbers have no gap, so the missing frames were never packetised (venc held by the full socket, D37; inferred from the numbering, venc's own counters were not read).
+  - **Blind video was whole at once** in every run: the frame rate is back within the 100 ms after the link goes down, first a burst of the queued frames (7 to 9 frames in 100 ms), then the frame interval.
+  - **Before T0** every run had the full frame rate and no broken frame.
+  - **A synced jump with the new build** (one ground, 140 → 132 → 140, 14 s apart): both committed, the camera's link up throughout.
+- **Review (one independent agent, before the runs):** reading the two failure counters and the report count apart could turn a failed report into an ACKed one (the counts are separate atomics), which would have put the early down off by up to 250 ms; fixed with a count of ACKed reports, so each report is counted in exactly one. Tests added for a receipt clearing the count, and for an ACK and failures in one call. Nothing found in the locking; no report comes while the link is down (receipts and blind video are group-addressed), so the count cannot hold the link down.
+- **Raw logs:** `bench/logs/2026-12-17-early-blind/out/` (`v-*.csv` B's video packets, `cam-*.ndjson` the camera's `/live`, `a-*`/`b-*` the grounds; `eb-` is the new build, `ctl-` the old build's control after it, the rest the old build); the driver and reducers in `tools/` beside them (`t2.sh`, `rtpwatch.py`, `t2sum.py`, `t2an.py`); `summary.txt` is `t2sum.py` over all ten.
+- **Counterpart:**
+  - An abrupt cut, near field, one camera chip. A fade takes the return path away over seconds, and between "some ACKs lost" and "none" the early rule has not been run at all.
+  - **The false-down side is not measured.** A jammed uplink (the camera losing 16 to 37 % of receipts and about 40 % of ACKs while all video arrived, seen earlier the same day with the second camera sending blind beside this one) is the case that must not trip it; the second camera was off for these runs. Only unit tests cover it.
+  - One run per auto per build; the 4 Mbit/s mode has three each.
+  - Frame lateness before T0 read higher in the new runs (p99 4.8 to 10.5 ms, max 10.6 to 14.4) than in the first old ones (p99 3.8 to 4.7, max 4.4 to 6.3). The host ran another session's jobs during the new runs (load average 7 to 16, where the first runs' was not recorded), and the old build's control under that load also rose (p99 5.7, max 8.9). The logger and both grounds are on that host. One control does not separate the build from the load.
+  - 250 ms and 4 reports are a first guess; neither was swept.
+  - B is the adapter that kept this camera on rung 1 when it was the acknowledging ground earlier the same day (not understood); here it only listens.
+- **Verdict:**
+  - **§5.5's "declaring down slowly costs little" is overturned:** the second costs about three quarters of the video, and what arrives is late (0.36 to 0.68 s) or broken. Changed in the same commit.
+  - **The early link-down works on an abrupt cut:** the hole is 0.50 to 0.60 s where it was 1.22 to 1.37 s, in all five runs.
+  - **Not yet shown safe:** no run on a jammed or fading return path. That run comes before this ships.
+
+### 2026-12-18 the early link-down with a second camera jamming the return path (CV610 .142 RTL8733BU → RTL8812BU; Star6E .119 blind beside it)
+
+- **Why:** the run the 2026-12-17 entry left open: does the early link-down (D49) take a link down that is lossy but alive?
+- **Builds:** the camera ran the same two as on 2026-12-17: `dc960165` (trial tree `b5ec8c9`, "old") and `fe5778f2` (the same tree with the early link-down, "new"). Not this branch's own build. Ground: the x86 build of `b5ec8c9`, RTL8812BU `0bda:b812@1-1`, `--aifs 148`.
+- **Setup:** camera .142 on channel 140, 60 % power, near field (the ground heard it at −38 dBm). Camera .119 (RTL8812EU), no ground linked, sending blind video on channel 124 beside it, 4 Mbit/s mode, about 780 datagrams a second. The camera's `/live` read from the LAN every 41 ms; the ground's video output logged per datagram. `b` in `/live` counts blind datagrams, so a link-down shorter than a sample still shows. Each arm is judged from 6 s after the ground's start to 4 s before its end.
+- **What the jam is here:** with .119 running the camera lost 4.2 to 4.8 % of the ground's receipts in the 4 Mbit/s mode (1.03 airings a frame); with .119's link service stopped, 1.0 % (1.00 airings), one 50 s arm. The ground's power made no difference from the chip default down to 40 dB less (3.5 to 4.6 %, five 20 s arms). .119 at chip-default power: 2.2 % (one 30 s arm); .119 in its 12 Mbit/s mode: 6.3 % (one).
+- **Results, .119 jamming:**
+
+  | Arm | Build | Judged | Receipts lost | Link-downs | Blind datagrams | Video lost | Frames at the ground: whole / broken | Lateness p99 / max | Longest wait for a whole frame |
+  |---|---|---|---|---|---|---|---|---|---|
+  | 4 Mbit/s | old | 110 s | 4.8 % | 0 | 0 | 0.01 % | 5503 / 0 | 5.8 / 9.8 ms | 29 ms |
+  | 4 Mbit/s | old | 110 s | 4.3 % | 0 | 0 | 0.00 % | 5502 / 1 | 5.8 / 11.3 ms | 29 ms |
+  | 4 Mbit/s | old, after the new arms | 110 s | 4.2 % | 0 | 0 | 0.00 % | 5503 / 0 | 5.9 / 12.7 ms | 28 ms |
+  | AUTO 50 | old | 110 s | 3.7 % | 0 | 0 | 0.01 % | 5502 / 1 | 7.1 / 12.7 ms | 30 ms |
+  | AUTO 60 | old | 110 s | 2.2 % | 0 | 0 | 0.01 % | 6601 / 1 | 4.5 / 7.8 ms | 23 ms |
+  | 4 Mbit/s | new | 110 s | 4.8 % | 0 | 0 | 0.00 % | 5502 / 1 | 6.2 / 12.4 ms | 30 ms |
+  | 4 Mbit/s | new | 110 s | 4.3 % | 0 | 0 | 0.00 % | 5502 / 1 | 5.9 / 11.9 ms | 29 ms |
+  | AUTO 50 | new | 110 s | 4.1 % | 0 | 0 | 0.00 % | 5502 / 1 | 6.3 / 11.8 ms | 30 ms |
+  | AUTO 60 | new | 110 s | 2.5 % | 0 | 0 | 0.01 % | 6600 / 1 | 4.8 / 10.6 ms | 27 ms |
+
+  The autos spent most of each arm on rung 4 (AUTO 50: old 58 % on 4 and 31 % on 5, new 74 % and 19 %; AUTO 60: 93 % and 84 % on 4), two steps down in each AUTO 50 arm and none in AUTO 60, either build.
+- **Receipts switched off at the ground** (`--mute-usr1`, every 5 s, ten or eleven times an arm; its ACK responder stays on), .119 jamming, 4 Mbit/s, 60 s judged:
+
+  | Off for | Build | Link-downs | Time down | Blind datagrams | Frames whole / broken |
+  |---|---|---|---|---|---|
+  | 0.5 s | old | 0 | 0 | 0 | 3001 / 1 |
+  | 0.5 s | new | 0 | 0 | 0 | 3002 / 0 |
+  | 0.8 s | old | 0 | 0 | 0 | 3002 / 0 |
+  | 0.8 s | new | 0 | 0 | 0 | 3001 / 1 |
+  | 1.3 s (**control: past the 1 s rule**) | old | 9 | 2.85 s | 2433 | 2999 / 3 |
+  | 1.3 s (control) | new | 9 | 3.14 s | 2520 | 3002 / 0 |
+
+- **Raw logs:** `bench/logs/2026-12-18-jam-uplink/` (`jam.sh`, `jaman.py`, `batch.sh`, `summary.txt`, `out/`). `out/void/` holds three burst arms in which the signal never reached the ground (the script looked for the wrong process name); they are not counted.
+- **Counterpart:**
+  - **The jam was light.** 2 to 6 % of receipts lost and 1.03 airings a frame, where the 2026-12-17 entry names 16 to 37 % and about 40 % of ACKs as the case that must not trip the rule. Those figures came with the Steam Deck as the ground; it was off the network, and this host's ground could not be made to lose more (power, .119's power and .119's mode all tried, above).
+  - At this level the rule cannot trip by arithmetic: it needs ten receipts lost in a row and no reported frame ACKed in the same 250 ms. So these arms show that nothing else takes the link down, not that the margin holds under a heavy jam.
+  - The bursts take the receipts away and leave the ACKs. Nothing here takes both away for 250 ms to 1 s and gives them back, which is where the two builds differ by design; the cut of 2026-12-17 is the only run of that.
+  - No fade, one camera chip, near field, one arm per auto per build.
+  - The 1.3 s control shows the logging sees a link-down; it is not a test of the early rule (both builds go down by the 1 s rule there).
+- **Verdict:**
+  - **No false link-down** in 4 arms of the new build under a light jam (440 s judged), nor with the receipts off for 0.5 and 0.8 s while ACKs arrive. The stream at the ground is the same in both builds.
+  - **A reported frame the chip saw ACKed does hold the link up, on air:** 0.8 s without a receipt, no early down.
+  - **Still open:** a heavy jam (the Deck as ground beside a blind camera), and a fade.
+
+### 2026-12-19 the early link-down on a walk (CV610 .142 RTL8733BU → Steam Deck, TP-Link T3U Plus)
+
+- **Why:** the two runs the 2026-12-18 entry left open: a heavy loss of receipts, and a fade.
+- **Builds:** the camera ran the same two as on 2026-12-17: `dc960165` ("old") and `fe5778f2` (the same tree with the early link-down, "new"). Not this branch's own build. Ground: the Steam Deck with now-studio's trial AppImage (`now_link` of `b5ec8c9`, as checked on 2026-12-18), adapter `2357:012d` at USB 2, `--txpwr-qdb -4 --aifs 148` (read from its process during the session). The early link-down is in the camera only.
+- **Setup:** camera .142 on the bench, channel 140, 60 % power, AUTO 50 for the walks. Camera .119 (RTL8812EU) beside it sending blind video on channel 124. The operator carried the Deck out and back by hand. Only the camera was logged, from the LAN: `/live` about 10 times a second, `/health` every second. A link-down's length is therefore known to 0.1 s; `b` in `/live` counts blind datagrams, so one shorter than a sample still shows. "Video lost" is the camera's count from the ground's receipts.
+- **Pass 1, new build, out and back without reaching the edge** (10:07 to 10:11, 248 s linked):
+
+  | Part | Receipts lost | Link-downs | Video lost | Airings a frame | Rung |
+  |---|---|---|---|---|---|
+  | 4 Mbit/s mode, 40 s | 6 to 34 % | 0 | 0 to 0.8 % | 1.15 to 1.84 | — |
+  | AUTO 50, away, 70 s | 39 % (10 s steps: 25 to 74 %) | 0 | 0.3 % (0 to 1.5 %) | 1.69 | 1 to 4 |
+  | AUTO 50, back, 140 s | 15 %, then 1 to 5 % | 0 | 0 | 1.12, then 1.01 to 1.08 | 1 up to 5 |
+
+- **Passes 2 and 3, to the far end, where the link drops** (old 10:48 to 10:49, new 11:03 to 11:07):
+
+  | | Old | New |
+  |---|---|---|
+  | Time at the far end | 30 s | 70 s |
+  | Receipts lost there | 63 % | 62 % |
+  | Link-downs | 3 | 8 |
+  | A minute | 6.0 | 6.9 |
+  | Their lengths | 0.8, 0.8, 1.5 s | 0.1, 0.1, 0.2, 0.2, 0.5, 1.1, 1.2, 2.6 s |
+  | Time down | 3.1 s (10 %) | 6.1 s (9 %) |
+  | Blind datagrams | 2806 | 5481 |
+  | Video lost there | 1.8 % | 1.7 % |
+  | Worst 10 s of video | 4.0 % | 4.6 % |
+  | Airings a frame | 1.98 | 1.99 |
+
+- **The rule's steps:** every step down on all three passes was one rung (8, 5 and 6 of them); none was the severe drop to the lowest rung. From the first step up at the far end to rung 5 took 9 s on both builds.
+- **The operator's eye** (pass 2, old): "overall smooth step down and step up, reception on the edge only limited by FEC recovery". No word yet on pass 3 against it.
+- **Raw logs:** `bench/logs/2026-12-19-walk-early-down/` (`walk.sh`, `walkan.py`, `rungsteps.py`; labels `new`, `old`, `new2`). The first 3 minutes of `new2` are the bench, and from 10:52:46 to 11:03:40 the Deck was linked to the other camera.
+- **Counterpart:**
+  - **One pass a build to the far end, by hand.** The new pass stayed there more than twice as long, and the operator lowered .119's power (to −40 qdB from −12) while the Deck was on that camera between the two, so the jam beside the camera was not the same. The 2026-12-13 walks spread more from walk to walk than any difference seen here.
+  - **Pass 1 is not a fade to the edge and has no old-build twin.** It shows the new build holding at a loss of receipts the bench could not make; it does not show the old build doing worse or better there.
+  - **Five of the new build's eight link-downs lasted 0.1 to 0.5 s.** The old rule needs a second without a receipt, so it would not have taken those. Each is a short spell of blind video on a link that came back at once. Whether that looks better or worse than staying linked is not in these numbers: video lost is the same, and nothing was logged at the Deck (no broken frames, no lateness).
+  - The camera's `rx.rssi` is a slow average (it read −51 dBm through a one-minute walk to the far end); nothing here rests on it.
+  - One camera chip, one ground adapter, and the trial tree's build.
+  - **All three passes ran under .119's jam, and most of the receipts lost were its doing, not the distance's** (the entry below, measured the same day). Pass 1 is therefore a jam test with a fading signal. The far-end comparison is of two builds under the same jam, not of a clean fade.
+- **Verdict:**
+  - **No false link-down under a heavy loss of receipts:** 100 s at 38 % (10 s steps of 25 to 74 %; the last 30 s of the 4 Mbit/s part and the 70 s away) on the new build, the link up throughout.
+  - **At the far end of a fade both builds go down, about as often** (6.0 and 6.9 a minute at 62 to 63 % of receipts lost) **and lose the same video** (1.8 and 1.7 %). The new build's downs are shorter and it takes short ones the old rule does not.
+  - **No gain shown in a fade.** The early link-down's measured gain is still the abrupt cut of 2026-12-17 only.
+  - **Still open:** repeat passes with the same route and jam, the picture judged side by side or logged at the ground, other camera chips, this branch's own build.
+
+### 2026-12-19 a blind camera beside the linked one: what it does to the return path on a walk (CV610 .142 RTL8733BU → Steam Deck, TP-Link T3U Plus)
+
+- **Why:** the walks above lost 25 to 74 % of the ground's receipts while the video arrived. Is that the distance or camera .119 sending blind beside .142?
+- **Builds:** camera `b2bca640`: the trial tree `b5ec8c9` (the old link-down rule) with a log of the chip's SNR and EVM for the peer's frames, every 100 ms. Ground: the same tree and log in the Deck's AppImage (`ea0498ca`), TX power 100 %. Trial builds, in no PR.
+- **Setup:** as above, AUTO 50, the same route. Run A (11:31, and standing at one spot 11:37 to 11:42 while the Deck's power was stepped): .119 sending blind on channel 124 beside .142. Run B (11:46): .119 powered off.
+- **How an ACK lost is counted:** the ground counts every copy of a video frame it hears and every new frame. A copy of a frame it already has means the camera sent it again, so the ACK did not arrive. ACKs lost per airing = 1 − 1 / (copies heard a frame).
+- **Results, grouped by the level the camera heard the Deck at, whole seconds with the link up:**
+
+  | Camera hears the Deck at | ACKs lost, .119 blind (seconds) | ACKs lost, .119 off (seconds) | Receipts heard of 40 a second, blind / off |
+  |---|---|---|---|
+  | −45 to −50 dBm (bench) | 2 % | 0.0 % | 38 / 39.5 |
+  | −81 to −84 | 41 % (46) | 5 % (4) | 30 / 38 |
+  | −84 to −87 | 45 % (50) | 6 % (6) | 27 / 37 |
+  | −87 to −90 | 44 % (79) | 13 % (28) | 25 / 33 |
+  | −90 to −93 | 54 % (32) | 16 % (49) | 15 / 23 |
+
+- **The video path** was the same in both runs: under 4 % of frames missed their first airing down to the level where the video itself fails (SNR under about 16 in the chip's raw units on rung 1; 30 to 70 % lost below it, both runs).
+- **The fade without the jam** (run B): the signal fell 30 dB in about 10 s, the rule went from rung 5 to rung 1 within those 10 s, 0.3 to 0.7 % of video lost per 5 s. Back at a bench-level signal, rung 5 came about 10 s later.
+- **Raw logs:** `bench/logs/2026-12-19-walk-sig/` (`ground-sig-*.ndjson`, `camera-live.ndjson`, `sigdir.py`, `sigan.py`).
+- **Counterpart:**
+  - One run each way, by hand; run B has 4 to 6 s in two of the rows. The blind rows are from the standing test, where the Deck's power was stepped, run B's from a walk at full power.
+  - The flat 41 to 45 % across 9 dB is read as a jam with a fixed duty (.119 sends about 40 % of the time); that is an inference from the curve. What is measured is the difference with .119 off.
+  - SNR and EVM are the chips' raw figures, not calibrated, and only of frames that were heard.
+  - A power change in now-studio stops the Deck's ground for about 5 s (eight holes in its log, a link-down at each).
+- **Verdict:**
+  - **An unlinked camera beside the linked one takes about 40 % of the ground's ACKs away once the ground's signal is weak** (5 to 16 % without it at the same levels). At the bench it is 2 % against none.
+  - **A walk with a blind camera beside the linked one is a jam test, not a range or fade test.** That holds for every walk of 2026-12-19 before 11:46, and for the Deck figures of 2026-12-17 (16 to 37 % of receipts).
+  - **Without the jam both directions fade together**, and the rate rule followed a 30 dB fade with under 1 % of video lost.

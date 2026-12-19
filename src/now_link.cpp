@@ -182,7 +182,8 @@ void usage() {
                "                       RTL8812BU\n"
                "  --no-stbc            no STBC (D26), for a board whose second TX chain sends badly\n"
                "  --tx-report N        a chip TX report on every Nth frame, the health report's airings\n"
-               "                       and chip-drop sensor (default 8; 0 = off)\n"
+               "                       and chip-drop sensor, and a camera's early link-down (D49)\n"
+               "                       (default 8; 0 = off)\n"
                "  --mute               bench only: answer no ACKs and send no receipts, so the peer's\n"
                "                       link stays down and its video arrives blind (D23); still delivers\n"
                "  --mute-usr1          bench only: SIGUSR1 turns this end's receipts off, the next one on\n"
@@ -764,7 +765,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     uint64_t next_rcpt = now_us();
     auto send = [&](uint8_t mcs, const std::vector<uint8_t>& f) { return ad->send(ht(mcs), f.data(), f.size()); };
     Handover h[kUsbAggMax];  // D41: one USB transfer's worth
-    uint64_t last_rcpt_tx = 0;
+    uint64_t last_rcpt_tx = 0, txr_acked = 0, txr_failed = 0;
     bool usr1_muted = false;
     // D42: venc's datagrams, read here before each pop while the video queue
     // has room. D37: a full queue leaves the rest in the kernel (the hold)
@@ -818,6 +819,14 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         continue;
       }
       if (now >= next_rcpt) {
+        if (o.role == 0) {  // a camera: the chip's reports since the last tick, for the early link-down (sender.h)
+          const Adapter::Counters rc = ad->counters();
+          const uint64_t acked = rc.txr_acked - txr_acked, failed = rc.txr_retry_drops + rc.txr_expired - txr_failed;
+          txr_acked = rc.txr_acked;
+          txr_failed += failed;
+          std::lock_guard<std::mutex> lk(st.mu);
+          st.link.on_tx_reports(uint32_t(acked), uint32_t(failed), now / 1000);
+        }
         if (o.mute || usr1_muted) {  // the return path fails by design
           next_rcpt = now + kReceiptIntervalUs;
           continue;

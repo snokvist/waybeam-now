@@ -31,6 +31,10 @@ class Sender {
   static constexpr uint64_t kUpWindowMs = 1000;  // §5.5: a receipt within this
   static constexpr uint8_t kHeardAgoMax = 40;    // §8: peer hears us (40 x 25 ms = 1 s)
   static constexpr uint8_t kHeardAgoUp = 1;      // §8: ...and for a down->up edge, this recently
+  // The early link-down (D49): nothing back for this long (no receipt, no frame the
+  // chip saw ACKed), and this many sampled frames the chip gave up on since.
+  static constexpr uint64_t kQuietMs = 250;
+  static constexpr uint32_t kQuietReports = 4;
 
   explicit Sender(uint32_t epoch) : epoch_(epoch) {}
 
@@ -46,9 +50,22 @@ class Sender {
   // §7.4 told us the peer restarted: its counters for us start again.
   void on_peer_restart() { new_start(); }
 
+  // The chip's TX reports since the last call: frames it saw ACKed, and frames
+  // it gave up on (retry limit or lifetime). Only an end that calls this has
+  // the early link-down; without reports the 1 s rule stands alone.
+  void on_tx_reports(uint32_t acked, uint32_t failed, uint64_t now_ms) {
+    if (acked) {
+      back_ms_ = now_ms;
+      failed_run_ = 0;
+    } else {
+      failed_run_ += failed;
+    }
+  }
+
   Judgement on_receipt(const Receipt& r, uint64_t now_ms) {
     Judgement j;
-    last_receipt_ms_ = now_ms;
+    last_receipt_ms_ = back_ms_ = now_ms;
+    failed_run_ = 0;
     have_receipt_ = true;
     heard_ago_ = r.heard_ago;
     update_link(now_ms);
@@ -78,6 +95,9 @@ class Sender {
 
   // §5.5: up while a receipt arrived within 1 s and it said the peer hears
   // us; from down, only on one that says it heard us within one interval.
+  // Down early when the return path is dead: kQuietMs with neither a receipt
+  // nor an ACK while the chip gave up on kQuietReports sampled frames, so
+  // video goes blind (D23) instead of being resent to a peer that cannot answer.
   bool link_up(uint64_t now_ms) {
     update_link(now_ms);
     return up_;
@@ -99,7 +119,9 @@ class Sender {
     // Two threads stamp times: a `now` read before a later-stamped receipt is
     // age 0, not an unsigned wrap that reads as "down" (and a false up edge).
     const uint64_t age = now_ms > last_receipt_ms_ ? now_ms - last_receipt_ms_ : 0;
-    const bool stays = peer_hears() && age <= kUpWindowMs;
+    const uint64_t quiet = now_ms > back_ms_ ? now_ms - back_ms_ : 0;
+    const bool dead = failed_run_ >= kQuietReports && quiet >= kQuietMs;
+    const bool stays = peer_hears() && age <= kUpWindowMs && !dead;
     // Up again only on fresh news: a receipt that sat in the peer's chip
     // through the fade says an old heard_ago and must not raise the link.
     const bool up = up_ ? stays : stays && heard_ago_ <= kHeardAgoUp;
@@ -123,6 +145,8 @@ class Sender {
   uint8_t heard_ago_ = 255;
   bool up_ = false;
   uint64_t last_receipt_ms_ = 0;
+  uint64_t back_ms_ = 0;      // the last receipt or ACKed TX report
+  uint32_t failed_run_ = 0;   // TX reports the chip gave up on since then
 };
 
 }  // namespace now
