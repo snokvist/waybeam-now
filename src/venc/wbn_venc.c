@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // wbn_venc: the camera's venc adaptor (ARCHITECTURE D4, D40). The capacity
-// statement in (docs/WIRE.md §9), venc's HTTP API out; what it wants venc
-// set to is venc_rule.h. It is outside the link (D3, D8).
+// statement in (docs/WIRE.md §9), venc's API out, over its control socket or
+// HTTP (venc_get); what it wants venc set to is venc_rule.h. It is outside the link (D3, D8).
 //
 // - It acts only while statements come (now_link runs): none yet, or none
 //   for kStaleUs, and venc is left alone.
@@ -64,6 +64,47 @@
 #define kRetryUs 1000000u
 #define kStaleUs 1000000u  // ten statements missed (WIRE §9: one every 100 ms)
 
+// venc's files, the same on every backend but the log's place. Under
+// --root in the tests.
+static const char* root = "";
+#define kVencInit "/etc/init.d/S95waybeam"
+#define kVencPidfile "/var/run/waybeam.pid"  // the CV610's start only, so far
+#define kVencCtl "/var/run/waybeam.ctl"     // venc's control socket, if its system.ctlSocket says so
+static const char* const kVencLogs[] = {"/var/run/waybeam.log" /* CV610 */, "/tmp/waybeam.log" /* Star6E, Maruko */};
+
+static const char* rooted(const char* path, char* b, size_t cap) {
+  return (size_t)snprintf(b, cap, "%s%s", root, path) < cap ? b : "";
+}
+
+// GET `path` from venc, as wbn_http_get, over its control socket when venc has
+// it there (venc's HTTP_API_CONTRACT.md, "Control Socket Transport"; the answer
+// is "<status> <json>"): no waiting behind a slow client on port 80. Only a
+// socket nobody serves falls back to HTTP: a request sent may have run, and
+// both wait for the same lock. A socket per request, so a late answer has
+// nowhere to go.
+static size_t venc_get(const struct sockaddr_in* http, const char* path, char* b, size_t cap) {
+  static int last = -1;  // the transport of the request before
+  struct sockaddr_un un = {.sun_family = AF_UNIX};
+  const struct timeval tv = {0, 500000};
+  const int s = rooted(kVencCtl, un.sun_path, sizeof un.sun_path)[0] ? socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0) : -1;
+  // The bind is an autobind: venc answers only a socket with an address.
+  const int ctl = s >= 0 && !bind(s, (const struct sockaddr*)&un, sizeof un.sun_family) &&
+                  !connect(s, (const struct sockaddr*)&un, sizeof un);
+  ssize_t n = -1;
+  if (ctl) {
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    if (send(s, path, strlen(path), MSG_NOSIGNAL) >= 0) n = recv(s, b, cap - 1, 0);
+  }
+  if (s >= 0) close(s);
+  if (ctl != last) fprintf(stderr, "wbn_venc: venc over %s\n", ctl ? "its control socket" : "HTTP");
+  last = ctl;
+  if (!ctl) return wbn_http_get(http, path, b, cap);
+  if (n < 0) n = 0;
+  b[n] = 0;
+  return (size_t)n;
+}
+
 // The value in venc's answer to /api/v1/get?FIELD, `{"ok":true,"data":
 // {"field":"...","value":V}}`, into *out: a number, or true/false as 1/0.
 // 1: a value; 0: venc does not have the field (`not_found`); -1: no
@@ -71,7 +112,7 @@
 static int venc_value(const struct sockaddr_in* venc, const char* field, long* out) {
   char path[96], b[512];
   snprintf(path, sizeof path, "/api/v1/get?%s", field);
-  if (!wbn_http_get(venc, path, b, sizeof b)) return -1;
+  if (!venc_get(venc, path, b, sizeof b)) return -1;
   if (strstr(b, "\"ok\":false")) return strstr(b, "\"not_found\"") ? 0 : -1;
   const char* v = strstr(b, "\"ok\":true") ? strstr(b, "\"value\":") : NULL;
   if (!v) return -1;
@@ -92,13 +133,13 @@ static int venc_set(const struct sockaddr_in* venc, const char* api, const char*
   char q[160], b[512];
   snprintf(q, sizeof q, "%s?%s", api, set);
   if (strcmp(api, "/api/v1/live/set")) watch.asked_us = wbn_now_us();  // a set or restart restarts venc, which may drop its answer
-  if (!wbn_http_get(venc, q, b, sizeof b)) return -1;
+  if (!venc_get(venc, q, b, sizeof b)) return -1;
   if (strstr(b, "\"ok\":true")) {
     printf("{\"ev\":\"set\",\"q\":\"%s\"}\n", set);
     fflush(stdout);
     return 1;
   }
-  const char* body = strstr(b, "\r\n\r\n");
+  const char* body = strstr(b, "\r\n\r\n");  // HTTP's headers; none over the socket
   if (!refusing) fprintf(stderr, "wbn_venc: venc refused %s: %.200s\n", set, body ? body + 4 : b);
   refusing = 1;
   return 0;
@@ -237,7 +278,7 @@ static int venc_hold_mode(const struct sockaddr_in* venc, const venc_rule* r) {
   const int saved_50 = conf < 0 && has_fps;  // a saved 50 can only be venc's own pick's (venc_saved_fps)
   if (!saved_50) restart_owed = 0;
   if (range || saved_50) {
-    if (!wbn_http_get(venc, "/api/v1/modes", b, sizeof b) || !strstr(b, "\"ok\":true")) return -1;
+    if (!venc_get(venc, "/api/v1/modes", b, sizeof b) || !strstr(b, "\"ok\":true")) return -1;
     n = venc_parse_modes(b, m, sizeof m / sizeof *m, &running);
     const int ok = saved_50 ? venc_saved_fps(venc, m, n, running, kept_fps) : kVencGoOn;
     if (ok != kVencGoOn) return ok;
@@ -357,17 +398,6 @@ static int venc_sync(const struct sockaddr_in* venc, const venc_rule* r) {
   return ok;
 }
 
-// venc's files, the same on every backend but the log's place. Under
-// --root in the tests.
-static const char* root = "";
-#define kVencInit "/etc/init.d/S95waybeam"
-#define kVencPidfile "/var/run/waybeam.pid"  // the CV610's start only, so far
-static const char* const kVencLogs[] = {"/var/run/waybeam.log" /* CV610 */, "/tmp/waybeam.log" /* Star6E, Maruko */};
-
-static const char* rooted(const char* path, char* b, size_t cap) {
-  return (size_t)snprintf(b, cap, "%s%s", root, path) < cap ? b : "";
-}
-
 // A venc process: the daemon, or either side of its restart (venc's names).
 static int venc_running(void) {
   DIR* d = opendir("/proc");
@@ -439,9 +469,10 @@ static void usage(void) {
           "                     without a break for --fec-hold-s (default: FEC is left as venc has it)\n"
           "  --fec-hold-s N     that hold-off, 1..3600 s (default 10)\n"
           "  --statement @NAME  the abstract socket now_link sends its statement to (default " NOW_STATEMENT_SOCKET ")\n"
-          "  --venc ADDR:PORT   venc's HTTP API (default 127.0.0.1:80)\n"
+          "  --venc ADDR:PORT   venc's HTTP API (default 127.0.0.1:80), used while\n"
+          "                     " kVencCtl " is not there\n"
           "  --state DIR        where venc's sensor mode and frame rate are kept through the range mode (default " NOW_STATE_DIR ")\n"
-          "  --root DIR         (tests) look for venc's init script, pidfile and logs under DIR\n");
+          "  --root DIR         (tests) look for venc's init script, pidfile, socket and logs under DIR\n");
 }
 
 int main(int argc, char** argv) {
