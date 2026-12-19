@@ -184,12 +184,13 @@ find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)
   add_test(NAME wbn_venc COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/wbn_venc_test.py $<TARGET_FILE:wbn_venc>)
   add_test(NAME wbn_venc_ctl COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/wbn_venc_test.py $<TARGET_FILE:wbn_venc> ctl)
-  # Not at the same time: each looks for a process named as venc's, and runs one.
+  # Not at the same time: each looks for a process named as venc's, and runs
+  # one; service_modes does the same with wbn_venc's.
   set_tests_properties(wbn_venc wbn_venc_ctl PROPERTIES LABELS now RESOURCE_LOCK venc_process)
 endif()
 add_test(NAME settings_cgi COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/settings_cgi_test.sh)
 add_test(NAME service_modes COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/service_modes_test.sh)
-set_tests_properties(service_modes PROPERTIES LABELS now)
+set_tests_properties(service_modes PROPERTIES LABELS now RESOURCE_LOCK venc_process)
 set_tests_properties(settings_cgi PROPERTIES LABELS now)
 add_test(NAME bundle COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/bundle_test.sh)
 set_tests_properties(bundle PROPERTIES LABELS now)

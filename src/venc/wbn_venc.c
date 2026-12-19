@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // wbn_venc: the camera's venc adaptor (ARCHITECTURE D4, D40). The capacity
 // statement in (docs/WIRE.md §9), venc's API out, over its control socket or
-// HTTP (venc_get); what it wants venc set to is venc_rule.h. It is outside the link (D3, D8).
+// HTTP (venc_get); what it wants venc set to is venc_rule.h. It is outside
+// the link (D3, D8).
 //
 // - It acts only while statements come (now_link runs): none yet, or none
 //   for kStaleUs, and venc is left alone.
@@ -78,12 +79,12 @@ static const char* rooted(const char* path, char* b, size_t cap) {
 
 // GET `path` from venc, as wbn_http_get, over its control socket when venc has
 // it there (venc's HTTP_API_CONTRACT.md, "Control Socket Transport"; the answer
-// is "<status> <json>"): no waiting behind a slow client on port 80. Only a
-// socket nobody serves falls back to HTTP: a request sent may have run, and
-// both wait for the same lock. A socket per request, so a late answer has
+// is "<status> <json>"): no waiting behind a client on port 80 that is slow
+// to send its request. Only a socket nobody serves falls back to HTTP: a
+// request sent may have run. A socket per request, so a late answer has
 // nowhere to go.
 static size_t venc_get(const struct sockaddr_in* http, const char* path, char* b, size_t cap) {
-  static int last = -1;  // the transport of the request before
+  static int last = -1;  // the transport of the last answer
   struct sockaddr_un un = {.sun_family = AF_UNIX};
   const struct timeval tv = {0, 500000};
   const int s = rooted(kVencCtl, un.sun_path, sizeof un.sun_path)[0] ? socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0) : -1;
@@ -94,14 +95,13 @@ static size_t venc_get(const struct sockaddr_in* http, const char* path, char* b
   if (ctl) {
     setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-    if (send(s, path, strlen(path), MSG_NOSIGNAL) >= 0) n = recv(s, b, cap - 1, 0);
+    if (send(s, path, strlen(path), 0) >= 0) n = recv(s, b, cap - 1, 0);
   }
   if (s >= 0) close(s);
-  if (ctl != last) fprintf(stderr, "wbn_venc: venc over %s\n", ctl ? "its control socket" : "HTTP");
-  last = ctl;
-  if (!ctl) return wbn_http_get(http, path, b, cap);
+  if (!ctl) n = (ssize_t)wbn_http_get(http, path, b, cap);
   if (n < 0) n = 0;
   b[n] = 0;
+  if (n && ctl != last) fprintf(stderr, "wbn_venc: venc over %s\n", ctl ? "its control socket" : "HTTP"), last = ctl;
   return (size_t)n;
 }
 
@@ -545,7 +545,7 @@ int main(int argc, char** argv) {
     }
     if (heard && now >= next) {
       const int ok = venc_sync(&venc, &r);
-      if ((ok >= 0) != answered) fprintf(stderr, "wbn_venc: venc at %s %s\n", venc_arg, ok >= 0 ? "answers again" : "does not answer");
+      if ((ok >= 0) != answered) fprintf(stderr, "wbn_venc: venc %s\n", ok >= 0 ? "answers again" : "does not answer");
       answered = ok >= 0;
       char path[256];
       const int pidfile = !access(rooted(kVencPidfile, path, sizeof path), F_OK);
