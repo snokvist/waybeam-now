@@ -336,7 +336,7 @@ const char* resolve_state(Opts* o, bool* saved, Logger& lg) {
   }
   if (bad) lg.warn("{}/channel is not a 5 GHz 20 MHz channel; using {}", o->state, o->channel);
   bad = false;
-  if (o->role == 0) o->mode = read_mode(o->state, &bad).value_or(0);  // D39: a ground has none
+  if (o->role == 0) o->mode = read_mode(o->state, &bad).value_or(NOW_MODE_AUTO);  // D39; D46: AUTO 50 at first boot. A ground has none
   if (bad) lg.warn("{}/cap is not a mode's cap; using {}", o->state, mode_text(o->mode));
   bad = false;
   *saved = false;
@@ -533,7 +533,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     if (o.role == 0) {  // D43: the camera's own mode, from its next frame (mode_tick)
       if (!mode) return {};
       const auto m = parse_cap(arg("kbps="));
-      if (!m) return {"400 Bad Request", "need kbps=N, a mode's cap, or kbps=auto\n"};
+      if (!m) return {"400 Bad Request", "need kbps=N, a mode's cap, or kbps=auto or auto60\n"};
       mode_to = *m;
       owner = kModeReq;
       return {"202 Accepted", "from the next frame\n"};
@@ -547,7 +547,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     // A pick: keep it, then exit so the service loop restarts on it.
     if (mode) {  // D39: the camera changes; nothing is written here
       const auto m = parse_cap(arg("kbps="));
-      if (!m) return {"400 Bad Request", "need kbps=N, a mode's cap, or kbps=auto\n"};
+      if (!m) return {"400 Bad Request", "need kbps=N, a mode's cap, or kbps=auto or auto60\n"};
       if (!can_cmd) return {"409 Conflict", "needs the link up with the key on both ends\n"};
       mode_to = *m;
       owner = kModeReq;
@@ -1112,7 +1112,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   auto auto_tick = [&](uint64_t now_ms) -> AutoTick {
     AutoTick out;
     const uint64_t c[5] = {st.judged_delivered, st.judged_lost, st.judged_retried, st.sent[0] + st.sent[1], st.rcpt_heard};  // RC is never judged
-    if (o.role != 0 || st.link.mode() != NOW_MODE_AUTO) {  // the window starts again with auto
+    if (o.role != 0 || !now_mode_auto(st.link.mode())) {  // the window starts again with auto
       st.auto_rule = AutoRule{};
       st.auto_ms = now_ms;
       std::copy(c, c + 5, st.auto_from);
@@ -1358,7 +1358,8 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         ear_only = st.link.receiver().ear_only();
         can_cmd = o.role == 1 && s.link_up && st.link.keyed();
         if (const uint32_t c = o.role == 0 ? st.link.cap_kbps() : st.link.peer_cap_kbps(now / 1000)) cam = ",\"cap\":" + std::to_string(c);
-        if ((o.role == 0 ? st.link.mode() : st.link.peer_mode()) == NOW_MODE_AUTO) cam += ",\"auto\":true";
+        if (const uint8_t m = o.role == 0 ? st.link.mode() : st.link.peer_mode(); now_mode_auto(m))
+          cam += m == NOW_MODE_AUTO60 ? ",\"auto\":true,\"auto60\":true" : ",\"auto\":true";
         // D46: the rung; on a ground its camera's, while its DATA frames come
         if (const uint8_t r = st.link.cam_rung(now / 1000)) cam += ",\"rung\":" + std::to_string(r) + (st.link.cam_probing(now / 1000) ? ",\"probe\":true" : "");
         if (o.role == 1 && st.link.peer_blind(now / 1000)) cam += ",\"blind\":true";

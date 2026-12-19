@@ -112,8 +112,10 @@ struct Air {
                      v->addr1 != (h.blind ? group_addr(0x5742) : node_addr(0x5742, 1));
       // D23, D39, D44, D45: blind at the mode's video floor; up at the mode's video rate (D46: auto's rung's).
       const Mode& m = kModes[a->mode()];
-      const uint8_t up_mcs = a->mode() == NOW_MODE_AUTO ? now_rungs[a->rung()].mcs : m.video;
-      if (h.stream == Stream::Video) video_not_mode += h.mcs != (h.blind ? m.video_floor : up_mcs);
+      const uint8_t up_mcs = now_mode_auto(a->mode()) ? now_rungs[a->rung()].mcs : m.video;
+      // An auto's from its lowest rung, not kModes: the table's entry is what this checks.
+      const uint8_t blind_mcs = now_mode_auto(a->mode()) ? now_rungs[0].mcs : m.video_floor;
+      if (h.stream == Stream::Video) video_not_mode += h.mcs != (h.blind ? blind_mcs : up_mcs);
       else control_not_floor += h.mcs != m.floor;
       to_b(h.mpdu, true);
       if (handover_every > 1) break;  // one frame per slot on a limited air
@@ -124,7 +126,7 @@ struct Air {
     for (int i = 0; i < ms; i++) step(video_every, control_every);
   }
   uint32_t want_cap() const {
-    return a->mode() == NOW_MODE_AUTO ? now_rungs[a->rung()].cap_kbps : kModes[a->mode()].cap_kbps;
+    return now_mode_auto(a->mode()) ? now_rungs[a->rung()].cap_kbps : kModes[a->mode()].cap_kbps;
   }
 };
 
@@ -508,7 +510,12 @@ int main() {
     CHECK(kModes[1].cap_kbps == 12000 && kModes[1].floor == 2 && kModes[1].video_floor == 3 && kModes[1].video == 4);
     CHECK(kModes[2].cap_kbps == 4000 && kModes[2].floor == 1 && kModes[2].video_floor == 1 && kModes[2].video == 1);
     // D46: auto, the fourth, everything but video at MCS1; its cap and video rate are its rung's.
-    CHECK(kNumModes == 4 && NOW_MODE_AUTO == 3 && kModes[3].floor == 1 && kModes[3].video_floor == 1);
+    CHECK(NOW_MODE_AUTO == 3 && kModes[3].floor == 1 && kModes[3].video_floor == 1);
+    // D46 (2026-12-15): AUTO 60, the fifth: control at MCS1, blind video at MCS1, its lowest rung's.
+    CHECK(kNumModes == 5 && NOW_MODE_AUTO60 == 4 && kModes[4].floor == 1 && kModes[4].video_floor == 1);
+    CHECK(now_mode_auto(3) && now_mode_auto(4) && !now_mode_auto(2) && !now_mode_auto(NOW_MODE_UNKNOWN));
+    for (const uint8_t am : {uint8_t(NOW_MODE_AUTO), uint8_t(NOW_MODE_AUTO60)})
+      CHECK(kModes[am].video_floor == now_rungs[0].mcs);
     Air air;
     air.run(1000);
     for (const uint8_t m : {uint8_t(1), uint8_t(0), uint8_t(1)}) {
@@ -556,6 +563,33 @@ int main() {
     CHECK(au.a->set_mode(1) && !au.a->set_rung(2) && au.a->video_mcs() == 4 && au.a->cap_kbps() == 12000);
     CHECK(au.a->set_mode(NOW_MODE_AUTO) && au.a->rung() == 0 && au.a->cap_kbps() == 4000);
     CHECK(au.a->set_rung(0, true) && au.a->set_mode(1) && au.a->set_mode(NOW_MODE_AUTO) && !au.a->probing());
+  }
+  // D46 (2026-12-15), AUTO 60 (mode 4): it starts on the first rung, as
+  // AUTO 50, and comes back to it; blind video goes at its MCS1. Control
+  // stays at MCS1; a switch between the two autos starts on the lowest rung,
+  // and the other modes are as they were.
+  {
+    Air au(NOW_MODE_AUTO60);
+    CHECK(au.a->rung() == 0 && au.a->video_mcs() == 1 && au.a->cap_kbps() == 4000 && au.a->floor_mcs() == 1);
+    au.run(1000, 2, 100);
+    CHECK(au.stmt.link_up && au.stmt.capacity_kbps == 4000 && au.stmt.mode == NOW_MODE_AUTO60);
+    CHECK(au.a->set_rung(0, true) && au.a->video_mcs() == 2 && au.a->cap_kbps() == 4000);
+    CHECK(au.a->set_rung(4) && au.a->set_rung(0) && !au.a->probing());
+    au.b_to_a = false;  // down: blind at the lowest rung's MCS1, its cap stated
+    au.run(3000, 2, 100);
+    CHECK(!au.stmt.link_up && au.blind > 500 && au.stmt.capacity_kbps == 4000);
+    CHECK(au.video_not_mode == 0 && au.control_not_floor == 0 && au.up_not_cap == 0 && au.blind_wrong == 0);
+    CHECK(au.a->set_mode(2) && au.a->video_mcs() == 1 && au.a->cap_kbps() == 4000);  // the range mode: MCS1 still
+    au.run(500, 2, 100);
+    CHECK(au.video_not_mode == 0);  // and its blind video at MCS1
+    CHECK(au.a->set_mode(NOW_MODE_AUTO60) && au.a->rung() == 0 && au.a->cap_kbps() == 4000);
+    // AUTO 60 -> AUTO 50 on rung 3 and back: each starts on the lowest rung.
+    CHECK(au.a->set_rung(2) && au.a->set_mode(NOW_MODE_AUTO) && au.a->rung() == 0 && au.a->set_rung(2));
+    CHECK(au.a->set_mode(NOW_MODE_AUTO60) && au.a->rung() == 0);
+    au.run(500, 2, 100);
+    CHECK(au.video_not_mode == 0 && au.up_not_cap == 0);
+    Link top(cfg(0, 0xA1, NOW_MODE_AUTO60));
+    CHECK(top.set_rung(NOW_RUNGS - 1) && top.video_mcs() == 5 && !top.set_rung(NOW_RUNGS - 1, true) && top.set_rung(0));
   }
   // The ground's MODE command: repeated like a JUMP, never delivered as
   // control; the camera takes the first copy, and its link headers then tell
@@ -625,6 +659,12 @@ int main() {
     // rung): the ground no longer knows the rung, nor so the cap; the mode stays.
     CHECK(d.e[1]->peer_rung(d.t + Link::kPeerRungMs) == 0 && d.e[1]->peer_cap_kbps(d.t + Link::kPeerRungMs) == 0);
     CHECK(d.e[1]->peer_mode() == NOW_MODE_AUTO && !d.e[1]->cam_probing(d.t + Link::kPeerRungMs));
+    // AUTO 60 from the ground: the camera starts on rung 1, the ground's
+    // receipts and RC stay at MCS1 and MCS0, and it reads the rung.
+    d.e[1]->announce_mode(NOW_MODE_AUTO60, d.t + 500);
+    d.run(100);
+    CHECK(d.e[0]->mode() == NOW_MODE_AUTO60 && d.e[0]->rung() == 0 && d.e[1]->floor_mcs() == 1 && d.rc_bad == 0);
+    CHECK(d.e[1]->peer_mode() == NOW_MODE_AUTO60 && d.e[1]->peer_rung(d.t) == 1 && d.e[1]->peer_cap_kbps(d.t) == 4000);
     d.e[1]->announce_mode(0, d.t + 500);
     d.run(100);
     CHECK(d.e[0]->mode() == 0 && d.e[1]->floor_mcs() == 2 && d.rc_bad == 0);

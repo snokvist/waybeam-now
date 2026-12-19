@@ -48,14 +48,20 @@ check "...but a bad value is still refused, no line added" 'okis "$r" False && [
 echo 'TXPWR_QDB="0"' >> "$N"
 
 C=$R/etc/waybeam-now/state/cap
-check "GET: the link mode, 8000 with no state/cap" '[ "$(get | js "d[\"link_kbps\"]")" = 8000 ]'
+check "GET: the link mode, AUTO 50 with no state/cap" '[ "$(get | js "d[\"link_kbps\"]")" = auto ]'
 r=$(post 'action=linkmode&kbps=12000')
 check "link mode 12000 saved to state/cap" 'okis "$r" True && [ "$(cat "$C")" = 12000 ]'
 check "GET shows it" '[ "$(get | js "d[\"link_kbps\"]")" = 12000 ]'
 echo 9000 > "$C"
-check "GET: a cap that is not a mode reads 8000" '[ "$(get | js "d[\"link_kbps\"]")" = 8000 ]'
+check "GET: a cap that is not a mode reads AUTO 50" '[ "$(get | js "d[\"link_kbps\"]")" = auto ]'
+echo auto100 > "$C"
+check "GET: a stored auto100 (mode 4's old name) reads AUTO 50" '[ "$(get | js "d[\"link_kbps\"]")" = auto ]'
 r=$(post 'action=linkmode&kbps=4000')
 check "link mode 4000 (range, D44) saved and shown" 'okis "$r" True && [ "$(cat "$C")" = 4000 ] && [ "$(get | js "d[\"link_kbps\"]")" = 4000 ]'
+r=$(post 'action=linkmode&kbps=auto60')
+check "link mode auto60 (AUTO 60, D46) saved and shown" 'okis "$r" True && [ "$(cat "$C")" = auto60 ] && [ "$(get | js "d[\"link_kbps\"]")" = auto60 ]'
+r=$(post 'action=linkmode&kbps=auto50')
+check "auto50 is not a mode" 'okis "$r" False && [ "$(cat "$C")" = auto60 ]'
 post 'action=linkmode&kbps=8000' > /dev/null
 check "link mode 8000 saved" '[ "$(cat "$C")" = 8000 ] && [ ! -e "$C.new" ]'
 
