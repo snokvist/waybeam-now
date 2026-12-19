@@ -297,6 +297,12 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
   refuses to start while it names no adapter.
 - **The default `ARGS`** carry `--psk /etc/waybeam-now/psk --tun`: control
   through the keyed tunnel (camera 10.5.0.1, ground 10.5.0.2).
+  A camera takes the air at once by default (D47: no wait, no backoff,
+  AIFS 25); where another link uses its channel, add `--shared-channel`
+  there. Its ground runs with `--aifs`, 43 and 7 more for each km of
+  range, and never with the other two. `--fast-ack` (D48)
+  goes on both ends or neither. Update a camera and its ground together:
+  a ground set for 10 km or more costs a stock RTL8812EU camera receipts.
 - **`S96waybeam-now`** does the following before now_link starts:
   - loads `tun`, which is a module on CV610;
   - refuses to start while `waybeam_hub` runs;

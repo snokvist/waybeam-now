@@ -100,6 +100,9 @@ Or use the `/build-test` skill.
   2026-11-24; the snokvist fork is retired). A devourer change goes upstream
   as a PR when the operator says so, then into `third_party/devourer` as a
   recorded bump (`third_party/README.md`). Never edit the vendored tree.
+  One exception, temporary (operator, 2026-12-19): the tree carries the
+  change of OpenIPC/devourer #621 until that PR merges, then goes back to
+  plain upstream (`third_party/README.md`).
 - Never commit to `main`. Use a branch (`feature/`, `fix/`, `bench/`) and a PR.
   Stage paths explicitly (no `git add -u`/`-A`).
 

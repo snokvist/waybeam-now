@@ -88,7 +88,11 @@ struct Opts {
   bool http_local = false;               // D38: the page on 127.0.0.1 only
   unsigned tx_report = 8;  // a TX report on every Nth frame; 0: none (ARCHITECTURE §8, D25)
   unsigned retry = RadioCfg{}.retry_limit;  // the chip's retry limit (D33)
+  int aifs_us = -1, cw = -1, fast_edca = -1;  // D47: -1 = the chip's own; a camera's are filled in parse()
+  bool access_asked = false;   // one of the three given: refused on a chip that does not apply them
+  bool shared_channel = false; // D47: a camera keeps the chip's own access
   bool stbc = true;        // D26; --no-stbc for a board with a bad second TX chain
+  bool fast_ack = false;   // D48
   bool mute = false;       // bench: no ACKs, no receipts, so the peer stays down and sends blind (D23)
   bool mute_usr1 = false;  // bench: SIGUSR1 toggles the receipts at run time (B3)
   int8_t usb_agg = -1;     // D41: 1 on, 0 off, -1 on for an RTL8733B camera (RadioCfg)
@@ -160,6 +164,22 @@ void usage() {
                "  --http-port N        the link health page and /health JSON (default 8093; 0 = off)\n"
                "  --http-local         the health page on 127.0.0.1 only, not every network (D38)\n"
                "  --retry N            the chip's retry limit, 1..16 (default 7, D33)\n"
+               "  --aifs US            D47: the data queue's AIFS in µs, 0..255 (the chip's own: 43). A camera's\n"
+               "                       default is 25, with --cw 0: shorter than the ground's, so the two\n"
+               "                       never start together. On a ground: 43 and 7 more for each km of\n"
+               "                       range, and no more than 220 (a stock camera waits 250 itself; a\n"
+               "                       stock RTL8812EU camera loses receipts from about 110). An MT7612U's own is 34;\n"
+               "                       it takes whole slots, rounded up, and 151 at most\n"
+               "  --cw N               D47, camera only: its contention window in slots, 0, 1, 3, 7 .. 1023\n"
+               "                       (default 0: no backoff; the chip's own: 15)\n"
+               "  --fast-edca N        D47, camera only: the chip waits about 250 µs before it contends\n"
+               "                       again while N or fewer frames are queued, 0..127 (default 0: no\n"
+               "                       wait; the chip's own: 6)\n"
+               "  --shared-channel     D47, camera: another link uses this channel, so keep the chip's own\n"
+               "                       access (backoff and all) instead of the three defaults above\n"
+               "  --fast-ack           D48: ACKs of frames at MCS3 and up go at 24 Mbit/s, not 6 (16 µs less\n"
+               "                       an airing). It gains air only on both ends. Not on the RTL8812AU or\n"
+               "                       RTL8812BU\n"
                "  --no-stbc            no STBC (D26), for a board whose second TX chain sends badly\n"
                "  --tx-report N        a chip TX report on every Nth frame, the health report's airings\n"
                "                       and chip-drop sensor (default 8; 0 = off)\n"
@@ -205,6 +225,15 @@ bool parse(int argc, char** argv, Opts* o) {
       o->retry = unsigned(std::strtoul(v, &end, 10));
       if (end == v || *end || o->retry < 1 || o->retry > 16) return false;  // digits only, 1..16
     }
+    else if ((a == "--aifs" || a == "--cw" || a == "--fast-edca") && (v = val())) {  // D47
+      char* end = nullptr;
+      const long n = std::strtol(v, &end, 10);
+      const bool cw = a == "--cw";
+      if (end == v || *end || n < 0 || n > (cw ? 1023 : a == "--aifs" ? 255 : 127) || (cw && (n & (n + 1)))) return false;  // --cw: 2^k - 1
+      (cw ? o->cw : a == "--aifs" ? o->aifs_us : o->fast_edca) = int(n);
+      o->access_asked = true;
+    }
+    else if (a == "--shared-channel") o->shared_channel = true;
     else if (a == "--psk" && (v = val())) o->psk = v;
     else if (a == "--tun") o->tun = true;
     else if (a == "--tun-udp" && (v = val())) {
@@ -214,6 +243,7 @@ bool parse(int argc, char** argv, Opts* o) {
       o->tun_udp = uint16_t(port);
     }
     else if (a == "--no-stbc") o->stbc = false;
+    else if (a == "--fast-ack") o->fast_ack = true;
     else if (a == "--mute") o->mute = true;
     else if (a == "--mute-usr1") o->mute_usr1 = true;
     else if (a == "--usb-agg" && (v = val())) {
@@ -229,6 +259,17 @@ bool parse(int argc, char** argv, Opts* o) {
   // D40: a camera's statement always goes to wbn_venc's socket, flag or not
   // (as D36's report: nobody listening costs one datagram).
   if (o->role == 0) o->statement_out.push_back(NOW_STATEMENT_SOCKET);  // the last one
+  if (o->role == 1 && (o->cw >= 0 || o->fast_edca >= 0)) {
+    std::fprintf(stderr, "--cw/--fast-edca are the camera's (--role 0): a ground set alike collides with it (D47)\n");
+    return false;
+  }
+  // D47: a camera takes the air at once, each value unless given: no wait at a
+  // shallow queue, no backoff, AIFS 25. --shared-channel keeps the chip's own.
+  if (o->role == 0 && !o->shared_channel) {
+    if (o->fast_edca < 0) o->fast_edca = 0;
+    if (o->cw < 0) o->cw = 0;
+    if (o->aifs_us < 0) o->aifs_us = 25;
+  }
   if (!o->ear.empty() && (o->role != 1 || o->ear == o->adapter)) {
     std::fprintf(stderr, "--ear is the ground's (--role 1) second adapter\n");
     return false;
@@ -469,7 +510,12 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   cfg.txpwr_offset_qdb = o.txpwr_qdb;
   cfg.tx_report = o.tx_report;
   cfg.retry_limit = uint8_t(o.retry);
+  cfg.aifs_us = o.aifs_us;
+  cfg.cw = o.cw;
+  cfg.fast_edca = o.fast_edca;
+  cfg.access_asked = o.access_asked;
   cfg.stbc = o.stbc;
+  cfg.fast_ack = o.fast_ack;
   cfg.sends_video = o.role == 0;
   cfg.usb_agg = o.usb_agg;
   cfg.log_level = o.verbose ? Logger::Level::Info : Logger::Level::Warn;
@@ -492,6 +538,8 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     ec.lifetime_us = 0;
     ec.tx_report = 0;
     ec.usb_agg = 0;  // it never sends
+    ec.aifs_us = ec.cw = ec.fast_edca = -1;  // so no access values of its own either (D47): with no lifetime the radio would refuse an AIFS
+    ec.fast_ack = false;  // nor ACKs (D48)
     if ((ear = Adapter::open(ear_spec, ec, logger, &err)) && !ear->bring_up(&err)) ear.reset();
     if (!ear) logger->error("ear {}: {}; running without it", o.ear, err);
   }
@@ -575,10 +623,11 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   const uint32_t epoch = draw_epoch();
   lines.print("{\"ev\":\"up\",\"chip\":\"%s\",\"adapter\":\"%s\",\"role\":%u,\"link_id\":\"%04x\",\"channel\":%u,"
               "\"stbc\":%s,\"mute\":%s,\"txpwr_qdb\":%d,\"qlen\":%d,\"state\":\"%s\",\"id_from\":\"%s\","
-              "\"id_saved\":%s,\"retry\":%u,\"ear\":\"%s\"%s}\n",
+              "\"id_saved\":%s,\"retry\":%u,\"aifs\":%d,\"cw\":%d,\"fast_edca\":%d,\"fast_ack\":%s,\"ear\":\"%s\"%s}\n",
               ad->chip_name(), format_adapter_spec(spec).c_str(), o.role, o.link_id, o.channel,
               ad->stbc() ? "true" : "false", o.mute ? "true" : "false", o.txpwr_qdb.value_or(0), qlen, o.state.c_str(),
-              id_from, id_saved ? "true" : "false", o.retry, ear ? format_adapter_spec(ear_spec).c_str() : "",
+              id_from, id_saved ? "true" : "false", o.retry, ad->be_access() ? o.aifs_us : -1, ad->be_access() ? o.cw : -1,
+              ad->be_access() ? o.fast_edca : -1, o.fast_ack ? "true" : "false", ear ? format_adapter_spec(ear_spec).c_str() : "",
               o.role == 0 ? (",\"cap\":" + mode_json(o.mode)).c_str() : "");  // D39: a camera's mode
 
   LinkConfig lc;

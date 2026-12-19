@@ -25,6 +25,7 @@
 #include "DeviceConfig.h"
 #include "DeviceSession.h"  // examples/common: the teardown-order holder
 #include "IRadio.h"
+#include "mt7612u/Mt7612uUsbIds.h"
 #include "rtl8733b/Rtl8733bUsbIds.h"
 #include "RadiotapBuilder.h"
 #include "RxPacket.h"
@@ -203,6 +204,7 @@ struct Adapter::Impl {
   devourer::DeviceSession session;  // device, lock, handle, context — dies in that order
   IRadio* dev = nullptr;
   bool stbc = false;  // D26: set on every frame sent
+  bool be_access = false;  // D47: the chip applies RadioCfg's access values
   bool usb_agg = false;  // D41: devourer packs send_batch's frames
   RadioCfg cfg;
   AdapterSpec spec;
@@ -347,6 +349,9 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   dc.tx.be_fast_retry = cfg.lifetime_us != 0;
   dc.tx.ac_lifetime_us = cfg.lifetime_us;
   dc.tx.retry_fallback = devourer::RetryFallback::Off;        // §5.2 retries at the frame's rate
+  dc.tx.be_aifs_us = cfg.aifs_us;                             // D47
+  dc.tx.be_cw = cfg.cw;
+  dc.tx.be_fast_edca_th = cfg.fast_edca;
   dc.tx.ack_timeout_us = int(cfg.ack_timeout_us);
   dc.tx.report = int(cfg.tx_report);
   dc.tx.no_cancel_multipkt = true;                            // §5.6
@@ -355,6 +360,11 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   // A ground never batches (only video does): the setting is a camera's.
   im.usb_agg = cfg.sends_video && (cfg.usb_agg > 0 || (cfg.usb_agg < 0 && rtl8733b::is_usb_id(ud.idVendor, ud.idProduct)));
   dc.tx.usb_agg_max = im.usb_agg ? unsigned(kUsbAggMax) : 0;  // D41
+  // D48: the rates an ACK may go at, 1 and 6 Mbit/s, with --fast-ack 24 as
+  // well. The Realtek parts come up with 1 and 6; the MT7612U with 12 and 24
+  // too, and is set to this link's, so both ends expect the same ACK.
+  if (cfg.fast_ack) dc.tx.response_rates = 0x111;
+  else if (mt7612u::is_usb_id(ud.idVendor, ud.idProduct)) dc.tx.response_rates = 0x011;
   dc.rx.enable_with_tx = true;
   // devourer's zero-copy RX (usbfs DMA memory) handed up stale 64-byte lines
   // behind a clean CRC bit on the SSC338Q: 275 of 160 000 frames failed a
@@ -386,6 +396,18 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   using Gen = devourer::ChipGeneration;
   const Gen g = caps.generation;
   im.busy_src = !caps.busy_airtime_ok ? nullptr : g == Gen::Mt7612u ? "chtime" : "clm";
+  // D47: on a Realtek part devourer applies them where it applies fast
+  // retry, and they reach video only where DATA rides the BE queue
+  // (lifetime); elsewhere they would be dropped without a word. The MT7612U
+  // (a ground) applies the AIFS and the window to the one queue it sends on.
+  const bool on_be = caps.tx_be_fast_retry_ok && lifetime && cfg.lifetime_us != 0;
+  im.be_access = !((cfg.fast_edca >= 0 && !on_be) ||
+                   ((cfg.aifs_us >= 0 || cfg.cw >= 0) && !(on_be || (g == Gen::Mt7612u && caps.tx_be_aifs_ok))));
+  if (!im.be_access) {
+    if (cfg.access_asked) return fail("--aifs/--cw/--fast-edca: " + im.chip + " does not apply them (D47)");
+    if (lifetime) logger->warn("now: {} keeps its own channel access: it does not apply the camera's defaults (D47)", im.chip);
+  }
+  if (cfg.fast_ack && !caps.tx_response_rates_ok) return fail("--fast-ack: " + im.chip + " does not apply it (D48)");
   // D41: only where packed frames were shown to air once each (distinct
   // frames counted at a witness): RTL8733B and RTL8822E (devourer#400),
   // RTL8822B (devourer's Jaguar2 bench). Jaguar1 re-airs or drops them; the
@@ -663,6 +685,7 @@ void Adapter::set_tx_report_sink(std::function<void(const devourer::TxReport&)> 
 
 const char* Adapter::chip_name() const { return impl_->chip.c_str(); }
 bool Adapter::stbc() const { return impl_->stbc; }
+bool Adapter::be_access() const { return impl_->be_access; }
 
 std::optional<int> Adapter::set_txpwr_qdb(int qdb) {
   Impl& im = *impl_;
