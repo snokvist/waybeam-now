@@ -2608,3 +2608,46 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - **No false link-down** in 4 arms of the new build under a light jam (440 s judged), nor with the receipts off for 0.5 and 0.8 s while ACKs arrive. The stream at the ground is the same in both builds.
   - **A reported frame the chip saw ACKed does hold the link up, on air:** 0.8 s without a receipt, no early down.
   - **Still open:** a heavy jam (the Deck as ground beside a blind camera), and a fade.
+
+### 2026-12-19 the early link-down on a walk (CV610 .142 RTL8733BU → Steam Deck, TP-Link T3U Plus)
+
+- **Why:** the two runs the 2026-12-18 entry left open: a heavy loss of receipts, and a fade.
+- **Builds:** the camera ran the same two as on 2026-12-17: `dc960165` ("old") and `fe5778f2` (the same tree with the early link-down, "new"). Not this branch's own build. Ground: the Steam Deck with now-studio's trial AppImage (`now_link` of `b5ec8c9`, as checked on 2026-12-18), adapter `2357:012d` at USB 2, `--txpwr-qdb -4 --aifs 148` (read from its process during the session). The early link-down is in the camera only.
+- **Setup:** camera .142 on the bench, channel 140, 60 % power, AUTO 50 for the walks. Camera .119 (RTL8812EU) beside it sending blind video on channel 124. The operator carried the Deck out and back by hand. Only the camera was logged, from the LAN: `/live` about 10 times a second, `/health` every second. A link-down's length is therefore known to 0.1 s; `b` in `/live` counts blind datagrams, so one shorter than a sample still shows. "Video lost" is the camera's count from the ground's receipts.
+- **Pass 1, new build, out and back without reaching the edge** (10:07 to 10:11, 248 s linked):
+
+  | Part | Receipts lost | Link-downs | Video lost | Airings a frame | Rung |
+  |---|---|---|---|---|---|
+  | 4 Mbit/s mode, 40 s | 6 to 34 % | 0 | 0 to 0.8 % | 1.15 to 1.84 | — |
+  | AUTO 50, away, 70 s | 39 % (10 s steps: 25 to 74 %) | 0 | 0.3 % (0 to 1.5 %) | 1.69 | 1 to 4 |
+  | AUTO 50, back, 140 s | 15 %, then 1 to 5 % | 0 | 0 | 1.12, then 1.01 to 1.08 | 1 up to 5 |
+
+- **Passes 2 and 3, to the far end, where the link drops** (old 10:48 to 10:49, new 11:03 to 11:07):
+
+  | | Old | New |
+  |---|---|---|
+  | Time at the far end | 30 s | 70 s |
+  | Receipts lost there | 63 % | 62 % |
+  | Link-downs | 3 | 8 |
+  | A minute | 6.0 | 6.9 |
+  | Their lengths | 0.8, 0.8, 1.5 s | 0.1, 0.1, 0.2, 0.2, 0.5, 1.1, 1.2, 2.6 s |
+  | Time down | 3.1 s (10 %) | 6.1 s (9 %) |
+  | Blind datagrams | 2806 | 5481 |
+  | Video lost there | 1.8 % | 1.7 % |
+  | Worst 10 s of video | 4.0 % | 4.6 % |
+  | Airings a frame | 1.98 | 1.99 |
+
+- **The rule's steps:** every step down on all three passes was one rung (8, 5 and 6 of them); none was the severe drop to the lowest rung. From the first step up at the far end to rung 5 took 9 s on both builds.
+- **The operator's eye** (pass 2, old): "overall smooth step down and step up, reception on the edge only limited by FEC recovery". No word yet on pass 3 against it.
+- **Raw logs:** `bench/logs/2026-12-19-walk-early-down/` (`walk.sh`, `walkan.py`, `rungsteps.py`; labels `new`, `old`, `new2`). The first 3 minutes of `new2` are the bench, and from 10:52:46 to 11:03:40 the Deck was linked to the other camera.
+- **Counterpart:**
+  - **One pass a build to the far end, by hand.** The new pass stayed there more than twice as long, and the operator lowered .119's power (to −40 qdB from −12) while the Deck was on that camera between the two, so the jam beside the camera was not the same. The 2026-12-13 walks spread more from walk to walk than any difference seen here.
+  - **Pass 1 is not a fade to the edge and has no old-build twin.** It shows the new build holding at a loss of receipts the bench could not make; it does not show the old build doing worse or better there.
+  - **Five of the new build's eight link-downs lasted 0.1 to 0.5 s.** The old rule needs a second without a receipt, so it would not have taken those. Each is a short spell of blind video on a link that came back at once. Whether that looks better or worse than staying linked is not in these numbers: video lost is the same, and nothing was logged at the Deck (no broken frames, no lateness).
+  - The camera's `rx.rssi` is a slow average (it read −51 dBm through a one-minute walk to the far end); nothing here rests on it.
+  - One camera chip, one ground adapter, and the trial tree's build.
+- **Verdict:**
+  - **No false link-down under a heavy loss of receipts:** 100 s at 38 % (10 s steps of 25 to 74 %; the last 30 s of the 4 Mbit/s part and the 70 s away) on the new build, the link up throughout.
+  - **At the far end of a fade both builds go down, about as often** (6.0 and 6.9 a minute at 62 to 63 % of receipts lost) **and lose the same video** (1.8 and 1.7 %). The new build's downs are shorter and it takes short ones the old rule does not.
+  - **No gain shown in a fade.** The early link-down's measured gain is still the abrupt cut of 2026-12-17 only.
+  - **Still open:** repeat passes with the same route and jam, the picture judged side by side or logged at the ground, other camera chips, this branch's own build.
