@@ -2646,8 +2646,38 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - **Five of the new build's eight link-downs lasted 0.1 to 0.5 s.** The old rule needs a second without a receipt, so it would not have taken those. Each is a short spell of blind video on a link that came back at once. Whether that looks better or worse than staying linked is not in these numbers: video lost is the same, and nothing was logged at the Deck (no broken frames, no lateness).
   - The camera's `rx.rssi` is a slow average (it read −51 dBm through a one-minute walk to the far end); nothing here rests on it.
   - One camera chip, one ground adapter, and the trial tree's build.
+  - **All three passes ran under .119's jam, and most of the receipts lost were its doing, not the distance's** (the entry below, measured the same day). Pass 1 is therefore a jam test with a fading signal. The far-end comparison is of two builds under the same jam, not of a clean fade.
 - **Verdict:**
   - **No false link-down under a heavy loss of receipts:** 100 s at 38 % (10 s steps of 25 to 74 %; the last 30 s of the 4 Mbit/s part and the 70 s away) on the new build, the link up throughout.
   - **At the far end of a fade both builds go down, about as often** (6.0 and 6.9 a minute at 62 to 63 % of receipts lost) **and lose the same video** (1.8 and 1.7 %). The new build's downs are shorter and it takes short ones the old rule does not.
   - **No gain shown in a fade.** The early link-down's measured gain is still the abrupt cut of 2026-12-17 only.
   - **Still open:** repeat passes with the same route and jam, the picture judged side by side or logged at the ground, other camera chips, this branch's own build.
+
+### 2026-12-19 a blind camera beside the linked one: what it does to the return path on a walk (CV610 .142 RTL8733BU → Steam Deck, TP-Link T3U Plus)
+
+- **Why:** the walks above lost 25 to 74 % of the ground's receipts while the video arrived. Is that the distance or camera .119 sending blind beside .142?
+- **Builds:** camera `b2bca640`: the trial tree `b5ec8c9` (the old link-down rule) with a log of the chip's SNR and EVM for the peer's frames, every 100 ms. Ground: the same tree and log in the Deck's AppImage (`ea0498ca`), TX power 100 %. Trial builds, in no PR.
+- **Setup:** as above, AUTO 50, the same route. Run A (11:31, and standing at one spot 11:37 to 11:42 while the Deck's power was stepped): .119 sending blind on channel 124 beside .142. Run B (11:46): .119 powered off.
+- **How an ACK lost is counted:** the ground counts every copy of a video frame it hears and every new frame. A copy of a frame it already has means the camera sent it again, so the ACK did not arrive. ACKs lost per airing = 1 − 1 / (copies heard a frame).
+- **Results, grouped by the level the camera heard the Deck at, whole seconds with the link up:**
+
+  | Camera hears the Deck at | ACKs lost, .119 blind (seconds) | ACKs lost, .119 off (seconds) | Receipts heard of 40 a second, blind / off |
+  |---|---|---|---|
+  | −45 to −50 dBm (bench) | 2 % | 0.0 % | 38 / 39.5 |
+  | −81 to −84 | 41 % (46) | 5 % (4) | 30 / 38 |
+  | −84 to −87 | 45 % (50) | 6 % (6) | 27 / 37 |
+  | −87 to −90 | 44 % (79) | 13 % (28) | 25 / 33 |
+  | −90 to −93 | 54 % (32) | 16 % (49) | 15 / 23 |
+
+- **The video path** was the same in both runs: under 4 % of frames missed their first airing down to the level where the video itself fails (SNR under about 16 in the chip's raw units on rung 1; 30 to 70 % lost below it, both runs).
+- **The fade without the jam** (run B): the signal fell 30 dB in about 10 s, the rule went from rung 5 to rung 1 within those 10 s, 0.3 to 0.7 % of video lost per 5 s. Back at a bench-level signal, rung 5 came about 10 s later.
+- **Raw logs:** `bench/logs/2026-12-19-walk-sig/` (`ground-sig-*.ndjson`, `camera-live.ndjson`, `sigdir.py`, `sigan.py`).
+- **Counterpart:**
+  - One run each way, by hand; run B has 4 to 6 s in two of the rows. The blind rows are from the standing test, where the Deck's power was stepped, run B's from a walk at full power.
+  - The flat 41 to 45 % across 9 dB is read as a jam with a fixed duty (.119 sends about 40 % of the time); that is an inference from the curve. What is measured is the difference with .119 off.
+  - SNR and EVM are the chips' raw figures, not calibrated, and only of frames that were heard.
+  - A power change in now-studio stops the Deck's ground for about 5 s (eight holes in its log, a link-down at each).
+- **Verdict:**
+  - **An unlinked camera beside the linked one takes about 40 % of the ground's ACKs away once the ground's signal is weak** (5 to 16 % without it at the same levels). At the bench it is 2 % against none.
+  - **A walk with a blind camera beside the linked one is a jam test, not a range or fade test.** That holds for every walk of 2026-12-19 before 11:46, and for the Deck figures of 2026-12-17 (16 to 37 % of receipts).
+  - **Without the jam both directions fade together**, and the rate rule followed a 30 dB fade with under 1 % of video lost.
