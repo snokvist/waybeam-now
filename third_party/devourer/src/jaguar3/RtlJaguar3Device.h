@@ -84,8 +84,10 @@ public:
    * Serialized on _reg_mu against the coex runtime tick, so the dump is one
    * chip state. */
   void DumpChipState() override;
+  bool GetTxQueuePages(uint16_t& free_pages, uint16_t& total_pages) override;
   uint32_t GetTxDmaStatus() override;
   bool HasTxDmaStatus() const override { return true; }
+  bool SetWideTxIgiFloor(uint8_t floor) override;
   /* Serialized on _reg_mu against the coex runtime tick for the whole dump
    * (~1024 register reads, so it holds the tick off that long - a diagnostic
    * cost). */
@@ -222,6 +224,8 @@ public:
    * 0x1a2c + 0x1eb4[25]. Read-then-reset for a per-call delta; serialized on
    * _reg_mu against the coex runtime thread. The read side of the CW tone. */
   RxEnergy GetRxEnergy(bool with_nhm) override;
+  uint32_t ArmNhmBusy(uint32_t window_us) override;
+  NhmBusy ReadNhmBusy() override;
 
   /* Consolidated windowed RX link-quality snapshot (see RxQuality.h) — subsumes
    * GetRxEnergy. Fed per decoded frame in the RX loop via _rxq. On Jaguar3 the
@@ -273,6 +277,9 @@ private:
       return false;
     std::lock_guard<std::mutex> reg(_reg_mu);
     std::lock_guard<std::mutex> ccx(busy_window_mutex());
+    /* A CLM arm rewrites CCX dwords the busy-NHM recipe cache holds
+     * (period low half, ctrl bit0): recompose it on the next ArmNhmBusy. */
+    nhm_busy_forget();
     const Read32 rd = [this](uint16_t a) {
       return _device.rtw_read<uint32_t>(a);
     };
@@ -281,6 +288,11 @@ private:
     };
     fn(devourer::nhm_regs_jgr3(), rd, wr);
     return true;
+  }
+  /* Both Jaguar3 dies re-clock the baseband for 5/10 MHz. Caller holds
+   * _reg_mu (with_ccx, GetRxEnergy, ArmNhmBusy). */
+  unsigned ccx_tick_shift_now() override {
+    return devourer::ccx_tick_shift(_channel.ChannelWidth);
   }
 
   /* Maps ChannelWidth_t to the devourer RX bw code (0/1/2 = 20/40/80 MHz),
@@ -363,6 +375,10 @@ private:
                            _wide_tx_seen.load(std::memory_order_relaxed));
   }
   std::atomic<bool> _wide_tx_seen{false};
+  /* The live floor: starts at _cfg.tuning.wide_tx_igi_floor, moved by
+   * SetWideTxIgiFloor under _reg_mu. Read only by apply_igi_floor_locked,
+   * under _reg_mu (or in pre-coex bring-up). */
+  std::atomic<uint8_t> _wide_tx_igi_floor{_cfg.tuning.wide_tx_igi_floor};
   SelectedChannel _channel{};
   /* Mirrors _channel.ChannelWidth as a devourer bw code (0/1/2 = 20/40/80 MHz)
    * so the RX completion handler can read the currently-tuned width without
@@ -423,6 +439,21 @@ private:
   std::atomic<bool> _txpwr_sat_high{false};
   /* Bring-up completion: gates the live apply (+ _reg_mu use) in the setters. */
   bool _brought_up = false;
+  /* Busy-NHM recipe cache (ArmNhmBusy): the composed 0x1e40/0x1e60 dwords
+   * once the recipe is programmed. Cleared by anything else that programs
+   * the CCX engine (GetRxEnergy with_nhm, a CLM arm via with_ccx), by a full
+   * channel set, FastSetBandwidth, Stop and Init/InitWrite.
+   * The four fields below are guarded by busy_window_mutex(). */
+  bool _nhm_busy_ready = false;
+  uint32_t _nhm_busy_1e40 = 0, _nhm_busy_1e60 = 0;
+  /* A window armed by ArmNhmBusy whose result still describes the current
+   * channel: ReadNhmBusy answers only while it is set. A hop clears it but
+   * keeps the recipe (the hop does not touch 0x1e40/0x1e60). */
+  bool _nhm_busy_armed = false;
+  void nhm_busy_forget() {
+    _nhm_busy_ready = false;
+    _nhm_busy_armed = false;
+  }
   /* Rolling per-frame RX link-quality aggregate (GetRxQuality). */
   devourer::RxQualityAccumulator _rxq;
   devourer::RxPathActivityAccumulator _rxpaths;

@@ -162,9 +162,15 @@ private:
     fn(devourer::nhm_regs_jgr3(), rd, wr);
     return true;
   }
+  /* 10 MHz re-clocks the baseband here; 5 MHz is refused, so it never runs.
+   * Caller holds _reg_mu (with_ccx). */
+  unsigned ccx_tick_shift_now() override {
+    return _channel.ChannelWidth == CHANNEL_WIDTH_10 ? 1u : 0u;
+  }
 
   void start_rx_loop(Action_ParsedRadioPacket packetProcessor, bool clear_stale);
   void bring_up_to_phy();
+  void apply_response_rates_locked();
   void apply_cca_gates_locked(bool primary_disabled, bool edcca_disabled);
   void apply_ampdu_mode_locked();
   /* Bulk-OUT endpoint for a descriptor QSEL, from the normal-profile

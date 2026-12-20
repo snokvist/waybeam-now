@@ -355,7 +355,9 @@ struct DeviceConfig {
      * slots, rounded up (16 us + 0..15 slots of 9, so 151 us at most; its
      * power-on value is 2 slots, 34 us), and there the word is written at
      * every bring-up, the power-on one when neither is set, because that
-     * register keeps its value until the adapter loses power. It has no
+     * register keeps its value until the adapter loses power (with
+     * neither set, a failed write or read-back is a warning, not a failed
+     * bring-up). It has no
      * be_fast_edca_th: it does not wait at a shallow queue (frames nobody
      * ACKs follow each other 19 + 9 x AIFSN us apart, plus the backoff).
      *  - be_aifs_us: BE's AIFS in microseconds, 0..255 (REG_EDCA_BE_PARAM
@@ -403,11 +405,13 @@ struct DeviceConfig {
      * BOTH ends have the rate; on one end alone nothing is gained and, on
      * the Realtek parts, nothing was lost either.
      * Realtek: REG_RRSR 0x0440 [11:0], the RTL8733B and Jaguar3
-     * (AdapterCaps::tx_response_rates_ok), written where be_fast_retry is
-     * (on the RTL8733B that is the TX bring-up, so not on a receive-only
-     * session); MAC init leaves 0x011, so every ACK goes at 6 Mbit/s
-     * whatever it answers. MT7612U:
+     * (AdapterCaps::tx_response_rates_ok), written at every bring-up, a
+     * receive-only one included (that is the ACKing end); MAC init leaves
+     * 0x011, so every ACK goes at 6 Mbit/s whatever it answers. MT7612U:
      * MT_LEGACY_BASIC_RATE 0x1408, whose initvals word 0x17f has 12 and 24.
+     * A set with no OFDM rate (bits 4..11 clear: 0, or CCK rates only) is
+     * not written; the backend logs that and the chip's own set stays
+     * (response_rates_refused below).
      * Measured, an RTL8733BU sending to an RTL8812CU, ACK length and the
      * time from the end of one frame to the start of the next: 0x011 on
      * both 45 us and 96 us at MCS1 and MCS5; 0x151 on both 33 and 84 at
@@ -416,12 +420,16 @@ struct DeviceConfig {
      * 95 at MCS5 (the sender waits out the 6 Mbit/s length). An MT7612U
      * ACKing the same sender: 0x17f 33 us at MCS1 and 29 at MCS3, the
      * sender's next frame 42 and 46 us after the ACK instead of 36; 0x011
-     * 45 us and 36 on every rate; 0x111 on both 29 us and 36 at MCS5. So
-     * two ends that do not share the set still work, but the sender's
-     * timing after an ACK then moves with the rate, which matters to a peer
-     * that times its own frames against it (be_aifs_us). A faster ACK
-     * needs more signal than a slower one (24 Mbit/s about 9 dB more than
-     * 6), on the path back to the sender; that was not measured. */
+     * 45 us and 36 on every rate; 0x111 on both 29 us and 36 at MCS5. An
+     * RTL8733BU as the receive-only ACKing end, the rate of its ACKs as an
+     * RTL8812EU heard them (about 175 frames a rate, near field): unset 6
+     * Mbit/s after MCS1 and after MCS5; 0x151 12 Mbit/s after MCS1 and 24
+     * after MCS5. So two ends that do not share the set still work, but
+     * the sender's timing after an ACK then moves with the rate, which
+     * matters to a peer that times its own frames against it
+     * (be_aifs_us). A faster ACK needs more signal than a slower one (24
+     * Mbit/s about 9 dB more than 6), on the path back to the sender; that
+     * was not measured. */
     int response_rates = -1;
     /* env: DEVOURER_TX_AC_LIFETIME_US — the MAC drops a frame from an AC
      * queue (VO/VI/BE/BK) once it has been queued this long, mid retry chain
@@ -603,12 +611,22 @@ struct DeviceConfig {
      * never stalls at its normal 0x20; a second 8812EU hangs at 0x20, clean
      * at 0x2c and 0x35. The default is the lowest value measured to clear
      * every unit so far, not a margin over a characterized edge — a further
-     * unit may need more. Cost: idle-channel RX sensitivity at 40/80 MHz on
-     * a wide-transmitting device, estimated from the ~1 dB IGI step and NOT
-     * measured: 0x35 is 21 steps over the DFS floor 0x20 and 19-23 over the
-     * 0x1e..0x22 non-DFS window. Lower it to a unit's own measured edge to
-     * buy that back. 80 MHz carries the same floor, only partially
-     * validated. docs/experiments/8822c-ht40-tx-stall.md. */
+     * unit may need more. The edge also moves with the CHANNEL: a fifth unit
+     * (8812EU, MCS2/40, IGI pinned) kept full rate down to 0x20 everywhere
+     * but collapsed at 0x1f on 144(-) and only at 0x1c on 157(+) and 100(+).
+     *
+     * Cost, measured on that one 8812EU at 40 MHz: it goes deaf to a
+     * 20 MHz frame once the floor is ~19-23 IGI above the frame's RSSI
+     * (chip units; cliffs at 0x52/0x46/0x44 for RSSI 62/47/44). Below RSSI
+     * 44 the line is extrapolated, not measured: 0x35 deafens below ~28-30
+     * and 0x22-0x24 below ~9-11, while the unit decoded frames down to
+     * RSSI 16 at its normal IGI — so 0x35 costs at least ~12 dB to weak
+     * frames, a floor just above the edge 0-4 dB. No single value fits every
+     * unit and channel at low cost: start low and raise it at run time
+     * (IRtlRadio::SetWideTxIgiFloor) or set a unit's own measured edge.
+     * 80 MHz carries the same floor, only partially validated.
+     * docs/experiments/8822c-ht40-tx-stall.md; tests/igi_floor_probe.cpp
+     * reproduces both measurements. */
     uint8_t wide_tx_igi_floor = 0x35;
     /* env: DEVOURER_TXPKT_STEP_QDB — Jaguar3 per-packet power-bank step size
      * in quarter-dB: the dB weight of one 0x1e70 offset-index step
@@ -797,6 +815,41 @@ struct DeviceConfig {
      * consumer that opens the device itself; MT7612U_DEV drives the bring-up
      * tool, not devourer. */
   } mt7612u;
+
+  /* ---- MediaTek MT76x0U (DEVOURER_MT76X0U builds) ---------------------- */
+  struct Mt76x0u {
+    /* env: DEVOURER_MT76X0U_FW_DIR — directory holding mt7610e.bin and/or
+     * mt7610u.bin. Unset = search /lib/firmware/mediatek then ./firmware.
+     * The kernel (mt76x0/usb_mcu.c) tries mt7610e.bin first and falls back to
+     * mt7610u.bin; the backend keeps that order. A path for the same reasons
+     * as mt7612u.firmware_dir: linux-firmware licence, zstd on most
+     * distributions. */
+    std::optional<std::string> firmware_dir;
+    /* env: DEVOURER_MT76X0U_CAL_TICK — 0 disables the backend's 1 Hz
+     * calibration tick (the port of mt76x0_phy_calibration_work: RX gain
+     * update and temperature-triggered recalibration). Measurement control
+     * only, as mt7612u.phy_tick is. Default on. */
+    bool cal_tick = true;
+    /* env: DEVOURER_MT76X0U_MONITOR_CONTROL — 0 drops control frames (ACK,
+     * CTS, block-ack, PS-Poll) at the MAC. Default keeps them, which is what
+     * a mac80211 monitor interface created without flags gets (control +
+     * otherbss) - the usual `iw ... add mon0 type monitor` setup. */
+    bool monitor_control = true;
+    /* env: DEVOURER_MT76X0U_TUNE_TWICE — 1 runs each channel set twice (what
+     * mac80211 drives on the wire, and wifit3's advice) instead of once (what
+     * mt76x0_set_channel does per call). Default once: 51 ms vs 105 ms, and
+     * the wedge a single pass was said to cause was not reproduced in 2,150
+     * single-pass tunes (docs/mt76x0u.md). */
+    bool tune_twice = false;
+  } mt76x0u;
 };
+
+/* A DeviceConfig::Tx::response_rates the backends do not write: set, but
+ * with no OFDM rate (6..54 Mbit/s, bits 4..11) in it. That is the empty set
+ * and a CCK-only one; CCK does not exist on 5 GHz, and no such set was
+ * measured on either band. */
+constexpr bool response_rates_refused(int rates) {
+  return rates >= 0 && (rates & 0xff0) == 0;
+}
 
 } // namespace devourer

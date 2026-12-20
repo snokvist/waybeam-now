@@ -7,7 +7,7 @@ below in the same commit.
 
 | Tree | Upstream | Vendored commit | Local delta |
 |---|---|---|---|
-| `devourer/` | https://github.com/OpenIPC/devourer | `d76fb90` (2026-11-24) | **Temporary, since 2026-12-19:** the change of OpenIPC/devourer #621 (open, head `b1a44c1`), 16 files, see below. Copied without `reference/` and `.gitmodules`. |
+| `devourer/` | https://github.com/OpenIPC/devourer | `fd9bdaf` (2026-12-20) | None. Copied without `reference/` and `.gitmodules`. |
 | `lodepng/` | https://github.com/lvandeve/lodepng | `7b2893e` (2026-11-02, version 20261102) | None. `lodepng.cpp` renamed `lodepng.c`, as its header says for C; only `lodepng.c`, `lodepng.h` and `LICENSE` copied. Built decode-only (`LODEPNG_NO_COMPILE_ENCODER`) for wbn_osd's font sheet. zlib licence. |
 
 **The fork is retired (2026-11-24).** The redesign (`docs/ARCHITECTURE.md`
@@ -16,25 +16,25 @@ so from 2026-11-20 this tree came from the snokvist fork. All of it is now
 upstream (OpenIPC/devourer #595, #598, #599, #600, #601), and this row is plain
 upstream again.
 
-**A temporary local delta (2026-12-19, operator).** The access settings and
-the ACK rates (`docs/ARCHITECTURE.md` D47, D48) need driver options that
-are upstream only as OpenIPC/devourer #621, open and unreviewed. So that
-they can ship before it merges, this tree is `d76fb90` with that PR's
-change applied: the same added and removed lines as `ae18ffe..b1a44c1`,
-in 16 files (`src/AcTxQueue.h`, `AdapterCaps.h`, `DeviceConfig.h`, the
-three Jaguar devices, `rtl8733b`, five files under `src/mt7612u/`,
-`examples/common/caps_event.h` and `env_config.cpp`, `docs/logging.md`,
-`tests/ac_tx_queue_selftest.cpp`). It is the tree every bench run and walk
-of D47 and D48 used, on the cameras and the Steam Deck since 2026-12-17.
-It is not #621's head itself: that sits nine upstream commits past
-`d76fb90` (132 files), none of which has run on this link.
-
-**When #621 merges:** re-copy the tree from the merged upstream commit as
-a recorded bump, put this row back to "None", and run the smoke a bump
-gets. If review changes an option's name or behaviour, `src/radio.cpp`
-follows in the same change.
-
 **History.**
+- **2026-12-20: plain upstream `fd9bdaf`,** the merge of OpenIPC/devourer #621
+  (the access settings and ACK rates, D47 and D48). From 2026-12-19 until then
+  this tree was `d76fb90` with that PR's change at `b1a44c1` applied, so that
+  they could ship before it merged. No option `src/radio.cpp` sets changed its
+  name. What reaches us beyond #621:
+  - Review changes to #621: an MT7612U whose power-on access word cannot be
+    written warns instead of failing the bring-up when no access setting was
+    asked for; a `response_rates` set with no OFDM rate is refused (ours,
+    0x111 and 0x011, have one).
+  - RTL8812BU: a channel change across bands re-applies the antenna switch and
+    RF18's band bits (#612, #615); we tune 5 GHz only.
+  - MT7612U: the USB transport moved to `src/mt76usb/`, shared with the new
+    MT76x0U backend (off here); a received frame whose length does not fit its
+    transfer is dropped, not trimmed; a late MCU reply no longer spends the
+    wait of the next command (#611, #617).
+  - Jaguar3: a busy-airtime reading, a run-time IGI floor and the TX queue's
+    free pages (#603, #609, #610); none is used here.
+  - Smoke: RTL8812BU to RTL8812BU only (BENCH.md, 2026-12-20).
 - **2026-11-24: plain upstream `d76fb90`.** Against the fork's `661170f`, no
   API used by `src/radio.cpp` changed. Behaviour that reaches us: each
   bulk-OUT endpoint gets its `clear_halt` on first use (the BE endpoint that

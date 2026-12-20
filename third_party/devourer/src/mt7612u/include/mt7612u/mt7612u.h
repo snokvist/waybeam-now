@@ -139,6 +139,13 @@ struct mt7612u_dev *mt7612u_open_selected(const char *selector,
 struct mt7612u_dev *mt7612u_open_handle(void *h, void *ctx, const char *fw_dir,
                                         const char **err);
 
+/* Stops the rings and the MAC, then frees the device. Safe on NULL.
+ * From the RX callback it refuses: it logs and returns WITHOUT freeing
+ * anything. The device, the ring and its event thread stay live and the RX
+ * callback keeps being called with its `user`, so a caller must not free
+ * `user` after a close made from the callback; close again from another
+ * thread. (The return type stays void for the ABI; mt7612u_rx_stop() does
+ * report the refusal.) */
 void mt7612u_close(struct mt7612u_dev *dev);
 
 /*
@@ -213,7 +220,10 @@ int mt7612u_tx(struct mt7612u_dev *dev, const void *frame, size_t len,
                const struct mt7612u_tx_rate *rate);
 
 /*
- * RX callback, invoked from the libusb event thread. `frame`/`len` are the
+ * RX callback, invoked on whichever thread is servicing the libusb context
+ * the device was opened on: usually the ring's event thread, but also a thread
+ * pumping that context's events (a synchronous transfer, or another ring on
+ * the same context). `frame`/`len` are the
  * 802.11 MPDU with the RXWI removed and **without the trailing FCS** - the
  * MAC strips it, and the four bytes that follow the MPDU in the DMA buffer
  * are the FCE info trailer, not a checksum (measured: CRC-32 matched them on
@@ -223,10 +233,16 @@ int mt7612u_tx(struct mt7612u_dev *dev, const void *frame, size_t len,
  * to the ~1 s slot wait; and anything that goes through the synchronous USB
  * path (a register access, an MCU command, a send with no ring running)
  * cannot make progress from the event thread at all.
+ *
+ * In particular it must not stop the ring or close the device:
+ * mt7612u_rx_stop() and mt7612u_close() refuse from inside the callback,
+ * whichever thread delivered it (the stop would wait on the very completion
+ * that is calling it). Stop from another thread.
  */
 typedef void (*mt7612u_rx_cb)(void *user, const void *frame, size_t len,
                               const struct mt7612u_rx_info *info);
 int mt7612u_rx_start(struct mt7612u_dev *dev, mt7612u_rx_cb cb, void *user);
+/* 0 on success; -1 when called from the RX callback (refused, ring kept). */
 int mt7612u_rx_stop(struct mt7612u_dev *dev);
 
 /*
@@ -317,7 +333,8 @@ int  mt7612u_set_retry_limit(struct mt7612u_dev *dev, int limit);
  * 127). The whole word is written, the power-on one included, because the
  * register keeps its value across a restart of the library: the library
  * does not call this for you - Mt7612uRadio does, at every bring-up, from
- * DeviceConfig tx.be_aifs_us and tx.be_cw. Returns 0 once read back.
+ * DeviceConfig tx.be_aifs_us and tx.be_cw (a failure with both unset is a
+ * warning there, not a failed bring-up). Returns 0 once read back.
  */
 int  mt7612u_set_be_access(struct mt7612u_dev *dev, int aifs_us, int cw);
 
@@ -325,8 +342,9 @@ int  mt7612u_set_be_access(struct mt7612u_dev *dev, int aifs_us, int cw);
  * The legacy rates a control response (an ACK) may be sent at
  * (MT_LEGACY_BASIC_RATE): bit 0 = 1 Mbit/s, 2, 5.5, 11, then bit 4 = 6
  * Mbit/s, 9, 12, 18, 24, 36, 48, 54. Bring-up leaves 0x17f. Mt7612uRadio
- * calls this from DeviceConfig tx.response_rates when that is set. Returns 0
- * once read back.
+ * calls this from DeviceConfig tx.response_rates when that is set and has
+ * an OFDM rate in it (it logs and skips a set without one; a direct call
+ * here writes what it is given). Returns 0 once read back.
  */
 int  mt7612u_set_response_rates(struct mt7612u_dev *dev, unsigned rates);
 

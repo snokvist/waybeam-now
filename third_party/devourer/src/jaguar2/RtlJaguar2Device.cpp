@@ -78,6 +78,7 @@ void RtlJaguar2Device::bring_up(SelectedChannel channel) {
    * hardware-bisected on the T3U with a known-good Jaguar3 NB peer). */
   const uint8_t bw_final = static_cast<uint8_t>(channel.ChannelWidth);
   const bool nb = (bw_final == 5 || bw_final == 6);
+  _hal.coex_forget();
   const uint8_t bw = nb ? 0 : bw_final;
   /* DLFW download BEFORE trx/queue config (HalMAC order): running init_trx first
    * over-allocates the FIFOPAGE queues and wedges the DLFW bcn-valid.
@@ -1229,7 +1230,8 @@ RxEnergy RtlJaguar2Device::GetRxEnergy(bool with_nhm) {
       [this](uint16_t a, uint32_t m, uint32_t v) {
         _device.phy_set_bb_reg(a, m, v);
       },
-      e);
+      e, devourer::nhm_sample_period(ccx_tick_shift_now()),
+      ccx_tick_shift_now());
   }
 
   /* DEVOURER_RX_NOISE_FLOOR — active/frame-free absolute floor. The

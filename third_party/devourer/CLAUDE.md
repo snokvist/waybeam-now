@@ -4,7 +4,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with
 code in this repository. It holds **cross-cutting** facts only. Deep subtree
 facts live in nested `CLAUDE.md` files, auto-loaded when working there:
 `src/{jaguar1,jaguar2,jaguar3,kestrel,rtl8733b}/` for per-generation registers,
-descriptors and per-chip mechanisms; `src/hopset/` for keyed FHSS and the
+descriptors and per-chip mechanisms; `src/{mt7612u,mt76x0u,mt76usb}/` for the
+MediaTek backends and the USB transport they share; `src/hopset/` for keyed FHSS and the
 adaptive hopset; `src/chanmig/` for channel migration; `src/sensing/` for the
 device-touching survey executor; `src/sta/` for the device-free 802.11
 station core. Add new facts to the
@@ -76,6 +77,19 @@ construction from the `SYS_CFG2` chip-id (Kestrel: PID-first):
   are advertised (measured on air; RX-LDPC measured absent); STBC, VHT and HE
   are refused outright. Scope, one-unit validation record and the
   deferred matrix: `docs/rtl8733b.md`.
+
+Two opt-in MediaTek backends sit beside them, dispatched on USB VID:PID
+before any Realtek chip-id read (`src/WiFiDriver.cpp`; the one id both list,
+`7392:b711`, is routed on `MT_ASIC_VERSION` by `src/MediatekProbe.h`). Each is
+a libusb C library with a C ABI plus an `IRadio` class, ported from the
+kernel's mt76, and both sit on one USB transport, `src/mt76usb/` (EP0
+register access, sync transfers, the async rings):
+
+- **MT7612U** (`src/mt7612u/`, `DEVOURER_MT7612U`): MT7612U / MT7662U, 2T2R
+  11ac, TX and RX, AP mode. `docs/mt7612u.md`.
+- **MT76x0U** (`src/mt76x0u/`, `DEVOURER_MT76X0U`): MT7610U / MT7630U /
+  MT7650U, 1T1R 11ac, **receive-only** (monitor capture), 20/40 MHz.
+  `docs/mt76x0u.md`.
 
 Naming traps: **RTL8821AU is Jaguar1** (not Jaguar2, despite the Jaguar2
 RTL8821C's similar name); RTL8822**B**U (Jaguar2) ≠ RTL8822**C**U (Jaguar3);
@@ -339,6 +353,13 @@ those are the ones listed below.
   `DEVOURER_RX_ENERGY_MS` cannot). It is the survey executor's dwell shape,
   which makes it the harness for "does polling at dwell cadence cost the
   receiver anything".
+- `DEVOURER_RX_NHM_BUSY_MS=N` (rxdemo, Jaguar3) — three busy sensors in turn
+  on one card, one `rx.busycmp` event per round: an absolute-threshold NHM
+  window of N ms (`IRtlRadio::ArmNhmBusy`, max 240) with the FA/CCA delta and
+  decoded frames over that same window, an armed CLM window of N ms, then one
+  `GetRxEnergy(true)` for `nhm_env`. Sequential because each re-arms the
+  shared CCX engine; refused with the other CCX pollers. Results:
+  `docs/rx-spectrum-sensing.md` "Busy airtime above a fixed level".
 - `DEVOURER_LINKHEALTH=1` (rxdemo, needs `DEVOURER_RX_ENERGY_MS=N`) — classify
   the RX sensor tuple via `src/LinkHealth.h`. **EVM, not SNR, is the
   saturation tell**: strong RSSI + poor EVM means back power OFF, which is the
@@ -521,8 +542,13 @@ rails ~100 on a quiet channel). Their disagreement is the signal: an 802.11
 transmitter lifts both, a non-802.11 emitter lifts only `nhm_env`, which is the
 case a frame sniffer calls a free channel. Three cross-cutting caveats, none of
 them chip-specific: plain `fa_ofdm` outperformed both new sensors on every part
-measured, so this buys an airtime unit and a non-railing ratio rather than a new
-detection; `nhm_env` is referenced to the live IGI, so it is only dependable
+measured against an SDR carrier, so there this buys an airtime unit and a
+non-railing ratio rather than a new detection — but against two FPV video
+transmitters on their own channel `fa_ofdm` and `clm` both stayed at the quiet
+channel's level, while on the HDZero's adjacent channel both woke (one 8812EU
+sensor, 20 MHz only; table in `docs/rx-spectrum-sensing.md` "Busy airtime
+above a fixed level");
+`nhm_env` is referenced to the live IGI, so it is only dependable
 where DIG is not free to walk the gain out from under it (the per-generation
 windows are in each `src/<gen>/CLAUDE.md`); and the ~2 ms window makes one dwell
 a sample, not a measurement.
@@ -665,8 +691,10 @@ Generation-agnostic core in `src/` (always compiled; depends on no HAL):
   TA); the device RX loops are untouched.
 
 Per-backend HALs are self-contained under `src/jaguar1/`, `src/jaguar2/`,
-`src/jaguar3/`, `src/kestrel/`, `src/rtl8733b/`; each subtree's `CLAUDE.md`
-maps its files, strategy seams and chip-specific mechanisms.
+`src/jaguar3/`, `src/kestrel/`, `src/rtl8733b/`, `src/mt7612u/`,
+`src/mt76x0u/` (the two MediaTek subtrees share `src/mt76usb/`); each
+subtree's `CLAUDE.md` maps its files, strategy seams and chip-specific
+mechanisms.
 
 `hal/` holds vendor headers and tables. The per-chip PHY/limit tables and most
 firmware blobs are **generated** by `tools/extract_*.py` (check `tools/` for

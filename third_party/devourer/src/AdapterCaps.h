@@ -45,7 +45,11 @@ enum class ChipGeneration : uint8_t {
    * non-Realtek generation. Register width, the vendor-request opcodes and the
    * in-band MCU plane all differ; nothing that switches on this value may
    * assume a Realtek register map. */
-  Mt7612u
+  Mt7612u,
+  /* MediaTek mt76x0 MAC (MT7610U / MT7630U / MT7650U, 1T1R 11ac USB). Same
+   * vendor-request and in-band MCU plane as Mt7612u, different PHY, RF and
+   * firmware; a separate backend (src/mt76x0u). */
+  Mt76x0u
 };
 
 inline const char *generation_name(ChipGeneration g) {
@@ -62,6 +66,8 @@ inline const char *generation_name(ChipGeneration g) {
     return "kestrel";
   case ChipGeneration::Mt7612u:
     return "mt7612u";
+  case ChipGeneration::Mt76x0u:
+    return "mt76x0u";
   default:
     return "unknown";
   }
@@ -97,9 +103,13 @@ inline uint8_t bw_mask_for_generation(ChipGeneration g) {
    * because that trailing arm is the permissive one: without this case a
    * MediaTek adapter would inherit kBw5|kBw10 and advertise two bandwidths the
    * part cannot represent. 160 MHz is likewise absent (docs/mt7612u.md). */
+  /* MT76x0U: 20/40 only. The silicon does 80 MHz too (mt76x0/phy.c handles
+   * NL80211_CHAN_WIDTH_80), but the backend ports 20/40 and refuses 80; like
+   * the RTL8733B arm, the mask is what devourer serves, not the datasheet. */
   return g == ChipGeneration::Rtl8733b ? (kBw10 | kBw20 | kBw40)
          : g == ChipGeneration::Jaguar1  ? ac
          : g == ChipGeneration::Mt7612u  ? ac
+         : g == ChipGeneration::Mt76x0u  ? (kBw20 | kBw40)
          : g == ChipGeneration::Unknown ? 0
                                         : (ac | kBw5 | kBw10);
 }
@@ -371,11 +381,14 @@ struct AdapterCaps {
    * DeviceConfig::Tx::be_fast_edca_th is applied on the same parts. */
   bool tx_be_fast_retry_ok = false;
   /* DeviceConfig::Tx::be_aifs_us and be_cw are applied. TRUE where
-   * tx_be_fast_retry_ok is, and on the MT7612U (MT_EDCA_CFG_AC0, in slots). */
+   * tx_be_fast_retry_ok is, and on the MT7612U (MT_EDCA_CFG_AC0, in slots).
+   * On the MT7612U only the AIFS was measured on air; be_cw there is
+   * written and read back, not measured. */
   bool tx_be_aifs_ok = false;
-  /* DeviceConfig::Tx::response_rates is applied: the RTL8733B, Jaguar3
-   * (RTL8822C, RTL8822E) and the MT7612U. Not Jaguar1 or Jaguar2 (not
-   * measured there; they log that they ignore it). */
+  /* DeviceConfig::Tx::response_rates is applied, at a receive-only
+   * bring-up too: the RTL8733B, Jaguar3 (RTL8822C, RTL8822E) and the
+   * MT7612U. Not Jaguar1 or Jaguar2 (not measured there; they log that
+   * they ignore it). */
   bool tx_response_rates_ok = false;
 
   /* --- feature flags --- */
@@ -452,10 +465,17 @@ struct AdapterCaps {
    *
    * rx_energy_ok: IRtlRadio::GetRxEnergy returns real phydm FA/CCA/IGI
    * counters. Always false on a non-Realtek radio; false on the RTL8733B and
-   * Kestrel, which is exactly the false positive the cast produced. */
+   * Kestrel, which is exactly the false positive the cast produced.
+   *
+   * nhm_busy_ok: IRtlRadio::ArmNhmBusy / ReadNhmBusy are ported — the NHM
+   * half of the CCX engine over the absolute dBm table. Jaguar3 only, on
+   * air on the RTL8812EU (docs/rx-spectrum-sensing.md "Busy airtime above a
+   * fixed level"); false elsewhere means not ported. With it true, a 0 from
+   * ArmNhmBusy is the not-brought-up-yet / failed-write case. */
   bool busy_airtime_ok = false;
   bool busy_airtime_measured = false;
   bool rx_energy_ok = false;
+  bool nhm_busy_ok = false;
   /* Hardware timing. hw_rx_timestamp: every received frame is stamped with the
    * MAC's microsecond TSF at receive (RxPacket.RxAtrib.tsfl) — true on all
    * generations. hw_beacon_txtsf: this adapter, as a transmitter, inserts its
