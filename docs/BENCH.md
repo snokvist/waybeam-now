@@ -2896,3 +2896,25 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - **An unlinked camera beside the linked one takes about 40 % of the ground's ACKs away once the ground's signal is weak** (5 to 16 % without it at the same levels). At the bench it is 2 % against none.
   - **A walk with a blind camera beside the linked one is a jam test, not a range or fade test.** That holds for every walk of 2026-12-19 before 11:46, and for the Deck figures of 2026-12-17 (16 to 37 % of receipts).
   - **Without the jam both directions fade together**, and the rate rule followed a 30 dB fade with under 1 % of video lost.
+
+### 2026-12-20 devourer back on plain upstream (`fd9bdaf`): smoke (RTL8812BU ↔ RTL8812BU)
+
+- **Why:** OpenIPC/devourer #621 merged, so the vendored tree goes from `d76fb90` plus that PR's change to plain upstream (`third_party/README.md`).
+- **Setup:** `now_bench`, `0bda:b812@2-1` (role 0) and `0bda:b812@8-1` (role 1), channel 36, MCS4, 1400 B, 500 frames/s each way, −40 qdB, 15 s, near field (RSSI −33 to −35 dBm). Both ends of a run on the same tree; order old, new, new, old.
+- **Results,** whole runs, from the summary lines:
+
+  | | Old 1 | New 1 | New 2 | Old 2 |
+  |---|---|---|---|---|
+  | `@2-1` → `@8-1`: lost of 7501 | 1 | 0 | 0 | 0 |
+  | retried | 166 | 128 | 70 | 67 |
+  | `@8-1` → `@2-1`: lost of 7505 to 7509 | 1 | 1 | 1 | 0 |
+  | retried | 135 | 49 | 32 | 35 |
+  | latency p99, ms (`@2-1`, `@8-1`) | 3.8, 3.5 | 3.7, 3.7 | 3.4, 3.7 | 3.3, 3.3 |
+
+- **Builds:** host `ctest -L now` 25/25; `now_link`, `wbn_rc` and `wbn_venc` cross-build for the CV610, SSC338Q and SSC378QE.
+- **Raw logs:** `bench/logs/2026-12-20-smoke-devourer-fd9bdaf/`.
+- **Counterpart:**
+  - **One chip family.** No RTL8733BU, RTL8812EU, RTL8812CU, RTL8812AU or MT7612U ran on this tree, so no camera chip did, nor the MT7612U, whose USB and receive code changed the most.
+  - New 1 logged two failed register reads (`LIBUSB_ERROR_PIPE`) and one skipped DIG tick on `@8-1`; the old runs here logged none. The same adapter logged 18 of them on an earlier tree (above).
+  - The access settings and the ACK rates (D47, D48) were not set in these runs.
+- **Verdict:** no difference between the trees on this pair: 2 frames lost of 30013 on the old, 2 of 30018 on the new. Still open: a camera.
