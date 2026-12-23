@@ -55,8 +55,7 @@
 #include "auto_rule.h"
 #include "capabilities.h"
 #include "now/settings.h"
-#include "power_limit.h"
-#include "power_trial.h"
+#include "tx_power.h"
 #include "settings_text.h"
 #include "ground_report.h"
 #include "jump.h"
@@ -344,8 +343,8 @@ bool parse(int argc, char** argv, Opts* o) {
 // that never transmits (--mute; up is then false and the verdict what it hears);
 // set, what its camera's SETTINGS last said, for 6 s (D51). Both ends: txq the TX
 // power offset the chip last took, txt the one on trial, as asked for (a camera's).
-// D52, a camera's with a limit: txm the limit, txl 1 while it transmits at it
-// because its link is or was lost.
+// D52, a camera's with a limit: txm the limit, txl why it transmits at it: 0 it
+// does not, 1 until the link has held 30 s, 2 the link was lost, until a power is set.
 constexpr uint64_t kLiveIntervalUs = 50000;  // the loop below wakes at least every 20 ms
 
 // Everything the three threads share, under one mutex.
@@ -561,8 +560,8 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   cfg.link_id = o.link_id;
   if (!o.mute) cfg.ack_addr = node_addr(o.link_id, o.role);  // muted: no ACK responder, so no own_addr_only (D24)
   if (o.role != 0) o.txpwr_max.reset();
-  if (o.txpwr_max) o.txpwr_qdb = std::min(o.txpwr_qdb.value_or(0), *o.txpwr_max);
   cfg.txpwr_offset_qdb = o.txpwr_qdb;
+  if (o.txpwr_max) cfg.txpwr_offset_qdb = std::min(o.txpwr_qdb.value_or(0), *o.txpwr_max);
   cfg.tx_report = o.tx_report;
   cfg.retry_limit = uint8_t(o.retry);
   cfg.aifs_us = o.aifs_us;
@@ -609,19 +608,16 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   // D51: the camera setting a /set asks for (the HTTP thread writes it, then owner), and its request number.
   std::vector<uint8_t> set_to;
   uint8_t set_n = uint8_t(draw_epoch() % 255 + 1);
-  // A TX power on trial (D51): the HTTP thread's alone, where it starts. A power
+  // The TX power (D51, D52): the HTTP thread's alone, where one is set. A power
   // write waits for a send in progress, so the main thread never makes one: it
   // must see a stuck send (Adapter::watchdog).
-  PowerTrial power;
-  PowerLimit limit;                       // D52
-  limit.set(o.txpwr_max);
-  int power_chosen = o.txpwr_qdb.value_or(0);  // set or on trial, as asked for
-  int power_wanted = power_chosen;             // last given to the chip, as asked for
+  TxPower power(o.txpwr_qdb.value_or(0), o.txpwr_max);
+  int power_given = cfg.txpwr_offset_qdb.value_or(0);  // what the chip last took, as asked for
+  int power_refused = 0;                  // times in a row
   uint64_t power_retry_us = 0;            // a power the chip refused: again then
-  std::atomic<int> power_max{limit.max().value_or(1)};  // for /live; 1: none
-  std::atomic<bool> power_raised{false};  // for /live
-  std::atomic<int> power_trial{1};        // the power on trial as asked for, for /live; 1: none
-  std::atomic<bool> link_lost{false};     // the link is down, and no jump has it so: published with can_cmd
+  std::atomic<int> power_full{0};  // for /live too: TxPower::Full
+  std::atomic<int> power_max{1}, power_trial{1};  // for /live, from on_tick alone: the limit, the power on trial; 1: none
+  std::atomic<bool> link_lost{true};      // the link is down, and no jump has it so: published with can_cmd
   std::atomic<bool> can_cmd{false};  // link up, the key on both ends (a jump, a mode): published four times a second
   LineOut lines;  // before http and the sender: they print too
   HealthHttp http;
@@ -640,9 +636,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     if (t.rfind("/txpwr?max=", 0) == 0) {  // D52: the limit, from the camera's own page
       const auto m = parse_qdb(arg("max="));
       if (o.role != 0 || (!m && arg("max=") != "none")) return {"400 Bad Request", "max=-127..0 or none, on a camera\n"};
-      limit.set(m);
-      power_max = m.value_or(1);
-      if (m) power_chosen = std::min(power_chosen, *m), power.at_most(*m);  // applied on the next tick
+      power.limit(m);  // applied on the next tick
       return {"200 OK", arg("max=") + "\n"};
     }
     if (t.rfind("/txpwr?", 0) == 0) {  // D43: either end, live; the conf or flag stays the store (D19)
@@ -651,25 +645,21 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       // D51: with trial_s=N (a camera's) it goes back by itself, unless keep=1 or a plain /txpwr comes first.
       const std::string ts = arg("trial_s=");
       const int s = ts.empty() ? 0 : std::atoi(ts.c_str());
-      if (!ts.empty() && (o.role != 0 || s < 1 || s > PowerTrial::kMaxS)) return {"400 Bad Request", "trial_s=1..60, on a camera\n"};
+      if (!ts.empty() && (o.role != 0 || s < 1 || s > TxPower::kMaxTrialS)) return {"400 Bad Request", "trial_s=1..60, on a camera\n"};
       if (arg("keep=") == "1") {  // never applies a power: one that has gone back stays gone
         if (!power.keep(*q, now_us() / 1000)) return {"409 Conflict", "not on trial\n"};
-        power_trial = 1;
         return {"200 OK", std::to_string(ad->txpwr_qdb()) + "\n"};
       }
-      if (!limit.allows(*q)) return {"403 Forbidden", "over the camera's limit\n"};
+      if (!power.allows(*q)) return {"403 Forbidden", "over the camera's limit\n"};
       // The chip says 0 for a refusal too. No trial without a way back: the power it has must apply.
       const int was = ad->txpwr_qdb();
       if (s && was && !ad->set_txpwr_qdb(was).value_or(0)) return {"503 Service Unavailable", "the chip does not set its power\n"};
       const auto a = ad->set_txpwr_qdb(*q);
       if (!a) return {"503 Service Unavailable", "the radio is not up\n"};
       if (*a || !*q) {  // else refused: the power, and a trial, stay as they were
-        if (s) power.start(*q, power_chosen, s, now_us() / 1000);
-        else power.end();
-        power_trial = s ? *q : 1;
-        power_chosen = power_wanted = *q;
-        limit.chosen();
-        power_raised = false;
+        if (s) power.start_trial(*q, s, now_us() / 1000);
+        else power.set(*q);
+        power_given = *q;
       }
       return {"200 OK", std::to_string(*a) + "\n"};
     }
@@ -725,27 +715,29 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     stop = true;  // exit 0; the service loop starts now_link on the pick
     return {"200 OK", "saved; restarting\n"};
   });
-  http.on_tick([&] {  // D51: a trial's way back; D52: the limit while the link is lost
+  http.on_tick([&] {  // D51: a trial's way back; D52: the limit while the link is lost. After each request, or 200 ms
     const uint64_t now = now_us();
     const bool lost = link_lost;
-    const auto back = power.due(now / 1000, !lost, false);
-    const int chosen = back.value_or(power_chosen), want = limit.want(chosen, lost, now / 1000);
-    power_raised = limit.raised();
-    if ((want == power_wanted && !back) || now < power_retry_us) return;
-    const int from = ad->txpwr_qdb();
-    const auto a = ad->set_txpwr_qdb(want);
-    if (!a || (!*a && want)) {  // refused: again, until it takes
-      power_retry_us = now + 500000;
-      logger->error("TX power: the chip did not go to {} qdB; trying again", want);
-      return;
+    const int want = power.want(lost, now / 1000);
+    power_max = power.max().value_or(1);
+    power_full = power.full();
+    if (want != power_given) {
+      if (now < power_retry_us) return;
+      const int from = ad->txpwr_qdb();
+      const auto a = ad->set_txpwr_qdb(want);
+      if (!a || (!*a && want)) {  // refused: again, until it takes; said once
+        if (!power_refused++) logger->error("TX power: the chip did not go to {} qdB; trying on", want);
+        power_retry_us = now + (power_refused < 10 ? 500000 : 10000000);  // some never will
+        return;
+      }
+      power_retry_us = 0, power_refused = 0;
+      lines.print("{\"ev\":\"txpwr\",\"what\":\"%s\",\"from\":%d,\"to\":%d,\"up\":%s}\n",
+                  power.full() ? "limit" : "back", from, *a, lost ? "false" : "true");
+      power_given = want;
     }
-    lines.print("{\"ev\":\"txpwr\",\"what\":\"%s\",\"from\":%d,\"to\":%d,\"up\":%s}\n",
-                limit.raised() ? "limit" : back ? "back" : "chosen", from, *a, lost ? "false" : "true");
-    power_wanted = want;
-    power_chosen = chosen;
-    if (back) power.end(), power_trial = 1;
+    power_trial = power.trial().value_or(1);  // over once its way back was taken
   });
-  if (o.http_port && !http.start(o.http_port, o.http_local, &err))
+  if (!http.start(o.http_port, o.http_local, &err))  // its thread runs on either way: the power's (on_tick)
     logger->warn("health page off: {}", err);  // the link runs without it
   const uint32_t epoch = draw_epoch();
   lines.print("{\"ev\":\"up\",\"chip\":\"%s\",\"adapter\":\"%s\",\"role\":%u,\"link_id\":\"%04x\",\"channel\":%u,"
@@ -1641,7 +1633,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       }
       if (o.role == 1 && settings_us && now < settings_us + 3 * kSettingsUs) cam += ",\"set\":" + settings_json(settings);
       cam += ",\"txq\":" + std::to_string(ad->txpwr_qdb()) + (power_trial <= 0 ? ",\"txt\":" + std::to_string(power_trial) : "");  // D51
-      if (power_max <= 0) cam += ",\"txm\":" + std::to_string(power_max) + (power_raised ? ",\"txl\":1" : "");  // D52
+      if (power_max <= 0) cam += ",\"txm\":" + std::to_string(power_max) + ",\"txl\":" + std::to_string(power_full);  // D52
       if (jump.state() != SyncedJump::State::Idle) jumped_us = now;
       link_lost = !s.link_up && now >= jumped_us + 2000000;  // back home, the link needs a moment
       static const char* const kJumpName[] = {"idle", "armed", "trial"};

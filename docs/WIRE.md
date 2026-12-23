@@ -239,8 +239,8 @@ header. On the air it is 64 bytes with the FCS.
 
 ## 6. Rates and power
 
-All frames: HT, one stream, 20 MHz, BCC, long GI, at the one power level
-set at bring-up; STBC when the sender has two TX chains (ARCHITECTURE D26). Power is not carried in any frame.
+All frames: HT, one stream, 20 MHz, BCC, long GI, all at one power
+level at a time (ARCHITECTURE D19, D43, D51); STBC when the sender has two TX chains (ARCHITECTURE D26). Power is not carried in any frame.
 
 | Frame | Rate |
 |---|---|

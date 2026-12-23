@@ -70,6 +70,7 @@ svc() { case $1 in rc) echo S97wbn-rc ;; osd) echo S98wbn-osd ;; venc) echo S97w
 qdb_ok() { case $1 in 0 | -[1-9] | -[1-9][0-9] | -1[01][0-9] | -12[0-7]) ;; *) return 1 ;; esac; }
 # A link mode's cap (include/now/link.h kModes, D39, D44).
 kbps_ok() { case $1 in 8000 | 12000 | 4000 | auto | auto60) ;; *) return 1 ;; esac; }
+num() { sed -n "s/.*\"$1\":\(-\{0,1\}[0-9]\{1,\}\).*/\1/p" | grep . || echo null; }  # a number in one line of JSON
 # A request to a program on this camera, its reply or a failure. Under ROOT it
 # reaches nothing unless the test brings its own WGET.
 local_get() {
@@ -98,9 +99,13 @@ state() {
 	q=$(conf_get now_link TXPWR_QDB)
 	qdb_ok "$q" || q=null
 	printf ',"txpwr_qdb":%s' "$q"
-	q=$(conf_get now_link TXPWR_MAX_QDB)
-	qdb_ok "$q" || q=null
-	printf ',"txpwr_max":%s' "$q"
+	q=$(conf_get now_link TXPWR_MAX_QDB)  # "?": there is one, not in the form this reads
+	{ [ -z "$q" ] || qdb_ok "$q"; } && conf_plain now_link TXPWR_MAX_QDB || q='"?"'
+	printf ',"txpwr_max":%s' "${q:-null}"
+	case $q in -* | 0)  # what it transmits at, and why (now_link's txl)
+		l=$(local_get http://127.0.0.1:8093/live)
+		printf ',"txpwr_now":%s,"txpwr_full":%s' "$(printf %s "$l" | num txq)" "$(printf %s "$l" | num txl)"
+	esac
 	k=
 	{ read -r k < "$ETC/state/cap"; } 2>/dev/null
 	kbps_ok "$k" || k=auto  # no file, or not a mode: now_link's default (AUTO 50, D46)
@@ -159,8 +164,10 @@ set_line() {
 	safe "$3" || return 1
 	if grep -q "^$2=" "$f" 2>/dev/null; then
 		sed -i "s|^$2=.*|$2=\"$3\"|" "$f"
-	else  # on a line of its own, even after a last line with no newline (or a new file)
-		[ ! -s "$f" ] || [ -z "$(tail -c 1 "$f")" ] || echo >> "$f"
+	elif [ -s "$f" ]; then  # a new line, by way of a new file as above: never a half one
+		sed -i "\$a\\
+$2=\"$3\"" "$f"
+	else
 		printf '%s="%s"\n' "$2" "$3" >> "$f"
 	fi
 }
@@ -223,7 +230,9 @@ txpwr)
 	qdb_ok "$q" || reply false "qdb: -127 to 0"
 	[ -f "$(conf now_link)" ] || reply false "now_link.conf is not installed"
 	m=$(conf_get now_link TXPWR_MAX_QDB)
-	qdb_ok "$m" && [ "$q" -gt "$m" ] && reply false "over the camera's limit"
+	{ [ -z "$m" ] || qdb_ok "$m"; } && conf_plain now_link TXPWR_MAX_QDB ||
+		reply false "now_link.conf: TXPWR_MAX_QDB cannot be read; set the limit again, or edit it by hand"
+	[ -n "$m" ] && [ "$q" -gt "$m" ] && reply false "over the camera's limit"
 	s=$(field trial_s)
 	if [ -n "$s" ]; then
 		case $s in [1-9] | [1-5][0-9] | 60) ;; *) reply false "trial_s: 1 to 60" ;; esac
@@ -254,18 +263,16 @@ txmax)
 	m=$(field qdb)
 	[ "$m" = none ] || qdb_ok "$m" || reply false "qdb: -127 to 0, or none"
 	[ -f "$(conf now_link)" ] || reply false "now_link.conf is not installed"
-	{ conf_plain now_link TXPWR_MAX_QDB && conf_plain now_link TXPWR_QDB; } ||
-		reply false "now_link.conf: TXPWR_MAX_QDB or TXPWR_QDB is not in KEY=\"value\" form; edit it by hand"
-	q=$(conf_get now_link TXPWR_QDB)
-	if [ "$m" != none ] && qdb_ok "$q" && [ "$q" -gt "$m" ]; then  # the power first: never one over the limit
-		set_line now_link TXPWR_QDB "$m" || reply false "could not write now_link.conf"
-	fi
+	conf_plain now_link TXPWR_MAX_QDB || reply false "now_link.conf: TXPWR_MAX_QDB is not in KEY=\"value\" form; edit it by hand"
+	# The link first: one that runs and does not know a limit must not find it in the conf.
+	if live "/txpwr?max=$m" > /dev/null; then on=1; elif local_get http://127.0.0.1:8093/live > /dev/null; then
+		reply false "this camera's now_link has no TX power limit"
+	else on=; fi
 	[ "$m" = none ] && v= || v=$m
-	set_line now_link TXPWR_MAX_QDB "$v" || reply false "could not write now_link.conf"
+	set_line now_link TXPWR_MAX_QDB "$v" || reply false "could not write now_link.conf: this limit is gone after a restart"
 	sync
-	live "/txpwr?max=$m" > /dev/null && reply_live "TX power limit: $m"
-	restart_link
-	reply true "TX power limit saved; the link restarts in 2 s"
+	[ -n "$on" ] && reply_live "TX power limit applied live and saved"
+	reply_live "TX power limit saved; the link does not answer, it has it from its next start"
 	;;
 linkmode)
 	k=$(field kbps)

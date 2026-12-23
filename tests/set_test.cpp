@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Camera settings over the link (D51), the pure parts: the text's form, the
-// power trial, and wbn_set's forms and report.
+// TX power, and wbn_set's forms and report.
 #include "check.h"
-#include "power_limit.h"
-#include "power_trial.h"
 #include "set_rule.h"
 #include "settings_text.h"
+#include "tx_power.h"
 
 using namespace now;
 
@@ -18,51 +17,65 @@ int main() {
   CHECK(setting_ok("a=1") && !setting_ok("a=1 b=2"));
   CHECK(settings_json("a=1 b=-2") == "{\"a\":\"1\",\"b\":\"-2\"}");
 
-  {  // a lower power: back when the link goes, or at the deadline; a jump's down is not one
-    PowerTrial t;
-    CHECK(!t.on() && !t.due(5, false, false));
-    t.start(-40, -12, 20, 1000);
-    CHECK(t.on() && !t.due(1000, true, false) && !t.due(20999, true, false));
-    CHECK(!t.due(1001, false, true) && t.due(1001, false, false) == -12);
-    CHECK(!t.keep(-40, 1002));  // due once: neither the link's return nor a late keep undoes it
-    CHECK(t.due(1003, true, false) == -12);
-    CHECK(t.due(21001, true, false) == -12);  // until it was applied
-    t.end();
-    CHECK(!t.on() && !t.due(99999, false, false));
+  const auto none = std::nullopt;
+  {  // a trial, lower: over when the link is lost, or at the deadline; over is over
+    TxPower p(-12, none);
+    p.start_trial(-40, 20, 1000);
+    CHECK(p.want(false, 1000) == -40 && p.want(false, 20999) == -40 && p.trial() == -40);
+    CHECK(p.want(true, 20999) == -12 && !p.trial() && !p.keep(-40, 20999) && p.want(false, 20999) == -12);
+    p.start_trial(-40, 20, 0);
+    CHECK(p.want(false, 20000) == -12);
   }
-  {
-    PowerTrial t;
-    t.start(-40, -12, 20, 0);
-    CHECK(!t.keep(-41, 10) && t.on() && !t.keep(-40, 20000) && t.keep(-40, 19999) && !t.on() && !t.keep(-40, 19999));
+  {  // kept: the one on trial only, and in time
+    TxPower p(-12, none);
+    p.start_trial(-40, 20, 0);
+    CHECK(!p.keep(-41, 10) && !p.keep(-40, 20000) && p.keep(-40, 19999) && !p.keep(-40, 19999) && p.want(true, 99999) == -40);
   }
   {  // a higher one: a flap is no reason; the deadline is
-    PowerTrial t;
-    t.start(0, -40, 20, 0);
-    CHECK(!t.due(100, false, false) && t.due(20000, true, false) == -40);
-    t.start(-60, 0, 20, 5000);  // another during it: the way back is still the first's
-    CHECK(t.due(5001, false, false) == -40 && t.due(25000, true, false) == -40);
+    TxPower p(-40, none);
+    p.start_trial(0, 20, 0);
+    CHECK(p.want(true, 100) == 0 && p.want(false, 20000) == -40);
+    p.start_trial(0, 20, 0), p.start_trial(-60, 20, 5000);  // another during it: back to the chosen one still
+    CHECK(p.want(false, 24999) == -60 && p.want(false, 25000) == -40);
+    p.start_trial(-10, 20, 0);
+    p.set(-30);  // a plain set ends it
+    CHECK(!p.trial() && p.want(false, 1) == -30);
   }
-
-  {  // D52: no limit, nothing changes
-    PowerLimit l;
-    CHECK(l.want(-48, true, 1000) == -48 && !l.raised() && l.allows(0));
+  {  // D52: the limit from the start, the chosen power once the link has held 30 s
+    TxPower p(-48, -12);
+    CHECK(p.allows(-12) && !p.allows(-11) && TxPower(-48, none).allows(0));
+    CHECK(p.want(true, 0) == -12 && p.full() == TxPower::kHold && p.want(true, 500000) == -12);
+    CHECK(p.want(false, 501000) == -12 && p.want(true, 520000) == -12 && p.want(false, 549999) == -12);  // a break: again
+    CHECK(p.want(false, 550000) == -48 && !p.full());
+    // Lost after that: the limit for as long as nobody sets a power.
+    CHECK(p.want(true, 600000) == -12 && p.full() == TxPower::kStay && p.want(false, 99999999) == -12);
+    p.limit(-20);
+    CHECK(p.want(false, 99999999) == -20 && p.full() == TxPower::kStay);
+    p.set(-40);
+    CHECK(p.want(false, 99999999) == -40 && !p.full());
+    p.want(true, 100000000);
+    p.set(-44);  // set while lost: tried once the link has held
+    CHECK(p.want(true, 100000200) == -20 && p.want(false, 100030199) == -20 && p.want(false, 100030200) == -44);
+    p.limit(-60);  // under the chosen one: it binds, and gives it back
+    CHECK(p.want(false, 100030200) == -60);
+    p.limit(none);
+    CHECK(p.want(false, 100030200) == -44 && p.want(true, 100030300) == -44 && !p.full());
+    p.limit(-12);  // a new limit starts afresh, whatever happened without one
+    CHECK(p.want(false, 200000000) == -44);
   }
-  {  // the limit while the link is lost, the chosen power 30 unbroken seconds after
-    PowerLimit l;
-    l.set(-12);
-    CHECK(l.allows(-12) && !l.allows(-11));
-    CHECK(l.want(-48, false, 1000) == -48 && l.want(-48, true, 2000) == -12 && l.raised());
-    CHECK(l.want(-48, false, 3000) == -12 && l.want(-48, false, 32999) == -12);
-    CHECK(l.want(-48, true, 33000) == -12 && l.want(-48, false, 34000) == -12 && l.want(-48, false, 63999) == -12);
-    CHECK(l.want(-48, false, 64000) == -48 && !l.raised());
-    CHECK(l.want(-48, true, 124001) == -12);  // over a minute later: an ordinary loss
-    CHECK(l.want(-48, false, 125000) == -12 && l.want(-48, false, 155000) == -48);
-    CHECK(l.want(-48, true, 160000) == -12);  // at once again: it stays
-    CHECK(l.want(-48, false, 161000) == -12 && l.want(-48, false, 9999999) == -12 && l.raised());
-    l.chosen();
-    CHECK(l.want(-40, false, 9999999) == -40 && !l.raised());
-    l.set(-60);  // a lower limit binds the chosen power too
-    CHECK(l.want(-40, false, 9999999) == -60);
+  {  // both: a power that lost the link is never kept, higher or lower; one not kept gives the limit back
+    TxPower p(-48, -12);
+    p.want(false, 0);
+    p.start_trial(-20, 20, 0);
+    CHECK(p.want(false, 100) == -20 && p.want(true, 200) == -12 && !p.trial() && !p.keep(-20, 300));
+    CHECK(p.want(false, 1000) == -12 && p.full() == TxPower::kStay);
+    p.start_trial(-30, 20, 1000);
+    CHECK(p.want(false, 1000) == -30 && !p.full() && p.want(false, 21000) == -12 && p.full() == TxPower::kStay);
+    p.start_trial(-30, 20, 30000);
+    CHECK(p.keep(-30, 40000) && p.want(false, 40000) == -30 && !p.full());
+    p.start_trial(-16, 20, 50000);
+    p.limit(-20);
+    CHECK(!p.trial() && p.want(false, 50001) == -30);
   }
 
   char f[96];
@@ -88,8 +101,8 @@ int main() {
   const size_t n = set_report(&s, b, sizeof b);
   CHECK(n == strlen(b) && n < 200 && settings_text_ok(b));
   CHECK(std::string(b) == "txpwr_qdb=-127 txpwr_saved=-127 trial=-127 fec=auto rec=1 card=1 rec_boot=1 n=255 st=applying why=no_trial");
-  s.txpwr_max = -127, s.txpwr_full = 1;  // the longest there is still fits a SETTINGS
-  CHECK(set_report(&s, b, sizeof b) < 200 && settings_text_ok(b) && std::string(b).find(" txpwr_max=-127 txpwr_full=1 ") != std::string::npos);
+  s.txpwr_max = -127, s.txpwr_full = 2;  // the longest there is still fits a SETTINGS
+  CHECK(set_report(&s, b, sizeof b) < 200 && settings_text_ok(b) && std::string(b).find(" txpwr_max=-127 txpwr_full=2 ") != std::string::npos);
   CHECK(set_json_int("{\"a\":-5,\"b\":true}", "a") == -5 && set_json_int("{\"b\":true}", "b") == 1 && set_json_int("{}", "b") == kSetUnknown);
   return check_done("set");
 }

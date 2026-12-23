@@ -55,8 +55,9 @@ Design history before this repo: waybeam-p2p PR #23.
   venc's API (its control socket, or HTTP). Its rule is
   `src/venc/venc_rule.h`, without sockets. It is outside the link and outside the core.
 - `src/set/` is `wbn_set`, the camera's settings helper (D51): SETs from
-  the ground, applied by the settings CGI. `src/power_trial.h` is a TX power's
-  way back, `src/power_limit.h` the camera's limit (D52, draft) and `src/settings_text.h` the text's form, both in `now_link`.
+  the ground, applied by the settings CGI. `src/tx_power.h` is the TX
+  power (a trial's way back, the camera's limit: D52, draft) and
+  `src/settings_text.h` the text's form, both in `now_link`.
 - `include/now/fec.h` and `src/fec.cpp` are the ground's venc FEC filter
   (D3, coordination `protocols/venc-fec.md`); `src/rlc.cpp` is its RS codec,
   copied from waybeam-link (`now_fec`, outside the core).

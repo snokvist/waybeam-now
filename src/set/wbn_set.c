@@ -59,7 +59,9 @@ static int cgi_start(const char* form, set_kind kind, int qdb, int req) {
   if (pipe2(in, O_CLOEXEC)) return -1;
   if (pipe2(out, O_CLOEXEC)) return close(in[0]), close(in[1]), -1;
   const pid_t p = fork();
-  if (p == 0) {  // no blocked signals or ignored SIGPIPE: what it starts (a service) would keep them
+  if (p == 0) {
+    if (!form) setpgid(0, 0);  // a GET starts no service: all of it can be ended
+    // no blocked signals or ignored SIGPIPE: what it starts (a service) would keep them
     sigset_t none;
     sigemptyset(&none);
     sigprocmask(SIG_SETMASK, &none, NULL);
@@ -96,8 +98,8 @@ static int cgi_poll(void) {
     if (r <= 0) close(C.fd), C.fd = -1;
     else if (room) C.n += (size_t)r, C.out[C.n] = 0;
   }
-  if (wbn_now_us() > C.until) {  // the shell alone: a service it restarted is not ours to end
-    kill(C.pid, SIGKILL);
+  if (wbn_now_us() > C.until) {  // a POST's shell alone: a service it restarted is not ours to end
+    kill(C.post ? C.pid : -C.pid, SIGKILL);
     if (C.fd >= 0) close(C.fd), C.fd = -1;
     C.out[0] = 0;
   }

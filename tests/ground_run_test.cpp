@@ -221,7 +221,7 @@ static std::string post(uint16_t port, const std::string& target, bool marked = 
   a.sin_family = AF_INET, a.sin_port = htons(port), a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
   std::string r;
   if (connect(s, reinterpret_cast<const sockaddr*>(&a), sizeof a) == 0) {
-    const std::string q = "POST " + target + " HTTP/1.1\r\nHost: " + host + "\r\n" + (marked ? "x-waybeam: 1\r\n" : "") + "\r\n" + body;
+    const std::string q = (target == "/live" ? "GET " : "POST ") + target + " HTTP/1.1\r\nHost: " + host + "\r\n" + (marked ? "x-waybeam: 1\r\n" : "") + "\r\n" + body;
     (void)!write(s, q.data(), q.size());
     char b[2048];
     for (ssize_t n; (n = read(s, b, sizeof b)) > 0;) r.append(b, size_t(n));
@@ -402,6 +402,9 @@ static void camera_run(const char* dir, const std::string& psk) {
   CHECK(wait_for(1000, [&] { return g_power == -10; }));
   CHECK(post(port, "/txpwr?qdb=-9").substr(0, 3) == "403" && post(port, "/txpwr?qdb=-9&trial_s=5").substr(0, 3) == "403");
   CHECK(post(port, "/txpwr?qdb=-40") == "200 -40\n" && wait_for(1000, [&] { return g_power == -10; }));  // still lost
+  CHECK(wait_for(1000, [&] { return post(port, "/live").find("\"txm\":-10,\"txl\":1") != std::string::npos; }));
+  CHECK(post(port, "/txpwr?qdb=-20&trial_s=5") == "200 -20\n" && wait_for(1000, [&] { return g_power == -10; }));  // no trial without a link
+  CHECK(post(port, "/txpwr?qdb=-20&keep=1").substr(0, 3) == "409");
   CHECK(post(port, "/txpwr?max=none") == "200 none\n" && wait_for(1000, [&] { return g_power == -40; }));
   CHECK(post(port, "/txpwr?qdb=-4") == "200 -4\n");
   // A jump that takes the link down does not end a lower power's trial.
@@ -417,7 +420,28 @@ static void camera_run(const char* dir, const std::string& psk) {
   stop = true;
   cam.join();
   CHECK(rc == 0);
-  close(helper), close(stmt);
+
+  // D52: from the start, before any link, and with its port taken. The link holding 30 s is set_test's.
+  const int taken = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  sockaddr_in sa{};
+  sa.sin_family = AF_INET;
+  socklen_t sl = sizeof sa;
+  CHECK(!bind(taken, reinterpret_cast<const sockaddr*>(&sa), sl) && !listen(taken, 1) && !getsockname(taken, reinterpret_cast<sockaddr*>(&sa), &sl));
+  for (const uint16_t p : {ntohs(sa.sin_port), uint16_t(0)}) {
+    std::vector<std::string> b = {"now_link", "--role", "0", "--state", dir, "--psk", psk, "--adapter", "0bda:f72b", "--link-id", "5743",
+                                  "--txpwr-qdb", "-48", "--txpwr-max-qdb", "-10", "--http-port", std::to_string(p)};
+    std::vector<char*> bv;
+    for (std::string& s : b) bv.push_back(s.data());
+    stop = false, g_power = 1;
+    std::thread again([&] { rc = now_link_run(int(bv.size()), bv.data(), stop); });
+    CHECK(wait_for(2000, [&] { return g_power == -10; }));
+    ms_sleep(300);
+    CHECK(g_power == -10);
+    stop = true;
+    again.join();
+    CHECK(rc == 0);
+  }
+  close(taken), close(helper), close(stmt);
 }
 
 int main(int argc, char**) {
