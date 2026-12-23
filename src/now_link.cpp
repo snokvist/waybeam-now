@@ -53,6 +53,7 @@
 #include "health_http.h"
 #include "now/now_link.h"
 #include "auto_rule.h"
+#include "capabilities.h"
 #include "jump.h"
 #include "line_out.h"
 #include "scan.h"
@@ -89,6 +90,7 @@ struct Opts {
   unsigned tx_report = 8;  // a TX report on every Nth frame; 0: none (ARCHITECTURE §8, D25)
   unsigned retry = RadioCfg{}.retry_limit;  // the chip's retry limit (D33)
   int aifs_us = -1, cw = -1, fast_edca = -1;  // D47: -1 = the chip's own; a camera's are filled in parse()
+  int range_km = 0;         // D47: a ground's range, as its AIFS unless --aifs is given; 0 = none
   bool access_asked = false;   // one of the three given: refused on a chip that does not apply them
   bool shared_channel = false; // D47: a camera keeps the chip's own access
   bool stbc = true;        // D26; --no-stbc for a board with a bad second TX chain
@@ -138,6 +140,7 @@ std::optional<int> parse_qdb(const std::string& s) {
 void usage() {
   std::fprintf(stderr,
                "usage: now_link --adapter VID:PID[@BUS-PORT]|fd:N --role 0|1 [options]\n"
+               "       now_link --capabilities   the adapters, channels and modes as JSON, and exit\n"
                "  fd:N                 an open usbfs fd (Android's UsbManager): no discovery, no reset (D38)\n"
                "  --link-id HEX        16-bit link id while the state directory has none (default: the\n"
                "                       camera draws one and keeps it, D30; the ground uses 5742)\n"
@@ -170,6 +173,9 @@ void usage() {
                "                       range, and no more than 220 (a stock camera waits 250 itself; a\n"
                "                       stock RTL8812EU camera loses receipts from about 110). An MT7612U's own is 34;\n"
                "                       it takes whole slots, rounded up, and 151 at most\n"
+               "  --range-km N         D47, ground only: that --aifs for a range of N km, 0..20 (0: the chip's\n"
+               "                       own); --aifs, when given, wins. An MT7612U stops at 15; refused on an\n"
+               "                       RTL8812AU, as --aifs is\n"
                "  --cw N               D47, camera only: its contention window in slots, 0, 1, 3, 7 .. 1023\n"
                "                       (default 0: no backoff; the chip's own: 15)\n"
                "  --fast-edca N        D47, camera only: the chip waits about 250 µs before it contends\n"
@@ -234,6 +240,12 @@ bool parse(int argc, char** argv, Opts* o) {
       (cw ? o->cw : a == "--aifs" ? o->aifs_us : o->fast_edca) = int(n);
       o->access_asked = true;
     }
+    else if (a == "--range-km" && (v = val())) {
+      char* end = nullptr;
+      const long n = std::strtol(v, &end, 10);
+      if (end == v || *end || n < 0 || n > kRangeKmMax) return false;
+      o->range_km = int(n);
+    }
     else if (a == "--shared-channel") o->shared_channel = true;
     else if (a == "--psk" && (v = val())) o->psk = v;
     else if (a == "--tun") o->tun = true;
@@ -262,6 +274,10 @@ bool parse(int argc, char** argv, Opts* o) {
   if (o->role == 0) o->statement_out.push_back(NOW_STATEMENT_SOCKET);  // the last one
   if (o->role == 1 && (o->cw >= 0 || o->fast_edca >= 0)) {
     std::fprintf(stderr, "--cw/--fast-edca are the camera's (--role 0): a ground set alike collides with it (D47)\n");
+    return false;
+  }
+  if (o->role == 0 && o->range_km) {
+    std::fprintf(stderr, "--range-km is the ground's (--role 1): the camera leads it (D47)\n");
     return false;
   }
   // D47: a camera takes the air at once, each value unless given: no wait at a
@@ -405,7 +421,14 @@ const char* resolve_state(Opts* o, bool* saved, Logger& lg) {
 
 volatile std::sig_atomic_t now_link_receipts_off = 0;
 
+std::string now_link_capabilities() { return capabilities_json(); }
+
 int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
+  if (argc == 2 && !std::strcmp(argv[1], "--capabilities")) {
+    std::printf("%s\n", capabilities_json().c_str());
+    std::fflush(stdout);
+    return 0;
+  }
   Opts o;
   if (!parse(argc, argv, &o)) {
     usage();
@@ -415,6 +438,12 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   if (!parse_adapter_spec(o.adapter, &spec) || (!o.ear.empty() && !parse_adapter_spec(o.ear, &ear_spec))) {
     std::fprintf(stderr, "bad --adapter or --ear\n");
     return 64;
+  }
+  // Not with --mute: it sends nothing, so an app may pass its saved range on every start.
+  if (o.range_km && o.aifs_us < 0 && !o.mute) {  // D47: asked for, so a chip that does not apply it is refused
+    o.aifs_us = range_aifs_us(o.range_km);
+    if (const KnownAdapter* k = known_adapter(spec.vid, spec.pid); k && k->aifs_max_us) o.aifs_us = std::min(o.aifs_us, k->aifs_max_us);
+    o.access_asked = true;
   }
   if (!o.ear.empty() && (spec.fd >= 0) != (ear_spec.fd >= 0)) {
     std::fprintf(stderr, "--adapter and --ear are both fd:N or both VID:PID (D38)\n");
@@ -557,11 +586,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   HealthHttp http;
   // The channels a scan steps through and a jump may go to, for the page (kChannels).
   // And the modes' caps a /mode may ask for (kModes, D39).
-  std::string chs = "\"chs\":[";
-  for (size_t k = 0; k < kNumChannels; k++) chs += (k ? "," : "") + std::to_string(kChannels[k]);
-  chs += "],\"caps\":[";
-  for (uint8_t k = 0; k < kNumModes; k++) chs += (k ? "," : "") + mode_json(k);
-  chs += "]";
+  const std::string chs = "\"chs\":" + channels_json() + ",\"caps\":" + modes_json();
   http.publish_scan("{\"state\":\"idle\",\"hits\":[],\"fail\":[]," + chs + "}");
   http.on_post([&](const std::string& t, bool loopback) -> HttpReply {
     auto arg = [&t](const char* k) {

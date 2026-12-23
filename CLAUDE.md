@@ -42,6 +42,8 @@ Design history before this repo: waybeam-p2p PR #23.
   camera's mode, the `cap` file);
   `src/auto_rule.h` is the auto mode's rule without the radio (D46: the
   camera's rung from its receipts, set on the link from outside the core);
+  `src/capabilities.h` is what an app may offer (the adapters, channels and
+  modes, `now_link --capabilities`) and the range rule (D47);
   `src/scan.h` is the ground's scan without the radio (D31: the dwell
   schedule, the settle window, one row per camera); `src/jump.h` is the
   synced jump without the radio (D32: arming, commit or revert).

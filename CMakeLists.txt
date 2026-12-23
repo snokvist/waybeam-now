@@ -140,6 +140,11 @@ add_executable(state_test tests/state_test.cpp src/state.cpp)
 target_link_libraries(state_test PRIVATE now_core)  # state.cpp: the modes (now/link.h)
 add_test(NAME state COMMAND state_test)
 set_tests_properties(state PROPERTIES LABELS now)
+# What `now_link --capabilities` says, and the range rule (D47).
+add_executable(capabilities_test tests/capabilities_test.cpp src/state.cpp)
+target_link_libraries(capabilities_test PRIVATE now_core)
+add_test(NAME capabilities COMMAND capabilities_test)
+set_tests_properties(capabilities PROPERTIES LABELS now)
 # The synced jump's state machine (D32), without the radio.
 add_executable(jump_test tests/jump_test.cpp)
 target_include_directories(jump_test PRIVATE include)

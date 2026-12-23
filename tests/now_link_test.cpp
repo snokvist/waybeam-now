@@ -155,6 +155,16 @@ int main() {
   for (const char* v : {"128", "-1", "x"}) CHECK(refused({"--role", "0", "--fast-edca", v}));
   CHECK(!refused({"--role", "1", "--aifs", "148"}));
   CHECK(!refused({"--role", "1", "--aifs", "255"}));
+  // The same as a range in km: a ground's, 0..20.
+  for (const char* v : {"21", "-1", "15km", ""}) CHECK(refused({"--role", "1", "--range-km", v}));
+  CHECK(refused({"--role", "0", "--range-km", "15"}));
+  for (const char* v : {"0", "15", "20"}) CHECK(!refused({"--role", "1", "--range-km", v}));
+  CHECK(!refused({"--role", "1", "--range-km", "15", "--aifs", "43"}));
+  // --capabilities stands alone and needs no adapter.
+  const char* caps[] = {"now_link", "--capabilities"};
+  CHECK(now_link_run(2, const_cast<char**>(caps), stop) == 0);
+  CHECK(now_link_capabilities().starts_with("{\"features\":["));
+  CHECK(refused({"--role", "1", "--capabilities"}));
   CHECK(!refused({"--role", "0", "--aifs", "0", "--cw", "0", "--fast-edca", "0"}));
   CHECK(!refused({"--role", "0", "--aifs", "16", "--cw", "1023", "--fast-edca", "127"}));
   CHECK(!refused({"--role", "0", "--shared-channel"}));
