@@ -68,10 +68,19 @@ int main() {
     CHECK(rates_json(a, a).empty());
   }
   // View only: another ground first, then another key. Our own epoch is not another ground.
-  auto why = [](uint8_t ago, uint32_t holds, KeyMatch km) { return std::string(view_only_why(ago, holds, 33, km)); };
+  auto why = [](uint8_t ago, uint32_t holds, KeyMatch km) { return std::string(view_only_why(holds_other_ground(ago, holds, 33), km)); };
   CHECK(why(0, 22, KeyMatch::Ours) == "other_ground" && why(40, 22, KeyMatch::Other) == "other_ground");
   CHECK(why(41, 22, KeyMatch::Ours) == "none" && why(255, 0, KeyMatch::None) == "none" && why(255, 0, KeyMatch::Unknown) == "none");
   CHECK(why(255, 0, KeyMatch::Other) == "other_key" && why(0, 33, KeyMatch::Other) == "other_key");
   CHECK(why(0, 33, KeyMatch::Ours) == "none");
+  {  // held through a camera's receipts that name only us, then let go
+    OtherGround o;
+    CHECK(!o.now(1000000));
+    o.on_receipt(1000000, 0, 33, 33), o.on_receipt(1000000, 41, 22, 33);
+    CHECK(!o.now(1000000));
+    o.on_receipt(2000000, 0, 22, 33);
+    for (uint64_t t = 2025000; t < 9000000; t += 25000) o.on_receipt(t, 0, 33, 33);
+    CHECK(o.now(2000000) && o.now(6999999) && !o.now(7000000));
+  }
   return check_done("ground_report");
 }

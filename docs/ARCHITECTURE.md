@@ -503,8 +503,13 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
     within 1 s, `heard_ago` 40 or less, and the epoch it holds is not this
     run's), `other_key` (D34) or `none`. **A missing key is not `none`:** on
     `/live` it means no receipt in the last second, elsewhere an older
-    `now_link`. `other_ground` on `/live` holds for a second. A ground that
-    restarts can say it about its own last run for about a second.
+    `now_link`. `other_ground` on `/live` holds for 5 s, since a camera that
+    hears two grounds can seem to hear only one for a while (BENCH
+    2026-12-23). A ground that restarts can say it about its own last run
+    for up to 6 s.
+  - **`none` is what the camera hears now, not leave to transmit.** A linked
+    ground in a fade gives it too, so an app never starts transmitting on it
+    without the user.
 - **The synced jump** (D32) is `POST /jump?channel=N` on the ground's
   health page (the Cameras panel's "Move the link"). It needs the link up
   with the key on both ends; `/live` shows `jp` (`idle`, `armed`, `trial`),

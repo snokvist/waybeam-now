@@ -81,14 +81,32 @@ class LiveRates {
   std::deque<LiveTotals> w_;
 };
 
-// Why a ground should not transmit to a camera, from one of the camera's
-// receipts: "other_ground" (it hears one, heard_ago within the limit the link
-// itself uses, WIRE §8, and the epoch it holds is not `own_epoch`, this run's),
+// Why a ground should not transmit to a camera, from the camera's receipts:
+// "other_ground" (it hears one, heard_ago within the limit the link itself
+// uses, WIRE §8, and the epoch it holds is not `own_epoch`, this run's),
 // "other_key" (D34), or "none". An app must read a missing answer as not
-// known, never as "none".
-inline const char* view_only_why(uint8_t heard_ago, uint32_t peer_epoch, uint32_t own_epoch, KeyMatch km) {
-  if (heard_ago <= Sender::kHeardAgoMax && peer_epoch != own_epoch) return "other_ground";
-  return km == KeyMatch::Other ? "other_key" : "none";
+// known, never as "none"; and "none" is only what the camera hears now, so a
+// linked ground in a fade gives it too.
+inline bool holds_other_ground(uint8_t heard_ago, uint32_t peer_epoch, uint32_t own_epoch) {
+  return heard_ago <= Sender::kHeardAgoMax && peer_epoch != own_epoch;
 }
+inline const char* view_only_why(bool other_ground, KeyMatch km) {
+  return other_ground ? "other_ground" : km == KeyMatch::Other ? "other_key" : "none";
+}
+
+// other_ground, held. A camera that hears two grounds holds the one it heard
+// last, and its receipts can stay in step with one of them: 1.9 s at most in
+// 76 s with two RTL8812BUs (BENCH 2026-12-23).
+class OtherGround {
+ public:
+  static constexpr uint64_t kHoldUs = 5000000;
+  void on_receipt(uint64_t t_us, uint8_t heard_ago, uint32_t peer_epoch, uint32_t own_epoch) {
+    if (holds_other_ground(heard_ago, peer_epoch, own_epoch)) until_ = t_us + kHoldUs;
+  }
+  bool now(uint64_t t_us) const { return t_us < until_; }
+
+ private:
+  uint64_t until_ = 0;
+};
 
 }  // namespace now
