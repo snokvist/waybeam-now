@@ -57,6 +57,8 @@ Design history before this repo: waybeam-p2p PR #23.
 - `include/now/fec.h` and `src/fec.cpp` are the ground's venc FEC filter
   (D3, coordination `protocols/venc-fec.md`); `src/rlc.cpp` is its RS codec,
   copied from waybeam-link (`now_fec`, outside the core).
+- `include/now/h265_depay.h` and `src/h265_depay.cpp` (`now_h265`) turn RTP
+  H.265 into access units, for ground apps; `now_link` does not use them.
 - `src/now_bench.cpp` is the bench tool (cells 1/2; `--retry` and
   `--lifetime-us` for the D21 sweep, `--lifetime-us 0` for the stock chip).
 - `tests/` holds the headless unit tests, labelled `now`.

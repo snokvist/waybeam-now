@@ -1,0 +1,9 @@
+# Passphrase to link key (docs/DISTRIBUTION.md, Link key), for every app that
+# makes one: the key, one space, then the phrase to the end of the line, its
+# own spaces included.
+02f0b2000327f2c825924c60d1795b1a correct horse battery
+7555580ad686728c72471e64b50d665d 8 chars!
+2df21731e1a38cf6da73eff477b90484  Phrase1 
+d9ad6bff135c59de7c157e4f9efd1410 phrase1!
+14c36a915f2e607106a82183fbdcd5d3 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+8bcf2980d0fce9a633a48f4a09b882c2  "'\$`%&=+;|<>~!*#{}

@@ -6,8 +6,8 @@ command -v node > /dev/null || { echo "skip: no node"; exit 77; }
 PAGE=$(cd "$(dirname "$0")/.." && pwd)/packaging/www/dashboard.html
 # The documented one-liner, for one phrase, ties the formula to the docs.
 want=$(printf 'waybeam-now:%s' 'correct horse battery' | sha256sum | cut -c1-32)
-node - "$PAGE" "$want" <<'JS'
-const [page, want] = process.argv.slice(2);
+node - "$PAGE" "$want" "$(dirname "$0")/data/phrase_keys.txt" <<'JS'
+const [page, want, keys] = process.argv.slice(2);
 const src = require("fs").readFileSync(page, "utf8");
 eval(src.match(/function sha256hex[\s\S]*?\n}\n/)[0]);
 eval(src.match(/const phraseKey = .*/)[0].replace("const phraseKey", "globalThis.phraseKey"));
@@ -15,6 +15,10 @@ const ref = p => require("crypto").createHash("sha256").update(`waybeam-now:${p}
 let fail = 0, n = 0;
 const check = (p, ok) => { n++; if (!ok) { fail++; console.log("FAIL", JSON.stringify(p)); } };
 check("correct horse battery", phraseKey("correct horse battery") === want);
+// The values every app checks its own version against.
+const rows = require("fs").readFileSync(keys, "utf8").split("\n").filter(l => l && l[0] !== "#");
+check("phrase_keys.txt", rows.length === 6);
+for (const l of rows) check(l, phraseKey(l.slice(33)) === l.slice(0, 32));
 const odd = " \"'\\$`%&=+;|<>~!*#{}";
 for (let len = 8; len <= 63; len++)
   for (let t = 0; t < 4; t++) {
