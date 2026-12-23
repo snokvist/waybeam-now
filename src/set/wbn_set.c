@@ -201,15 +201,22 @@ int main(int argc, char** argv) {
     if (C.pid && cgi_poll()) {
       int j;
       if (!C.post) {
-        if (take_state()) known = 1;
+        const int got = take_state();
+        if (got) known = 1;
+        else {  // not known, and asked again on the next tick
+          S.txpwr_saved = S.card = S.rec_boot = kSetUnknown;
+          S.fec[0] = 0, fec_own = 0, seen = 0;
+        }
         read_live(&j), read_venc();
         if (!refresh) {  // else the values are older than the request: the next GET
           if (done) answer(done, "ok", "");
-          else if (trial_over) answer(trial_over, S.txpwr_saved == trial_qdb ? "ok" : "back", "");  // ok: the page saved it
-          done = trial_over = 0;
+          else if (trial_over && got) answer(trial_over, S.txpwr_saved == trial_qdb ? "ok" : "back", "");  // ok: the page saved it
+          if (done || got) trial_over = 0;
+          done = 0;
         }
       } else {
         const int ok = strstr(C.out, "\"ok\":true") != NULL;
+        usleep(100000);  // now_link renews /live every 50 ms or so: not the one from before the request
         read_live(&j);
         if (!ok) {
           const char* m = set_json(C.out, "msg");
@@ -250,7 +257,7 @@ int main(int argc, char** argv) {
       int qdb = 0, j;
       const set_kind k = set_form(held, form, sizeof form, &qdb);
       const int n = held_n;
-      held_n = 0;
+      held_n = trial_over = 0;  // an ended trial's answer would hide this one's
       read_live(&j);
       if (k == kSetBad) answer(n, "refused", "bad");
       else if (j) answer(n, "refused", "moving");

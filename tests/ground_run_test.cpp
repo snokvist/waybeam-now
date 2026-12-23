@@ -39,7 +39,7 @@ static std::atomic<bool> g_alone{false};    // no other ground: the camera hears
 static std::atomic<uint8_t> g_cam_key{0};   // xored into the camera's key: not 0, another key
 static std::atomic<bool> g_camera{false};     // now_link is the camera
 static std::atomic<bool> g_settings{false};  // the camera says a SETTINGS every 100 ms
-static std::atomic<int> g_power{0}, g_power_sets{0}, g_power_refuse{0};  // refuse: the next so many, as a chip does: 0
+static std::atomic<int> g_power{0}, g_power_sets{0}, g_power_skip{0}, g_power_refuse{0};  // after skip writes, refuse: the next so many, as a chip does: 0
 static std::atomic<bool> g_jump{false};  // the ground announces a jump now
 static std::atomic<bool> g_power_block{false};  // a power write waits
 static std::mutex g_text_mu;
@@ -186,7 +186,8 @@ bool Adapter::be_access() const { return true; }
 std::optional<int> Adapter::set_txpwr_qdb(int qdb) {
   g_power_sets++;
   while (g_power_block) std::this_thread::sleep_for(std::chrono::milliseconds(5));  // behind a stuck send
-  if (g_power_refuse > 0) return g_power_refuse--, 0;
+  if (g_power_skip > 0) g_power_skip--;
+  else if (g_power_refuse > 0) return g_power_refuse--, qdb ? std::optional<int>(0) : std::nullopt;
   return g_power = qdb, qdb;
 }
 int Adapter::txpwr_qdb() const { return g_power; }
@@ -374,6 +375,12 @@ static void camera_run(const char* dir, const std::string& psk) {
   CHECK(wait_for(3500, [&] { return g_power == -4; }) && g_power_refuse == 0);
   g_power_refuse = 1;
   CHECK(post(port, "/txpwr?qdb=-40&trial_s=5").substr(0, 3) == "503" && g_power == -4);  // no way back, no trial
+  // Back to 0, the chip's own power, refused: that is no 0 taken.
+  CHECK(post(port, "/txpwr?qdb=0") == "200 0\n");
+  g_power_skip = 1, g_power_refuse = 2;  // the trial's own write, then the way back: at once, the link is down
+  CHECK(post(port, "/txpwr?qdb=-40&trial_s=2") == "200 -40\n");
+  CHECK(wait_for(3500, [&] { return g_power == 0; }) && g_power_refuse == 0);
+  CHECK(post(port, "/txpwr?qdb=-4") == "200 -4\n");
   // The way back stuck behind a send: the main loop runs on, so its watchdog can see it.
   CHECK(post(port, "/txpwr?qdb=0&trial_s=1") == "200 0\n");
   g_power_block = true;

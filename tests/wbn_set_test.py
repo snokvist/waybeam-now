@@ -27,6 +27,9 @@ def check(what, ok):
     fail |= not ok
 
 
+snap = {"t": 0.0, "s": ""}  # /live from before the last POST, for as long as now_link may still show it
+
+
 class Now(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -39,10 +42,14 @@ class Now(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if link["trial"] and time.time() >= link["trial"][1]:
             link["power"], link["trial"] = link["trial"][0], None
-        self.answer('{"t":1,"up":true,"jp":"%s","txq":%d%s}' % (link["jp"], link["power"], ',"txt":%d' % link["asked"] if link["trial"] else ""))
+        self.answer(snap["s"] if time.time() - snap["t"] < 0.07 else self.live())
+
+    def live(self):
+        return ('{"t":1,"up":true,"jp":"%s","txq":%d%s}' % (link["jp"], link["power"], ',"txt":%d' % link["asked"] if link["trial"] else ""))
 
     def do_POST(self):
         asked.append(self.path)
+        snap["s"], snap["t"] = self.live(), time.time()
         q = dict(urllib.parse.parse_qsl(self.path.partition("?")[2]))
         if not link["up"]:
             return self.answer("no\n", 503)
@@ -60,6 +67,12 @@ class Now(http.server.BaseHTTPRequestHandler):
 
 
 class Venc(Now):
+    def handle_one_request(self):
+        try:
+            super().handle_one_request()
+        except BrokenPipeError:
+            pass  # wbn_set waits 0.5 s
+
     def do_GET(self):
         time.sleep(venc["delay"])
         if "set?" in self.path and venc["busy"]:
@@ -82,6 +95,7 @@ root = tempfile.mkdtemp()
 etc = root + "/etc/waybeam-now"
 for d in (etc, root + "/proc", root + "/dev", root + "/tmp"):
     os.makedirs(d)
+shutil.copy(PKG + "/www/cgi-bin/settings", root + "/cgi")
 for c in ("now_link.conf", "wbn_venc.conf"):
     shutil.copy(PKG + "/" + c, etc)
 open(root + "/proc/mounts", "w").close()
@@ -98,7 +112,7 @@ out.bind("\0" + tag[1:] + "-out")
 
 def start():
     return subprocess.Popen([sys.argv[1], "--in", tag + "-in", "--out", tag + "-out", "--live", "127.0.0.1:%d" % np, "--venc", "127.0.0.1:%d" % vp,
-                             "--cgi", PKG + "/www/cgi-bin/settings", "--etc", etc], env=dict(os.environ, ROOT=root, WGET=wget))
+                             "--cgi", root + "/cgi", "--etc", etc], env=dict(os.environ, ROOT=root, WGET=wget))
 
 
 last = {}
@@ -143,7 +157,7 @@ p = start()
 try:
     check("says what is set, unasked", wait(txpwr_qdb=-48, txpwr_saved=-48, fec="auto", rec=0, card=0, rec_boot=0, n=None, trial=None))
     k = ask("txpwr_qdb=-60")
-    check("a lower power: on trial, not saved", wait(n=k, st="trying", trial=-60, txpwr_qdb=-60, txpwr_saved=-48) and conf("now_link.conf", "TXPWR_QDB") == "-48")
+    check("a lower power: on trial, not saved, and at once shown so", wait(n=k, st="trying") and last["trial"] == last["txpwr_qdb"] == "-60" and last["txpwr_saved"] == "-48" and conf("now_link.conf", "TXPWR_QDB") == "-48")
     check("now_link holds the way back", asked[-1] == "/txpwr?qdb=-60&trial_s=20")
     b = ask("fec=off")
     check("another setting during it: refused", wait(n=b, st="refused", why="trial", trial=-60))
@@ -238,6 +252,16 @@ try:
     k = ask("fec=auto")
     check("FEC auto", wait(n=k, st="ok", fec="auto") and conf("wbn_venc.conf", "FEC") == "auto")
 
+    # The CGI's GET failing once after a request: what is not known is left out, then asked again.
+    os.rename(root + "/cgi", root + "/cgi.real")
+    with open(root + "/cgi", "w") as f:
+        f.write('[ "$REQUEST_METHOD" = POST ] && exec sh %s/cgi.real; mv %s/cgi.real %s/cgi; echo broken\n' % (root, root, root))
+    k = ask("rec_boot=0")
+    check("no state after a request: its value is left out", wait(n=k, st="ok", rec_boot=None))
+    check("...and asked again", wait(8, n=k, rec_boot=0))
+    ask("rec_boot=1")
+    wait(st="ok", rec_boot=1)
+
     before = open(etc + "/now_link.conf").read() + open(etc + "/wbn_venc.conf").read()
     for bad in ("rec=2", "txpwr_qdb=5", "key=00", "txpwr_qdb=-40&action=key", "x", "", "fec=auto;reboot"):
         k = ask(bad)
@@ -246,7 +270,9 @@ try:
     check("nothing written", before == open(etc + "/now_link.conf").read() + open(etc + "/wbn_venc.conf").read())
 
     venc["delay"] = 1.2
-    a, b = ask("rec=1"), ask("rec_boot=0")
+    a = ask("rec=1")
+    wait(n=a, st="applying")
+    b = ask("rec_boot=0")
     check("a second request meanwhile: refused", wait(n=b, st="refused", why="busy"))
     check("the first one still answered", wait(n=a, st="ok", rec_boot=1))
     venc["delay"] = 0

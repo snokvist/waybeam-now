@@ -238,9 +238,18 @@ struct Adapter::Impl {
 
   std::mutex tx_mu;  // send_packet + control plane
   // D19/D43: the TX power offset, under tx_mu; the applied qdB.
-  int apply_txpwr(int qdb) {
+  // devourer answers 0 to a refusal too. For another power than 0 that is
+  // plain; for 0 itself the chip's own state says it (nullopt: refused).
+  std::optional<int> apply_txpwr(int qdb) {
     const int applied = dev->SetTxPowerOffsetQdb(qdb);
-    if (applied || !qdb) txpwr_qdb = applied;  // 0 for another: refused, the chip keeps what it has
+    if (!applied && !qdb) {
+      const devourer::TxPowerState s = dev->GetTxPowerState();
+      if (s.valid && s.offset_qdb) {
+        logger->error("now: TX power offset 0 refused, still {} qdB", s.offset_qdb);
+        return std::nullopt;
+      }
+    }
+    if (applied || !qdb) txpwr_qdb = applied;  // else refused: the chip keeps what it has
     logger->info("now: TX power offset {} qdB requested, {} qdB applied", qdb, applied);
     return applied;
   }

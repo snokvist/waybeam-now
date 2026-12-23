@@ -181,7 +181,8 @@ class Adapter {
   bool be_access() const;  // RadioCfg's aifs_us, cw and fast_edca are in effect (D47)
   // D43: the TX power offset (D19) now, in qdB vs the chip default: the
   // applied qdB (devourer quantizes and clamps; 0 where unsupported or
-  // refused), or nullopt when the radio is not up or the call failed.
+  // refused), or nullopt when the radio is not up, the call failed or a 0 was
+  // refused.
   std::optional<int> set_txpwr_qdb(int qdb);
   // The offset the chip last took (0: its own power). Never waits.
   int txpwr_qdb() const;
