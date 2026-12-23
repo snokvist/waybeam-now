@@ -111,7 +111,11 @@ int main() {
     }
     r.feed({p});
     CHECK(r.out.size() == 1);
-    CHECK(r.out[0].data == annexb({idr[0], idr[1], idr[2]}));
+    CHECK(r.out[0].data == annexb({idr[0], idr[1], idr[2]}) && !r.out[0].damaged);
+    p.push_back(0);  // cut inside the next unit's size: what followed is lost
+    p[3]++;          // the next sequence number
+    r.feed({p});
+    CHECK(r.out.size() == 2 && r.out[1].damaged && r.d.stats().bad == 1);
   }
   {  // a loss at an AU boundary (the next AU's head) damages the next AU
     Rig r;

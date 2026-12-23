@@ -67,7 +67,7 @@ bool H265Depay::depayload(const uint8_t* p, size_t n) {
       append(p + off, sz);
       off += sz;
     }
-    return true;
+    return off == n;  // a byte left over: cut short
   }
   if (type == kFuType) {
     if (n < 3) return false;
