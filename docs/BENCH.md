@@ -2918,3 +2918,42 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - New 1 logged two failed register reads (`LIBUSB_ERROR_PIPE`) and one skipped DIG tick on `@8-1`; the old runs here logged none. The same adapter logged 18 of them on an earlier tree (above).
   - The access settings and the ACK rates (D47, D48) were not set in these runs.
 - **Verdict:** no difference between the trees on this pair: 2 frames lost of 30013 on the old, 2 of 30018 on the new. Still open: a camera.
+
+### 2026-12-23 a view-only ground (`--mute`): silent, and what it reports (RTL8812BU → RTL8812BU; CV610 .142 RTL8733BU → two RTL8812BU)
+
+- **Why:** `--mute` becomes a supported view-only ground. By reading, a muted ground's link rose when another ground was linked, and it could then send.
+- **Setup:** `now_link` both ends, `0bda:b812@2-1` (camera) and `0bda:b812@8-1` (ground), channel 36, 8 Mbit/s mode, −40 qdB, 1400 B at 500/s (trial 3: 300/s), near field (RSSI −31 to −34 dBm), arms of 10 to 40 s, one run each. Two adapters only in trials 1 to 6, so no real second ground there: in trials 2 to 5 the camera was a scratch build that always says it hears a ground, from trial 3 also held its link up, and in 4 and 5 tagged its control for another ground (`fake-camera.patch` beside the logs).
+- **Results:**
+
+  | Trial | Before | After |
+  |---|---|---|
+  | 2: muted, control fed in, `/mode` and `/jump` posted: frames the camera heard | 1021, and it obeyed both | 0 in 32 s, both 409 |
+  | 5: muted, camera at `--retry 1` (not its default 7), sends 50 control/s for another ground: "lost" a second | 50 to 53, `degraded` | 0 or 1, `good` |
+  | 4: as 5 with the camera's default 7 retries and no ACK: "lost" a second | 58 to 65 | 15 to 27, `degraded` |
+
+  - Trial 3, does a muted chip ACK: 6.86 airings a report muted, 1.01 with a normal ground, 6.83 muted again after that one was killed (SIGKILL). None is left armed.
+  - Trial 6, the final build with an unmodified camera: the camera's heard count stood still for the 29 s after the normal ground's last frames, a scan by the muted ground included; `per_s.received` 499 on both.
+  - **Trial 7, a real second ground** (the CV610 on its installed release, live venc video, channel 140, −12 qdB; `@2-1` linked, `@8-1` view only, no key on either): over 20 s both delivered 1000 access units (50.1/s, 14.7 Mbit/s, rung 5), 0 damaged, by `now_h265`. The view-only ground lost 41 frames in 31 s, 0 to 8 a second of about 815 (27 packets rebuilt, 1 FEC block failed, outside the 20 s), said `good` in all 31 s and `other_ground`; the linked one lost 0.
+  - **Trial 8, the same with this build on the CV610 and one key on all three** (channel 36; 100 control/s fed to the view-only ground, `/mode` and `/jump` posted). Now: 0 control at the camera, both 409, and the camera heard 37 to 41 frames a second, the linked ground's 40 receipts alone. Before: 791 control delivered, the mode set, the camera moved to channel 40, and **the linked ground lost its link for the rest of the run** (10 s of the camera's log, 25 s of its own).
+  - **Trial 9, trial 7 with every end at its lowest power** (−127 qdB asked; the RTL8812BU applies −126): over the whole runs the view-only ground at −49 dBm lost 0.25 % (64 of 25 492, 49 packets rebuilt) against 0.16 % (41 of 25 286, 27 rebuilt) at −35 dBm; the linked one 0 in both, at −52 and −37 dBm. Both delivered 1000 access units, 0 damaged. So nothing here points to an overloaded receiver at −35 dBm.
+  - Trial 1, `--range-km 10`: the `up` line says AIFS 113. `per_s` recomputed from the pushed totals: 719 snapshots, 0 differences, on the build of that hour; `lost`, `fec_pct` and the stall rule changed after it (rechecked under "before the merge", below).
+- **Raw logs:** `bench/logs/2026-12-23-view-only/`.
+- **Counterpart:**
+  - **One ground chip, one camera board,** near field, one run an arm; trials 1 to 8 were not at the lowest power (grounds −40, the camera −12). devourer notes that an RTL8733BU and an MT7612U answer frames to their own factory address with nothing armed; not tested here.
+  - Trial 4's remaining loss is taken to be real: 91 % of the reported frames expired in the camera's chip there and none in trial 5.
+  - The muted ground still said `degraded` in 2 of 15 seconds outside the scan in trial 6 (`rx_lost`, over 1 %): blind video is sent once, so near the 1 % line the verdict moves.
+  - Silence was counted by the camera's receiver. Nothing listened for energy that is not a frame.
+- **Verdict:** a muted RTL8812BU ground sends no frame the camera can hear, and before this change it did. Beside a real linked ground on a CV610 it changed nothing for the pilot. Still open: the other ground chips, and range.
+
+### 2026-12-23 before the merge: the capabilities to view-only stack against main, two grounds at once, and a flight's changes (CV610 .142 RTL8733BU → two RTL8812BU)
+
+- **Setup:** live venc video, near field, every end at its lowest power (−127 qdB asked, −126 on the RTL8812BU; RSSI −48 to −52 dBm). Trials 10 to 13: the camera on its installed release, channel 140, no key at the grounds. Trial 14: this build on the camera, channel 36.
+- **Trial 10, an ordinary ground, main (`ba40045`) against the stack,** order main, new, new, main, 16 s an arm: 0 of about 10 660 frames lost in each; the camera heard 642 to 664 receipts and lost 0 and 5 on main, 1 and 2 on the stack; video resent 46 and 86 of about 13 400 on main, 85 and 80 on the stack; CPU 0.82 to 0.86 s on both.
+- **Trials 12 and 13, two grounds that both transmit,** 76 s: with `other_ground` held for 1 s one ground fell back to `none` 17 times, up to 0.9 s, and the other never: the camera's receipts can name one ground only for 1.9 s. Held for 5 s: not once on either.
+- **Trial 14, 71 s of a view-only ground with another key,** fed 100 control/s, a jump and a mode posted (both 409): `other_ground` with the pilot up, `other_key` 4 to 5 s after it left, `other_ground` again when it returned; the camera restarted and no false loss was shown; the pilot's jump to channel 40 committed, and the view-only ground, left on 36, said `down`. The camera delivered no control from it and heard no frame in the 13 whole seconds without a pilot.
+- **`per_s` on the final code,** recomputed from the pushed totals of trials 13 and 14: 4375 snapshots, 0 differences, FEC at work in most; the largest `/live` 759 bytes.
+- **Raw logs:** `bench/logs/2026-12-23-premerge/`.
+- **Counterpart:**
+  - In trial 14 the view-only ground lost 0.86 % (372 of 43 417; 217 packets rebuilt, **22 FEC blocks failed**) and its verdict moved between `good` and `degraded` around the 1 % line. The loss is real: the camera resent about 2 % of its frames to the pilot there. A view-only ground has no ACK to ask for one again.
+  - One run an arm, near field, RTL8812BU grounds only. No range, no walk, and no other ground chip.
+  - An earlier run of trial 12 was void (a test harness posted scans to it) and is not used.

@@ -4,12 +4,14 @@
 // be view only. Both are reports (D2, D25): nothing in the link acts on them.
 // Pure: no clock, no I/O.
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <deque>
 #include <string>
 
 #include "now/health.h"
+#include "now/receiver.h"
 #include "now/sender.h"
 #include "now/wire.h"
 
@@ -79,6 +81,31 @@ class LiveRates {
 
  private:
   std::deque<LiveTotals> w_;
+};
+
+// A ground's `highest` and `unique` for its reports. The camera's control for
+// another ground (view only, or two that transmit) shares the video's counter, but it is tagged for that ground
+// (D29), so the receiver drops it uncounted (WIRE §7.6) and the next video
+// frame would show a gap that is no loss. Here each such counter is one frame
+// heard. For the report only: untagged, so anyone can forge one; a counter far
+// ahead is left out, or a single forged one would hide all loss after it.
+class HeardCount {
+ public:
+  static constexpr uint32_t kAheadMax = 2000;  // about 2 s of frames
+  void on_frame(const Verdict& v, const uint8_t* mpdu, size_t len, const Receiver& r) {
+    if (v.peer_restarted) top_ = 0, extra_ = 0;
+    if (v.drop != Drop::BadTag && v.drop != Drop::NoKey) return;
+    const auto f = view_mpdu(mpdu, len);
+    if (!f || (f->hdr.flags & kFlagRc) || f->hdr.counter <= highest(r) || f->hdr.counter - highest(r) > kAheadMax) return;  // RC counts apart; a resend; forged
+    top_ = f->hdr.counter;
+    extra_++;
+  }
+  uint32_t highest(const Receiver& r) const { return std::max(r.highest(), top_); }
+  uint64_t unique(const Receiver& r) const { return r.unique() + extra_; }
+
+ private:
+  uint32_t top_ = 0;
+  uint64_t extra_ = 0;
 };
 
 // Why a ground should not transmit to a camera, from the camera's receipts:

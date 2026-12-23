@@ -19,6 +19,8 @@ namespace now {
 
 struct HealthSample {
   bool link_up = false;
+  bool view_only = false;  // a ground that never transmits (--mute): judged by what it hears
+  uint64_t rcpt_n = 0;     // the peer's receipts heard, by the ear too
   // What this end sends (judged from the peer's receipts, WIRE §8):
   uint64_t delivered = 0, lost = 0;
   // The chip's TX reports, unicast only:
@@ -37,7 +39,7 @@ struct HealthSample {
 };
 
 enum HealthReason : uint32_t {
-  kHealthDown = 1u << 0,        // the peer does not hear this end (§5.5)
+  kHealthDown = 1u << 0,        // the peer does not hear this end (§5.5); view only: nothing heard from it
   kHealthTxLost = 1u << 1,      // the peer's receipts count lost frames (over kHealthLossPct)
   kHealthRetries = 1u << 2,     // more than kHealthAiringsMax attempts per frame
   kHealthChipDrops = 1u << 3,   // frames dropped in the chip: retry limit or lifetime
@@ -89,7 +91,10 @@ inline Health assess(const HealthSample& a, const HealthSample& b) {
   const uint64_t n = d(a.txr_n, b.txr_n);
   if (n) h.airings_per_frame = double(d(a.txr_airings, b.txr_airings)) / double(n);
 
-  if (!b.link_up) h.reasons |= kHealthDown;
+  // View only: no camera hears this end by design, so down is a second with no
+  // frame of its own, the ear's included.
+  const bool down = b.view_only ? b.rssi_n == a.rssi_n && b.rx_unique == a.rx_unique && b.rcpt_n == a.rcpt_n : !b.link_up;
+  if (down) h.reasons |= kHealthDown;
   auto lossy = [](uint64_t lost, uint64_t frames) { return lost * 100 > frames * kHealthLossPct; };
   if (lossy(h.tx_lost, h.tx_delivered + h.tx_lost)) h.reasons |= kHealthTxLost;
   if (h.airings_per_frame > kHealthAiringsMax) h.reasons |= kHealthRetries;
@@ -99,7 +104,7 @@ inline Health assess(const HealthSample& a, const HealthSample& b) {
   if (h.host_drops || backlog) h.reasons |= kHealthHostDrops;
   if (lossy(h.rx_lost, d(a.rx_highest, b.rx_highest))) h.reasons |= kHealthRxLost;
   if (b.rcpt_gap_max_ms > kHealthReceiptGapMs) h.reasons |= kHealthReceiptGap;
-  h.verdict = !b.link_up ? Health::Verdict::Down : h.reasons ? Health::Verdict::Degraded : Health::Verdict::Good;
+  h.verdict = down ? Health::Verdict::Down : h.reasons ? Health::Verdict::Degraded : Health::Verdict::Good;
   return h;
 }
 

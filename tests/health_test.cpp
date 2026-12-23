@@ -50,6 +50,19 @@ int main() {
     CHECK(reasons_json(h.reasons) == "[]");
     CHECK(h.tx_delivered == 500 && h.rx_video == 500 && h.rssi_dbm == -40.0);  // this second's RSSI, not the run's
   }
+  // View only: the link is never up, so the verdict is what is heard.
+  {
+    HealthSample b = next(a);
+    b.link_up = false, b.view_only = true;
+    CHECK(assess(a, b).verdict == Health::Verdict::Good && assess(a, b).reasons == 0);
+    b.rx_unique -= 20;  // 20 of 500 lost
+    CHECK(assess(a, b).verdict == Health::Verdict::Degraded && assess(a, b).reasons == kHealthRxLost);
+    HealthSample q = a;  // silence, whatever another ground's link says
+    q.view_only = true;
+    CHECK(assess(a, q).verdict == Health::Verdict::Down && assess(a, q).reasons == kHealthDown);
+    q.rx_unique++, q.rx_highest++;  // the ear alone heard it
+    CHECK(assess(a, q).verdict == Health::Verdict::Good);
+  }
   // Each reason alone makes the link degraded.
   {
     HealthSample b = next(a);
