@@ -111,24 +111,28 @@ static int cgi_poll(void) {
 
 static void answer(int n, const char* st, const char* why) { S.n = n, S.st = st, S.why = why; }
 
-static void take_state(void) {  // the CGI's GET
+static int fec_own;  // FEC is venc's own setting, not wbn_venc's
+
+static int take_state(void) {  // the CGI's GET; 0: it gave none
   const char* j = C.out;
-  if (!set_json(j, "txpwr_qdb")) return fprintf(stderr, "wbn_set: no state from %s\n", cgi), (void)0;
+  if (!set_json(j, "txpwr_qdb")) return fprintf(stderr, "wbn_set: no state from %s\n", cgi), 0;
   S.txpwr_saved = set_json_int(j, "txpwr_qdb");
   S.rec_boot = set_json_int(j, "rec_boot");
   const char *card = set_json(j, "card"), *fec = set_json(j, "fec");
   S.card = card ? strncmp(card, "null", 4) != 0 : kSetUnknown;
-  snprintf(S.fec, sizeof S.fec, "%s", !fec ? "" : !strncmp(fec, "\"keep", 5) ? "keep" : "auto");
+  fec_own = fec && !strncmp(fec, "\"keep", 5);
+  snprintf(S.fec, sizeof S.fec, "%s", fec && !fec_own ? "auto" : "");
+  return 1;
 }
 
-// now_link's own word on the power, and whether a jump is under way. 0: no answer.
-static int read_live(int* trial, int* jump) {
+// now_link's own word on the power and a trial, and whether a jump is under way. 0: no answer.
+static int read_live(int* jump) {
   char b[6144];
-  *trial = *jump = 0;
-  if (!wbn_http_get(&live, "/live", b, sizeof b)) return 0;
-  S.txpwr_qdb = set_json_int(b, "txq");
-  *trial = set_json_int(b, "txt") == 1;
-  const char* jp = set_json(b, "jp");
+  *jump = 0;
+  const int got = wbn_http_get(&live, "/live", b, sizeof b) > 0;
+  S.txpwr_qdb = got ? set_json_int(b, "txq") : kSetUnknown;
+  S.trial = got ? set_json_int(b, "txt") : kSetUnknown;
+  const char* jp = got ? set_json(b, "jp") : NULL;
   *jump = jp && strncmp(jp, "\"idle", 5) != 0;
   return S.txpwr_qdb != kSetUnknown;
 }
@@ -136,10 +140,9 @@ static int read_live(int* trial, int* jump) {
 static void read_venc(void) {
   char b[2048];
   S.rec = wbn_http_get(&venc, "/api/v1/record/status", b, sizeof b) ? set_json_int(b, "active") : kSetUnknown;
-  if (S.fec[0] && strcmp(S.fec, "auto")) {  // not wbn_venc's: venc's own says which
-    const int on = wbn_http_get(&venc, "/api/v1/get?outgoing.fec", b, sizeof b) ? set_json_int(b, "value") : kSetUnknown;
-    snprintf(S.fec, sizeof S.fec, "%s", on == kSetUnknown ? "keep" : on ? "on" : "off");
-  }
+  if (!fec_own) return;
+  const int on = wbn_http_get(&venc, "/api/v1/get?outgoing.fec", b, sizeof b) ? set_json_int(b, "value") : kSetUnknown;
+  snprintf(S.fec, sizeof S.fec, "%s", on == kSetUnknown ? "" : on ? "on" : "off");
 }
 
 // Changes when a conf or the mounts do: the page, a card.
@@ -187,47 +190,48 @@ int main(int argc, char** argv) {
     return 1;
   }
   set_state_init(&S);
-  int refresh = 1, trial_req = 0, missed = 0;  // trial_req: the trial's request number, 0: none of ours
-  int known = 0;                               // the CGI has said what is set
+  int refresh = 1, known = 0;         // ask the CGI what is set; it has said so once
+  int trial_req = 0, trial_qdb = 0;   // the request that put a power on trial, and the power; 0: none
+  int done = 0, trial_over = 0;       // requests answered once the values are read again: done, or a trial that ended
   uint64_t next = 0, seen = outside();
   char held[80] = "";  // a SET waiting for the CGI's GET to end
   int held_n = 0;
   while (!wbn_stop) {
     int say = 0;
     if (C.pid && cgi_poll()) {
+      int j;
       if (!C.post) {
-        take_state(), read_venc();
-        known = S.txpwr_saved != kSetUnknown || S.card != kSetUnknown;
+        if (take_state()) known = 1;
+        read_live(&j), read_venc();
+        if (!refresh) {  // else the values are older than the request: the next GET
+          if (done) answer(done, "ok", "");
+          else if (trial_over) answer(trial_over, S.txpwr_saved == trial_qdb ? "ok" : "back", "");  // ok: the page saved it
+          done = trial_over = 0;
+        }
       } else {
         const int ok = strstr(C.out, "\"ok\":true") != NULL;
+        read_live(&j);
         if (!ok) {
           const char* m = set_json(C.out, "msg");
           fprintf(stderr, "wbn_set: request %d refused: %.200s\n", C.req, m ? m : "(no answer)");
           answer(C.req, "refused", !C.out[0] ? "timeout" : strstr(C.out, "no SD card") ? "no_card" : "failed");
         } else if (C.kind == kSetTry) {
-          S.trial = C.qdb, trial_req = C.req, missed = 0;
+          trial_req = C.req, trial_qdb = C.qdb;
           answer(C.req, "trying", "");
         } else {
-          if (C.kind == kSetKeep) S.trial = kSetUnknown, trial_req = 0;
-          answer(C.req, "ok", "");
+          done = C.req;
         }
-        refresh = 1;
+        if (C.kind == kSetKeep && S.trial == kSetUnknown) trial_req = 0;  // over either way: the keep's answer stands
+        refresh = !ok || C.kind != kSetTry;  // a trial saves nothing
+        seen = outside();  // our own write
         next = wbn_now_us() + kSoonUs;
-        int t, j;
-        if (read_live(&t, &j) && !t && C.kind == kSetKeep) S.trial = kSetUnknown, trial_req = 0;  // over either way: the keep's answer stands
       }
       say = 1;
     }
     const uint64_t now = wbn_now_us();
     if (now >= next && !C.pid) {
-      int t, j;
-      const int got = read_live(&t, &j);
-      if (got && t) missed = 0;
-      else if (trial_req && (got || ++missed >= 3)) {  // gone back, or now_link restarted on the conf's
-        answer(trial_req, S.txpwr_qdb == S.trial ? "ok" : "back", "");  // ok: the page saved it
-        S.trial = kSetUnknown, trial_req = 0;
-      }
-      if (!got) S.txpwr_qdb = kSetUnknown;
+      int j;
+      if (read_live(&j) && trial_req && S.trial == kSetUnknown) trial_over = trial_req, trial_req = 0, refresh = 1;
       read_venc();
       const uint64_t o = outside();
       if (o != seen) seen = o, refresh = 1;
@@ -238,20 +242,20 @@ int main(int argc, char** argv) {
     for (ssize_t n; (n = recv(fd, b, sizeof b - 1, 0)) >= 0;) {
       if (n < 2) continue;
       b[n] = 0;
-      if ((C.pid && C.post) || held_n) answer(b[0], "refused", "busy"), say = 1;
+      if ((C.pid && C.post) || held_n || done) answer(b[0], "refused", "busy"), say = 1;
       else held_n = b[0], memcpy(held, b + 1, (size_t)n);
     }
-    if (held_n && !C.pid) {
+    if (held_n && !C.pid && !done) {
       char form[96];
-      int qdb = 0, t, j;
+      int qdb = 0, j;
       const set_kind k = set_form(held, form, sizeof form, &qdb);
       const int n = held_n;
       held_n = 0;
-      read_live(&t, &j);
+      read_live(&j);
       if (k == kSetBad) answer(n, "refused", "bad");
       else if (j) answer(n, "refused", "moving");
-      else if (k == kSetOther && t) answer(n, "refused", "trial");  // it could hide what the new power does
-      else if (k == kSetKeep && (!t || S.trial != qdb)) answer(n, "refused", "no_trial");
+      else if (k == kSetOther && S.trial != kSetUnknown) answer(n, "refused", "trial");  // it could hide what the new power does
+      else if (k == kSetKeep && S.trial != qdb) answer(n, "refused", "no_trial");
       else if (cgi_start(form, k, qdb, n)) answer(n, "refused", "failed");
       else answer(n, "applying", "");
       say = 1;

@@ -15,7 +15,7 @@ import time
 import urllib.parse
 
 PKG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "packaging")
-link = {"power": -48, "trial": None, "jp": "idle", "up": True, "race": False}  # now_link: its power, and (way back, deadline)
+link = {"power": -48, "trial": None, "jp": "idle", "up": True, "race": False, "step": 1, "asked": 0, "hold": 2.5}  # now_link: its power, and (way back, deadline)
 venc = {"rec": False, "fec": True, "delay": 0, "busy": 0}
 asked = []
 fail = 0
@@ -39,7 +39,7 @@ class Now(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if link["trial"] and time.time() >= link["trial"][1]:
             link["power"], link["trial"] = link["trial"][0], None
-        self.answer('{"t":1,"up":true,"jp":"%s","txq":%d%s}' % (link["jp"], link["power"], ',"txt":1' if link["trial"] else ""))
+        self.answer('{"t":1,"up":true,"jp":"%s","txq":%d%s}' % (link["jp"], link["power"], ',"txt":%d' % link["asked"] if link["trial"] else ""))
 
     def do_POST(self):
         asked.append(self.path)
@@ -49,12 +49,13 @@ class Now(http.server.BaseHTTPRequestHandler):
         if "keep" in q:
             if link["race"]:
                 link["power"], link["trial"], link["race"] = link["trial"][0], None, False
-            if not link["trial"] or link["power"] != int(q["qdb"]):
+            if not link["trial"] or link["asked"] != int(q["qdb"]):
                 return self.answer("not on trial\n", 409)
             link["trial"] = None
             return self.answer("%d\n" % link["power"])
-        was, link["power"] = link["power"], int(q["qdb"])
-        link["trial"] = (link["trial"][0] if link["trial"] else was, time.time() + 2.5) if "trial_s" in q else None
+        was, link["asked"] = link["power"], int(q["qdb"])
+        link["power"] = link["asked"] // link["step"] * link["step"]
+        link["trial"] = (link["trial"][0] if link["trial"] else was, time.time() + link["hold"]) if "trial_s" in q else None
         self.answer("%d\n" % link["power"])
 
 
@@ -114,6 +115,8 @@ def wait(s=6, **want):
             break
         last.clear()
         last.update(p.split("=") for p in text.split(" "))
+        if want.get("st") == "ok" and last.get("n") == str(want.get("n")) and last.get("st") == "ok":
+            s = end = 0  # the first ok must already have the values
         if all(last.get(k) == (None if v is None else str(v)) for k, v in want.items()):
             return True
     print("     last:", last)
@@ -178,6 +181,26 @@ try:
     p = start()
     check("the power went back without it", wait(txpwr_qdb=-20, txpwr_saved=-20, trial=None) and conf("now_link.conf", "TXPWR_QDB") == "-20")
 
+    # A chip of 2 qdB steps, a helper started again during the trial, and the page saving the power on trial.
+    link["step"], link["hold"] = 2, 20
+    ask("txpwr_qdb=-45")
+    check("a chip that rounds: the trial as asked, the power as applied", wait(st="trying", trial=-45, txpwr_qdb=-46))
+    p.kill()
+    p.wait()
+    p = start()
+    check("a new helper finds the trial", wait(trial=-45, txpwr_qdb=-46))
+    k = ask("txpwr_keep=-45")
+    check("...and can keep it", wait(n=k, st="ok", trial=None, txpwr_saved=-45, txpwr_qdb=-46))
+    k = ask("txpwr_qdb=-51")
+    wait(st="trying", trial=-51)
+    text = open(etc + "/now_link.conf").read().replace('TXPWR_QDB="-45"', 'TXPWR_QDB="-51"')
+    open(etc + "/now_link.conf", "w").write(text)
+    link["trial"] = None
+    check("the page saves it during the trial: ok", wait(n=k, st="ok", trial=None, txpwr_saved=-51))
+    link["step"], link["hold"], link["power"] = 1, 2.5, -20
+    open(etc + "/now_link.conf", "w").write(text.replace("-51", "-20"))
+    check("a conf changed elsewhere is seen", wait(8, txpwr_saved=-20, txpwr_qdb=-20))
+
     link["up"] = False
     k = ask("txpwr_qdb=-30")
     check("now_link refusing: refused, nothing saved", wait(n=k, st="refused", why="failed") and conf("now_link.conf", "TXPWR_QDB") == "-20")
@@ -227,9 +250,6 @@ try:
     check("a second request meanwhile: refused", wait(n=b, st="refused", why="busy"))
     check("the first one still answered", wait(n=a, st="ok", rec_boot=1))
     venc["delay"] = 0
-    with open(etc + "/now_link.conf", "a") as f:
-        f.write('TXPWR_QDB="-33"\n')
-    check("a conf changed elsewhere is seen", wait(8, txpwr_saved=-33))
     p.send_signal(signal.SIGTERM)
     check("SIGTERM: ends with 0", p.wait(3) == 0)
 finally:

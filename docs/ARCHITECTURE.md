@@ -770,9 +770,15 @@ the radio.
   `trial` (only during one), `fec`, `rec`, `card`, `rec_boot`, and `n`, `st`
   (`applying`, `trying`, `ok`, `back`, `refused`) and `why` (`bad`, `busy`,
   `trial`, `moving`, `no_trial`, `no_card`, `failed`, `timeout`) of the last
-  request. A value not known is left out. No `set` at all: an older camera or
+  request. A value not known is left out. **One at a time:** an app sends its
+  next request once the last has its answer (`trying` for a new power, else
+  `ok` or `refused`; a trial ends later in `ok` or `back`). `ok` comes with the
+  values it made. A number that has not shown up 3 s after its 202 was not
+  taken: ask again. An answer already there before the POST is an older one.
+  `set` in `--capabilities` says this ground can ask; `set` in `/live`, that
+  the camera answers. No `set` there at all: an older camera or
   one without `wbn_set`, no key, or a view-only ground, which cannot check the
-  tag. One request at a time; during a trial only the power, during a jump none.
+  tag. During a trial only the power may be set, during a jump nothing.
   A trial lives in `now_link` (`src/power_trial.h`), so it ends whatever happens
   to `wbn_set`; a chip that refuses the way back is asked again until it takes it;
   and a restarted `now_link` comes up on the saved power.

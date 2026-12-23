@@ -339,6 +339,7 @@ static bool marked(const char* req) {
 
 void HealthHttp::serve() {
   while (!stop_) {
+    if (tick_) tick_();
     pollfd p{fd_, POLLIN, 0};
     if (::poll(&p, 1, 200) <= 0) continue;  // also how stop() is noticed
     sockaddr_in peer{};

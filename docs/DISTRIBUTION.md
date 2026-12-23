@@ -578,6 +578,8 @@ the key.
      first (`: > f` frees blocks when `rm` of a running binary cannot);
   5. never overwrite an operator config or the key.
 
+  Going back to a version without `wbn_set`: run the newer bundle's `--remove`
+  first, or it stays (harmless).
   `install.sh --remove` deletes what MANIFEST lists and leaves the configs,
   the key and the state directory. `ROOT=<dir>` installs under a directory on
   the host, as a test.

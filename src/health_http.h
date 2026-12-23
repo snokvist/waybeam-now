@@ -50,6 +50,8 @@ class HealthHttp {
   // (its browser asks first, and gets a 404), and its Host is an IPv4 address,
   // localhost or *.local. Set before start().
   void on_post(std::function<HttpReply(const std::string& target, bool loopback, bool marked)> f) { post_ = std::move(f); }
+  // Called on the server thread, between requests, at least every 200 ms or so. Set before start().
+  void on_tick(std::function<void()> f) { tick_ = std::move(f); }
   void stop();
 
  private:
@@ -60,6 +62,7 @@ class HealthHttp {
   std::mutex mu_;
   std::string json_ = "{}", live_ = "{}", scan_ = "{\"state\":\"idle\",\"hits\":[]}";
   std::function<HttpReply(const std::string&, bool, bool)> post_;
+  std::function<void()> tick_;
 };
 
 }  // namespace now

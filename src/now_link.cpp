@@ -336,7 +336,7 @@ bool parse(int argc, char** argv, Opts* o) {
 // receipts come (both src/ground_report.h); mute while it is one
 // that never transmits (--mute; up is then false and the verdict what it hears);
 // set, what its camera's SETTINGS last said, for 6 s (D51). Both ends: txq the TX
-// power offset as applied, txt 1 while a camera's is on trial.
+// power offset the chip last took, txt the one on trial, as asked for (a camera's).
 constexpr uint64_t kLiveIntervalUs = 50000;  // the loop below wakes at least every 20 ms
 
 // Everything the three threads share, under one mutex.
@@ -598,11 +598,13 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   // D51: the camera setting a /set asks for (the HTTP thread writes it, then owner), and its request number.
   std::vector<uint8_t> set_to;
   uint8_t set_n = uint8_t(draw_epoch() % 255 + 1);
-  // The TX power, and one on trial (D51): the HTTP thread and this one.
-  std::mutex power_mu;
+  // A TX power on trial (D51): the HTTP thread's alone, where it starts. A power
+  // write waits for a send in progress, so the main thread never makes one: it
+  // must see a stuck send (Adapter::watchdog).
   PowerTrial power;
-  int power_qdb = o.txpwr_qdb.value_or(0);  // as applied
-  uint64_t power_retry_us = 0;              // a way back the chip refused: again then
+  uint64_t power_retry_us = 0;            // a way back the chip refused: again then
+  std::atomic<int> power_trial{1};        // the power on trial as asked for, for /live; 1: none
+  std::atomic<bool> link_lost{false};     // the link is down, and no jump has it so: published with can_cmd
   std::atomic<bool> can_cmd{false};  // link up, the key on both ends (a jump, a mode): published four times a second
   LineOut lines;  // before http and the sender: they print too
   HealthHttp http;
@@ -625,19 +627,20 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       const std::string ts = arg("trial_s=");
       const int s = ts.empty() ? 0 : std::atoi(ts.c_str());
       if (!ts.empty() && (o.role != 0 || s < 1 || s > PowerTrial::kMaxS)) return {"400 Bad Request", "trial_s=1..60, on a camera\n"};
-      std::lock_guard<std::mutex> lk(power_mu);
       if (arg("keep=") == "1") {  // never applies a power: one that has gone back stays gone
         if (!power.keep(*q, now_us() / 1000)) return {"409 Conflict", "not on trial\n"};
-        return {"200 OK", std::to_string(power_qdb) + "\n"};
+        power_trial = 1;
+        return {"200 OK", std::to_string(ad->txpwr_qdb()) + "\n"};
       }
       // The chip says 0 for a refusal too. No trial without a way back: the power it has must apply.
-      if (s && power_qdb && !ad->set_txpwr_qdb(power_qdb).value_or(0)) return {"503 Service Unavailable", "the chip does not set its power\n"};
+      const int was = ad->txpwr_qdb();
+      if (s && was && !ad->set_txpwr_qdb(was).value_or(0)) return {"503 Service Unavailable", "the chip does not set its power\n"};
       const auto a = ad->set_txpwr_qdb(*q);
       if (!a) return {"503 Service Unavailable", "the radio is not up\n"};
       if (*a || !*q) {  // else refused: the power, and a trial, stay as they were
-        if (s) power.start(*q, power_qdb, s, now_us() / 1000);
+        if (s) power.start(*q, was, s, now_us() / 1000);
         else power.end();
-        power_qdb = *a;
+        power_trial = s ? *q : 1;
       }
       return {"200 OK", std::to_string(*a) + "\n"};
     }
@@ -651,7 +654,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       return {"202 Accepted", "from the next frame\n"};
     }
     if (t != "/scan" && t.rfind("/pick?", 0) != 0 && t.rfind("/jump?", 0) != 0 && t.rfind("/set?", 0) != 0 && !mode) return {};
-    if (owner != kIdle) return {"409 Conflict", "a scan or a jump is under way\n"};
+    if (owner != kIdle) return {"409 Conflict", "a scan, a jump or a setting is under way\n"};
     if (t == "/scan") {
       owner = kScanReq;
       return {"202 Accepted", "scanning\n"};
@@ -692,6 +695,21 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     lines.print("{\"ev\":\"pick\",\"channel\":%u,\"link_id\":\"%04x\"}\n", *ch, *id);
     stop = true;  // exit 0; the service loop starts now_link on the pick
     return {"200 OK", "saved; restarting\n"};
+  });
+  http.on_tick([&] {  // D51: the way back
+    const uint64_t now = now_us();
+    const auto back = power.due(now / 1000, !link_lost, false);
+    if (!back || now < power_retry_us) return;
+    const int from = ad->txpwr_qdb();
+    const auto a = ad->set_txpwr_qdb(*back);
+    if (!a || (!*a && *back)) {  // refused: again, until it takes
+      power_retry_us = now + 500000;
+      logger->error("TX power: the chip did not go back to {} qdB; trying again", *back);
+      return;
+    }
+    lines.print("{\"ev\":\"txpwr\",\"what\":\"back\",\"from\":%d,\"to\":%d,\"up\":%s}\n", from, *a, link_lost ? "false" : "true");
+    power.end();
+    power_trial = 1;
   });
   if (o.http_port && !http.start(o.http_port, o.http_local, &err))
     logger->warn("health page off: {}", err);  // the link runs without it
@@ -1317,18 +1335,24 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     owner = kIdle;
     lines.print("{\"ev\":\"mode\",\"what\":\"%s\",\"cap\":%s}\n", ok ? "announce" : "refused", mode_json(m).c_str());
   };
-  auto set_tick = [&](uint64_t now) {  // D51: as a mode; what the camera made of it comes in its SETTINGS
+  // D51: a SET, after a command still repeating, and with its own repeats to
+  // itself: a request is answered, so it must arrive. What the camera made of
+  // it comes in its SETTINGS.
+  bool set_said = false;
+  auto set_tick = [&](uint64_t now) {
     if (owner.load() != kSetReq) return;
     bool ok;
     {
       std::lock_guard<std::mutex> lk(st.mu);
-      if ((ok = st.link.sender().link_up(now / 1000) && st.link.keyed())) {
+      if (st.link.cmd_due_ms(now / 1000)) return;
+      ok = !set_said && st.link.sender().link_up(now / 1000) && st.link.keyed();
+      if (ok) {
         st.link.announce_text(set_to, (now + SyncedJump::kAnnounceUs) / 1000);
         st.wake();
       }
     }
-    lines.print("{\"ev\":\"set\",\"what\":\"%s\",\"n\":%u}\n", ok ? "announce" : "refused", set_to[1]);
-    owner = kIdle;
+    if (!set_said) lines.print("{\"ev\":\"set\",\"what\":\"%s\",\"n\":%u}\n", ok ? "announce" : "refused", set_to[1]);
+    if (!(set_said = ok)) owner = kIdle;
   };
   // D51, a camera's: its helper's socket, and the text it last sent. Said at
   // once and every kSettingsUs while the link is up; forgotten when the helper
@@ -1341,6 +1365,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   uint64_t settings_us = 0;       // when it came; 0: none
   uint64_t settings_next_us = 0;  // a camera's next SETTINGS
   uint64_t set_from = 0;          // the last SET taken: the ground's epoch and the request number
+  uint64_t jumped_us = 0;         // a jump was last under way (link_lost)
   auto settings_tick = [&](uint64_t now) {
     uint8_t b[kSettingsTextMax + 1];
     for (long n; set_in.fd() >= 0 && (n = set_in.recv(b, sizeof b)) >= 0;) {
@@ -1357,26 +1382,6 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     st.link.announce_text(std::move(p), (now + kSettingsSayUs) / 1000);
     st.wake();
     settings_next_us = now + kSettingsUs;
-  };
-  auto power_tick = [&](uint64_t now) {  // D51
-    std::lock_guard<std::mutex> plk(power_mu);
-    if (!power.on()) return;
-    bool up;
-    {
-      std::lock_guard<std::mutex> lk(st.mu);
-      up = st.link.sender().link_up(now / 1000);
-    }
-    const auto back = power.due(now / 1000, up, jump.state() != SyncedJump::State::Idle);
-    if (!back || now < power_retry_us) return;
-    const auto a = ad->set_txpwr_qdb(*back);
-    if (!a || (!*a && *back)) {  // refused: again, until it takes
-      power_retry_us = now + 500000;
-      logger->error("TX power: the chip did not go back to {} qdB; trying again", *back);
-      return;
-    }
-    lines.print("{\"ev\":\"txpwr\",\"what\":\"back\",\"from\":%d,\"to\":%d,\"up\":%s}\n", power_qdb, *a, up ? "true" : "false");
-    power_qdb = *a;
-    power.end();
   };
   // What the radio queued before this loop is stale: the RTL8812EU hands up
   // frames it buffered during InitWrite, about 1.2 s older than the live
@@ -1419,7 +1424,6 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     jump_tick(t_pass);
     mode_tick(t_pass);
     set_tick(t_pass);
-    power_tick(t_pass);
     busy_tick(t_pass);
     const uint64_t wait_us = jump.wait_us(t_pass, scan.wait_us(t_pass, std::min<uint64_t>(20000, fec.due_us(t_pass))));
     bool got = pop(int((wait_us + 999) / 1000));
@@ -1602,10 +1606,9 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         if (const std::string r = rates.json(); !r.empty()) cam += ",\"per_s\":" + r;
       }
       if (o.role == 1 && settings_us && now < settings_us + 3 * kSettingsUs) cam += ",\"set\":" + settings_json(settings);
-      {  // D51: the TX power as applied, and whether it is on trial
-        std::lock_guard<std::mutex> lk(power_mu);
-        cam += ",\"txq\":" + std::to_string(power_qdb) + (power.on() ? ",\"txt\":1" : "");
-      }
+      cam += ",\"txq\":" + std::to_string(ad->txpwr_qdb()) + (power_trial <= 0 ? ",\"txt\":" + std::to_string(power_trial) : "");  // D51
+      if (jump.state() != SyncedJump::State::Idle) jumped_us = now;
+      link_lost = !s.link_up && now >= jumped_us + 2000000;  // back home, the link needs a moment
       static const char* const kJumpName[] = {"idle", "armed", "trial"};
       char live[4096];
       const int live_n = std::snprintf(live, sizeof live,

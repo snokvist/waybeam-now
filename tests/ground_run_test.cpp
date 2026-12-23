@@ -40,6 +40,8 @@ static std::atomic<uint8_t> g_cam_key{0};   // xored into the camera's key: not 
 static std::atomic<bool> g_camera{false};     // now_link is the camera
 static std::atomic<bool> g_settings{false};  // the camera says a SETTINGS every 100 ms
 static std::atomic<int> g_power{0}, g_power_sets{0}, g_power_refuse{0};  // refuse: the next so many, as a chip does: 0
+static std::atomic<bool> g_jump{false};  // the ground announces a jump now
+static std::atomic<bool> g_power_block{false};  // a power write waits
 static std::mutex g_text_mu;
 static std::vector<std::vector<uint8_t>> g_texts;  // SETs a camera heard, or SETTINGS a ground heard
 static std::vector<uint8_t> g_ask;  // a SET for the ground to send now, repeated as a ground repeats it
@@ -94,6 +96,7 @@ struct Adapter::Impl {
         std::lock_guard<std::mutex> lk(g_text_mu);
         if (!g_ask.empty()) ground.announce_text(g_ask, ms + 500), g_ask.clear();
       }
+      if (g_jump.exchange(false)) ground.announce_jump(44, ms + 500);
       while (ground.next(ms, &h) == Link::Next::Frame) put(h.mpdu);
     }
   }
@@ -137,6 +140,7 @@ Adapter::~Adapter() {
 }
 std::unique_ptr<Adapter> Adapter::open(const AdapterSpec&, const RadioCfg& cfg, Logger_t, std::string*) {
   g_cfg = cfg;
+  g_power = cfg.txpwr_offset_qdb.value_or(0);
   return std::unique_ptr<Adapter>(new Adapter);
 }
 bool Adapter::bring_up(std::string*) {
@@ -181,9 +185,11 @@ bool Adapter::stbc() const { return false; }
 bool Adapter::be_access() const { return true; }
 std::optional<int> Adapter::set_txpwr_qdb(int qdb) {
   g_power_sets++;
+  while (g_power_block) std::this_thread::sleep_for(std::chrono::milliseconds(5));  // behind a stuck send
   if (g_power_refuse > 0) return g_power_refuse--, 0;
   return g_power = qdb, qdb;
 }
+int Adapter::txpwr_qdb() const { return g_power; }
 uint64_t Adapter::send_stuck_us() const { return 0; }
 bool Adapter::watchdog() const { return false; }
 devourer::TxStats Adapter::tx_stats() { return {}; }
@@ -249,7 +255,7 @@ static bool wait_for(int ms, const std::function<bool()>& f) {
 }
 
 struct Result {
-  int rc = -1, sent = 0, live = 0, up = 0, stmts = 0, stmt_up = 0;
+  int rc = -1, sent = 0, live = 0, up = 0, stmts = 0, stmt_up = 0, sets = 0;  // sets: /live with a camera's settings
   std::string last;  // the last /live
   bool has(const char* s) const { return last.find(s) != std::string::npos; }
 };
@@ -276,7 +282,7 @@ static Result run(const std::string& dir, std::vector<std::string> extra, int ms
       ssize_t n;
       while ((n = recv(live, b, sizeof b, MSG_DONTWAIT)) > 0) {
         r.last.assign(b, size_t(n));
-        r.live++, r.up += r.has("\"up\":true");
+        r.live++, r.sets += r.has("\"set\""), r.up += r.has("\"up\":true");
       }
       while ((n = recv(stmt, b, sizeof b, MSG_DONTWAIT)) > 0) {
         now_statement s;
@@ -300,14 +306,17 @@ static Result run(const std::string& dir, std::vector<std::string> extra, int ms
 // D51, a camera: a SET once to its helper, the helper's text out, and a power that goes back.
 static void camera_run(const char* dir, const std::string& psk) {
   const int helper = bound("now-set");
+  const std::string stmt_name = "now-camera-run-" + std::to_string(getpid());
+  const int stmt = bound(stmt_name);
   const uint16_t port = free_port();
   std::atomic<bool> stop{false};
   std::vector<std::string> a = {"now_link", "--role", "0", "--state", dir, "--psk", psk, "--adapter", "0bda:f72b", "--link-id", "5743",
-                                "--txpwr-qdb", "-12", "--http-port", std::to_string(port)};
+                                "--txpwr-qdb", "-12", "--http-port", std::to_string(port), "--statement-out", "@" + stmt_name};
   std::vector<char*> argv;
   for (std::string& s : a) argv.push_back(s.data());
   g_receipts = true, g_camera = true;
-  std::thread cam([&] { CHECK(now_link_run(int(argv.size()), argv.data(), stop) == 0); });
+  int rc = -1;
+  std::thread cam([&] { rc = now_link_run(int(argv.size()), argv.data(), stop); });
   socklen_t len;
   const sockaddr_un to = name("now-settings", &len);
   const auto say = [&](const char* t) { return sendto(helper, t, strlen(t), 0, reinterpret_cast<const sockaddr*>(&to), len) > 0; };
@@ -365,9 +374,35 @@ static void camera_run(const char* dir, const std::string& psk) {
   CHECK(wait_for(3500, [&] { return g_power == -4; }) && g_power_refuse == 0);
   g_power_refuse = 1;
   CHECK(post(port, "/txpwr?qdb=-40&trial_s=5").substr(0, 3) == "503" && g_power == -4);  // no way back, no trial
+  // The way back stuck behind a send: the main loop runs on, so its watchdog can see it.
+  CHECK(post(port, "/txpwr?qdb=0&trial_s=1") == "200 0\n");
+  g_power_block = true;
+  ms_sleep(1300);
+  const auto stmts = [&] {
+    char b[64];
+    int n = 0;
+    while (recv(stmt, b, sizeof b, MSG_DONTWAIT) > 0) n++;
+    return n;
+  };
+  stmts();
+  ms_sleep(1000);
+  CHECK(stmts() >= 7 && g_power == 0);
+  g_power_block = false;
+  CHECK(wait_for(1000, [&] { return g_power == -4; }));
+  // A jump that takes the link down does not end a lower power's trial.
+  g_receipts = true;
+  const size_t before = texts().size();
+  CHECK(wait_for(3000, [&] { return say("rec=0"), ms_sleep(90), texts().size() > before; }));  // up again
+  CHECK(post(port, "/txpwr?qdb=-40&trial_s=20") == "200 -40\n");
+  g_jump = true;
+  ms_sleep(700);
+  g_receipts = false;
+  ms_sleep(2500);
+  CHECK(g_power == -40);
   stop = true;
   cam.join();
-  close(helper);
+  CHECK(rc == 0);
+  close(helper), close(stmt);
 }
 
 int main(int argc, char**) {
@@ -427,17 +462,18 @@ int main(int argc, char**) {
       web = {post(port, "/set?rec=1", false, "127.0.0.1", "\r\nX-Waybeam: 1\r\n"), post(port, "/set?rec=1", false, "127.0.0.1", "\r\nX-Waybeam: 1\r\n\r\n"),
              post(port, "/set?rec=1", true, "evil.example:8093"), post(port, "/set?rec=1", true, "127.0.0.1.evil.example"), post(port, "/set?rec=1", true, "")};
       wait_for(1500, [&] { return got = {post(port, "/set?rec=1")}, got[0].substr(0, 3) == "202"; });
-      ms_sleep(100);  // the first one taken: 409 until then
+      got.push_back(post(port, "/mode?kbps=8000"));  // the SET has its 500 ms to itself
+      ms_sleep(700);
       for (const char* t : {"/set?rec", "/set?rec=1%20a=2", "/set?a=1&b=2", "/set?", "/set?a=0123456789012345678901234567890123456789012345678901234567890123"})
         got.push_back(post(port, t));
       got.push_back(post(port, "/txpwr?qdb=-4&trial_s=5"));  // a trial is a camera's
     });
-    const Result r = run(dir, {"--adapter", "0bda:b812", "--http-port", std::to_string(port)}, 2500);
+    const Result r = run(dir, {"--adapter", "0bda:b812", "--http-port", std::to_string(port)}, 3200);
     app.join();
     CHECK(web.size() == 5);
     for (const auto& w : web) CHECK(w.substr(0, 3) == "403");
-    CHECK(got.size() == 7 && got[0].substr(0, 4) == "202 ");
-    for (size_t i = 1; i < got.size(); i++) CHECK(got[i].substr(0, 3) == "400");
+    CHECK(got.size() == 8 && got[1].substr(0, 3) == "409" && got[0].substr(0, 4) == "202 ");
+    for (size_t i = 2; i < got.size(); i++) CHECK(got[i].substr(0, 3) == "400");
     const auto t = texts();
     CHECK(t.size() == 10 && t[0].size() == 7 && t[0][0] == kCmdSet && std::string(t[0].begin() + 2, t[0].end()) == "rec=1");
     CHECK(!t.empty() && got[0] == "202 " + std::to_string(t[0][1]) + "\n");
@@ -445,7 +481,12 @@ int main(int argc, char**) {
     g_alone = false;
     const Result m = run(dir, {"--adapter", "0bda:b812", "--mute"}, 1200);  // beside the linked one: its tags are not ours
     CHECK(!m.has("\"set\"") && m.has("\"lost\":0.00"));
-    g_settings = false, g_texts.clear();
+    g_alone = true;
+    std::thread quiet([] { ms_sleep(1000), g_settings = false; });
+    const Result q = run(dir, {"--adapter", "0bda:b812"}, 7800);  // the camera falls silent on its settings: not shown for ever
+    quiet.join();
+    CHECK(q.sets > 60 && q.sets < 145 && !q.has("\"set\""));
+    g_alone = false, g_texts.clear();
   }
   }
   for (const char* f : {"/link_id", "/channel", "/cap"}) unlink((std::string(dir) + f).c_str());

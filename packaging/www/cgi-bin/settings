@@ -264,7 +264,8 @@ fec)
 	was=$(conf_get venc FEC)
 	set_line venc FEC "$fec" || reply false "could not write wbn_venc.conf"
 	if [ -z "$ROOT" ] && [ "${own:+$was}" != keep ] && ! out=$("/etc/init.d/$(svc venc)" restart 2>&1); then
-		reply false "FEC saved, but wbn_venc did not restart: $out"
+		[ -z "$own" ] || set_line venc FEC "${was:-auto}"  # asked again, it restarts again
+		reply false "FEC: wbn_venc did not restart: $out"
 	fi
 	if [ -n "$own" ]; then  # live: a persisting set would save what wbn_venc holds for the mode
 		i=0

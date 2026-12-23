@@ -183,6 +183,8 @@ class Adapter {
   // applied qdB (devourer quantizes and clamps; 0 where unsupported or
   // refused), or nullopt when the radio is not up or the call failed.
   std::optional<int> set_txpwr_qdb(int qdb);
+  // The offset the chip last took (0: its own power). Never waits.
+  int txpwr_qdb() const;
   // How long the send in progress has been running; 0 when none is. One
   // sending thread is assumed (both binaries have one).
   uint64_t send_stuck_us() const;
