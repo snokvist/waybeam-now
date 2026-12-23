@@ -54,6 +54,7 @@
 #include "now/now_link.h"
 #include "auto_rule.h"
 #include "capabilities.h"
+#include "ground_report.h"
 #include "jump.h"
 #include "line_out.h"
 #include "scan.h"
@@ -324,7 +325,9 @@ bool parse(int argc, char** argv, Opts* o) {
 // camera's throughput mode as its cap in kbit/s (a camera's own; on a ground
 // the one its camera's frames say, and no key before the first of them);
 // D46: auto, rung and probe; D23: blind, on a ground while its camera's frames
-// come blind (Link::peer_blind).
+// come blind (Link::peer_blind). A ground's also: per_s, the rates of the last
+// second, and view_only, why it should not transmit to this camera, while
+// receipts come (both src/ground_report.h).
 constexpr uint64_t kLiveIntervalUs = 50000;  // the loop below wakes at least every 20 ms
 
 // Everything the three threads share, under one mutex.
@@ -367,6 +370,7 @@ struct State {
   uint64_t rcpt_send_fail = 0, rcpt_heard = 0, rcpt_lost = 0, rcpt_late = 0, rcpt_rejected = 0;
   uint32_t last_rcpt_seq = 0;
   uint64_t last_rcpt_us = 0;
+  uint8_t last_rcpt_ago = 255;  // its heard_ago
   uint64_t sec_rcpt_gap_max_us = 0, sec_rcpt_tx_gap_max_us = 0;
   uint64_t sec_video_wait_max_ms = 0, sec_video_send_max_us = 0;  // queue wait and send() call, video only
   explicit State(const LinkConfig& c) : link(c) {}
@@ -966,6 +970,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   };
   const uint64_t t0 = now_us();
   uint64_t next_live = t0 + kLiveIntervalUs;
+  LiveRates rates;  // a ground's, /live's per_s
   std::string verdict = "\"v\":\"down\",\"r\":[]";
   // D29: the control status (health.h), judged once a second from the
   // control delivered and tags failed since the second before.
@@ -1013,15 +1018,17 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     std::string j = std::string("{\"state\":\"") + (done ? "done\"" : "scanning\"");
     if (!done) j += ",\"ch\":" + std::to_string(scan.channel()) + ",\"i\":" + std::to_string(scan.index());
     j += "," + chs + ",\"n\":" + std::to_string(kNumChannels) + ",\"retune_max_us\":" + std::to_string(scan.retune_max_us()) + ",\"hits\":[";
-    char b[200];
+    char b[240];
     const auto rows = scan.rows();
     for (size_t k = 0; k < rows.size(); k++) {
       const Scan::Heard& e = rows[k].best;
       std::string also;
       for (uint8_t c : rows[k].also) also += (also.empty() ? "" : ",") + std::to_string(c);
-      std::snprintf(b, sizeof b, "%s{\"ch\":%u,\"id\":\"%04x\",\"rssi\":%d,\"n\":%u,\"ago\":%u,\"key\":%s,\"km\":\"%s\",\"also\":[%s]}",
+      const KeyMatch hit_km = key_match(psk, e.h.nonce, e.h.key_check);
+      const char* why = view_only_why(e.h.heard_ago, hit_km, !o.mute && e.h.link_id == o.link_id);
+      std::snprintf(b, sizeof b, "%s{\"ch\":%u,\"id\":\"%04x\",\"rssi\":%d,\"n\":%u,\"ago\":%u,\"key\":%s,\"km\":\"%s\",%s\"also\":[%s]}",
                     k ? "," : "", e.ch, e.h.link_id, e.rssi(), e.n, e.h.heard_ago, e.h.nonce ? "true" : "false",
-                    key_match_name(key_match(psk, e.h.nonce, e.h.key_check)), also.c_str());
+                    key_match_name(hit_km), why ? (std::string("\"view_only\":\"") + why + "\",").c_str() : "", also.c_str());
       j += b;
     }
     j += "],\"fail\":[";
@@ -1319,6 +1326,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
           st.rcpt_heard++;
           st.last_rcpt_seq = v.receipt_seq;
           st.last_rcpt_us = fr.t_us;
+          st.last_rcpt_ago = v.receipt.heard_ago;
           st.rcpt_rejected += j.rejected;
           if (j.judged) {
             st.judged_delivered += j.delivered;
@@ -1445,9 +1453,16 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         // D46: the rung; on a ground its camera's, while its DATA frames come
         if (const uint8_t r = st.link.cam_rung(now / 1000)) cam += ",\"rung\":" + std::to_string(r) + (st.link.cam_probing(now / 1000) ? ",\"probe\":true" : "");
         if (o.role == 1 && st.link.peer_blind(now / 1000)) cam += ",\"blind\":true";
+        if (o.role == 1 && st.last_rcpt_us && rcpt_age_ms <= Sender::kUpWindowMs)
+          if (const char* why = view_only_why(st.last_rcpt_ago, km, !o.mute)) cam += std::string(",\"view_only\":\"") + why + "\"";
+      }
+      if (o.role == 1) {
+        rates.add({(now - t0) / 1000, hs.rx_video, fec.parity_pkts, fec.recovered, fec.failed_blocks, hs.rx_highest, hs.rx_unique,
+                   hs.rssi_sum, hs.rssi_n});
+        if (const std::string r = rates.json(); !r.empty()) cam += ",\"per_s\":" + r;
       }
       static const char* const kJumpName[] = {"idle", "armed", "trial"};
-      char live[1280];
+      char live[2048];
       const int live_n = std::snprintf(live, sizeof live,
           "{\"t\":%" PRIu64 ",\"up\":%s,%s,\"q\":%u,\"d\":%" PRIu64 ",\"l\":%" PRIu64 ",\"b\":%" PRIu64
           ",\"tn\":%" PRIu64 ",\"ta\":%" PRIu64 ",\"cd\":%" PRIu64 ",\"hd\":%" PRIu64 ",\"rv\":%" PRIu64

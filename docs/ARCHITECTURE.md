@@ -484,6 +484,23 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
   `rung` (1 to 5; on a ground, present while the camera's DATA frames
   come, so also on a view-only ground, and absent 1 s after the last; the
   cap then reads as not known).
+- **A ground's rates and view-only reason** (`src/ground_report.h`), so apps
+  need not work them out from the running totals. Reports only (D2, D25).
+  - `per_s` on `/live` is the last second: `received`, `fec_recovered`,
+    `fec_failed` and `lost` a second, `lost_pct` of the frames the camera
+    sent, `fec_pct` (recovered, of the source datagrams) and `rssi_dbm`.
+    `per_s.now` is the same over the newest interval of at least 40 ms. It
+    is absent for the first 0.5 s, and a figure with nothing to go on is
+    absent, never 0. Frames missed during a scan or a jump count as lost, as
+    in the verdict (whose reasons say `scan` or `jump`). A camera's `/live`
+    has no `per_s`.
+  - `view_only` on `/live` and on a `/scan` hit says why this ground should
+    not transmit to that camera: `other_ground` (it heard a ground within
+    1 s, `heard_ago` 40 or less) or `other_key` (D34). No key: no reason
+    known. On `/live` it needs a receipt from the last second. A ground that
+    transmits on the camera's link id takes the ground heard to be itself, so
+    it never says `other_ground` there, and a ground restarted with `--mute`
+    can say it for up to a second about its own last frames.
 - **The synced jump** (D32) is `POST /jump?channel=N` on the ground's
   health page (the Cameras panel's "Move the link"). It needs the link up
   with the key on both ends; `/live` shows `jp` (`idle`, `armed`, `trial`),

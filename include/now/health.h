@@ -10,6 +10,7 @@
 #pragma once
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <string>
 
 #include "now/report.h"
@@ -64,6 +65,17 @@ struct Health {
   double rssi_dbm = 0;           // 0: nothing heard from the peer
 };
 
+// Frames the peer sent and this end never heard between two samples of the
+// receiver's highest and unique. The first frame a fresh receiver hears sets
+// `highest` (WIRE §8), and a peer restart resets both: nullopt unless both
+// samples are of one run. The health page's graph (src/health_http.cpp,
+// point()) repeats this rule.
+inline std::optional<uint64_t> rx_lost_between(uint64_t highest0, uint64_t unique0, uint64_t highest1, uint64_t unique1) {
+  if (highest0 == 0 || highest1 < highest0 || unique1 < unique0) return std::nullopt;
+  const uint64_t sent = highest1 - highest0, heard = unique1 - unique0;
+  return sent > heard ? sent - heard : 0;
+}
+
 inline Health assess(const HealthSample& a, const HealthSample& b) {
   auto d = [](uint64_t x0, uint64_t x1) { return x1 > x0 ? x1 - x0 : 0; };
   Health h;
@@ -73,11 +85,7 @@ inline Health assess(const HealthSample& a, const HealthSample& b) {
   if (b.rssi_n > a.rssi_n) h.rssi_dbm = double(b.rssi_sum - a.rssi_sum) / double(b.rssi_n - a.rssi_n);
   h.chip_drops = d(a.txr_retry_drops, b.txr_retry_drops) + d(a.txr_expired, b.txr_expired);
   h.host_drops = d(a.expired_video, b.expired_video) + d(a.overflow_video, b.overflow_video);
-  // The first frame a fresh receiver hears sets `highest` (WIRE §8), and a
-  // peer restart resets both: count only between two samples of one run.
-  // The health page's graph (src/health_http.cpp, point()) repeats this rule.
-  if (a.rx_highest != 0 && b.rx_highest >= a.rx_highest && b.rx_unique >= a.rx_unique)
-    h.rx_lost = d(b.rx_unique - a.rx_unique, b.rx_highest - a.rx_highest);
+  h.rx_lost = rx_lost_between(a.rx_highest, a.rx_unique, b.rx_highest, b.rx_unique).value_or(0);
   const uint64_t n = d(a.txr_n, b.txr_n);
   if (n) h.airings_per_frame = double(d(a.txr_airings, b.txr_airings)) / double(n);
 
