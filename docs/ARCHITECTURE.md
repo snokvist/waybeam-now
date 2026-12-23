@@ -461,16 +461,20 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
     ground's MODE command changes the mode.
 - **What an app may offer** is `now_link --capabilities` (in-process:
   `now_link_capabilities()`): one JSON object, printed without a radio, so a
-  ground app keeps no copy that can drift. `channels` and `modes` are
+  ground app keeps no copy that can drift. `features` names what this build
+  has, so an app need not guess from a missing key. `channels` and `modes` are
   `/scan`'s `chs` and `caps`; `rungs_kbps` is auto's rungs (D46), lowest
   first; `adapters` lists the USB ids a picker shows, each with its model,
   its longest `--aifs` and range (0: it refuses both, D47), `fast_ack` (D48)
   and `ground_only` (D10). The list is no gate: `now_link` opens any
-  `VID:PID` and refuses a flag by what devourer says of the chip. Keys are
+  `VID:PID` and refuses a flag by what devourer says of the chip, which is
+  not always the one the id suggests (an RTL8812EU may carry `0bda:8812`). Keys are
   only added. A `now_link` without the flag exits 64.
 - **The ground's range** (D47) is `--range-km N`, 0 to 20: `now_link` sets
   `--aifs` to 43 and 7 more for each km, and stops an MT7612U at 151. It is
-  refused where `--aifs` is, and `--aifs` wins when both are given. For an
+  refused where `--aifs` is (an app offers it only where the adapter's
+  `range_km_max` is over 0), and `--aifs` wins when both are given. With
+  `--mute` it is ignored. For an
   adapter given as `fd:N` the id is not known, and devourer holds the
   MT7612U at 151 itself (the `up` line then shows the value asked for).
 - **The mode** (D39, D44, D46; the command is WIRE §4) is `POST /mode?kbps=8000|12000|4000|auto|auto60`

@@ -163,7 +163,7 @@ int main() {
   // --capabilities stands alone and needs no adapter.
   const char* caps[] = {"now_link", "--capabilities"};
   CHECK(now_link_run(2, const_cast<char**>(caps), stop) == 0);
-  CHECK(now_link_capabilities().starts_with("{\"channels\":["));
+  CHECK(now_link_capabilities().starts_with("{\"features\":["));
   CHECK(refused({"--role", "1", "--capabilities"}));
   CHECK(!refused({"--role", "0", "--aifs", "0", "--cw", "0", "--fast-edca", "0"}));
   CHECK(!refused({"--role", "0", "--aifs", "16", "--cw", "1023", "--fast-edca", "127"}));
