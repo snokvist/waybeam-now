@@ -45,7 +45,7 @@ command, `MODE` (section 4). The statement's capacity is the mode's cap
 (section 9). A build before this sends 0 there, the 8 Mbit/s mode, and
 ignores the command.
 
-Same version, 2026-12-23 (D51, draft): two more commands, `SET` and `SETTINGS`
+Same version, 2026-12-23 (D51): two more commands, `SET` and `SETTINGS`
 (section 4). A build before this ignores them at either end.
 
 Same version, 2026-11-28 (D44, operator): a third mode, 2, the range mode,
@@ -186,7 +186,7 @@ keeps it in its state directory; the later copies change nothing. It does
 not answer: the mode byte of its link headers tells the ground. A mode the
 camera's build does not know is ignored.
 
-`SET` (D51, draft):
+`SET` (D51):
 
 | Offset | Size | Field | Meaning |
 |---|---|---|---|
@@ -198,7 +198,7 @@ The ground sends it like a MODE, every 50 ms for 500 ms. No command but a JUMP
 says when it was sent: one jammed and recorded in all its copies can be
 released later, once, until another control frame or command has passed.
 
-`SETTINGS` (D51, draft):
+`SETTINGS` (D51):
 
 | Offset | Size | Field | Meaning |
 |---|---|---|---|

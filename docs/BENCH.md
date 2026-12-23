@@ -2970,7 +2970,9 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Raw logs:** `bench/logs/2026-12-23-camera-settings/` (`asks.txt`: every request and answer).
 - **Counterpart:**
   - The first ground run lost 0 of 68 731 video frames in 84 s. The second lost 12 of about 77 000 in 101 s, all in one second among the jump and mode steps (1 packet rebuilt, 1 FEC block failed).
-  - For up to 1 s after `trying` the camera still reported the old power and no `trial`. Changed since; the host test does not show the fault, so the camera has to confirm it.
-  - Everything after 89815c0 has not run on a camera: that change, a refused way back to 0 (no chip refused a write here), and an answer after a failed read of the state.
-  - Not tried: recording to a card (none fitted), how long a power write takes, range, flight, any other camera or ground chip.
+  - For up to 1 s after `trying` the camera still reported the old power and no `trial`. Fixed, and confirmed at d2ac4e5, below.
+  - Not seen on a camera: a refused way back to 0 (no chip refused a write here), or an answer after a failed read of the state.
+  - Not tried: recording to a card (none fitted), range, flight, any other camera or ground chip.
+- **Again at d2ac4e5, installed on the camera,** 60 s, 0 of 48 200 video frames lost: `trying` came with its own values 8 of 8 times, and the way back at 20 s held. Ten power writes through `wget` took 80 ms more than ten reads of `/live`: about 8 ms each, on a 10 ms clock, one run.
+- **The chip's floor:** at −80, −100 and −127 qdB the ground's RSSI was the same, about −47 dBm, against −35 at −12, though the chip answers each as applied. Where between −12 and −80 it stops was not measured.
 - **Verdict:** on this camera a power that is not kept, or that loses the link, goes back, whichever program dies.
