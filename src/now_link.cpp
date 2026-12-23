@@ -192,7 +192,7 @@ void usage() {
                "  --tx-report N        a chip TX report on every Nth frame, the health report's airings\n"
                "                       and chip-drop sensor, and a camera's early link-down (D49)\n"
                "                       (default 8; 0 = off)\n"
-               "  --mute               a ground: view only. It sends nothing (no ACK, receipt, control,\n"
+               "  --mute               a ground: view only (D50). It sends nothing (no ACK, receipt, control,\n"
                "                       jump or mode) and still delivers the video, which arrives blind (D23)\n"
                "                       unless another ground is linked. Its verdict is what it hears.\n"
                "                       A camera (bench only): no ACKs and no receipts\n"
