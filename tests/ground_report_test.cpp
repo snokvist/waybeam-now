@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// A ground's rates and view-only reason (src/ground_report.h). The first
+// figures are now-studio's own test of the code this replaces, but fec_pct,
+// which counts the recovered datagrams in its base here.
+#include <string>
+
+#include "../src/ground_report.h"
+#include "check.h"
+
+using namespace now;
+
+int main() {
+  const LiveTotals a{0, 1000, 200, 0, 0, 1000, 1000, -50000, 1000};
+  const LiveTotals b{750, 1750, 350, 15, 0, 1750, 1740, -87500, 1750};
+  const LiveTotals c{1000, 2000, 400, 25, 1, 2000, 1985, -102500, 2000};
+  {  // the last second, and the newest interval under "now"
+    LiveRates r;
+    r.add(a);
+    CHECK(r.json().empty());
+    r.add(b), r.add(c);
+    CHECK(r.json() ==
+          "{\"received\":1000.00,\"fec_recovered\":25.00,\"fec_failed\":1.00,\"lost\":15.00,\"lost_pct\":1.50,\"fec_pct\":3.03,"
+          "\"rssi_dbm\":-52.50,\"now\":{\"received\":1000.00,\"fec_recovered\":40.00,\"fec_failed\":4.00,\"lost\":20.00,"
+          "\"lost_pct\":2.00,\"fec_pct\":4.76,\"rssi_dbm\":-60.00}}");
+  }
+  {  // under half a second: nothing yet
+    LiveRates r;
+    LiveTotals e = b;
+    e.t_ms = 400;
+    r.add(a), r.add(e);
+    CHECK(r.json().empty());
+  }
+  {  // "now" skips a sample under 40 ms old
+    LiveRates r;
+    LiveTotals e = b;
+    e.t_ms = 970;
+    r.add(a), r.add(e), r.add(c);
+    CHECK(r.json().ends_with("\"now\":{" + rates_json(a, c) + "}}"));
+  }
+  {  // the window follows: after 3 s of samples 50 ms apart it spans the last second only
+    LiveRates r;
+    LiveTotals s;
+    for (int i = 0; i <= 60; i++) {
+      s.t_ms = uint64_t(i) * 50;
+      s.rv += i > 40 ? 5 : 50;
+      r.add(s);
+    }
+    CHECK(r.json().starts_with("{\"received\":100.00,"));
+  }
+  {  // a stall starts the window over: its rates are never spread over the gap
+    LiveRates r;
+    LiveTotals s;
+    for (int i = 0; i < 20; i++) s.t_ms += 50, s.rv += 50, r.add(s);
+    s.t_ms += 5000, r.add(s);
+    CHECK(r.json().empty());
+    for (int i = 0; i < 12; i++) s.t_ms += 50, s.rv += 50, r.add(s);
+    CHECK(r.json().starts_with("{\"received\":1000.00,"));
+  }
+  {  // no basis: left out, never 0. A fresh receiver, a restarted camera, silence.
+    LiveTotals f = a, g = c;
+    f.rh = f.ru = 0;
+    CHECK(rates_json(f, c).find("lost") == std::string::npos);
+    g.rh = g.ru = 10;
+    CHECK(rates_json(a, g).find("lost") == std::string::npos && rates_json(a, g).find("rssi_dbm") != std::string::npos);
+    LiveTotals h = a;
+    h.t_ms = 1000;
+    CHECK(rates_json(a, h) == "\"received\":0.00,\"fec_recovered\":0.00,\"fec_failed\":0.00");  // an outage: nothing known of loss
+    CHECK(rates_json(a, a).empty());
+  }
+  // View only: another ground first, then another key. Our own epoch is not another ground.
+  auto why = [](uint8_t ago, uint32_t holds, KeyMatch km) { return std::string(view_only_why(holds_other_ground(ago, holds, 33), km)); };
+  CHECK(why(0, 22, KeyMatch::Ours) == "other_ground" && why(40, 22, KeyMatch::Other) == "other_ground");
+  CHECK(why(41, 22, KeyMatch::Ours) == "none" && why(255, 0, KeyMatch::None) == "none" && why(255, 0, KeyMatch::Unknown) == "none");
+  CHECK(why(255, 0, KeyMatch::Other) == "other_key" && why(0, 33, KeyMatch::Other) == "other_key");
+  CHECK(why(0, 33, KeyMatch::Ours) == "none");
+  {  // held through a camera's receipts that name only us, then let go
+    OtherGround o;
+    CHECK(!o.now(1000000));
+    o.on_receipt(1000000, 0, 33, 33), o.on_receipt(1000000, 41, 22, 33);
+    CHECK(!o.now(1000000));
+    o.on_receipt(2000000, 0, 22, 33);
+    for (uint64_t t = 2025000; t < 9000000; t += 25000) o.on_receipt(t, 0, 33, 33);
+    CHECK(o.now(2000000) && o.now(6999999) && !o.now(7000000));
+  }
+  return check_done("ground_report");
+}

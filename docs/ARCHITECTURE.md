@@ -488,6 +488,28 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
   `rung` (1 to 5; on a ground, present while the camera's DATA frames
   come, so also on a view-only ground, and absent 1 s after the last; the
   cap then reads as not known).
+- **A ground's rates and view-only reason** (`src/ground_report.h`), so apps
+  need not work them out from the running totals. Reports only (D2, D25).
+  - `per_s` on `/live` is the last second: `received`, `fec_recovered`,
+    `fec_failed` and `lost` a second, `lost_pct` of the frames the camera
+    sent, `fec_pct` (recovered, of the source datagrams) and `rssi_dbm`.
+    `per_s.now` is the same over the newest interval of at least 40 ms. It
+    is absent for the first 0.5 s, and a figure with nothing to go on is
+    absent, never 0. `received` counts parity too. Loss shows when the next
+    frame is heard: during an outage `lost` is absent, and the outage, a scan
+    or a jump is booked at its end. A camera's `/live` has no `per_s`.
+  - `view_only_why` on `/live` and on a `/scan` hit says why this ground
+    should not transmit to that camera: `other_ground` (the camera heard one
+    within 1 s, `heard_ago` 40 or less, and the epoch it holds is not this
+    run's), `other_key` (D34) or `none`. **A missing key is not `none`:** on
+    `/live` it means no receipt in the last second, elsewhere an older
+    `now_link`. `other_ground` on `/live` holds for 5 s, since a camera that
+    hears two grounds can seem to hear only one for a while (BENCH
+    2026-12-23). A ground that restarts can say it about its own last run
+    for up to 6 s.
+  - **`none` is what the camera hears now, not leave to transmit.** A linked
+    ground in a fade gives it too, so an app never starts transmitting on it
+    without the user.
 - **The synced jump** (D32) is `POST /jump?channel=N` on the ground's
   health page (the Cameras panel's "Move the link"). It needs the link up
   with the key on both ends; `/live` shows `jp` (`idle`, `armed`, `trial`),

@@ -145,6 +145,11 @@ add_executable(capabilities_test tests/capabilities_test.cpp src/state.cpp)
 target_link_libraries(capabilities_test PRIVATE now_core)
 add_test(NAME capabilities COMMAND capabilities_test)
 set_tests_properties(capabilities PROPERTIES LABELS now)
+# A ground's rates and view-only reason on /live and /scan.
+add_executable(ground_report_test tests/ground_report_test.cpp)
+target_link_libraries(ground_report_test PRIVATE now_core)
+add_test(NAME ground_report COMMAND ground_report_test)
+set_tests_properties(ground_report PROPERTIES LABELS now)
 # The synced jump's state machine (D32), without the radio.
 add_executable(jump_test tests/jump_test.cpp)
 target_include_directories(jump_test PRIVATE include)
