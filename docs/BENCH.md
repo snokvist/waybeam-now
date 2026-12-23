@@ -3010,3 +3010,20 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Raw logs:** `bench/logs/2026-12-23-auto-walk/`; the two ends' clocks are matched to within a few seconds, by the link coming up.
 - **Counterpart:** 23 652 of about 169 900 video frames lost, **270 FEC blocks failed**, 13 s with the link down: nearly all under −70 dBm with the camera at full power.
 - **Verdict:** none against the §9 kill line: there is no fixed-power lap to compare. The marks are now −60/−55 (operator), not yet tried on the air.
+
+### 2026-12-23 auto TX power, auto against full power, a lap each (CV610 .142 RTL8733BU → Steam Deck, T3U Plus 2357:012d)
+
+- **Setup:** ac2a8b2 on the camera (marks −60/−55), 18bb57e on the Deck at 0 qdB; channel 140, AUTO 50; one run, out to link loss and back: auto in seconds 20 to 104, then full power (kept, auto off) in 158 to 228.
+- **Auto below full power,** 33 whole seconds, mean −38 qdB, the weakest second at −54 dBm: 0 of 26 405 video frames lost.
+- **By the Deck's RSSI, auto / full:**
+  - −55 dBm and stronger: 0 of 38 413 / 2 of 23 444 lost.
+  - −65 to −55: 10 of 2 387 (**1 FEC block failed**) / 5 of 4 059 (none).
+  - −72 to −65: 5 of 3 254 / 8 of 2 445 (1 failed).
+  - under −72: 53 % of 23 414 / 45 % of 28 922, 83 / 130 blocks failed; link down 9 / 11 s. Auto was at 0 qdB throughout this part.
+- **On the way out** auto was back at full power at 17:24:40, about 6 s before the losses of the far end. The 10 frames above fell within half a second of that; at full power the same stretch lost 5.
+- **Raw logs:** `bench/logs/2026-12-23-auto-walk2/`; clocks matched to about a second.
+- **Counterpart:**
+  - One lap each, so no spread to judge against. The whole laps: auto lost 12 405 of 67 468 (84 blocks failed), full 13 114 of 58 870 (131), nearly all under −72 dBm at full power.
+  - One jump not explained: −52 to −12 within 0.25 s at 17:24:36, when the Deck's readings averaged −46 before and −31 in that second and the camera heard the Deck unchanged. Nothing was lost.
+  - Not covered: flight, interference, another camera or ground chip.
+- **Verdict:** auto did no worse than full power where it was turned down. The §9 kill line asks for two fixed runs to compare; there is one.
