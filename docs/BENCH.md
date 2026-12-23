@@ -3027,3 +3027,49 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - Two jumps beyond need, nothing lost: −52 to −12 within 0.25 s at 17:24:36, the Deck's seconds at −46 before and −31 in it, and −52 to 0 at 17:25:48, as the lap ended. Both by the weak-reading branch (a step down 1 s later). Likely one short dip counted twice: readings from before a step up came after it and were made up for again. Shown in simulation, where a dip to −64 dBm gives these 40 qdB; not on the air, as the service logs no readings. Fixed after this run.
   - Not covered: flight, interference, another camera or ground chip.
 - **Verdict:** auto did no worse than full power where it was turned down. The §9 kill line asks for two fixed runs to compare; there is one.
+
+### 2026-12-23 the RTL8812BU stores wrong register writes: links that go one-way (five adapters; devourer #630)
+
+- **Why:** an 8812BU ground kept its video and stopped sending until it was started again.
+- **What it is:** with traffic running, a register write on this chip now and then stores the data of the control transfer before it, with no error. devourer's 100 ms counter reset wrote whole registers, so `0x9a4` could take a value that silences TX and keep it. Writing that value by hand stops TX too.
+- **Method:** patterns written to an unused register and read back while a link ran, near field at the lowest power, 0 to 3 other threads reading registers.
+- **Wrong writes, receiving / sending:**
+
+  | Adapter | Receiving | Sending |
+  |---|---|---|
+  | RTL8812BU | 1466 of 801 940 | 14 of 762 101 |
+  | RTL8812AU | 0 of 922 884 | 0 of 1 061 651 |
+  | RTL8812EU | 0 of 72 680 | 0 of 91 656 |
+  | RTL8812CU | 0 of 65 348 | 0 of 50 052 |
+  | MT7612U | 0 of 52 551 | not run |
+
+- **The fix** (OpenIPC/devourer #630, open; not in `third_party/`): old and new in turn, 48 s with three threads reading registers: old, link down in 2 of 3 rounds; new, up in 3 of 3. Channel changes under about 1800 frames/s: 5 of about 1800 left a wrong setting before, none of about 2700 after.
+- **Raw logs:** `bench/logs/2026-12-23-8812bu-wrong-writes/`.
+- **Counterpart:**
+  - The link-down rounds had register readers added; at the normal pace the fault is far rarer, and no round there lost the link.
+  - Still exposed: fast hops, and anything written while a second program reads registers. A full channel change makes about 30 % more transfers; no slower on USB 3 within a band (5.7 to 5.8 ms against 6.2 to 6.3), 0.3 ms slower across bands. USB 2 was not measured.
+  - What the chip does wrong inside is not known. The two smaller counts (8812EU, 8812CU) would not show a fault ten times rarer than the 8812BU's.
+- **Verdict:** a driver fault with a fix upstream. Until the bump, an 8812BU end can go one-way and needs a restart.
+
+### 2026-12-23 the Steam Deck's built-in RTL8822CE as the ground, without an IOMMU (RTL8812BU → RTL8822CE, PCIe)
+
+- **Why:** a ground without a dongle. The Deck (LCD) offers no IOMMU, so devourer ran in a trial mode that uses the card without one, and `now_bench` / `now_link` with a trial `--adapter pci:` (logs, `now-pci.patch`).
+- **Setup:** channel 36, `0bda:b812@2-1` on the PC as the camera, −127 qdB both ends unless said, close by; the Deck farther off than the second 8812BU.
+- **Hardware ACKs,** airings per frame, 200 frames/s each way, 8 to 13 s: to the Deck 1.05 (5.0 with its responder off), from the Deck 1.07 (6.1 off).
+- **Fixed MCS3, 400 frames/s down, 40 receipts/s up,** 10 to 11 s, one run each:
+
+  | Ground | Its power | Receipts heard a second | Video lost of | RSSI of the ground at the camera |
+  |---|---|---|---|---|
+  | RTL8822CE | −127 qdB | **33.8** | 9 of 4400 | −58 |
+  | RTL8822CE | −60 qdB | 37.6 | 1 of 4400 | −53 |
+  | RTL8812BU | −127 qdB | 38.5 | 1 of 4000 | −49 |
+  | RTL8812BU | −127 qdB, again | 39.5 | 1 of 4000 | −49 |
+
+- **`now_link`,** video offered above the rate: up 37 of 37 s with the RTL8822CE, 36 of 36 with an RTL8812BU.
+- **Raw logs:** `bench/logs/2026-12-23-deck-8822ce-direct/link/`.
+- **Counterpart:**
+  - At the lowest power 15 % of the Deck's receipts did not arrive, against 1 and 4 % of the 8812BU's; the Deck stood farther off (5 to 9 dB weaker), so this does not compare the two radios.
+  - No range, no walk, no camera chip, no run over a minute. The Deck has no Wi-Fi of its own meanwhile.
+  - Without an IOMMU nothing confines the card's memory accesses: a driver fault can overwrite any memory.
+  - It needs two devourer changes that are not upstream yet; without one of them data rides the management queue, and D20's lifetime does not reach it.
+- **Verdict:** works near by; not a supported adapter.
