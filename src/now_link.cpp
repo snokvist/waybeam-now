@@ -148,6 +148,8 @@ void usage() {
   std::fprintf(stderr,
                "usage: now_link --adapter VID:PID[@BUS-PORT]|fd:N --role 0|1 [options]\n"
                "       now_link --capabilities   the adapters, channels and modes as JSON, and exit\n"
+               "  pci:DDDD:BB:DD.F     a PCIe card (NOW_PCIE builds), bound to vfio-pci; pci-direct:... without an IOMMU,\n"
+               "                       only under devourer's tests/pcie_direct_run.py\n"
                "  fd:N                 an open usbfs fd (Android's UsbManager): no discovery, no reset (D38)\n"
                "  --link-id HEX        16-bit link id while the state directory has none (default: the\n"
                "                       camera draws one and keeps it, D30; the ground uses 5742)\n"

@@ -3,6 +3,9 @@
 // the fixed parameters in include/now/radio.h; the open / claim / teardown
 // order and the RX-thread stop dance are unchanged.
 #include "now/radio.h"
+#ifdef NOW_PCIE
+#include "PcieTransport.h"
+#endif
 
 #include <libusb.h>
 #include <sys/eventfd.h>
@@ -159,6 +162,19 @@ bool parse_adapter_spec(const std::string& s, AdapterSpec* out) {
     *out = a;
     return true;
   }
+  for (const char* kind : {"pci:", "pci-direct:"}) {
+    if (s.rfind(kind, 0) != 0) continue;
+    a.pci = s.substr(std::strlen(kind));  // DDDD:BB:DD.F, as sysfs names it
+    if (a.pci.size() != 12) return false;
+    for (size_t i = 0; i < a.pci.size(); i++) {
+      const char c = a.pci[i];
+      const bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+      if (i == 4 || i == 7 ? c != ':' : i == 10 ? c != '.' : !hex) return false;
+    }
+    a.pci_direct = kind[3] == '-';
+    *out = a;
+    return true;
+  }
   std::string ids = s, topo;
   auto at = s.find('@');
   if (at != std::string::npos) {
@@ -187,6 +203,7 @@ bool parse_adapter_spec(const std::string& s, AdapterSpec* out) {
 
 std::string format_adapter_spec(const AdapterSpec& s) {
   if (s.fd >= 0) return "fd:" + std::to_string(s.fd);
+  if (!s.pci.empty()) return (s.pci_direct ? "pci-direct:" : "pci:") + s.pci;
   char buf[64];
   std::snprintf(buf, sizeof buf, "%04x:%04x", s.vid, s.pid);
   std::string r = buf;
@@ -296,6 +313,10 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   // which libusb sets process-wide (so now_link refuses mixing fd and VID:PID),
   // and no reset: it re-enumerates the device and orphans the fd.
   const bool by_fd = spec.fd >= 0;
+  const bool pci = !spec.pci.empty();
+#ifndef NOW_PCIE
+  if (pci) return fail("this build has no PCIe support (NOW_PCIE)");
+#endif
   if (by_fd && libusb_set_option(nullptr, LIBUSB_OPTION_NO_DEVICE_DISCOVERY) != LIBUSB_SUCCESS)
     return fail("libusb cannot turn device discovery off (needs libusb 1.0.24)");
   libusb_context* ctx = nullptr;
@@ -303,8 +324,9 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   im.session.adopt_context(ctx);
 
   libusb_device_handle* handle = nullptr;
-  int rc;
-  if (by_fd) {
+  int rc = 0;
+  if (pci) {  // no USB device: opened below
+  } else if (by_fd) {
     rc = libusb_wrap_sys_device(ctx, intptr_t(spec.fd), &handle);
     if (rc != 0 || !handle) return fail(std::string("libusb_wrap_sys_device: ") + libusb_error_name(rc));
   } else {
@@ -334,19 +356,23 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   }
 
   std::shared_ptr<devourer::UsbDeviceLock> lock;
-  rc = devourer::claim_interface_reset_reopen(ctx, handle, logger, /*do_reset=*/!by_fd, lock);
-  im.session.adopt_handle(handle, devourer::find_wifi_interface(handle));
+  if (!pci) {
+    rc = devourer::claim_interface_reset_reopen(ctx, handle, logger, /*do_reset=*/!by_fd, lock);
+    im.session.adopt_handle(handle, devourer::find_wifi_interface(handle));
+  }
   if (rc != 0) {
     return fail(rc == LIBUSB_ERROR_BUSY ? "adapter in use by another process"
                                         : std::string("claim/reset failed: ") + libusb_error_name(rc));
   }
-  im.session.adopt_lock(lock);
+  if (!pci) im.session.adopt_lock(lock);
 
   // D20 rests on the AC lifetime, which reaches DATA only on the BE queue's
   // own endpoint. With fewer than three bulk-OUT endpoints devourer keeps
   // DATA on the first one without a word (Jaguar3 on MGMT; Jaguar2/8733B on
-  // a queue/endpoint mismatch), and nothing would bound stale video.
-  if (cfg.lifetime_us != 0) {
+  // a queue/endpoint mismatch), and nothing would bound stale video. A PCIe
+  // card has no endpoints: whether the lifetime reaches DATA is asked of the
+  // opened device below.
+  if (cfg.lifetime_us != 0 && !pci) {
     const int eps = bulk_out_count(handle, devourer::find_wifi_interface(handle));
     if (eps < 3)
       return fail("adapter has " + std::to_string(eps) +
@@ -367,7 +393,7 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   dc.tx.report = int(cfg.tx_report);
   dc.tx.no_cancel_multipkt = true;                            // §5.6
   libusb_device_descriptor ud{};
-  libusb_get_device_descriptor(libusb_get_device(handle), &ud);
+  if (!pci) libusb_get_device_descriptor(libusb_get_device(handle), &ud);
   // A ground never batches (only video does): the setting is a camera's.
   im.usb_agg = cfg.sends_video && (cfg.usb_agg > 0 || (cfg.usb_agg < 0 && rtl8733b::is_usb_id(ud.idVendor, ud.idProduct)));
   dc.tx.usb_agg_max = im.usb_agg ? unsigned(kUsbAggMax) : 0;  // D41
@@ -390,7 +416,18 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   dc.rx.pool_exhaust = devourer::PoolExhaust::Backpressure;
 
   WiFiDriver driver(logger);
-  auto dev = driver.CreateRadio(handle, ctx, lock, dc);
+  std::unique_ptr<IRadio> dev;
+#ifdef NOW_PCIE
+  if (pci) {
+    devourer::PcieTransport::Config pc;
+    pc.direct = spec.pci_direct;
+    auto t = devourer::PcieTransport::Open(spec.pci, logger, pc);
+    if (!t) return fail(spec.pci_direct ? "not opened (run it under devourer's tests/pcie_direct_run.py)"
+                                        : "not opened (bound to vfio-pci?)");
+    dev = driver.CreateRadioPcie(std::move(t), dc);
+  } else
+#endif
+    dev = driver.CreateRadio(handle, ctx, lock, dc);
   if (!dev) return fail("CreateRadio refused the device: chip not built into this binary, unsupported, or in use");
   im.dev = dev.get();
   im.session.adopt_device(std::move(dev));
@@ -402,6 +439,8 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   // this adapter programs it (an 8812A or 8822B needs its 3 bulk-OUT
   // endpoints). Any other adapter is ground only.
   const bool lifetime = caps.tx_ac_lifetime_ok;
+  if (pci && cfg.lifetime_us != 0 && !lifetime)
+    return fail(im.chip + " does not apply the chip lifetime (D20) here, so stale frames would not expire");
   // own_addr_only is honoured where devourer has the RX filters, inert elsewhere.
   im.rx_all = !(caps.rx_mac_filters_ok && dc.rx.own_addr_only);
   using Gen = devourer::ChipGeneration;

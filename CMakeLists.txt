@@ -28,6 +28,10 @@ set(DEVOURER_8733B          ON  CACHE BOOL "" FORCE)
 set(DEVOURER_KESTREL_8852B  OFF CACHE BOOL "" FORCE)
 set(DEVOURER_KESTREL_8852C  OFF CACHE BOOL "" FORCE)
 set(DEVOURER_MT7612U        ${_now_not_camera} CACHE BOOL "" FORCE)  # ground only (radio.cpp refuses it as the camera)
+# A PCIe card as the adapter (--adapter pci:BDF; the ground only so far, an
+# RTL8822CE). Needs a devourer with PcieTransport::Config::direct.
+option(NOW_PCIE "PCIe adapters (Linux)" OFF)
+set(DEVOURER_PCIE ${NOW_PCIE} CACHE BOOL "" FORCE)
 set(NOW_DEVOURER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/devourer" CACHE PATH "devourer source tree")
 if(NOW_CAMERA)
   include(CheckIPOSupported)
@@ -63,6 +67,9 @@ target_include_directories(now_core INTERFACE include)
 add_library(now_io STATIC src/radio.cpp src/sockets.cpp)
 target_include_directories(now_io PUBLIC include PRIVATE ${NOW_DEVOURER_DIR}/examples/common)
 target_link_libraries(now_io PUBLIC now_core devourer PkgConfig::libusb Threads::Threads)
+if(NOW_PCIE)
+  target_compile_definitions(now_io PRIVATE NOW_PCIE)
+endif()
 
 # Bench tool for cells 1 and 2 (docs/BENCH.md).
 add_executable(now_bench src/now_bench.cpp)

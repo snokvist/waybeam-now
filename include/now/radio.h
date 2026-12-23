@@ -37,10 +37,15 @@ namespace now {
 
 // "VID:PID" or "VID:PID@BUS-PORT" (hex ids, decimal bus, dotted port path as
 // `lsusb -t` spells it). Bus/port pick between two adapters with one VID:PID.
+// "pci:0000:03:00.0": a PCIe card (NOW_PCIE builds), bound to vfio-pci;
+// "pci-direct:0000:03:00.0": the same without an IOMMU, only under devourer's
+// tests/pcie_direct_run.py: nothing then confines the card's memory accesses.
 struct AdapterSpec {
   uint16_t vid = 0, pid = 0;
   int bus = -1;      // -1 = any
   std::string port;  // empty = any
+  std::string pci;   // a PCIe address; no VID:PID
+  bool pci_direct = false;
   int fd = -1;       // D38: an open usbfs fd ("fd:N"), e.g. from Android's UsbManager; no VID:PID
 };
 bool parse_adapter_spec(const std::string& s, AdapterSpec* out);
