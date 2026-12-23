@@ -2967,7 +2967,7 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **`wbn_set` killed during a trial:** `now_link` took the power back by itself. **`now_link` killed during a trial:** up again on the saved power.
 - **A jump to 136 during a trial:** the power held across the retune (−36 dBm before, −32 on 136) and the trial went on. A `/set` during the jump: 409. A mode change during a lower trial: the trial went on.
 - **FEC** auto, off, on: `ok` in 0.5 to 0.7 s, venc's own value agreeing at the end. Record from power-on: 0.5 s. Record with no card: refused, `no_card`.
-- **Raw logs:** `bench/logs/2026-12-23-camera-settings/` (`asks.txt` holds the first three steps' answers; the last ground run's are in `ground2.ndjson`).
+- **Raw logs:** `bench/logs/2026-12-23-camera-settings/` (`asks.txt`: every request and answer).
 - **Counterpart:**
   - The first ground run lost 0 of 68 731 video frames in 84 s. The second lost 12 of about 77 000 in 101 s, all in one second among the jump and mode steps (1 packet rebuilt, 1 FEC block failed).
   - For up to 1 s after `trying` the camera still reported the old power and no `trial`. Changed since; the host test does not show the fault, so the camera has to confirm it.
