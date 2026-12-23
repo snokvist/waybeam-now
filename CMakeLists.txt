@@ -139,6 +139,13 @@ add_executable(now_link_test tests/now_link_test.cpp)
 target_link_libraries(now_link_test PRIVATE now_link_lib)
 add_test(NAME now_link COMMAND now_link_test)
 set_tests_properties(now_link PROPERTIES LABELS now)
+# now_link's loop as a ground on a fake radio. Its Adapter is defined twice, in
+# the test and in now_io: the linker takes the test's, which comes first.
+add_executable(ground_run_test tests/ground_run_test.cpp)
+target_link_libraries(ground_run_test PRIVATE now_link_lib)
+target_link_options(ground_run_test PRIVATE -Wl,--allow-multiple-definition)
+add_test(NAME ground_run COMMAND ground_run_test)
+set_tests_properties(ground_run PROPERTIES LABELS now)
 # The state directory (D30/D31): headless, files in a temporary directory.
 add_executable(state_test tests/state_test.cpp src/state.cpp)
 target_link_libraries(state_test PRIVATE now_core)  # state.cpp: the modes (now/link.h)

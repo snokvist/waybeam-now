@@ -977,6 +977,9 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     hs.rssi_sum = st.rssi_sum;
     hs.rssi_n = st.rssi_n;
     hs.rcpt_gap_max_ms = uint32_t(st.sec_rcpt_gap_max_us / 1000);
+    // View only: receipts that stopped do not bring the link down, so their gap counts while it lasts.
+    if (const uint64_t t = now_us(); o.view_only() && st.last_rcpt_us && t > st.last_rcpt_us)
+      hs.rcpt_gap_max_ms = std::max(hs.rcpt_gap_max_ms, uint32_t((t - st.last_rcpt_us) / 1000));
     return hs;
   };
   // The tunnel and RC counters as they stand; call with st.mu held.
