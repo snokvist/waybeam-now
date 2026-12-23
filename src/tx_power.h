@@ -81,7 +81,7 @@ class TxPower {
     if (set_ || trial_ || now >= silent_at_ || worse) {
       auto_ = top, down_at_ = now + kCalmMs;
     } else if (h.dbm && h.dbm < kWeakDbm) {
-      auto_ = std::min(top, auto_ + 4 * (kWeakDbm - h.dbm) + kStepQdb), down_at_ = now + kDownMs;
+      auto_ = std::min(top, auto_ + 4 * (kWeakDbm - h.dbm) + kStepQdb), down_at_ = std::max(down_at_, now + kDownMs);  // never cuts the calm short
     } else if (h.dbm && h.dbm > kStrongDbm && now >= down_at_) {
       auto_ = std::min(top, std::max(kFloorQdb, auto_ - kStepQdb)), down_at_ = now + kDownMs;
     }

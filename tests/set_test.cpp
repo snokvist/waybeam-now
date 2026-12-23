@@ -91,6 +91,13 @@ int main() {
     CHECK(q == TxPower::kFloorQdb && hi < -12);
   }
   CHECK(TxPower(8, none).want(false, quiet, 0) == 8);  // a flag above the chip's default is not touched without a limit
+  {  // back from silence with one weak reading first: still calm for 10 s (seen on a camera, 2026-12-23)
+    TxPower p(none, none);
+    p.want(true, quiet, 0), p.want(false, at(-60), 200);
+    int q = 0;
+    for (uint64_t t = 400; t < 9900; t += 200) q = std::min(q, p.want(false, at(-33), t));
+    CHECK(q == 0 && p.want(false, at(-33), 10200) == -4);
+  }
   {  // auto and a gain that is not what a qdB says: it settles between the marks, whatever the slope and the path
     for (const double slope : {0.12, 0.25, 0.9})
       for (const int path : {-25, -38, -60}) {
