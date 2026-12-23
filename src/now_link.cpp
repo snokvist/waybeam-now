@@ -619,7 +619,9 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   TxPower power(o.txpwr_auto ? std::nullopt : std::optional<int>(o.txpwr_qdb.value_or(0)), o.txpwr_max);
   std::mutex heard_mu;
   PowerHeard heard;                       // under heard_mu: from the receipts, for on_tick
+  constexpr int kNotGiven = 1000;  // no power
   int power_given = cfg.txpwr_offset_qdb.value_or(0);  // what the chip last took, as asked for
+  if (power_given && !ad->txpwr_qdb()) power_given = kNotGiven;  // refused at bring-up: on_tick asks again
   int power_refused = 0;                  // times in a row
   uint64_t power_retry_us = 0;            // a power the chip refused: again then
   std::atomic<int> power_max{1}, power_trial{1};  // for /live, from on_tick alone: the limit, the power on trial; 1: none
@@ -745,8 +747,8 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         return;
       }
       power_retry_us = 0, power_refused = 0;
-      lines.print("{\"ev\":\"txpwr\",\"from\":%d,\"to\":%d,\"heard\":%d,\"lost\":%u,\"up\":%s}\n",
-                  from, *a, h.n ? h.sum / h.n : 0, h.lost, lost ? "false" : "true");
+      lines.print("{\"ev\":\"txpwr\",\"from\":%d,\"to\":%d,\"heard\":%d,\"lost\":%u,\"retried\":%u,\"up\":%s}\n",
+                  from, *a, h.dbm, h.lost, h.retried, lost ? "false" : "true");
       power_given = want;
     }
     power_trial = power.trial().value_or(1);  // over once its way back was taken
@@ -1507,8 +1509,8 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
           st.rcpt_rejected += j.rejected;
           if (o.role == 0) {
             std::lock_guard<std::mutex> hl(heard_mu);
-            if (v.receipt.heard_dbm) heard.n++, heard.sum += v.receipt.heard_dbm;
-            heard.delivered += j.delivered, heard.lost += j.lost;
+            heard.add(v.receipt.heard_dbm);
+            heard.delivered += j.delivered, heard.lost += j.lost, heard.retried += j.retried;
           }
           if (j.judged) {
             st.judged_delivered += j.delivered;

@@ -118,7 +118,8 @@ static int fec_own;  // FEC is venc's own setting, not wbn_venc's
 static int take_state(void) {  // the CGI's GET; 0: it gave none
   const char *j = C.out, *q = set_json(j, "txpwr_qdb");
   if (!q) return fprintf(stderr, "wbn_set: no state from %s\n", cgi), 0;
-  S.txpwr_saved = strncmp(q, "\"auto", 5) ? set_json_int(j, "txpwr_qdb") : kSetAuto;
+  S.txpwr_saved = set_json_int(j, "txpwr_qdb");  // none in auto
+  S.txpwr_auto = !strncmp(q, "\"auto", 5);
   S.rec_boot = set_json_int(j, "rec_boot");
   const char *card = set_json(j, "card"), *fec = set_json(j, "fec");
   S.card = card ? strncmp(card, "null", 4) != 0 : kSetUnknown;
@@ -207,7 +208,7 @@ int main(int argc, char** argv) {
         const int got = take_state();
         if (got) known = 1;
         else {  // not known, and asked again on the next tick
-          S.txpwr_saved = S.card = S.rec_boot = kSetUnknown;
+          S.txpwr_saved = S.txpwr_auto = S.card = S.rec_boot = kSetUnknown;
           S.fec[0] = 0, fec_own = 0, seen = 0;
           next = wbn_now_us() + kTickUs;
         }
@@ -265,7 +266,7 @@ int main(int argc, char** argv) {
       read_live(&j);
       if (k == kSetBad) answer(n, "refused", "bad");
       else if (j) answer(n, "refused", "moving");
-      else if (k == kSetOther && S.trial != kSetUnknown) answer(n, "refused", "trial");  // it could hide what the new power does
+      else if (k == kSetOther && S.trial != kSetUnknown && strcmp(held, "txpwr_qdb=auto")) answer(n, "refused", "trial");  // it could hide what the new power does
       else if (k == kSetKeep && S.trial != qdb) answer(n, "refused", "no_trial");
       else if (cgi_start(form, k, qdb, n)) answer(n, "refused", "failed");
       else answer(n, "applying", "");

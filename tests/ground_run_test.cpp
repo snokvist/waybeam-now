@@ -35,6 +35,7 @@ using namespace now;
 
 static std::atomic<int> g_sent{0};         // frames handed to the radio
 static std::atomic<int> g_says{0}, g_said{0};  // heard_dbm: the played ground's, and now_link's as the played camera got it
+static std::atomic<int> g_drop{0};               // every so many of the camera's frames is lost; 0: none
 static std::atomic<bool> g_receipts{true};  // the camera's receipts
 static std::atomic<bool> g_alone{false};    // no other ground: the camera hears now_link instead
 static std::atomic<uint8_t> g_cam_key{0};   // xored into the camera's key: not 0, another key
@@ -92,7 +93,9 @@ struct Adapter::Impl {
         std::lock_guard<std::mutex> lk(mu);
         heard.swap(sent);
       }
-      for (const auto& g : heard) note(ground.on_frame(g.data(), g.size(), ms).v);
+      static int nth = 0;
+      for (const auto& g : heard)
+        if (const int d = g_drop; !d || ++nth % d) note(ground.on_frame(g.data(), g.size(), ms).v);
       if (n % 13 == 0 && g_receipts) put(ground.receipt_frame(int8_t(g_says)));
       {
         std::lock_guard<std::mutex> lk(g_text_mu);
@@ -142,7 +145,7 @@ Adapter::~Adapter() {
 }
 std::unique_ptr<Adapter> Adapter::open(const AdapterSpec&, const RadioCfg& cfg, Logger_t, std::string*) {
   g_cfg = cfg;
-  g_power = cfg.txpwr_offset_qdb.value_or(0);
+  g_power = g_power_refuse > 0 ? g_power_refuse--, 0 : cfg.txpwr_offset_qdb.value_or(0);
   return std::unique_ptr<Adapter>(new Adapter);
 }
 bool Adapter::bring_up(std::string*) {
@@ -429,17 +432,25 @@ static void camera_run(const char* dir, const std::string& psk) {
   CHECK(!bind(taken, reinterpret_cast<const sockaddr*>(&sa), sl) && !listen(taken, 1) && !getsockname(taken, reinterpret_cast<sockaddr*>(&sa), &sl));
   for (const uint16_t p : {ntohs(sa.sin_port), uint16_t(0)}) {
     std::vector<std::string> b = {"now_link", "--role", "0", "--state", dir, "--psk", psk, "--adapter", "0bda:f72b", "--link-id", "5743",
-                                  "--txpwr-qdb", "auto", "--txpwr-max-qdb", "-10", "--http-port", std::to_string(p)};
+                                  "--txpwr-qdb", "auto", "--txpwr-max-qdb", "-10", "--http-port", std::to_string(p), "--video-in", "@" + stmt_name + "-v"};
     std::vector<char*> bv;
     for (std::string& s : b) bv.push_back(s.data());
-    stop = false, g_power = 1, g_receipts = true, g_says = -30;
+    stop = false, g_power = 1, g_receipts = true, g_says = -30, g_drop = p ? 0 : 400;
+    g_power_refuse = 2;  // at bring-up too
     std::thread again([&] { rc = now_link_run(int(bv.size()), bv.data(), stop); });
     CHECK(wait_for(2000, [&] { return g_power == -10; }));
-    if (p) {
+    std::atomic<bool> fed{false};
+    std::thread feed([&] {  // about 450 a second
+      socklen_t vl;
+      const sockaddr_un v = name(stmt_name + "-v", &vl);
+      for (; !fed; usleep(2200)) (void)!sendto(helper, "hello", 5, MSG_DONTWAIT, reinterpret_cast<const sockaddr*>(&v), vl);
+    });
+    {
       CHECK(!wait_for(8000, [&] { return g_power != -10; }) && wait_for(6000, [&] { return g_power <= -18; }));
-      g_receipts = false;
+      p ? void(g_receipts = false) : void(g_drop = 20);  // silence; 5 % lost
       CHECK(wait_for(1500, [&] { return g_power == -10; }));
     }
+    fed = true, feed.join(), g_drop = 0;
     stop = true;
     again.join();
     CHECK(rc == 0);

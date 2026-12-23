@@ -19,7 +19,7 @@ int main() {
 
   const auto none = std::nullopt;
   const PowerHeard quiet;
-  const auto at = [](int dbm, uint32_t lost = 0) { return PowerHeard{4, 4 * dbm, 100, lost}; };
+  const auto at = [](int dbm, uint32_t lost = 0, uint32_t retried = 0) { return PowerHeard{dbm, 100, lost, retried}; };
   {  // a trial, lower: over when the link is lost, or at the deadline; over is over
     TxPower p(-12, none);
     p.start_trial(-40, 20, 1000);
@@ -62,19 +62,35 @@ int main() {
     CHECK(steps > 0 && steps <= 5);  // calm for 10 s first
     for (; t < 130000; t += 200) q = p.want(false, at(-30), t);
     CHECK(q == TxPower::kFloorQdb);
-    for (const int dbm : {-45, -48, -50}) CHECK(p.want(false, at(dbm), t += 2000) == -52 || t);
+    for (const int dbm : {-40, -43, -45}) CHECK(p.want(false, at(dbm), t += 2000) == TxPower::kFloorQdb);
     // Weaker: up by what is missing and a step, at once, never over the limit.
-    p.want(false, at(-47), t += 200);
-    CHECK(p.want(false, at(-53), t += 200) == -36 && p.want(false, at(-80), t += 200) == -12);
+    CHECK(p.want(false, at(-48), t += 200) == -36 && p.want(false, at(-80), t += 200) == -12);
     // Silence of half a second (a lost link, a jump, an older ground), and lost frames: the limit.
-    for (const uint64_t end = t + 9000; t < end; t += 200) q = p.want(false, at(-40), t);
+    for (const uint64_t end = t + 9000; t < end; t += 200) q = p.want(false, at(-35), t);
     CHECK(q == -44 || q == -48);
     CHECK(p.want(false, quiet, t + 200) == q && p.want(false, quiet, t + 700) == -12);
-    t += 20000, p.want(false, at(-40), t);
-    for (const uint64_t end = t + 15000; t < end; t += 200) q = p.want(false, at(-40), t);
-    CHECK(q < -24 && p.want(false, at(-40, 1), t) <= q && p.want(false, at(-40, 2), t + 200) == -12);
-    CHECK(p.want(false, at(-40), t + 9000) == -12);
+    t += 20000, p.want(false, at(-35), t);
+    for (const uint64_t end = t + 15000; t < end; t += 200) q = p.want(false, at(-35), t);
+    CHECK(q < -24 && p.want(false, at(-35, 2), t) <= q && p.want(false, at(-35, 5), t + 200) == -12);
+    CHECK(p.want(false, at(-35), t + 9000) == -12);
+    for (const uint64_t end = (t += 9200) + 15000; t < end; t += 200) q = p.want(false, at(-35), t);
+    CHECK(q < -12 && p.want(false, at(-35, 0, 6), t) <= q);
+    for (int k = 0; k < 6; k++) q = p.want(false, at(-35, 0, 7), t += 200);
+    CHECK(q == -12);  // retried
+    PowerHeard h;
+    h.add(-60), h.add(0), h.add(-38);
+    CHECK(h.dbm == -60);  // two grounds: the weaker
   }
+  {  // one lost frame in 1500 at 450 a second, asked every 50 ms: down all the same, not back up
+    TxPower p(none, -12);
+    int q = -12, hi = -99;
+    for (int k = 0; k < 1200; k++) {
+      q = p.want(false, {-30, 22, k % 67 == 66, k % 3 == 0}, uint64_t(k) * 50);
+      if (k > 400) hi = std::max(hi, q);
+    }
+    CHECK(q == TxPower::kFloorQdb && hi < -12);
+  }
+  CHECK(TxPower(8, none).want(false, quiet, 0) == 8);  // a flag above the chip's default is not touched without a limit
   {  // auto and a gain that is not what a qdB says: it settles between the marks, whatever the slope and the path
     for (const double slope : {0.12, 0.25, 0.9})
       for (const int path : {-25, -38, -60}) {
@@ -86,7 +102,7 @@ int main() {
           if (t > 90000) moves += q != last;
           last = q, dbm = path + slope * q;
         }
-        CHECK(moves == 0 && (q == 0 ? path <= -38 + 1 && dbm < -36 : q == TxPower::kFloorQdb || (dbm > -52 && dbm < -44)));
+        CHECK(moves == 0 && (q == 0 ? dbm < -39 : q == TxPower::kFloorQdb || (dbm > -47 && dbm < -39)));
       }
   }
   {  // auto and a trial: any loss gives auto back, at the limit; kept, it is manual
@@ -123,8 +139,8 @@ int main() {
   const size_t n = set_report(&s, b, sizeof b);
   CHECK(n == strlen(b) && n < 200 && settings_text_ok(b));
   CHECK(std::string(b) == "txpwr_qdb=-127 txpwr_saved=-127 trial=-127 fec=auto rec=1 card=1 rec_boot=1 n=255 st=applying why=no_trial");
-  s.txpwr_max = -127;  // the longest there is still fits a SETTINGS
-  CHECK(set_report(&s, b, sizeof b) < 200 && settings_text_ok(b) && std::string(b).find(" txpwr_max=-127 ") != std::string::npos);
+  s.txpwr_max = -127, s.txpwr_auto = 0;  // the longest there is still fits a SETTINGS
+  CHECK(set_report(&s, b, sizeof b) < 200 && settings_text_ok(b) && std::string(b).find(" txpwr_auto=0 txpwr_max=-127 ") != std::string::npos);
   CHECK(set_json_int("{\"a\":-5,\"b\":true}", "a") == -5 && set_json_int("{\"b\":true}", "b") == 1 && set_json_int("{}", "b") == kSetUnknown);
   return check_done("set");
 }

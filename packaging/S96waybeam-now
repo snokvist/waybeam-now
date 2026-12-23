@@ -43,7 +43,8 @@ start() {
 			# The power as saved now: the settings page or the ground may have changed it since the start.
 			q=$(TXPWR_QDB=; . "$CONF"; echo "$TXPWR_QDB")
 			m=$(TXPWR_MAX_QDB=; . "$CONF"; echo "$TXPWR_MAX_QDB")  # D52; none in an older conf
-			[ -z "$m" ] || "$DAEMON" --capabilities 2> /dev/null | grep -q '"txpwr_auto"' || m=  # an older now_link would not start with it
+			"$DAEMON" --capabilities 2> /dev/null | grep -q '"txpwr_auto"' ||  # an older one: no limit, and auto would be 0
+				{ [ "$q" != auto ] || { q=${m:--48}; echo "now_link is too old for TXPWR_QDB=auto: at $q" >> "$LOG"; }; m=; }
 			# shellcheck disable=SC2086 # ARGS is a list of options
 			"$DAEMON" --adapter "$ADAPTER" --role "$ROLE" --txpwr-qdb "${q:-$TXPWR_QDB}" ${m:+--txpwr-max-qdb "$m"} $ARGS > /dev/null 2>> "$LOG"
 			echo "$(date) now_link exited $?" >> "$LOG"

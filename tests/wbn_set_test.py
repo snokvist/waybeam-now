@@ -15,7 +15,7 @@ import time
 import urllib.parse
 
 PKG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "packaging")
-link = {"power": -48, "trial": None, "jp": "idle", "up": True, "race": False, "step": 1, "asked": 0, "hold": 2.5}  # now_link: its power, and (way back, deadline)
+link = {"power": -48, "trial": None, "jp": "idle", "up": True, "race": False, "step": 1, "asked": 0, "hold": 2.5, "max": None}  # now_link: its power, and (way back, deadline)
 venc = {"rec": False, "fec": True, "delay": 0, "busy": 0}
 asked = []
 fail = 0
@@ -45,7 +45,7 @@ class Now(http.server.BaseHTTPRequestHandler):
         self.answer(snap["s"] if time.time() - snap["t"] < 0.07 else self.live())
 
     def live(self):
-        return ('{"t":1,"up":true,"jp":"%s","txq":%d%s}' % (link["jp"], link["power"], ',"txt":%d' % link["asked"] if link["trial"] else ""))
+        return ('{"t":1,"up":true,"jp":"%s","txq":%d%s}' % (link["jp"], link["power"], (',"txt":%d' % link["asked"] if link["trial"] else "") + (',"txm":%d' % link["max"] if link["max"] is not None else "")))
 
     def do_POST(self):
         asked.append(self.path)
@@ -61,6 +61,7 @@ class Now(http.server.BaseHTTPRequestHandler):
             link["trial"] = None
             return self.answer("%d\n" % link["power"])
         if q["qdb"] == "auto":
+            link["trial"] = None
             return self.answer("auto\n")
         was, link["asked"] = link["power"], int(q["qdb"])
         link["power"] = link["asked"] // link["step"] * link["step"]
@@ -217,14 +218,15 @@ try:
     open(etc + "/now_link.conf", "w").write(text.replace("-51", "-20"))
     check("a conf changed elsewhere is seen", wait(8, txpwr_saved=-20, txpwr_qdb=-20))
 
-    with open(etc + "/now_link.conf", "a") as f:
-        f.write('TXPWR_MAX_QDB="-20"\n')
-    k = ask("txpwr_qdb=auto")
-    check("auto: saved, no trial", wait(n=k, st="ok", txpwr_saved="auto", trial=None) and conf("now_link.conf", "TXPWR_QDB") == "auto")
+    link["max"] = -20
+    ask("txpwr_qdb=-60")
+    wait(st="trying")
+    k = ask("txpwr_qdb=auto")  # during a trial too: the way out of one too low
+    check("auto: saved, no trial", wait(n=k, st="ok", txpwr_saved=None, txpwr_auto=1, txpwr_max=-20, trial=None) and conf("now_link.conf", "TXPWR_QDB") == "auto")
     ask("txpwr_qdb=-20")
     wait(st="trying")
     ask("txpwr_keep=-20")
-    check("a power kept ends auto", wait(st="ok", txpwr_saved=-20))
+    check("a power kept ends auto", wait(st="ok", txpwr_saved=-20, txpwr_auto=0))
     k = ask("txpwr_qdb=-16")
     check("over the camera's limit: refused, and why", wait(n=k, st="refused", why="limit") and link["power"] == -20)
 

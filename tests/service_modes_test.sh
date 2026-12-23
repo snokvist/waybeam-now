@@ -88,10 +88,11 @@ if [ "$got" = "$want" ]; then echo "ok   now_link restarts on the saved power"; 
 # A now_link older than the limit would not start with it, so it does not get it.
 while kill -0 "$(cat "$T/tmp/now_link.loop.pid" 2>/dev/null)" 2>/dev/null; do sleep 0.1; done
 echo '{"features":["set"]}' > "$T/caps"; rm -f "$T/args"
+sed -i 's|^TXPWR_QDB=.*|TXPWR_QDB="auto"|' "$T/etc/now_link.conf"  # ... and auto, which it would take for 0: the limit then
 sh "$T/S96" start > /dev/null
 i=0
 while [ $i -lt 40 ] && [ ! -s "$T/args" ]; do sleep 0.1; i=$((i + 1)); done
 touch "$T/tmp/now_link.stop"
 got=$(head -n 1 "$T/args")
-if [ "$got" = "--adapter 0bda:f72b --role 0 --txpwr-qdb -10 --tun" ]; then echo "ok   an older now_link starts without the limit"; else echo "FAIL an older now_link: got '$got'"; fail=1; fi
+if [ "$got" = "--adapter 0bda:f72b --role 0 --txpwr-qdb -8 --tun" ]; then echo "ok   an older now_link starts without the limit, and at it for auto"; else echo "FAIL an older now_link: got '$got'"; fail=1; fi
 exit $fail

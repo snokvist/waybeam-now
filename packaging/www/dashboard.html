@@ -53,7 +53,7 @@ a{color:var(--acc)}
 <div class="row" id="txp"></div>
 <div class="row"><button class="go" id="txapply" disabled>Apply</button><span class="mute" id="txnote"></span></div>
 <div class="row"><label>Limit <select id="txmax"></select></label><button class="go" id="txmaxapply" disabled>Apply</button><span class="mute" id="txmaxnote"></span></div>
-<div class="mute">Auto turns the power down while the ground hears the camera well, and up to the limit when it does not. A fixed power stays as set, also when the link is lost. No power over the limit is taken, from the ground either: one too low to reach it cannot be raised from there.</div>
+<div class="mute">Auto turns the power down while the ground hears the camera well, and up to the limit when it does not. A fixed power stays as set, also when the link is lost. Auto starts at the limit, so set one that works close up. No power over it is taken, from the ground either: one too low to reach it cannot be raised from there.</div>
 <div class="mute">The camera's radio, as a share of its chip's default power. Applied live; a camera with an older link restarts it, and this page drops for a few seconds.</div>
 </section>
 
@@ -306,14 +306,14 @@ const txQdb = p => p >= 100 ? 0 : Math.round(40 * Math.log10(p / 100));
 let txChosen = null, txmChosen;  // txmChosen: undefined nothing, null no limit
 function renderTx() {
   const q = st ? st.txpwr_qdb : null, has = st && st.txpwr_max !== undefined;  // a CGI older than the page: no limit, no auto
-  const max = has && st.txpwr_max !== "?" ? st.txpwr_max : null;
+  const max = has ? st.txpwr_max : null;
   const at = q => TXP.find(p => txQdb(p) === q), name = q => q === "auto" ? "auto" : at(q) ? `${at(q)}%` : `${(q / 4).toFixed(1)} dB`;
   const sel = txChosen ?? q, lim = txmChosen === undefined ? max : txmChosen;
   $("txmax").replaceChildren(...[null, ...TXP.map(txQdb), ...(max != null && !at(max) ? [max] : [])]
     .map(v => new Option(v == null ? "none" : name(v), v ?? "none", false, v === lim)));
   $("txmax").disabled = !has;
-  $("txmaxapply").disabled = !has || txmChosen === undefined || (lim === max && st.txpwr_max !== "?");
-  $("txmaxnote").textContent = !has ? "" : st.txpwr_max === "?" ? "the limit in now_link.conf cannot be read here" : `now ${max == null ? "none" : name(max)}`;
+  $("txmaxapply").disabled = !has || lim === max;
+  $("txmaxnote").textContent = !has ? "" : `now ${max == null ? "none" : name(max)}`;
   $("txp").replaceChildren(...(has ? ["auto"] : []).concat(TXP.map(txQdb)).map(v => {
     const b = document.createElement("button");
     b.textContent = v === "auto" ? "Auto" : name(v);
@@ -325,7 +325,7 @@ function renderTx() {
   }));
   $("txapply").disabled = sel == null || sel === q || (max != null && sel > max);
   const air = has ? st.txpwr_now : null;
-  $("txnote").textContent = q == null ? "" : `now ${name(q)}` + (air != null && air !== q ? `, transmitting at ${name(air)}` : "");
+  $("txnote").textContent = q == null ? "" : `now ${name(q)}` + (air != null && air !== q ? `, transmitting at ${name(air)} when this page loaded` : "");
 }
 async function txSet(form, note) {
   $("txapply").disabled = $("txmax").disabled = $("txmaxapply").disabled = true;
@@ -334,7 +334,7 @@ async function txSet(form, note) {
   if (!r.ok) { renderTx(); $(note).textContent = r.msg; return; }
   $(note).textContent = r.msg;
   txChosen = null, txmChosen = undefined;
-  if (!r.live) await sleep(10000);  // an older link restarts, and the page's way here with it
+  await sleep(r.live ? 300 : 10000);  // its /live has it; an older link restarts, and the page's way here with it
   await loadSettings();
 }
 $("txmax").onchange = () => { const v = $("txmax").value; txmChosen = v === "none" ? null : +v; renderTx(); };

@@ -69,6 +69,11 @@ is AUTO 50. A camera with no stored mode starts in mode 3. A build before
 this ignores a MODE of 4, and a ground of one sends at mode 0's rates to an
 AUTO 60 camera (section 3): receipts at MCS2, so ship both ends together.
 
+Same version, 2026-12-23 (D52, a draft until the operator rules on it): a
+ground's RECEIPT says how strongly it hears the camera, `heard_dbm`, in the
+link header's flags byte (section 5), which earlier builds send as 0 and
+ignore. A camera in auto TX power with an earlier ground stays at its limit.
+
 ## 1. Addresses
 
 Both ends are configured with the same 16-bit `link_id` and with different

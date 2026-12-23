@@ -9,11 +9,11 @@
 #   POST action=mode&mode=off|wbnow|fc|mixed[&uart=/dev/ttyS2][&tunnel=0|1][&sticks=0|1]
 #        the camera control mode (wbn_mode.conf); uart for fc and mixed
 #   POST action=key&key=<32 hex>   (the page generates a new key itself)
-#   POST action=txpwr&qdb=<-127..0>  the link's TX power (TXPWR_QDB, D19)
+#   POST action=txpwr&qdb=<-127..0>|auto  the link's TX power (TXPWR_QDB, D19)
 #        &trial_s=<1..60>  live only: now_link takes it back by itself (wbn_set, D51)
 #        &flight=1         keeps the one on trial, then saves it; never restarts the link (wbn_set, D51)
 #   POST action=txmax&qdb=<-127..0>|none  the camera's TX power limit (TXPWR_MAX_QDB,
-#        D52): no power over it, and the link at it while lost; from this page only
+#        D52): no power over it; from this page only
 #   POST action=linkmode&kbps=8000|12000|4000|auto|auto60  the link's mode (state/cap, D39, D44, D46)
 #   POST action=fec&fec=auto|keep|on|off  wbn_venc's FEC (wbn_venc.conf FEC=, D40);
 #        with keep the page sets venc's own outgoing.fec itself; on and off are
@@ -99,10 +99,8 @@ state() {
 	q=$(conf_get now_link TXPWR_QDB)
 	[ "$q" = auto ] && q='"auto"' || qdb_ok "$q" || q=null
 	printf ',"txpwr_qdb":%s' "$q"
-	q=$(conf_get now_link TXPWR_MAX_QDB)  # "?": there is one, not in the form this reads
-	{ [ -z "$q" ] || qdb_ok "$q"; } && conf_plain now_link TXPWR_MAX_QDB || q='"?"'
-	printf ',"txpwr_max":%s' "${q:-null}"
-	printf ',"txpwr_now":%s' "$(local_get http://127.0.0.1:8093/live | num txq)"
+	l=$(local_get http://127.0.0.1:8093/live)  # the limit in force and the power on air: now_link's word
+	printf ',"txpwr_max":%s,"txpwr_now":%s' "$(echo "$l" | num txm)" "$(echo "$l" | num txq)"
 	k=
 	{ read -r k < "$ETC/state/cap"; } 2>/dev/null
 	kbps_ok "$k" || k=auto  # no file, or not a mode: now_link's default (AUTO 50, D46)
@@ -226,10 +224,8 @@ txpwr)
 	q=$(field qdb)
 	[ "$q" = auto ] || qdb_ok "$q" || reply false "qdb: -127 to 0, or auto"
 	[ -f "$(conf now_link)" ] || reply false "now_link.conf is not installed"
-	m=$(conf_get now_link TXPWR_MAX_QDB)
-	{ [ -z "$m" ] || qdb_ok "$m"; } && conf_plain now_link TXPWR_MAX_QDB ||
-		reply false "now_link.conf: TXPWR_MAX_QDB cannot be read; set the limit again, or edit it by hand"
-	[ -n "$m" ] && [ "$q" != auto ] && [ "$q" -gt "$m" ] && reply false "over the camera's limit"
+	m=$(local_get http://127.0.0.1:8093/live | num txm)  # it holds to its limit by itself: this is for the message
+	[ "$m" != null ] && [ "$q" != auto ] && [ "$q" -gt "$m" ] && reply false "over the camera's limit"
 	s=$(field trial_s)
 	[ "$q" = auto ] && [ -n "$s$(field flight)" ] && reply false "auto is set at once, not on trial"
 	if [ -n "$s" ]; then
@@ -268,15 +264,11 @@ txmax)
 	[ "$m" = none ] || qdb_ok "$m" || reply false "qdb: -127 to 0, or none"
 	[ -f "$(conf now_link)" ] || reply false "now_link.conf is not installed"
 	conf_plain now_link TXPWR_MAX_QDB || reply false "now_link.conf: TXPWR_MAX_QDB is not in KEY=\"value\" form; edit it by hand"
-	# The link first: one that runs and does not know a limit must not find it in the conf.
-	if live "/txpwr?max=$m" > /dev/null; then on=1; elif local_get http://127.0.0.1:8093/live > /dev/null; then
-		reply false "this camera's now_link has no TX power limit"
-	else on=; fi
 	[ "$m" = none ] && v= || v=$m
-	set_line now_link TXPWR_MAX_QDB "$v" || reply false "could not write now_link.conf: this limit is gone after a restart"
+	set_line now_link TXPWR_MAX_QDB "$v" || reply false "could not write now_link.conf"
 	sync
-	[ -n "$on" ] && reply_live "TX power limit applied live and saved"
-	reply_live "TX power limit saved; the link does not answer, it has it from its next start"
+	live "/txpwr?max=$m" > /dev/null && reply_live "TX power limit applied live and saved"
+	reply_live "TX power limit saved, but not taken by the link now: from its next start, unless it is older than the limit"
 	;;
 linkmode)
 	k=$(field kbps)
