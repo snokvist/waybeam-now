@@ -510,7 +510,9 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
     for up to 6 s.
   - **`none` is what the camera hears now, not leave to transmit.** A linked
     ground in a fade gives it too, so an app never starts transmitting on it
-    without the user.
+    without the user. Nor does it silence a flying pilot's ground by itself on
+    `other_ground` or `other_key`: receipts are untagged, so anyone can forge
+    either.
 - **A view-only ground** (D50) is `--mute` with `--role 1`. It hands nothing to
   the radio: no ACK, receipt, tunnel, control, jump or mode command, whatever
   is given or posted (a jump or mode gets 409). The video arrives blind (D23),

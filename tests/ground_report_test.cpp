@@ -126,6 +126,20 @@ int main() {
     CHECK(sent == 120 && pilot.receiver().unique() == 120);
     CHECK(r.highest() == 120 && r.unique() == 99);             // the receiver alone: 21 missing
     CHECK(vc.highest(r) == 120 && vc.unique(r) == 119);        // the one frame really lost
+    // One forged counter far ahead changes nothing; a camera that restarts counts from its own first frame.
+    auto forged = [&](uint32_t epoch, uint32_t counter) {
+      LinkHeader lh;
+      lh.epoch = epoch, lh.counter = counter;
+      const uint8_t body[20] = {};
+      return build_mpdu(node_addr(0x5742, 1), node_addr(0x5742, 0), link_addr(0x5742), lh, body, sizeof body);
+    };
+    deliver(forged(11, 0xFFFFFFFF));
+    CHECK(vc.highest(r) == 120 && vc.unique(r) == 119);
+    deliver(forged(12, 3));
+    CHECK(vc.highest(r) == 3 && vc.unique(r) == 1);
+    deliver(cam.receipt_frame());  // back to the camera's own epoch
+    CHECK(vc.highest(r) == 0 && vc.unique(r) == 0);
+    beat();
     // Its link reads up from the other ground's traffic: why now_link overrides it.
     CHECK(viewer.sender().link_up(ms));
   }

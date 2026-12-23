@@ -16,6 +16,10 @@ int main() {
   if (!(au && cu && t3u && mt)) return check_done("capabilities");
   CHECK(range_km_max(*au) == 0 && range_km_max(*cu) == 20 && range_km_max(*t3u) == 20 && range_km_max(*mt) == 15);
   CHECK(!au->fast_ack && !t3u->fast_ack && cu->fast_ack && mt->fast_ack);  // D48
+  for (const uint16_t pid : {0xa81a, 0xf72b}) {  // the camera's two chips
+    const KnownAdapter* c = known_adapter(0x0bda, pid);
+    CHECK(c && range_km_max(*c) == 20 && c->fast_ack && !c->ground_only);
+  }
   CHECK(mt->ground_only && !au->ground_only);                              // D10
 
   const std::string j = capabilities_json();
@@ -26,5 +30,6 @@ int main() {
   CHECK(has("{\"vidpid\":\"2357:0138\",\"model\":\"RTL8812BU\",\"chip\":\"RTL8822B\",\"name\":\"TP-Link Archer T3U Plus\","
             "\"aifs_max_us\":220,\"range_km_max\":20,\"fast_ack\":false,\"ground_only\":false},"));
   CHECK(j.ends_with("\"aifs_max_us\":151,\"range_km_max\":15,\"fast_ack\":true,\"ground_only\":true}]}"));
+  CHECK(has("\"per_s\"") && has("\"view_only_why\"") && has("\"mute\"") && has("0bda:b812"));
   return check_done("capabilities");
 }
