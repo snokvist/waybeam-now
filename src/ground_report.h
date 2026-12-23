@@ -4,12 +4,14 @@
 // be view only. Both are reports (D2, D25): nothing in the link acts on them.
 // Pure: no clock, no I/O.
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <deque>
 #include <string>
 
 #include "now/health.h"
+#include "now/receiver.h"
 #include "now/sender.h"
 #include "now/wire.h"
 
@@ -26,9 +28,10 @@ struct LiveTotals {
 };
 
 // The rates between two samples, as JSON members: received, fec_recovered,
-// fec_failed and lost a second; lost_pct of the frames the camera sent (a scan
-// or a jump counts, as in the verdict); fec_pct, recovered of the source
-// datagrams (rv counts parity too); rssi_dbm. One without a basis in the
+// fec_failed and lost a second; lost_pct of the frames the camera sent; fec_pct,
+// recovered of the source datagrams, recovered ones included (rv counts parity
+// too); rssi_dbm. Loss shows when the next frame is heard, never during the
+// silence: an outage, a scan or a jump is booked at its end. One without a basis in the
 // interval is left out, never 0.
 inline std::string rates_json(const LiveTotals& a, const LiveTotals& b) {
   if (b.t_ms <= a.t_ms) return "";
@@ -42,12 +45,12 @@ inline std::string rates_json(const LiveTotals& a, const LiveTotals& b) {
   put("received", double(b.rv - a.rv) / s);
   put("fec_recovered", double(b.fr - a.fr) / s);
   put("fec_failed", double(b.ff - a.ff) / s);
-  if (const auto lost = rx_lost_between(a.rh, a.ru, b.rh, b.ru)) {
+  if (const auto lost = rx_lost_between(a.rh, a.ru, b.rh, b.ru); lost && b.rh > a.rh) {
     put("lost", double(*lost) / s);
-    if (b.rh > a.rh) put("lost_pct", 100 * double(*lost) / double(b.rh - a.rh));
+    put("lost_pct", 100 * double(*lost) / double(b.rh - a.rh));
   }
-  const uint64_t rv = b.rv - a.rv, fp = b.fp - a.fp;
-  if (rv > fp) put("fec_pct", 100 * double(b.fr - a.fr) / double(rv - fp));
+  const uint64_t rv = b.rv - a.rv, fp = b.fp - a.fp, fr = b.fr - a.fr;
+  if (rv > fp) put("fec_pct", 100 * double(fr) / double(rv - fp + fr));
   if (b.rn > a.rn) put("rssi_dbm", double(b.rs - a.rs) / double(b.rn - a.rn));
   return j;
 }
@@ -57,8 +60,10 @@ inline std::string rates_json(const LiveTotals& a, const LiveTotals& b) {
 class LiveRates {
  public:
   static constexpr uint64_t kWindowMs = 1000, kMinMs = 500, kNowMs = 40;
+  static constexpr uint64_t kGapMs = 1500;  // samples further apart: a stall, start over
 
   void add(const LiveTotals& s) {
+    if (!w_.empty() && s.t_ms - w_.back().t_ms > kGapMs) w_.clear();
     w_.push_back(s);
     while (w_.size() > 2 && s.t_ms - w_[1].t_ms >= kWindowMs) w_.pop_front();
   }
@@ -78,14 +83,37 @@ class LiveRates {
   std::deque<LiveTotals> w_;
 };
 
-// Why a ground should not transmit to a camera, from the camera's latest
-// receipt: "other_ground" (the camera hears one: heard_ago within the limit
-// the link itself uses, WIRE §8), "other_key" (D34), or nullptr. `ours`: this
-// ground transmits on that link id itself, so the one heard is taken to be it;
-// a second ground on the same id cannot be told apart then.
-inline const char* view_only_why(uint8_t heard_ago, KeyMatch km, bool ours) {
-  if (!ours && heard_ago <= Sender::kHeardAgoMax) return "other_ground";
-  return km == KeyMatch::Other ? "other_key" : nullptr;
+// A view-only ground's `highest` and `unique`. The camera's control for the
+// linked ground shares the video's counter, but it is tagged for that ground
+// (D29), so the receiver drops it uncounted (WIRE §7.6) and the next video
+// frame would show a gap that is no loss. Here each such counter is one frame
+// heard. For the report only: untagged, so anyone can forge one.
+class ViewerCount {
+ public:
+  void on_frame(const Verdict& v, const uint8_t* mpdu, size_t len, const Receiver& r) {
+    if (v.peer_restarted) top_ = 0, extra_ = 0;
+    if (v.drop != Drop::BadTag && v.drop != Drop::NoKey) return;
+    const auto f = view_mpdu(mpdu, len);
+    if (!f || (f->hdr.flags & kFlagRc) || f->hdr.counter <= highest(r)) return;  // RC counts apart; a resend
+    top_ = f->hdr.counter;
+    extra_++;
+  }
+  uint32_t highest(const Receiver& r) const { return std::max(r.highest(), top_); }
+  uint64_t unique(const Receiver& r) const { return r.unique() + extra_; }
+
+ private:
+  uint32_t top_ = 0;
+  uint64_t extra_ = 0;
+};
+
+// Why a ground should not transmit to a camera, from one of the camera's
+// receipts: "other_ground" (it hears one, heard_ago within the limit the link
+// itself uses, WIRE §8, and the epoch it holds is not `own_epoch`, this run's),
+// "other_key" (D34), or "none". An app must read a missing answer as not
+// known, never as "none".
+inline const char* view_only_why(uint8_t heard_ago, uint32_t peer_epoch, uint32_t own_epoch, KeyMatch km) {
+  if (heard_ago <= Sender::kHeardAgoMax && peer_epoch != own_epoch) return "other_ground";
+  return km == KeyMatch::Other ? "other_key" : "none";
 }
 
 }  // namespace now

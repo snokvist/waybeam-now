@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // A ground's rates and view-only reason (src/ground_report.h). The first
-// figures are now-studio's own test of the code this replaces.
+// figures are now-studio's own test of the code this replaces, but fec_pct,
+// which counts the recovered datagrams in its base here.
 #include <string>
 
 #include "../src/ground_report.h"
 #include "check.h"
+#include "now/link.h"
 
 using namespace now;
 
@@ -18,9 +20,9 @@ int main() {
     CHECK(r.json().empty());
     r.add(b), r.add(c);
     CHECK(r.json() ==
-          "{\"received\":1000.00,\"fec_recovered\":25.00,\"fec_failed\":1.00,\"lost\":15.00,\"lost_pct\":1.50,\"fec_pct\":3.12,"
+          "{\"received\":1000.00,\"fec_recovered\":25.00,\"fec_failed\":1.00,\"lost\":15.00,\"lost_pct\":1.50,\"fec_pct\":3.03,"
           "\"rssi_dbm\":-52.50,\"now\":{\"received\":1000.00,\"fec_recovered\":40.00,\"fec_failed\":4.00,\"lost\":20.00,"
-          "\"lost_pct\":2.00,\"fec_pct\":5.00,\"rssi_dbm\":-60.00}}");
+          "\"lost_pct\":2.00,\"fec_pct\":4.76,\"rssi_dbm\":-60.00}}");
   }
   {  // under half a second: nothing yet
     LiveRates r;
@@ -46,6 +48,15 @@ int main() {
     }
     CHECK(r.json().starts_with("{\"received\":100.00,"));
   }
+  {  // a stall starts the window over: its rates are never spread over the gap
+    LiveRates r;
+    LiveTotals s;
+    for (int i = 0; i < 20; i++) s.t_ms += 50, s.rv += 50, r.add(s);
+    s.t_ms += 5000, r.add(s);
+    CHECK(r.json().empty());
+    for (int i = 0; i < 12; i++) s.t_ms += 50, s.rv += 50, r.add(s);
+    CHECK(r.json().starts_with("{\"received\":1000.00,"));
+  }
   {  // no basis: left out, never 0. A fresh receiver, a restarted camera, silence.
     LiveTotals f = a, g = c;
     f.rh = f.ru = 0;
@@ -54,14 +65,60 @@ int main() {
     CHECK(rates_json(a, g).find("lost") == std::string::npos && rates_json(a, g).find("rssi_dbm") != std::string::npos);
     LiveTotals h = a;
     h.t_ms = 1000;
-    CHECK(rates_json(a, h) == "\"received\":0.00,\"fec_recovered\":0.00,\"fec_failed\":0.00,\"lost\":0.00");
+    CHECK(rates_json(a, h) == "\"received\":0.00,\"fec_recovered\":0.00,\"fec_failed\":0.00");  // an outage: nothing known of loss
     CHECK(rates_json(a, a).empty());
   }
-  // View only: another ground first, then another key; our own frames are not another ground's.
-  auto why = [](uint8_t ago, KeyMatch km, bool ours) { const char* w = view_only_why(ago, km, ours); return std::string(w ? w : ""); };
-  CHECK(why(0, KeyMatch::Ours, false) == "other_ground" && why(40, KeyMatch::Other, false) == "other_ground");
-  CHECK(why(41, KeyMatch::Ours, false).empty() && why(255, KeyMatch::None, false).empty() && why(255, KeyMatch::Unknown, false).empty());
-  CHECK(why(255, KeyMatch::Other, false) == "other_key" && why(0, KeyMatch::Other, true) == "other_key");
-  CHECK(why(0, KeyMatch::Ours, true).empty());
+  // View only: another ground first, then another key. Our own epoch is not another ground.
+  auto why = [](uint8_t ago, uint32_t holds, KeyMatch km) { return std::string(view_only_why(ago, holds, 33, km)); };
+  CHECK(why(0, 22, KeyMatch::Ours) == "other_ground" && why(40, 22, KeyMatch::Other) == "other_ground");
+  CHECK(why(41, 22, KeyMatch::Ours) == "none" && why(255, 0, KeyMatch::None) == "none" && why(255, 0, KeyMatch::Unknown) == "none");
+  CHECK(why(255, 0, KeyMatch::Other) == "other_key" && why(0, 33, KeyMatch::Other) == "other_key");
+  CHECK(why(0, 33, KeyMatch::Ours) == "none");
+  // A view-only ground beside a linked one: the camera's control is tagged for
+  // the other, with this ground's own key or with none, and is not lost video.
+  for (const bool keyed : {true, false}) {
+    LinkConfig c;
+    c.psk = Psk{1};
+    c.link_id = 0x5742, c.epoch = 11, c.ctl_nonce = 5;
+    Link cam(c);
+    c.role = 1, c.epoch = 22, c.ctl_nonce = 6;
+    Link pilot(c);
+    c.epoch = 33, c.ctl_nonce = 7;
+    if (!keyed) c.psk.reset();
+    Link viewer(c);
+    ViewerCount vc;
+    uint64_t ms = 1000;
+    auto deliver = [&](const std::vector<uint8_t>& f, bool lost = false) {
+      pilot.on_frame(f.data(), f.size(), ms);
+      if (lost) return;
+      for (int copy = 0; copy < 2; copy++) {  // and a resend: counted once
+        const auto r = viewer.on_frame(f.data(), f.size(), ms);
+        vc.on_frame(r.v, f.data(), f.size(), viewer.receiver());
+      }
+    };
+    auto beat = [&] {
+      const auto p = pilot.receipt_frame();
+      cam.on_frame(p.data(), p.size(), ms);
+      deliver(cam.receipt_frame());
+    };
+    beat(), beat();
+    uint32_t sent = 0;
+    Handover h;
+    auto send = [&](Stream s, bool lost = false) {
+      cam.push(s, std::vector<uint8_t>(50, 1), ms);
+      while (cam.next(ms, &h) == Link::Next::Frame) deliver(h.mpdu, lost), sent++;
+    };
+    for (int i = 0; i < 100; i++) {
+      if (i % 5 == 0) send(Stream::Control);
+      send(Stream::Video, i == 50);
+      if (++ms % 25 == 0) beat();
+    }
+    const Receiver& r = viewer.receiver();
+    CHECK(sent == 120 && pilot.receiver().unique() == 120);
+    CHECK(r.highest() == 120 && r.unique() == 99);             // the receiver alone: 21 missing
+    CHECK(vc.highest(r) == 120 && vc.unique(r) == 119);        // the one frame really lost
+    // Its link reads up from the other ground's traffic: why now_link overrides it.
+    CHECK(viewer.sender().link_up(ms));
+  }
   return check_done("ground_report");
 }

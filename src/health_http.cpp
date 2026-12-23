@@ -109,7 +109,7 @@ function point(i){
  // Parity datagrams per source datagram (rv counts both). venc's 25 % is of
  // bytes, and parity is full-length, so this reads lower.
  const fp=r("fp"), src=r("rv")-fp;
- return {t:b.t,up:b.up,v:b.v,d:r("d"),rv:r("rv"),l:r("l"),rl:rxl,cd:r("cd"),hd:r("hd"),
+ return {t:b.t,up:b.mute?b.v!=="down":b.up,v:b.v,d:r("d"),rv:r("rv"),l:r("l"),rl:rxl,cd:r("cd"),hd:r("hd"),
   air:tn>0?(b.ta-a.ta)/tn:null,rssi:rn>0?(b.rs-a.rs)/rn:null,ra:b.ra,b:r("b"),
   fr:r("fr"),ff:r("ff"),fp:fp,ps:fp>0&&src>0?100*fp/src:null,
   uo:r("ut")*8/1000,ui:r("ur")*8/1000,ub:r("ub"),uc:r("uc"),ks:r("ks"),kd:r("kd"),kr:r("kr"),ke:r("ke"),kl:r("kl"),kg:b.kg};
@@ -182,7 +182,7 @@ function head(s){
  const pill=document.getElementById("pill");
  const stale=Date.now()-lastOk>2000;
  pill.textContent=stale?"no report":s.v;pill.className="pill "+(stale?"":s.v);
- const c=document.getElementById("ctl");c.textContent="control: "+(s.cs||"?");c.className="tag"+(s.cs==="ok"?" on":"");
+ const c=document.getElementById("ctl");c.textContent="control: "+(s.mute?"view only":s.cs||"?");c.className="tag"+(s.cs==="ok"?" on":"");
  const u=document.getElementById("tun");u.textContent=s.un?"tunnel on":"tunnel off";u.className="tag"+(s.un?" on":"");
  CH.forEach((ch,i)=>{if(ch.opt)document.getElementById("cv"+i).parentElement.style.display=s[ch.opt]?"":"none";});
  document.getElementById("why").textContent=stale?"":(s.r.length?s.r.join(", "):(s.mute?"view only":s.up?"link up":"link down"));
