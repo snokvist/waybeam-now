@@ -1,20 +1,18 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// The TX power an end should have now, without the radio: the chosen one, one
-// on trial over it (ARCHITECTURE D51), or a camera's limit while its link is
-// lost (D52, draft). want() is the one place that decides; whoever has the
-// radio applies it.
-//
-// Trial: it ends by itself unless kept, so a camera whose new power does not
-// reach the ground, or whose settings helper dies, is not lost.
-// - Over at the deadline; a lower power also once the link is lost. A higher
-//   one is not: a flap is why it was asked for. With a limit any is: the limit
-//   carries the link then, and a trial kept on its picture would prove nothing.
-// - Over is over: neither the link's return nor a late keep brings it back.
-// Limit: no power over it, ever.
-// - From the start until the link has been up kHoldMs without a break: the limit.
-// - Link lost after that: the limit, until a power is set or kept. Going back
-//   by itself could cut a link that only the limit carries.
-// - The chosen power is kept as it was: without the limit it is back.
+// The TX power an end should have now, without the radio. want() is the one
+// place that decides; whoever has the radio applies it. Two modes:
+// - Manual: the power somebody set, whatever the link does.
+// - Auto (D52, draft; a camera's), like an automatic gain: from what the
+//   ground says in its receipts, fast up and slow down.
+//     no word from it for kSilentMs, or frames lost: the limit, at once
+//     heard under kWeakDbm: up by what is missing, at once
+//     heard over kStrongDbm: down kStepQdb, once a second
+//   It steers by the ground's reading alone, never by what a qdB should do:
+//   that differs per chip and is not exact on any.
+// A limit (D52) caps both. Without one auto's is 0, the chip's default.
+// On trial (D51): a power over either mode, which ends by itself unless kept:
+// at its deadline, and with the link when it is lower than what it goes back
+// to. Over is over: neither the link's return nor a late keep brings it back.
 // Nothing is written here: a restart comes up on the conf's power.
 // Pure; not thread-safe. Times in ms.
 #pragma once
@@ -24,25 +22,27 @@
 
 namespace now {
 
+// What the ground's receipts said since the last want().
+struct PowerHeard {
+  int n = 0, sum = 0;               // readings of our frames at it, dBm
+  uint32_t delivered = 0, lost = 0;  // of our frames (sender.h Judgement)
+};
+
 class TxPower {
  public:
   static constexpr int kMaxTrialS = 60;
-  static constexpr uint64_t kHoldMs = 30000;
-  enum Full { kNo, kHold, kStay };  // at the limit: not, until the link has held, until a power is set
+  static constexpr int kWeakDbm = -50, kStrongDbm = -45, kStepQdb = 4;
+  static constexpr int kFloorQdb = -52;  // below it an RTL8733BU gets no reliably weaker
+  static constexpr uint64_t kSilentMs = 500, kDownMs = 1000, kCalmMs = 10000;  // kCalmMs: no step down this long after the limit
 
-  TxPower(int chosen, std::optional<int> max) : chosen_(chosen) { limit(max); }
+  TxPower(std::optional<int> set, std::optional<int> max) : set_(set), max_(max) {}
 
-  // A limit, or none. A trial over it is over.
-  void limit(std::optional<int> max) {
-    if (max && !max_) full_ = kHold, hold_until_ = 0;
-    max_ = max;
-    if (trial_ && !allows(*trial_)) trial_.reset();
-  }
+  void limit(std::optional<int> max) { max_ = max; }  // or none
   std::optional<int> max() const { return max_; }
   bool allows(int qdb) const { return !max_ || qdb <= *max_; }
 
-  // Powers allows() took. One set while the link is lost waits until it has held.
-  void set(int qdb) { chosen_ = qdb, trial_.reset(), full_ = kHold, hold_until_ = 0; }
+  // A power allows() took; none: auto.
+  void set(std::optional<int> qdb) { set_ = qdb, trial_.reset(); }
   void start_trial(int qdb, int s, uint64_t now) { trial_ = qdb, trial_until_ = now + uint64_t(s) * 1000; }
   std::optional<int> trial() const { return trial_; }
   // The ground keeps `qdb`. false: not the one on trial, or too late.
@@ -52,26 +52,29 @@ class TxPower {
     return true;
   }
 
-  // Why it is at the limit, as of the last want().
-  Full full() const { return max_ && !trial_ ? full_ : kNo; }
-  // The power to transmit at now.
-  int want(bool lost, uint64_t now) {
-    if (trial_ && (now >= trial_until_ || (lost && (max_ || *trial_ < chosen_)))) trial_.reset();
-    if (lost) {
-      if (full_ == kNo) full_ = kStay;
-      hold_until_ = now + kHoldMs;
-    } else if (full_ == kHold && now >= hold_until_) {
-      full_ = kNo;
-    }
-    if (trial_) return *trial_;
-    return !max_ ? chosen_ : full_ != kNo ? *max_ : std::min(chosen_, *max_);
+  // The power to transmit at now. `lost`: the link is down, and no jump has it so.
+  int want(bool lost, const PowerHeard& h, uint64_t now) {
+    step(h, now);
+    if (trial_ && (now >= trial_until_ || (lost && *trial_ < set_.value_or(0)))) trial_.reset();
+    return std::min(trial_ ? *trial_ : set_.value_or(auto_), max_.value_or(0));
   }
 
  private:
-  int chosen_;
-  std::optional<int> max_, trial_;
-  uint64_t trial_until_ = 0, hold_until_ = 0;
-  Full full_ = kNo;
+  void step(const PowerHeard& h, uint64_t now) {
+    const int top = max_.value_or(0), dbm = h.n ? h.sum / h.n : 0;
+    if (h.n) silent_at_ = now + kSilentMs;
+    if (set_ || trial_ || now >= silent_at_ || h.lost * 100 > h.delivered + h.lost) {
+      auto_ = top, down_at_ = now + kCalmMs;
+    } else if (h.n && dbm < kWeakDbm) {
+      auto_ = std::min(top, auto_ + 4 * (kWeakDbm - dbm) + kStepQdb), down_at_ = now + kDownMs;
+    } else if (h.n && dbm > kStrongDbm && now >= down_at_) {
+      auto_ = std::min(top, std::max(kFloorQdb, auto_ - kStepQdb)), down_at_ = now + kDownMs;
+    }
+  }
+
+  std::optional<int> set_, max_, trial_;  // set_ none: auto
+  int auto_ = 0;  // auto's power; the limit while another one is on
+  uint64_t trial_until_ = 0, silent_at_ = 0, down_at_ = 0;
 };
 
 }  // namespace now

@@ -18,64 +18,85 @@ int main() {
   CHECK(settings_json("a=1 b=-2") == "{\"a\":\"1\",\"b\":\"-2\"}");
 
   const auto none = std::nullopt;
+  const PowerHeard quiet;
+  const auto at = [](int dbm, uint32_t lost = 0) { return PowerHeard{4, 4 * dbm, 100, lost}; };
   {  // a trial, lower: over when the link is lost, or at the deadline; over is over
     TxPower p(-12, none);
     p.start_trial(-40, 20, 1000);
-    CHECK(p.want(false, 1000) == -40 && p.want(false, 20999) == -40 && p.trial() == -40);
-    CHECK(p.want(true, 20999) == -12 && !p.trial() && !p.keep(-40, 20999) && p.want(false, 20999) == -12);
+    CHECK(p.want(false, quiet, 1000) == -40 && p.want(false, quiet, 20999) == -40 && p.trial() == -40);
+    CHECK(p.want(true, quiet, 20999) == -12 && !p.trial() && !p.keep(-40, 20999) && p.want(false, quiet, 20999) == -12);
     p.start_trial(-40, 20, 0);
-    CHECK(p.want(false, 20000) == -12);
+    CHECK(p.want(false, quiet, 20000) == -12);
   }
   {  // kept: the one on trial only, and in time
     TxPower p(-12, none);
     p.start_trial(-40, 20, 0);
-    CHECK(!p.keep(-41, 10) && !p.keep(-40, 20000) && p.keep(-40, 19999) && !p.keep(-40, 19999) && p.want(true, 99999) == -40);
+    CHECK(!p.keep(-41, 10) && !p.keep(-40, 20000) && p.keep(-40, 19999) && !p.keep(-40, 19999) && p.want(true, quiet, 99999) == -40);
   }
-  {  // a higher one: a flap is no reason; the deadline is
+  {  // a higher one stays through a loss; another during it goes back to the set one; a plain set ends it
     TxPower p(-40, none);
     p.start_trial(0, 20, 0);
-    CHECK(p.want(true, 100) == 0 && p.want(false, 20000) == -40);
-    p.start_trial(0, 20, 0), p.start_trial(-60, 20, 5000);  // another during it: back to the chosen one still
-    CHECK(p.want(false, 24999) == -60 && p.want(false, 25000) == -40);
+    CHECK(p.want(true, quiet, 100) == 0 && p.want(false, quiet, 20000) == -40);
+    p.start_trial(0, 20, 0), p.start_trial(-60, 20, 5000);
+    CHECK(p.want(false, quiet, 24999) == -60 && p.want(false, quiet, 25000) == -40);
     p.start_trial(-10, 20, 0);
-    p.set(-30);  // a plain set ends it
-    CHECK(!p.trial() && p.want(false, 1) == -30);
+    p.set(-30);
+    CHECK(!p.trial() && p.want(false, quiet, 1) == -30);
   }
-  {  // D52: the limit from the start, the chosen power once the link has held 30 s
-    TxPower p(-48, -12);
-    CHECK(p.allows(-12) && !p.allows(-11) && TxPower(-48, none).allows(0));
-    CHECK(p.want(true, 0) == -12 && p.full() == TxPower::kHold && p.want(true, 500000) == -12);
-    CHECK(p.want(false, 501000) == -12 && p.want(true, 520000) == -12 && p.want(false, 549999) == -12);  // a break: again
-    CHECK(p.want(false, 550000) == -48 && !p.full());
-    // Lost after that: the limit for as long as nobody sets a power.
-    CHECK(p.want(true, 600000) == -12 && p.full() == TxPower::kStay && p.want(false, 99999999) == -12);
-    p.limit(-20);
-    CHECK(p.want(false, 99999999) == -20 && p.full() == TxPower::kStay);
-    p.set(-40);
-    CHECK(p.want(false, 99999999) == -40 && !p.full());
-    p.want(true, 100000000);
-    p.set(-44);  // set while lost: tried once the link has held
-    CHECK(p.want(true, 100000200) == -20 && p.want(false, 100030199) == -20 && p.want(false, 100030200) == -44);
-    p.limit(-60);  // under the chosen one: it binds, and gives it back
-    CHECK(p.want(false, 100030200) == -60);
+  {  // D52, manual: a limit caps it and gives it back; the ground's readings and a loss change nothing
+    TxPower p(-20, -12);
+    CHECK(p.allows(-12) && !p.allows(-11) && TxPower(-20, none).allows(0));
+    CHECK(p.want(false, at(-20), 0) == -20 && p.want(true, at(-90, 50), 100) == -20);
+    p.start_trial(-14, 20, 0);
+    p.limit(-30);
+    CHECK(p.want(false, quiet, 1) == -30);
     p.limit(none);
-    CHECK(p.want(false, 100030200) == -44 && p.want(true, 100030300) == -44 && !p.full());
-    p.limit(-12);  // a new limit starts afresh, whatever happened without one
-    CHECK(p.want(false, 200000000) == -44);
+    CHECK(p.want(false, quiet, 20000) == -20);
   }
-  {  // both: a power that lost the link is never kept, higher or lower; one not kept gives the limit back
-    TxPower p(-48, -12);
-    p.want(false, 0);
-    p.start_trial(-20, 20, 0);
-    CHECK(p.want(false, 100) == -20 && p.want(true, 200) == -12 && !p.trial() && !p.keep(-20, 300));
-    CHECK(p.want(false, 1000) == -12 && p.full() == TxPower::kStay);
-    p.start_trial(-30, 20, 1000);
-    CHECK(p.want(false, 1000) == -30 && !p.full() && p.want(false, 21000) == -12 && p.full() == TxPower::kStay);
-    p.start_trial(-30, 20, 30000);
-    CHECK(p.keep(-30, 40000) && p.want(false, 40000) == -30 && !p.full());
-    p.start_trial(-16, 20, 50000);
-    p.limit(-20);
-    CHECK(!p.trial() && p.want(false, 50001) == -30);
+  {  // auto: the limit until the ground speaks, then down 1 dB a second to where it is heard at -45, and no further than the floor
+    TxPower p(none, -12);
+    CHECK(p.want(true, quiet, 0) == -12 && p.want(true, quiet, 60000) == -12);
+    uint64_t t = 60000;
+    int steps = 0, q = -12;
+    for (; t < 71000; t += 200) steps += p.want(false, at(-30), t) != -12;
+    CHECK(steps > 0 && steps <= 5);  // calm for 10 s first
+    for (; t < 130000; t += 200) q = p.want(false, at(-30), t);
+    CHECK(q == TxPower::kFloorQdb);
+    for (const int dbm : {-45, -48, -50}) CHECK(p.want(false, at(dbm), t += 2000) == -52 || t);
+    // Weaker: up by what is missing and a step, at once, never over the limit.
+    p.want(false, at(-47), t += 200);
+    CHECK(p.want(false, at(-53), t += 200) == -36 && p.want(false, at(-80), t += 200) == -12);
+    // Silence of half a second (a lost link, a jump, an older ground), and lost frames: the limit.
+    for (const uint64_t end = t + 9000; t < end; t += 200) q = p.want(false, at(-40), t);
+    CHECK(q == -44 || q == -48);
+    CHECK(p.want(false, quiet, t + 200) == q && p.want(false, quiet, t + 700) == -12);
+    t += 20000, p.want(false, at(-40), t);
+    for (const uint64_t end = t + 15000; t < end; t += 200) q = p.want(false, at(-40), t);
+    CHECK(q < -24 && p.want(false, at(-40, 1), t) <= q && p.want(false, at(-40, 2), t + 200) == -12);
+    CHECK(p.want(false, at(-40), t + 9000) == -12);
+  }
+  {  // auto and a gain that is not what a qdB says: it settles between the marks, whatever the slope and the path
+    for (const double slope : {0.12, 0.25, 0.9})
+      for (const int path : {-25, -38, -60}) {
+        TxPower p(none, none);
+        double dbm = path;
+        int q = 0, last = 0, moves = 0;
+        for (uint64_t t = 0; t < 120000; t += 200) {
+          q = p.want(false, at(int(dbm)), t);
+          if (t > 90000) moves += q != last;
+          last = q, dbm = path + slope * q;
+        }
+        CHECK(moves == 0 && (q == 0 ? path <= -38 + 1 && dbm < -36 : q == TxPower::kFloorQdb || (dbm > -52 && dbm < -44)));
+      }
+  }
+  {  // auto and a trial: any loss gives auto back, at the limit; kept, it is manual
+    TxPower p(none, -12);
+    p.start_trial(-40, 20, 0);
+    CHECK(p.want(false, at(-30), 0) == -40 && p.want(true, quiet, 1000) == -12 && !p.trial());
+    p.start_trial(-40, 20, 2000);
+    CHECK(p.keep(-40, 3000) && p.want(true, quiet, 99000) == -40);
+    p.set(none);
+    CHECK(p.want(false, at(-30), 99200) == -12);
   }
 
   char f[96];
@@ -83,6 +104,7 @@ int main() {
   const auto form = [&](const char* s) { return f[0] = 0, set_form(s, f, sizeof f, &q); };
   CHECK(form("txpwr_qdb=-40") == kSetTry && q == -40 && std::string(f) == "action=txpwr&qdb=-40&trial_s=20");
   CHECK(form("txpwr_keep=-40") == kSetKeep && std::string(f) == "action=txpwr&qdb=-40&flight=1");
+  CHECK(form("txpwr_qdb=auto") == kSetOther && std::string(f) == "action=txpwr&qdb=auto" && form("txpwr_keep=auto") == kSetBad && form("txpwr_qdb=autox") == kSetBad);
   CHECK(form("txpwr_qdb=0") == kSetTry && form("txpwr_qdb=-127") == kSetTry);
   CHECK(form("fec=off") == kSetOther && std::string(f) == "action=fec&fec=off");
   CHECK(form("rec=1") == kSetOther && std::string(f) == "action=record&on=1");
@@ -101,8 +123,8 @@ int main() {
   const size_t n = set_report(&s, b, sizeof b);
   CHECK(n == strlen(b) && n < 200 && settings_text_ok(b));
   CHECK(std::string(b) == "txpwr_qdb=-127 txpwr_saved=-127 trial=-127 fec=auto rec=1 card=1 rec_boot=1 n=255 st=applying why=no_trial");
-  s.txpwr_max = -127, s.txpwr_full = 2;  // the longest there is still fits a SETTINGS
-  CHECK(set_report(&s, b, sizeof b) < 200 && settings_text_ok(b) && std::string(b).find(" txpwr_max=-127 txpwr_full=2 ") != std::string::npos);
+  s.txpwr_max = -127;  // the longest there is still fits a SETTINGS
+  CHECK(set_report(&s, b, sizeof b) < 200 && settings_text_ok(b) && std::string(b).find(" txpwr_max=-127 ") != std::string::npos);
   CHECK(set_json_int("{\"a\":-5,\"b\":true}", "a") == -5 && set_json_int("{\"b\":true}", "b") == 1 && set_json_int("{}", "b") == kSetUnknown);
   return check_done("set");
 }

@@ -87,6 +87,7 @@ struct Opts {
   std::string state = kStateDir;       // D30/D31: link_id and channel kept here
   uint8_t mode = 0;  // D39: a camera's throughput mode, from the state directory (kModes)
   std::optional<int> txpwr_qdb;
+  bool txpwr_auto = false;       // D52: a camera's
   std::optional<int> txpwr_max;  // D52: a camera's limit
   std::string video_in, control_in, video_out, control_out, live_out;
   std::vector<std::string> statement_out;
@@ -152,9 +153,9 @@ void usage() {
                "                       camera draws one and keeps it, D30; the ground uses 5742)\n"
                "  --channel N          5 GHz channel, 20 MHz, while the state directory has none (default 36)\n"
                "  --state DIR          where the link id, the channel and a camera's mode are kept (default " NOW_STATE_DIR ")\n"
-               "  --txpwr-qdb N        TX power offset, quarter dB, relative to the chip default\n"
-               "  --txpwr-max-qdb N    a camera's TX power limit, -127..0: no power over it is taken, and the\n"
-               "                       camera transmits at it while its link is lost (default: no limit)\n"
+               "  --txpwr-qdb N|auto   TX power offset, quarter dB, relative to the chip default; auto: a camera's,\n"
+               "                       steered by how the ground hears it, at most the limit\n"
+               "  --txpwr-max-qdb N    a camera's TX power limit, -127..0: no power over it is taken (default: none)\n"
                "  --video-in PATH      bind: datagrams to send on the video stream\n"
                "  --control-in PATH    bind: datagrams to send on the control stream\n"
                "  --video-out PATH     send received video datagrams to this socket\n"
@@ -227,7 +228,10 @@ bool parse(int argc, char** argv, Opts* o) {
     else if (a == "--channel" && (v = val())) {
       if (!(o->channel_flag = parse_channel(v))) return false;  // 5 GHz, 20 MHz (§3)
     }
-    else if (a == "--txpwr-qdb" && (v = val())) o->txpwr_qdb = std::atoi(v);
+    else if (a == "--txpwr-qdb" && (v = val())) {
+      o->txpwr_auto = !std::strcmp(v, "auto");
+      if (!o->txpwr_auto) o->txpwr_qdb = std::atoi(v);
+    }
     else if (a == "--txpwr-max-qdb" && (v = val())) {  // a bad one is no reason for a camera not to start
       if (!(o->txpwr_max = parse_qdb(v))) std::fprintf(stderr, "now_link: --txpwr-max-qdb %s ignored: need -127..0\n", v);
     }
@@ -343,8 +347,7 @@ bool parse(int argc, char** argv, Opts* o) {
 // that never transmits (--mute; up is then false and the verdict what it hears);
 // set, what its camera's SETTINGS last said, for 6 s (D51). Both ends: txq the TX
 // power offset the chip last took, txt the one on trial, as asked for (a camera's).
-// D52, a camera's with a limit: txm the limit, txl why it transmits at it: 0 it
-// does not, 1 until the link has held 30 s, 2 the link was lost, until a power is set.
+// txm a camera's limit (D52).
 constexpr uint64_t kLiveIntervalUs = 50000;  // the loop below wakes at least every 20 ms
 
 // Everything the three threads share, under one mutex.
@@ -381,6 +384,8 @@ struct State {
   uint64_t last_rc_us = 0, sec_rc_gap_max_us = 0, rc_gap_ms = 0;
   int64_t rssi_sum = 0;
   uint64_t rssi_n = 0;
+  int64_t rcpt_rssi_sum = 0;  // both as of the last receipt sent
+  uint64_t rcpt_rssi_n = 0;
   // Receipts, the beacon (§5.3): own sends that failed; the peer's lost
   // (sequence gaps) and late (over 1.5 intervals after the one before).
   // Peaks are per second, reset at each print.
@@ -559,7 +564,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   cfg.channel = o.channel;
   cfg.link_id = o.link_id;
   if (!o.mute) cfg.ack_addr = node_addr(o.link_id, o.role);  // muted: no ACK responder, so no own_addr_only (D24)
-  if (o.role != 0) o.txpwr_max.reset();
+  if (o.role != 0) o.txpwr_max.reset(), o.txpwr_auto = false;
   cfg.txpwr_offset_qdb = o.txpwr_qdb;
   if (o.txpwr_max) cfg.txpwr_offset_qdb = std::min(o.txpwr_qdb.value_or(0), *o.txpwr_max);
   cfg.tx_report = o.tx_report;
@@ -611,13 +616,14 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   // The TX power (D51, D52): the HTTP thread's alone, where one is set. A power
   // write waits for a send in progress, so the main thread never makes one: it
   // must see a stuck send (Adapter::watchdog).
-  TxPower power(o.txpwr_qdb.value_or(0), o.txpwr_max);
+  TxPower power(o.txpwr_auto ? std::nullopt : std::optional<int>(o.txpwr_qdb.value_or(0)), o.txpwr_max);
+  std::mutex heard_mu;
+  PowerHeard heard;                       // under heard_mu: from the receipts, for on_tick
   int power_given = cfg.txpwr_offset_qdb.value_or(0);  // what the chip last took, as asked for
   int power_refused = 0;                  // times in a row
   uint64_t power_retry_us = 0;            // a power the chip refused: again then
-  std::atomic<int> power_full{0};  // for /live too: TxPower::Full
   std::atomic<int> power_max{1}, power_trial{1};  // for /live, from on_tick alone: the limit, the power on trial; 1: none
-  std::atomic<bool> link_lost{true};      // the link is down, and no jump has it so: published with can_cmd
+  std::atomic<bool> link_lost{false};     // the link is down, and no jump has it so: published with can_cmd
   std::atomic<bool> can_cmd{false};  // link up, the key on both ends (a jump, a mode): published four times a second
   LineOut lines;  // before http and the sender: they print too
   HealthHttp http;
@@ -640,6 +646,10 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       return {"200 OK", arg("max=") + "\n"};
     }
     if (t.rfind("/txpwr?", 0) == 0) {  // D43: either end, live; the conf or flag stays the store (D19)
+      if (o.role == 0 && t == "/txpwr?qdb=auto") {  // D52; from the limit, on the next tick
+        power.set(std::nullopt);
+        return {"200 OK", "auto\n"};
+      }
       const auto q = parse_qdb(arg("qdb="));
       if (!q) return {"400 Bad Request", "need qdb=N, -127..0\n"};
       // D51: with trial_s=N (a camera's) it goes back by itself, unless keep=1 or a plain /txpwr comes first.
@@ -715,12 +725,16 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     stop = true;  // exit 0; the service loop starts now_link on the pick
     return {"200 OK", "saved; restarting\n"};
   });
-  http.on_tick([&] {  // D51: a trial's way back; D52: the limit while the link is lost. After each request, or 200 ms
+  http.on_tick([&] {  // D51: a trial's way back; D52: auto. After each request, or 200 ms
     const uint64_t now = now_us();
     const bool lost = link_lost;
-    const int want = power.want(lost, now / 1000);
+    PowerHeard h;
+    {
+      std::lock_guard<std::mutex> lk(heard_mu);
+      std::swap(h, heard);
+    }
+    const int want = power.want(lost, h, now / 1000);
     power_max = power.max().value_or(1);
-    power_full = power.full();
     if (want != power_given) {
       if (now < power_retry_us) return;
       const int from = ad->txpwr_qdb();
@@ -731,8 +745,8 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         return;
       }
       power_retry_us = 0, power_refused = 0;
-      lines.print("{\"ev\":\"txpwr\",\"what\":\"%s\",\"from\":%d,\"to\":%d,\"up\":%s}\n",
-                  power.full() ? "limit" : "back", from, *a, lost ? "false" : "true");
+      lines.print("{\"ev\":\"txpwr\",\"from\":%d,\"to\":%d,\"heard\":%d,\"lost\":%u,\"up\":%s}\n",
+                  from, *a, h.n ? h.sum / h.n : 0, h.lost, lost ? "false" : "true");
       power_given = want;
     }
     power_trial = power.trial().value_or(1);  // over once its way back was taken
@@ -957,7 +971,11 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         uint8_t mcs;
         {
           std::lock_guard<std::mutex> lk(st.mu);
-          f = st.link.receipt_frame();
+          int8_t dbm = 0;  // WIRE §5: a ground's
+          if (o.role == 1 && st.rssi_n > st.rcpt_rssi_n)
+            dbm = int8_t(std::clamp<int64_t>((st.rssi_sum - st.rcpt_rssi_sum) / int64_t(st.rssi_n - st.rcpt_rssi_n), -127, -1));
+          st.rcpt_rssi_sum = st.rssi_sum, st.rcpt_rssi_n = st.rssi_n;
+          f = st.link.receipt_frame(dbm);
           mcs = st.link.floor_mcs();  // a ground's follows the camera's mode (D44)
         }
         const bool ok = send(mcs, f);  // D16
@@ -1487,6 +1505,11 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
           st.last_rcpt_us = fr.t_us;
           st.other_ground.on_receipt(fr.t_us, v.receipt.heard_ago, v.receipt.peer_epoch, epoch);
           st.rcpt_rejected += j.rejected;
+          if (o.role == 0) {
+            std::lock_guard<std::mutex> hl(heard_mu);
+            if (v.receipt.heard_dbm) heard.n++, heard.sum += v.receipt.heard_dbm;
+            heard.delivered += j.delivered, heard.lost += j.lost;
+          }
           if (j.judged) {
             st.judged_delivered += j.delivered;
             st.judged_lost += j.lost;
@@ -1633,7 +1656,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       }
       if (o.role == 1 && settings_us && now < settings_us + 3 * kSettingsUs) cam += ",\"set\":" + settings_json(settings);
       cam += ",\"txq\":" + std::to_string(ad->txpwr_qdb()) + (power_trial <= 0 ? ",\"txt\":" + std::to_string(power_trial) : "");  // D51
-      if (power_max <= 0) cam += ",\"txm\":" + std::to_string(power_max) + ",\"txl\":" + std::to_string(power_full);  // D52
+      if (power_max <= 0) cam += ",\"txm\":" + std::to_string(power_max);  // D52
       if (jump.state() != SyncedJump::State::Idle) jumped_us = now;
       link_lost = !s.link_up && now >= jumped_us + 2000000;  // back home, the link needs a moment
       static const char* const kJumpName[] = {"idle", "armed", "trial"};

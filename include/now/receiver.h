@@ -165,6 +165,7 @@ class Receiver {
     last_receipt_seq_ = h.counter;
     v.kind = Verdict::Kind::Receipt;
     v.receipt = *decode_receipt(f->payload, f->payload_len);
+    v.receipt.heard_dbm = h.flags < 128 ? int8_t(-h.flags) : int8_t(0);
     v.receipt_seq = h.counter;
     return v;
   }

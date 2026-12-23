@@ -68,7 +68,7 @@ inline std::string modes_json() {
 
 // What this build has that an app cannot see otherwise, by name. Add one with
 // each flag or /live key that an app must not assume.
-inline constexpr const char* kFeatures[] = {"range_km", "per_s", "view_only_why", "mute", "set", "txpwr_max"};
+inline constexpr const char* kFeatures[] = {"range_km", "per_s", "view_only_why", "mute", "set", "txpwr_auto"};
 
 // One JSON object. Keys are only ever added; an app ignores those it does not know.
 inline std::string capabilities_json() {

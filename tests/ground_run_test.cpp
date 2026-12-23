@@ -34,6 +34,7 @@
 using namespace now;
 
 static std::atomic<int> g_sent{0};         // frames handed to the radio
+static std::atomic<int> g_says{0}, g_said{0};  // heard_dbm: the played ground's, and now_link's as the played camera got it
 static std::atomic<bool> g_receipts{true};  // the camera's receipts
 static std::atomic<bool> g_alone{false};    // no other ground: the camera hears now_link instead
 static std::atomic<uint8_t> g_cam_key{0};   // xored into the camera's key: not 0, another key
@@ -73,6 +74,7 @@ struct Adapter::Impl {
     cv.notify_all();
   }
   static void note(const Verdict& v) {
+    if (v.kind == Verdict::Kind::Receipt && v.receipt.heard_dbm) g_said = v.receipt.heard_dbm;
     if (v.kind != Verdict::Kind::Command || !v.payload_len || (v.payload[0] != kCmdSet && v.payload[0] != kCmdSettings)) return;
     std::lock_guard<std::mutex> lk(g_text_mu);
     g_texts.emplace_back(v.payload, v.payload + v.payload_len);
@@ -91,7 +93,7 @@ struct Adapter::Impl {
         heard.swap(sent);
       }
       for (const auto& g : heard) note(ground.on_frame(g.data(), g.size(), ms).v);
-      if (n % 13 == 0 && g_receipts) put(ground.receipt_frame());
+      if (n % 13 == 0 && g_receipts) put(ground.receipt_frame(int8_t(g_says)));
       {
         std::lock_guard<std::mutex> lk(g_text_mu);
         if (!g_ask.empty()) ground.announce_text(g_ask, ms + 500), g_ask.clear();
@@ -396,16 +398,13 @@ static void camera_run(const char* dir, const std::string& psk) {
   CHECK(stmts() >= 7 && g_power == 0);
   g_power_block = false;
   CHECK(wait_for(1000, [&] { return g_power == -4; }));
-  // D52: a limit. A power over it is refused; the link is down, so the camera goes to it.
+  // D52: a limit. A power over it is refused, one set is held to it and is back without it; a lost link changes nothing.
   CHECK(post(port, "/txpwr?qdb=-40") == "200 -40\n" && post(port, "/txpwr?max=1").substr(0, 3) == "400");
-  CHECK(post(port, "/txpwr?max=-10") == "200 -10\n");
-  CHECK(wait_for(1000, [&] { return g_power == -10; }));
-  CHECK(post(port, "/txpwr?qdb=-9").substr(0, 3) == "403" && post(port, "/txpwr?qdb=-9&trial_s=5").substr(0, 3) == "403");
-  CHECK(post(port, "/txpwr?qdb=-40") == "200 -40\n" && wait_for(1000, [&] { return g_power == -10; }));  // still lost
-  CHECK(wait_for(1000, [&] { return post(port, "/live").find("\"txm\":-10,\"txl\":1") != std::string::npos; }));
-  CHECK(post(port, "/txpwr?qdb=-20&trial_s=5") == "200 -20\n" && wait_for(1000, [&] { return g_power == -10; }));  // no trial without a link
-  CHECK(post(port, "/txpwr?qdb=-20&keep=1").substr(0, 3) == "409");
+  CHECK(post(port, "/txpwr?max=-50") == "200 -50\n" && wait_for(1000, [&] { return g_power == -50; }));
+  CHECK(wait_for(1000, [&] { return post(port, "/live").find("\"txm\":-50") != std::string::npos; }));
+  CHECK(post(port, "/txpwr?qdb=-49").substr(0, 3) == "403" && post(port, "/txpwr?qdb=-49&trial_s=5").substr(0, 3) == "403");
   CHECK(post(port, "/txpwr?max=none") == "200 none\n" && wait_for(1000, [&] { return g_power == -40; }));
+  CHECK(post(port, "/txpwr?qdb=auto") == "200 auto\n" && wait_for(1000, [&] { return g_power == 0; }));  // no limit, no link: the most
   CHECK(post(port, "/txpwr?qdb=-4") == "200 -4\n");
   // A jump that takes the link down does not end a lower power's trial.
   g_receipts = true;
@@ -421,7 +420,8 @@ static void camera_run(const char* dir, const std::string& psk) {
   cam.join();
   CHECK(rc == 0);
 
-  // D52: from the start, before any link, and with its port taken. The link holding 30 s is set_test's.
+  // D52: auto by the ground's word alone, the health page's port taken: at the limit from the
+  // start, down once it is heard well, and at the limit again when the receipts stop.
   const int taken = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
   sockaddr_in sa{};
   sa.sin_family = AF_INET;
@@ -429,14 +429,17 @@ static void camera_run(const char* dir, const std::string& psk) {
   CHECK(!bind(taken, reinterpret_cast<const sockaddr*>(&sa), sl) && !listen(taken, 1) && !getsockname(taken, reinterpret_cast<sockaddr*>(&sa), &sl));
   for (const uint16_t p : {ntohs(sa.sin_port), uint16_t(0)}) {
     std::vector<std::string> b = {"now_link", "--role", "0", "--state", dir, "--psk", psk, "--adapter", "0bda:f72b", "--link-id", "5743",
-                                  "--txpwr-qdb", "-48", "--txpwr-max-qdb", "-10", "--http-port", std::to_string(p)};
+                                  "--txpwr-qdb", "auto", "--txpwr-max-qdb", "-10", "--http-port", std::to_string(p)};
     std::vector<char*> bv;
     for (std::string& s : b) bv.push_back(s.data());
-    stop = false, g_power = 1;
+    stop = false, g_power = 1, g_receipts = true, g_says = -30;
     std::thread again([&] { rc = now_link_run(int(bv.size()), bv.data(), stop); });
     CHECK(wait_for(2000, [&] { return g_power == -10; }));
-    ms_sleep(300);
-    CHECK(g_power == -10);
+    if (p) {
+      CHECK(!wait_for(8000, [&] { return g_power != -10; }) && wait_for(6000, [&] { return g_power <= -18; }));
+      g_receipts = false;
+      CHECK(wait_for(1500, [&] { return g_power == -10; }));
+    }
     stop = true;
     again.join();
     CHECK(rc == 0);
@@ -516,6 +519,7 @@ int main(int argc, char**) {
     const auto t = texts();
     CHECK(t.size() == 10 && t[0].size() == 7 && t[0][0] == kCmdSet && std::string(t[0].begin() + 2, t[0].end()) == "rec=1");
     CHECK(!t.empty() && got[0] == "202 " + std::to_string(t[0][1]) + "\n");
+    CHECK(g_said == -50);  // WIRE §5: the played camera's frames all come at that
     CHECK(r.has("\"set\":{\"a\":\"1\",\"b\":\"-2\"}") && r.has("\"txq\":0") && !r.has("\"txt\"") && r.has("\"lost\":0.00"));
     g_alone = false;
     const Result m = run(dir, {"--adapter", "0bda:b812", "--mute"}, 1200);  // beside the linked one: its tags are not ours

@@ -60,6 +60,8 @@ class Now(http.server.BaseHTTPRequestHandler):
                 return self.answer("not on trial\n", 409)
             link["trial"] = None
             return self.answer("%d\n" % link["power"])
+        if q["qdb"] == "auto":
+            return self.answer("auto\n")
         was, link["asked"] = link["power"], int(q["qdb"])
         link["power"] = link["asked"] // link["step"] * link["step"]
         link["trial"] = (link["trial"][0] if link["trial"] else was, time.time() + link["hold"]) if "trial_s" in q else None
@@ -217,6 +219,12 @@ try:
 
     with open(etc + "/now_link.conf", "a") as f:
         f.write('TXPWR_MAX_QDB="-20"\n')
+    k = ask("txpwr_qdb=auto")
+    check("auto: saved, no trial", wait(n=k, st="ok", txpwr_saved="auto", trial=None) and conf("now_link.conf", "TXPWR_QDB") == "auto")
+    ask("txpwr_qdb=-20")
+    wait(st="trying")
+    ask("txpwr_keep=-20")
+    check("a power kept ends auto", wait(st="ok", txpwr_saved=-20))
     k = ask("txpwr_qdb=-16")
     check("over the camera's limit: refused, and why", wait(n=k, st="refused", why="limit") and link["power"] == -20)
 

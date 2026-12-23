@@ -94,7 +94,7 @@ struct LinkHeader {
   uint8_t magic = kMagic;
   uint8_t version = kVersion;
   uint8_t type = kTypeData;
-  uint8_t flags = 0;       // DATA: kFlagVideo | kFlagTrial; RECEIPT: 0
+  uint8_t flags = 0;       // DATA: kFlagVideo | kFlagTrial; RECEIPT: heard_dbm, negated
   uint8_t mode = 0;        // D39: the sender's throughput mode (link.h kModes); a ground sends 0
   uint32_t epoch = 0;
   uint32_t counter = 0;    // DATA: frame counter; RECEIPT: receipt sequence
@@ -244,6 +244,7 @@ struct Receipt {
   uint32_t ctl_nonce = 0;  // D29: this end's control nonce; 0 = it holds no PSK
   uint8_t heard_ago = 255;
   uint32_t key_check = 0;  // D34: 24 bits, key_check(psk, ctl_nonce); 0 = not sent
+  int8_t heard_dbm = 0;    // D52, in the link header's flags: the peer's frames as heard, -127..-1; 0 = not said
 };
 
 inline void encode_receipt(const Receipt& r, uint8_t* out) {

@@ -97,15 +97,12 @@ state() {
 	for u in $(uarts); do printf '%s"%s"' "$sep" "$u"; sep=,; done
 	printf '],"key":%s' "$([ -s "$ETC/psk" ] && echo true || echo false)"
 	q=$(conf_get now_link TXPWR_QDB)
-	qdb_ok "$q" || q=null
+	[ "$q" = auto ] && q='"auto"' || qdb_ok "$q" || q=null
 	printf ',"txpwr_qdb":%s' "$q"
 	q=$(conf_get now_link TXPWR_MAX_QDB)  # "?": there is one, not in the form this reads
 	{ [ -z "$q" ] || qdb_ok "$q"; } && conf_plain now_link TXPWR_MAX_QDB || q='"?"'
 	printf ',"txpwr_max":%s' "${q:-null}"
-	case $q in -* | 0)  # what it transmits at, and why (now_link's txl)
-		l=$(local_get http://127.0.0.1:8093/live)
-		printf ',"txpwr_now":%s,"txpwr_full":%s' "$(printf %s "$l" | num txq)" "$(printf %s "$l" | num txl)"
-	esac
+	printf ',"txpwr_now":%s' "$(local_get http://127.0.0.1:8093/live | num txq)"
 	k=
 	{ read -r k < "$ETC/state/cap"; } 2>/dev/null
 	kbps_ok "$k" || k=auto  # no file, or not a mode: now_link's default (AUTO 50, D46)
@@ -227,13 +224,14 @@ key)
 	;;
 txpwr)
 	q=$(field qdb)
-	qdb_ok "$q" || reply false "qdb: -127 to 0"
+	[ "$q" = auto ] || qdb_ok "$q" || reply false "qdb: -127 to 0, or auto"
 	[ -f "$(conf now_link)" ] || reply false "now_link.conf is not installed"
 	m=$(conf_get now_link TXPWR_MAX_QDB)
 	{ [ -z "$m" ] || qdb_ok "$m"; } && conf_plain now_link TXPWR_MAX_QDB ||
 		reply false "now_link.conf: TXPWR_MAX_QDB cannot be read; set the limit again, or edit it by hand"
-	[ -n "$m" ] && [ "$q" -gt "$m" ] && reply false "over the camera's limit"
+	[ -n "$m" ] && [ "$q" != auto ] && [ "$q" -gt "$m" ] && reply false "over the camera's limit"
 	s=$(field trial_s)
+	[ "$q" = auto ] && [ -n "$s$(field flight)" ] && reply false "auto is set at once, not on trial"
 	if [ -n "$s" ]; then
 		case $s in [1-9] | [1-5][0-9] | 60) ;; *) reply false "trial_s: 1 to 60" ;; esac
 		a=$(live "/txpwr?qdb=$q&trial_s=$s") || reply false "the link did not take it"
@@ -245,11 +243,17 @@ txpwr)
 		was=$(conf_get now_link TXPWR_QDB)
 		live "/txpwr?qdb=$q&keep=1" > /dev/null || reply false "not on trial"
 		if ! set_line now_link TXPWR_QDB "$q"; then  # a restart would drop to the old one: go there now
-			qdb_ok "$was" && live "/txpwr?qdb=$was" > /dev/null
+			{ [ "$was" = auto ] || qdb_ok "$was"; } && live "/txpwr?qdb=$was" > /dev/null
 			reply false "could not write now_link.conf"
 		fi
 		sync
 		reply_live "TX power kept"
+	fi
+	if [ "$q" = auto ]; then  # the link first: an older one would take the word for 0
+		live "/txpwr?qdb=auto" > /dev/null || reply false "this camera's now_link has no automatic power, or does not run"
+		set_line now_link TXPWR_QDB auto || reply false "could not write now_link.conf: automatic until a restart"
+		sync
+		reply_live "TX power automatic, applied live and saved"
 	fi
 	set_line now_link TXPWR_QDB "$q" || reply false "could not write now_link.conf"
 	if a=$(live "/txpwr?qdb=$q"); then

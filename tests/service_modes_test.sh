@@ -75,7 +75,7 @@ expect "wbn_set: started, no option, no conf" 1 "wbn_set |"
 sed -e "s|/tmp/|$T/tmp/|g; s|^CONF=.*|CONF=$T/etc/now_link.conf|; s|^DAEMON=.*|DAEMON=$T/bin/now_link|" -e 's|pidof now_link|false|; s|killall now_link|true|; s|modprobe tun|true|' "$PKG/S96waybeam-now" > "$T/S96"
 printf 'ADAPTER="0bda:f72b"\nROLE=0\nTXPWR_QDB="-48"\nARGS="--tun"\n' > "$T/etc/now_link.conf"
 printf '#!/bin/sh\n[ "$1" = --capabilities ] && { cat %s/caps; exit; }\necho "$*" >> %s/args\nsed -i "s|^TXPWR_QDB=.*|TXPWR_QDB=\\"-10\\"|; s|^ARGS|TXPWR_MAX_QDB=-8\\nARGS|" %s/etc/now_link.conf\n' "$T" "$T" "$T" > "$T/bin/now_link"
-echo '{"features":["set","txpwr_max"]}' > "$T/caps"
+echo '{"features":["set","txpwr_auto"]}' > "$T/caps"
 chmod 755 "$T/bin/now_link"
 rm -f "$T/args"
 sh "$T/S96" start > /dev/null

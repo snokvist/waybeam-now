@@ -116,9 +116,9 @@ static void answer(int n, const char* st, const char* why) { S.n = n, S.st = st,
 static int fec_own;  // FEC is venc's own setting, not wbn_venc's
 
 static int take_state(void) {  // the CGI's GET; 0: it gave none
-  const char* j = C.out;
-  if (!set_json(j, "txpwr_qdb")) return fprintf(stderr, "wbn_set: no state from %s\n", cgi), 0;
-  S.txpwr_saved = set_json_int(j, "txpwr_qdb");
+  const char *j = C.out, *q = set_json(j, "txpwr_qdb");
+  if (!q) return fprintf(stderr, "wbn_set: no state from %s\n", cgi), 0;
+  S.txpwr_saved = strncmp(q, "\"auto", 5) ? set_json_int(j, "txpwr_qdb") : kSetAuto;
   S.rec_boot = set_json_int(j, "rec_boot");
   const char *card = set_json(j, "card"), *fec = set_json(j, "fec");
   S.card = card ? strncmp(card, "null", 4) != 0 : kSetUnknown;
@@ -135,7 +135,6 @@ static int read_live(int* jump) {
   S.txpwr_qdb = got ? set_json_int(b, "txq") : kSetUnknown;
   S.trial = got ? set_json_int(b, "txt") : kSetUnknown;
   S.txpwr_max = got ? set_json_int(b, "txm") : kSetUnknown;
-  S.txpwr_full = got ? set_json_int(b, "txl") : kSetUnknown;
   const char* jp = got ? set_json(b, "jp") : NULL;
   *jump = jp && strncmp(jp, "\"idle", 5) != 0;
   return S.txpwr_qdb != kSetUnknown;
