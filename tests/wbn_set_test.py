@@ -15,8 +15,8 @@ import time
 import urllib.parse
 
 PKG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "packaging")
-link = {"power": -48, "trial": None, "jp": "idle", "up": True}  # now_link: its power, and (way back, deadline)
-venc = {"rec": False, "fec": True, "delay": 0}
+link = {"power": -48, "trial": None, "jp": "idle", "up": True, "race": False}  # now_link: its power, and (way back, deadline)
+venc = {"rec": False, "fec": True, "delay": 0, "busy": 0}
 asked = []
 fail = 0
 
@@ -46,6 +46,13 @@ class Now(http.server.BaseHTTPRequestHandler):
         q = dict(urllib.parse.parse_qsl(self.path.partition("?")[2]))
         if not link["up"]:
             return self.answer("no\n", 503)
+        if "keep" in q:
+            if link["race"]:
+                link["power"], link["trial"], link["race"] = link["trial"][0], None, False
+            if not link["trial"] or link["power"] != int(q["qdb"]):
+                return self.answer("not on trial\n", 409)
+            link["trial"] = None
+            return self.answer("%d\n" % link["power"])
         was, link["power"] = link["power"], int(q["qdb"])
         link["trial"] = (link["trial"][0] if link["trial"] else was, time.time() + 2.5) if "trial_s" in q else None
         self.answer("%d\n" % link["power"])
@@ -54,6 +61,9 @@ class Now(http.server.BaseHTTPRequestHandler):
 class Venc(Now):
     def do_GET(self):
         time.sleep(venc["delay"])
+        if "set?" in self.path and venc["busy"]:
+            venc["busy"] -= 1
+            return self.answer('{"ok":false,"error":{"code":"paused"}}', 503)
         if "/record/start" in self.path or "/record/stop" in self.path:
             venc["rec"] = "start" in self.path
         if "outgoing.fec=" in self.path:
@@ -145,6 +155,21 @@ try:
     k = ask("txpwr_keep=-20")
     check("kept: saved", wait(n=k, st="ok", trial=None, txpwr_qdb=-20, txpwr_saved=-20) and conf("now_link.conf", "TXPWR_QDB") == "-20")
 
+    ask("txpwr_qdb=-50")
+    wait(st="trying", trial=-50)
+    link["race"] = True
+    k = ask("txpwr_keep=-50")
+    check("a keep just after it went back: refused, not applied, not saved",
+          wait(n=k, st="refused", trial=None, txpwr_qdb=-20) and link["power"] == -20 and conf("now_link.conf", "TXPWR_QDB") == "-20")
+    ask("txpwr_qdb=-50")
+    wait(st="trying", trial=-50)
+    os.chmod(etc, 0o555)
+    k = ask("txpwr_keep=-50")
+    if os.geteuid():  # root writes anyway
+        check("a keep that cannot be saved: refused, and the saved power", wait(n=k, st="refused", trial=None, txpwr_qdb=-20) and link["power"] == -20)
+        check("...and that answer stands", not wait(2.5, st="ok") and last["n"] == str(k))
+    os.chmod(etc, 0o755)
+
     ask("txpwr_qdb=-70")
     check("on trial, and the helper dies", wait(st="trying"))
     p.send_signal(signal.SIGKILL)
@@ -174,6 +199,17 @@ try:
     check("record from power-on", wait(n=k, st="ok", rec_boot=1) and conf("wbn_venc.conf", "RECORD_BOOT") == "yes")
     k = ask("fec=off")
     check("FEC off: venc's own, off", wait(n=k, st="ok", fec="off") and conf("wbn_venc.conf", "FEC") == "keep" and not venc["fec"])
+    ask("fec=auto")
+    wait(st="ok", fec="auto")
+    venc["busy"] = 2
+    k = ask("fec=off")
+    check("FEC off while venc restarts: tried again", wait(8, n=k, st="ok", fec="off"))
+    ask("fec=auto")
+    wait(st="ok", fec="auto")
+    venc["busy"] = 99
+    k = ask("fec=off")
+    check("venc refusing it: automatic FEC stays", wait(9, n=k, st="refused", fec="auto") and conf("wbn_venc.conf", "FEC") == "auto")
+    venc["busy"] = 0
     k = ask("fec=on")
     check("FEC on", wait(n=k, st="ok", fec="on") and venc["fec"])
     k = ask("fec=auto")

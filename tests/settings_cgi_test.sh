@@ -86,7 +86,7 @@ cat > "$FW" << EOF
 echo "\$*" >> "$R/wget.log"
 [ -f "$R/wget.fail" ] && exit 1
 case "\$*" in
-*/api/v1/record/* | */api/v1/set*) echo '{"ok":true,"data":{}}' ;;
+*/api/v1/record/* | */api/v1/live/set*) echo '{"ok":true,"data":{}}' ;;
 *qdb=-60*) echo 0 ;; *txpwr*) echo -40 ;; *) echo from the next frame ;;
 esac
 EOF

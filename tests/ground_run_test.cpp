@@ -39,7 +39,7 @@ static std::atomic<bool> g_alone{false};    // no other ground: the camera hears
 static std::atomic<uint8_t> g_cam_key{0};   // xored into the camera's key: not 0, another key
 static std::atomic<bool> g_camera{false};     // now_link is the camera
 static std::atomic<bool> g_settings{false};  // the camera says a SETTINGS every 100 ms
-static std::atomic<int> g_power{0}, g_power_sets{0};
+static std::atomic<int> g_power{0}, g_power_sets{0}, g_power_refuse{0};  // refuse: the next so many, as a chip does: 0
 static std::mutex g_text_mu;
 static std::vector<std::vector<uint8_t>> g_texts;  // SETs a camera heard, or SETTINGS a ground heard
 static std::vector<uint8_t> g_ask;  // a SET for the ground to send now, repeated as a ground repeats it
@@ -179,7 +179,11 @@ const char* Adapter::busy_src() const { return nullptr; }
 const char* Adapter::chip_name() const { return "FAKE"; }
 bool Adapter::stbc() const { return false; }
 bool Adapter::be_access() const { return true; }
-std::optional<int> Adapter::set_txpwr_qdb(int qdb) { return g_power = qdb, g_power_sets++, qdb; }
+std::optional<int> Adapter::set_txpwr_qdb(int qdb) {
+  g_power_sets++;
+  if (g_power_refuse > 0) return g_power_refuse--, 0;
+  return g_power = qdb, qdb;
+}
 uint64_t Adapter::send_stuck_us() const { return 0; }
 bool Adapter::watchdog() const { return false; }
 devourer::TxStats Adapter::tx_stats() { return {}; }
@@ -204,20 +208,20 @@ static int bound(const std::string& n) {
 }
 
 // A POST's status and body.
-static std::string post(uint16_t port, const std::string& target, bool marked = true) {
+static std::string post(uint16_t port, const std::string& target, bool marked = true, const char* host = "127.0.0.1:8093", const char* body = "") {
   const int s = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
   sockaddr_in a{};
   a.sin_family = AF_INET, a.sin_port = htons(port), a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
   std::string r;
   if (connect(s, reinterpret_cast<const sockaddr*>(&a), sizeof a) == 0) {
-    const std::string q = "POST " + target + " HTTP/1.1\r\nHost: x\r\n" + (marked ? "x-waybeam: 1\r\n" : "") + "\r\n";
+    const std::string q = "POST " + target + " HTTP/1.1\r\nHost: " + host + "\r\n" + (marked ? "x-waybeam: 1\r\n" : "") + "\r\n" + body;
     (void)!write(s, q.data(), q.size());
     char b[2048];
     for (ssize_t n; (n = read(s, b, sizeof b)) > 0;) r.append(b, size_t(n));
   }
   close(s);
-  const size_t body = r.find("\r\n\r\n");
-  return r.substr(r.find(' ') + 1, 3) + (body == r.npos ? "" : " " + r.substr(body + 4));
+  const size_t at = r.find("\r\n\r\n");
+  return r.substr(r.find(' ') + 1, 3) + (at == r.npos ? "" : " " + r.substr(at + 4));
 }
 static uint16_t free_port() {
   const int s = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -347,10 +351,20 @@ static void camera_run(const char* dir, const std::string& psk) {
   ms_sleep(1000);
   CHECK(g_power == 0);
   CHECK(wait_for(1800, [&] { return g_power == -12; }));
-  CHECK(post(port, "/txpwr?qdb=-4&trial_s=1") == "200 -4\n" && post(port, "/txpwr?qdb=-4") == "200 -4\n");  // kept
+  CHECK(post(port, "/txpwr?qdb=-4&trial_s=1") == "200 -4\n" && post(port, "/txpwr?qdb=-5&keep=1").substr(0, 3) == "409" &&
+        post(port, "/txpwr?qdb=-4&keep=1") == "200 -4\n");  // kept
   const int sets = g_power_sets;
   ms_sleep(1300);
   CHECK(g_power == -4 && g_power_sets == sets);
+  // Too late to keep one: it stays gone. The chip refusing the way back: tried until it takes.
+  CHECK(post(port, "/txpwr?qdb=-40&trial_s=20") == "200 -40\n");
+  CHECK(wait_for(1000, [&] { return g_power == -4; }));  // the link is down
+  CHECK(post(port, "/txpwr?qdb=-40&keep=1").substr(0, 3) == "409" && g_power == -4);
+  CHECK(post(port, "/txpwr?qdb=0&trial_s=1") == "200 0\n");
+  g_power_refuse = 2;
+  CHECK(wait_for(3500, [&] { return g_power == -4; }) && g_power_refuse == 0);
+  g_power_refuse = 1;
+  CHECK(post(port, "/txpwr?qdb=-40&trial_s=5").substr(0, 3) == "503" && g_power == -4);  // no way back, no trial
   stop = true;
   cam.join();
   close(helper);
@@ -406,9 +420,12 @@ int main(int argc, char**) {
   {  // D51, a ground: /set goes out as a SET, and the camera's SETTINGS come in /live
     g_alone = true, g_settings = true;
     const uint16_t port = free_port();
-    std::vector<std::string> got;
+    std::vector<std::string> got, web;
     std::thread app([&] {
       wait_for(1500, [&] { return post(port, "/set?rec=1", false).substr(0, 3) == "403"; });
+      // What a web page can do: the header's text in a body; its own name for this host.
+      web = {post(port, "/set?rec=1", false, "127.0.0.1", "\r\nX-Waybeam: 1\r\n"), post(port, "/set?rec=1", false, "127.0.0.1", "\r\nX-Waybeam: 1\r\n\r\n"),
+             post(port, "/set?rec=1", true, "evil.example:8093"), post(port, "/set?rec=1", true, "127.0.0.1.evil.example"), post(port, "/set?rec=1", true, "")};
       wait_for(1500, [&] { return got = {post(port, "/set?rec=1")}, got[0].substr(0, 3) == "202"; });
       ms_sleep(100);  // the first one taken: 409 until then
       for (const char* t : {"/set?rec", "/set?rec=1%20a=2", "/set?a=1&b=2", "/set?", "/set?a=0123456789012345678901234567890123456789012345678901234567890123"})
@@ -417,6 +434,8 @@ int main(int argc, char**) {
     });
     const Result r = run(dir, {"--adapter", "0bda:b812", "--http-port", std::to_string(port)}, 2500);
     app.join();
+    CHECK(web.size() == 5);
+    for (const auto& w : web) CHECK(w.substr(0, 3) == "403");
     CHECK(got.size() == 7 && got[0].substr(0, 4) == "202 ");
     for (size_t i = 1; i < got.size(); i++) CHECK(got[i].substr(0, 3) == "400");
     const auto t = texts();

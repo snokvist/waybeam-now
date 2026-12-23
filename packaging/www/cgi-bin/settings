@@ -11,11 +11,11 @@
 #   POST action=key&key=<32 hex>   (the page generates a new key itself)
 #   POST action=txpwr&qdb=<-127..0>  the link's TX power (TXPWR_QDB, D19)
 #        &trial_s=<1..60>  live only: now_link takes it back by itself (wbn_set, D51)
-#        &flight=1         live, then saved; never restarts the link (wbn_set, D51)
+#        &flight=1         keeps the one on trial, then saves it; never restarts the link (wbn_set, D51)
 #   POST action=linkmode&kbps=8000|12000|4000|auto|auto60  the link's mode (state/cap, D39, D44, D46)
 #   POST action=fec&fec=auto|keep|on|off  wbn_venc's FEC (wbn_venc.conf FEC=, D40);
 #        with keep the page sets venc's own outgoing.fec itself; on and off are
-#        keep and that, in one (wbn_set)
+#        keep and that, live only: venc's next restart has its own again (wbn_set)
 #   POST action=record&on=1|0    venc records to the SD card (the first FAT
 #        card under /mnt), or stops; the page reads venc's record/status itself
 #   POST action=recboot&on=1|0   record from power-on (wbn_venc.conf RECORD_BOOT=,
@@ -226,8 +226,13 @@ txpwr)
 	fi
 	conf_plain now_link TXPWR_QDB || reply false "now_link.conf: TXPWR_QDB is not in KEY=\"value\" form; edit it by hand"
 	if [ "$(field flight)" = 1 ]; then  # the link carries this: it is not restarted, whatever fails
-		live "/txpwr?qdb=$q" > /dev/null || reply false "the link did not take it"
-		set_line now_link TXPWR_QDB "$q" || reply false "could not write now_link.conf"
+		was=$(conf_get now_link TXPWR_QDB)
+		live "/txpwr?qdb=$q&keep=1" > /dev/null || reply false "not on trial"
+		if ! set_line now_link TXPWR_QDB "$q"; then  # a restart would drop to the old one: go there now
+			qdb_ok "$was" && live "/txpwr?qdb=$was" > /dev/null
+			reply false "could not write now_link.conf"
+		fi
+		sync
 		reply_live "TX power kept"
 	fi
 	set_line now_link TXPWR_QDB "$q" || reply false "could not write now_link.conf"
@@ -261,9 +266,16 @@ fec)
 	if [ -z "$ROOT" ] && [ "${own:+$was}" != keep ] && ! out=$("/etc/init.d/$(svc venc)" restart 2>&1); then
 		reply false "FEC saved, but wbn_venc did not restart: $out"
 	fi
-	if [ -n "$own" ]; then
-		a=$(venc "/api/v1/set?outgoing.fec=$own") || reply false "venc refused or did not answer"
-		case $a in *'"ok":true'*) ;; *) reply false "venc: $a" ;; esac
+	if [ -n "$own" ]; then  # live: a persisting set would save what wbn_venc holds for the mode
+		i=0
+		until a=$(venc "/api/v1/live/set?outgoing.fec=$own") && case $a in *'"ok":true'*) ;; *) false ;; esac; do
+			[ $((i += 1)) -lt 5 ] && sleep 1 && continue  # it may be restarting
+			if [ "$was" != keep ]; then  # automatic FEC back
+				set_line venc FEC "${was:-auto}"
+				[ -n "$ROOT" ] || "/etc/init.d/$(svc venc)" restart > /dev/null 2>&1
+			fi
+			reply false "venc refused or did not answer"
+		done
 	fi
 	reply true "FEC: $(field fec)"
 	;;

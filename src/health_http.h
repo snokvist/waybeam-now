@@ -44,10 +44,11 @@ class HealthHttp {
   void publish(std::string json);       // /health
   void publish_live(std::string json);  // /live
   void publish_scan(std::string json);  // /scan
-  // Called on the server thread with the request target ("/pick?a=1") and
-  // whether the peer is 127.0.0.1 itself (D43), and whether the request has the
-  // header `X-Waybeam: 1`, which no web page of another origin can send (its
-  // browser asks first, and gets a 404). Set before start().
+  // Called on the server thread with the request target ("/pick?a=1"), whether
+  // the peer is 127.0.0.1 itself (D43), and whether the request is marked: it
+  // has the header `X-Waybeam: 1`, which no web page of another origin can send
+  // (its browser asks first, and gets a 404), and its Host is an IPv4 address,
+  // localhost or *.local. Set before start().
   void on_post(std::function<HttpReply(const std::string& target, bool loopback, bool marked)> f) { post_ = std::move(f); }
   void stop();
 

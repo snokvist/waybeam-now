@@ -22,11 +22,17 @@ int main() {
     CHECK(!t.on() && !t.due(5, false, false));
     t.start(-40, -12, 20, 1000);
     CHECK(t.on() && !t.due(1000, true, false) && !t.due(20999, true, false));
-    CHECK(t.due(1001, false, false) == -12 && !t.due(1001, false, true));
-    CHECK(t.due(21000, true, true) == -12);
+    CHECK(!t.due(1001, false, true) && t.due(1001, false, false) == -12);
+    CHECK(!t.keep(-40, 1002));  // due once: neither the link's return nor a late keep undoes it
+    CHECK(t.due(1003, true, false) == -12);
     CHECK(t.due(21001, true, false) == -12);  // until it was applied
     t.end();
     CHECK(!t.on() && !t.due(99999, false, false));
+  }
+  {
+    PowerTrial t;
+    t.start(-40, -12, 20, 0);
+    CHECK(!t.keep(-41, 10) && t.on() && !t.keep(-40, 20000) && t.keep(-40, 19999) && !t.on() && !t.keep(-40, 19999));
   }
   {  // a higher one: a flap is no reason; the deadline is
     PowerTrial t;

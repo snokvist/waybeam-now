@@ -214,7 +214,7 @@ int main(int argc, char** argv) {
         refresh = 1;
         next = wbn_now_us() + kSoonUs;
         int t, j;
-        read_live(&t, &j);
+        if (read_live(&t, &j) && !t && C.kind == kSetKeep) S.trial = kSetUnknown, trial_req = 0;  // over either way: the keep's answer stands
       }
       say = 1;
     }

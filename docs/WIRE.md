@@ -194,7 +194,9 @@ camera's build does not know is ignored.
 | 1 | 1 | request | 1 to 255, a new one for each request; the camera takes a request once per ground epoch and number |
 | 2 | 3 to 62 | text | one `name=value` |
 
-The ground sends it like a MODE, every 50 ms for 500 ms.
+The ground sends it like a MODE, every 50 ms for 500 ms. No command but a JUMP
+says when it was sent: one jammed and recorded in all its copies can be
+released later, once, until another control frame or command has passed.
 
 `SETTINGS` (D51, draft):
 
