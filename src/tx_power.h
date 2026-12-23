@@ -24,17 +24,26 @@ namespace now {
 
 // What the ground's receipts said since the last want().
 struct PowerHeard {
-  int dbm = 0;  // the weakest reading of our frames, so a second ground's cannot hide it; 0: none
+  int dbm = 0;  // our frames there: the weakest, so a second ground's cannot hide it; 0: none
   uint32_t delivered = 0, lost = 0, retried = 0;  // of our frames (sender.h Judgement)
+  int last[2] = {0, 0};  // the two readings before; 0: none yet
+  // Each reading counts as the middle one of it and the two before: one weak one alone does nothing.
   void add(int d) {
-    if (d) dbm = std::min(dbm, d);
+    if (!d) return;
+    dbm = std::min(dbm, last[1] ? std::max(std::min(d, last[0]), std::min(std::max(d, last[0]), last[1])) : d);
+    last[1] = last[0], last[0] = d;
+  }
+  PowerHeard take() {  // what there is; the next one starts empty, but for the readings before
+    PowerHeard h = *this;
+    dbm = 0, delivered = lost = retried = 0;
+    return h;
   }
 };
 
 class TxPower {
  public:
   static constexpr int kMaxTrialS = 60;
-  static constexpr int kWeakDbm = -45, kStrongDbm = -40, kStepQdb = 4;
+  static constexpr int kWeakDbm = -60, kStrongDbm = -55, kStepQdb = 4;
   static constexpr int kFloorQdb = -52;  // below it an RTL8733BU gets no reliably weaker
   static constexpr uint32_t kFewLost = 3;  // so one lost frame now and then is no reason
   static constexpr uint64_t kSilentMs = 500, kDownMs = 1000, kCalmMs = 10000, kCountMs = 1000;  // kCalmMs: no step down this long after the limit

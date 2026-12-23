@@ -733,7 +733,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     PowerHeard h;
     {
       std::lock_guard<std::mutex> lk(heard_mu);
-      std::swap(h, heard);
+      h = heard.take();
     }
     const int want = power.want(lost, h, now / 1000);
     power_max = power.max().value_or(1);

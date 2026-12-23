@@ -2999,3 +2999,14 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - `p0-all-at-minus52.ndjson` is void as a sweep: no power write reached the camera.
   - The path was still and near. A fade, a body between the ends, range, interference, a second ground, retries sending it up, lost frames sending it up and an overloaded receiver were not seen on the air.
 - **Verdict:** near field it does what it should. The §9 kill line (against a fixed power at the limit on the same path) is open until the walk.
+
+### 2026-12-23 auto TX power, a walk (CV610 .142 RTL8733BU → Steam Deck, T3U Plus 2357:012d)
+
+- **Setup:** 18bb57e on both ends, installed; auto with no limit, marks −45/−40; the Deck at 0 qdB; channel 140, AUTO 50. Two laps to link loss and back, 214 s. The two laps at fixed full power were not walked.
+- **Auto went to full at 75 and 139 s,** 8 s before the first losses of note. The path did it: the camera, hearing the Deck at a fixed power, went from −32 to −64 dBm in 3 to 4 s, and from −34 to −64. Auto has about 12 dB on this camera.
+- **Beside the camera** it jumped up at mean readings of −33 to −41 dBm, by up to 40 qdB. Single weak readings are the likely cause, not proven: the service keeps no log of them.
+- **What ran out first, both ends at full power:** the video, both laps. Its loss passed 1 % at −72 to −75 dBm at the Deck with the replies still on time (at most 28 ms apart at the camera); they faltered 1 to 4 s later, the camera hearing the Deck at −82 to −86.
+- **Replayed** with one path and 12.4 dB per 52 qdB: at full 49 % of the time with −45, 40 % with −55, 35 % with −60 (56 % in fact).
+- **Raw logs:** `bench/logs/2026-12-23-auto-walk/`; the two ends' clocks are matched to within a few seconds, by the link coming up.
+- **Counterpart:** 23 652 of about 169 900 video frames lost, **270 FEC blocks failed**, 13 s with the link down: nearly all under −70 dBm with the camera at full power.
+- **Verdict:** none against the §9 kill line: there is no fixed-power lap to compare. The marks are now −60/−55 (operator), not yet tried on the air.

@@ -19,7 +19,10 @@ int main() {
 
   const auto none = std::nullopt;
   const PowerHeard quiet;
-  const auto at = [](int dbm, uint32_t lost = 0, uint32_t retried = 0) { return PowerHeard{dbm, 100, lost, retried}; };
+  const auto at = [](int dbm, uint32_t lost = 0, uint32_t retried = 0) { PowerHeard h{};
+    h.dbm = dbm, h.delivered = 100, h.lost = lost, h.retried = retried;
+    return h;
+  };
   {  // a trial, lower: over when the link is lost, or at the deadline; over is over
     TxPower p(-12, none);
     p.start_trial(-40, 20, 1000);
@@ -53,7 +56,7 @@ int main() {
     p.limit(none);
     CHECK(p.want(false, quiet, 20000) == -20);
   }
-  {  // auto: the limit until the ground speaks, then down 1 dB a second to where it is heard at -45, and no further than the floor
+  {  // auto: the limit until the ground speaks, then down 1 dB a second to where it is heard at -55, and no further than the floor
     TxPower p(none, -12);
     CHECK(p.want(true, quiet, 0) == -12 && p.want(true, quiet, 60000) == -12);
     uint64_t t = 60000;
@@ -62,9 +65,9 @@ int main() {
     CHECK(steps > 0 && steps <= 5);  // calm for 10 s first
     for (; t < 130000; t += 200) q = p.want(false, at(-30), t);
     CHECK(q == TxPower::kFloorQdb);
-    for (const int dbm : {-40, -43, -45}) CHECK(p.want(false, at(dbm), t += 2000) == TxPower::kFloorQdb);
+    for (const int dbm : {-55, -58, -60}) CHECK(p.want(false, at(dbm), t += 2000) == TxPower::kFloorQdb);
     // Weaker: up by what is missing and a step, at once, never over the limit.
-    CHECK(p.want(false, at(-48), t += 200) == -36 && p.want(false, at(-80), t += 200) == -12);
+    CHECK(p.want(false, at(-63), t += 200) == -36 && p.want(false, at(-80), t += 200) == -12);
     // Silence of half a second (a lost link, a jump, an older ground), and lost frames: the limit.
     for (const uint64_t end = t + 9000; t < end; t += 200) q = p.want(false, at(-35), t);
     CHECK(q == -44 || q == -48);
@@ -78,14 +81,24 @@ int main() {
     for (int k = 0; k < 6; k++) q = p.want(false, at(-35, 0, 7), t += 200);
     CHECK(q == -12);  // retried
     PowerHeard h;
-    h.add(-60), h.add(0), h.add(-38);
-    CHECK(h.dbm == -60);  // two grounds: the weaker
+    for (const int d : {-60, 0, -38, -60, -38}) h.add(d);
+    CHECK(h.take().dbm == -60 && !h.dbm);  // two grounds: the weaker
+    for (const int d : {-38, -38}) h.add(d);
+    h.take();
+    for (const int d : {-38, -70, -38}) h.add(d);
+    CHECK(h.take().dbm == -38);  // one weak reading alone, here
+    h.add(-38), h.take(), h.add(-70);
+    CHECK(h.take().dbm == -38);  // ... and as a look's last; the second counts
+    h.add(-70);
+    CHECK(h.take().dbm == -70);
   }
   {  // one lost frame in 1500 at 450 a second, asked every 50 ms: down all the same, not back up
     TxPower p(none, -12);
     int q = -12, hi = -99;
     for (int k = 0; k < 1200; k++) {
-      q = p.want(false, {-30, 22, k % 67 == 66, k % 3 == 0}, uint64_t(k) * 50);
+      PowerHeard h;
+      h.dbm = -30, h.delivered = 22, h.lost = k % 67 == 66, h.retried = k % 3 == 0;
+      q = p.want(false, h, uint64_t(k) * 50);
       if (k > 400) hi = std::max(hi, q);
     }
     CHECK(q == TxPower::kFloorQdb && hi < -12);
@@ -93,14 +106,14 @@ int main() {
   CHECK(TxPower(8, none).want(false, quiet, 0) == 8);  // a flag above the chip's default is not touched without a limit
   {  // back from silence with one weak reading first: still calm for 10 s (seen on a camera, 2026-12-23)
     TxPower p(none, none);
-    p.want(true, quiet, 0), p.want(false, at(-60), 200);
+    p.want(true, quiet, 0), p.want(false, at(-70), 200);
     int q = 0;
     for (uint64_t t = 400; t < 9900; t += 200) q = std::min(q, p.want(false, at(-33), t));
     CHECK(q == 0 && p.want(false, at(-33), 10200) == -4);
   }
   {  // auto and a gain that is not what a qdB says: it settles between the marks, whatever the slope and the path
     for (const double slope : {0.12, 0.25, 0.9})
-      for (const int path : {-25, -38, -60}) {
+      for (const int path : {-25, -53, -75}) {
         TxPower p(none, none);
         double dbm = path;
         int q = 0, last = 0, moves = 0;
@@ -109,7 +122,7 @@ int main() {
           if (t > 90000) moves += q != last;
           last = q, dbm = path + slope * q;
         }
-        CHECK(moves == 0 && (q == 0 ? dbm < -39 : q == TxPower::kFloorQdb || (dbm > -47 && dbm < -39)));
+        CHECK(moves == 0 && (q == 0 ? dbm < -54 : q == TxPower::kFloorQdb || (dbm > -62 && dbm < -54)));
       }
   }
   {  // auto and a trial: any loss gives auto back, at the limit; kept, it is manual
