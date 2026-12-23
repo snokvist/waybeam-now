@@ -74,7 +74,7 @@ expect "wbn_set: started, no option, no conf" 1 "wbn_set |"
 # S96waybeam-now: a restart after an exit comes up on the power saved meanwhile, not the one at the start.
 sed -e "s|/tmp/|$T/tmp/|g; s|^CONF=.*|CONF=$T/etc/now_link.conf|; s|^DAEMON=.*|DAEMON=$T/bin/now_link|" -e 's|pidof now_link|false|; s|killall now_link|true|; s|modprobe tun|true|' "$PKG/S96waybeam-now" > "$T/S96"
 printf 'ADAPTER="0bda:f72b"\nROLE=0\nTXPWR_QDB="-48"\nARGS="--tun"\n' > "$T/etc/now_link.conf"
-printf '#!/bin/sh\necho "$*" >> %s/args\nsed -i "s|^TXPWR_QDB=.*|TXPWR_QDB=\\"-10\\"|" %s/etc/now_link.conf\n' "$T" "$T" > "$T/bin/now_link"
+printf '#!/bin/sh\necho "$*" >> %s/args\nsed -i "s|^TXPWR_QDB=.*|TXPWR_QDB=\\"-10\\"|; s|^ARGS|TXPWR_MAX_QDB=-8\\nARGS|" %s/etc/now_link.conf\n' "$T" "$T" > "$T/bin/now_link"
 chmod 755 "$T/bin/now_link"
 rm -f "$T/args"
 sh "$T/S96" start > /dev/null
@@ -82,6 +82,6 @@ i=0
 while [ $i -lt 40 ] && [ "$(cat "$T/args" 2>/dev/null | wc -l)" -lt 2 ]; do sleep 0.1; i=$((i + 1)); done
 touch "$T/tmp/now_link.stop"
 got=$(head -n 2 "$T/args" | tr '\n' '|')
-want="--adapter 0bda:f72b --role 0 --txpwr-qdb -48 --tun|--adapter 0bda:f72b --role 0 --txpwr-qdb -10 --tun|"
+want="--adapter 0bda:f72b --role 0 --txpwr-qdb -48 --tun|--adapter 0bda:f72b --role 0 --txpwr-qdb -10 --txpwr-max-qdb -8 --tun|"
 if [ "$got" = "$want" ]; then echo "ok   now_link restarts on the saved power"; else echo "FAIL now_link restarts on the saved power: got '$got'"; fail=1; fi
 exit $fail

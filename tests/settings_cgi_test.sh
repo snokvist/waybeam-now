@@ -107,6 +107,18 @@ r=$(post 'action=txpwr&qdb=-60')
 check "a chip that takes less than asked (0: no runtime control) is said so" 'okis "$r" True && printf %s "$r" | grep -q "took 0 qdB of the -60"'
 post 'action=txpwr&qdb=-40' > /dev/null
 
+# D52: the limit. The saved power never stays over it.
+r=$(post 'action=txmax&qdb=-44')
+check "limit under the saved power: both saved, now_link told" 'okis "$r" True && grep -qx "TXPWR_MAX_QDB=\"-44\"" "$N" && grep -qx "TXPWR_QDB=\"-44\"" "$N" && grep -q "txpwr?max=-44" "$R/wget.log"'
+check "GET shows it" '[ "$(get | js "d[\"txpwr_max\"], d[\"txpwr_qdb\"]")" = "-44 -44" ]'
+for x in '' '&trial_s=20' '&flight=1'; do r=$(post "action=txpwr&qdb=-43$x"); check "a power over it refused ($x)" 'okis "$r" False && printf %s "$r" | grep -q "over the camera.s limit" && grep -qx "TXPWR_QDB=\"-44\"" "$N"'; done
+r=$(post 'action=txpwr&qdb=-60&trial_s=20'); r=$(post 'action=txpwr&qdb=-44')
+check "the limit itself taken" 'okis "$r" True'
+for x in 1 -128 '' x '-4%3B'; do r=$(post "action=txmax&qdb=$x"); check "limit '$x' refused" 'okis "$r" False && grep -qx "TXPWR_MAX_QDB=\"-44\"" "$N"'; done
+r=$(post 'action=txmax&qdb=none')
+check "no limit" 'okis "$r" True && [ "$(get | js "d[\"txpwr_max\"]")" = None ] && grep -q "txpwr?max=none" "$R/wget.log"'
+post 'action=txpwr&qdb=-40' > /dev/null
+
 # D51, wbn_set's: a trial is live only; flight=1 is live, then saved. Neither ever restarts the link.
 : > "$R/wget.log"
 r=$(post 'action=txpwr&qdb=-41&trial_s=20')

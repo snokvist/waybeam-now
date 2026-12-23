@@ -29,6 +29,7 @@ class PowerTrial {
     until_ = now + uint64_t(s) * 1000;
     on_ = true;
   }
+  void at_most(int qdb) { back_ = back_ > qdb ? qdb : back_; }  // a limit set meanwhile
   void end() { on_ = false; }  // gone back, or another power set for good
   // The ground keeps `qdb`. false: not the one on trial, or too late.
   bool keep(int qdb, uint64_t now) {

@@ -51,6 +51,8 @@ static inline set_kind set_form(const char* text, char* form, size_t cap, int* q
 typedef struct {
   int txpwr_qdb;    // as the radio has it
   int txpwr_saved;  // as now_link.conf has it: what a restart comes up on
+  int txpwr_max;    // the camera's limit (D52); kSetUnknown: none
+  int txpwr_full;   // 1: at the limit because the link is or was lost
   int trial;        // a power on trial, not kept yet; kSetUnknown: none
   char fec[8];      // auto, on or off
   int rec, card, rec_boot;
@@ -59,7 +61,7 @@ typedef struct {
 } set_state;
 
 static inline void set_state_init(set_state* s) {
-  s->txpwr_qdb = s->txpwr_saved = s->trial = s->rec = s->card = s->rec_boot = kSetUnknown;
+  s->txpwr_qdb = s->txpwr_saved = s->txpwr_max = s->txpwr_full = s->trial = s->rec = s->card = s->rec_boot = kSetUnknown;
   s->fec[0] = 0;
   s->n = 0;
   s->st = s->why = "";
@@ -71,6 +73,7 @@ static inline size_t set_report(const set_state* s, char* b, size_t cap) {
 #define SET_PUT(...) (k += (size_t)snprintf(b + k, cap - k, __VA_ARGS__))
   if (s->txpwr_qdb != kSetUnknown) SET_PUT(" txpwr_qdb=%d", s->txpwr_qdb);
   if (s->txpwr_saved != kSetUnknown) SET_PUT(" txpwr_saved=%d", s->txpwr_saved);
+  if (s->txpwr_max != kSetUnknown) SET_PUT(" txpwr_max=%d txpwr_full=%d", s->txpwr_max, s->txpwr_full == 1);
   if (s->trial != kSetUnknown) SET_PUT(" trial=%d", s->trial);
   if (s->fec[0]) SET_PUT(" fec=%s", s->fec);
   if (s->rec != kSetUnknown) SET_PUT(" rec=%d", s->rec);

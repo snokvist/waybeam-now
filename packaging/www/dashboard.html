@@ -52,6 +52,7 @@ a{color:var(--acc)}
 <h2>Transmit power</h2>
 <div class="row" id="txp"></div>
 <div class="row"><button class="go" id="txapply" disabled>Apply</button><span class="mute" id="txnote"></span></div>
+<div class="row"><label>Limit <select id="txmax"></select></label><span class="mute" id="txmaxnote">No power over the limit is taken, from the ground either. While the link is lost the camera transmits at the limit.</span></div>
 <div class="mute">The camera's radio, as a share of its chip's default power. Applied live; a camera with an older link restarts it, and this page drops for a few seconds.</div>
 </section>
 
@@ -304,17 +305,33 @@ const txQdb = p => p >= 100 ? 0 : Math.round(40 * Math.log10(p / 100));
 let txChosen = null;
 function renderTx() {
   const q = st ? st.txpwr_qdb : null, cur = TXP.find(p => txQdb(p) === q), sel = txChosen ?? cur;
+  const max = st ? st.txpwr_max : null, at = TXP.find(p => txQdb(p) === max);
+  $("txmax").replaceChildren(...[[null, "none"], ...TXP.map(p => [txQdb(p), `${p}%`]), ...(max != null && !at ? [[max, `${(max / 4).toFixed(1)} dB`]] : [])]
+    .map(([v, t]) => new Option(t, v ?? "none", false, v === max)));
+  $("txmax").disabled = !st || st.txpwr_max === undefined;
   $("txp").replaceChildren(...TXP.map(p => {
     const b = document.createElement("button");
     b.textContent = `${p}%`;
     if (p >= 90) b.classList.add("hot");  // the most heat
     if (p === sel) b.classList.add("on");
+    b.disabled = max != null && txQdb(p) > max;
     b.onclick = () => { txChosen = p; renderTx(); };
     return b;
   }));
   $("txapply").disabled = sel === cur;
   $("txnote").textContent = q == null ? "" : cur ? `now ${cur}%` : `now ${(q / 4).toFixed(1)} dB${q < txQdb(TXP[0]) ? `, below ${TXP[0]}%` : ""}`;
 }
+$("txmax").onchange = async () => {
+  const qdb = $("txmax").value;
+  $("txmax").disabled = true;
+  try {
+    const r = await cgi({action: "txmax", qdb});
+    $("txmaxnote").textContent = r.msg;
+    if (r.ok) txChosen = null;
+    if (r.ok && !r.live) await sleep(10000);  // an older link restarts
+  } catch (e) { $("txmaxnote").textContent = `Settings service not reachable: ${e.message}`; }
+  await loadSettings();
+};
 $("txapply").onclick = async () => {
   $("txapply").disabled = true;
   try {

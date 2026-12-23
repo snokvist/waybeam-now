@@ -396,6 +396,14 @@ static void camera_run(const char* dir, const std::string& psk) {
   CHECK(stmts() >= 7 && g_power == 0);
   g_power_block = false;
   CHECK(wait_for(1000, [&] { return g_power == -4; }));
+  // D52: a limit. A power over it is refused; the link is down, so the camera goes to it.
+  CHECK(post(port, "/txpwr?qdb=-40") == "200 -40\n" && post(port, "/txpwr?max=1").substr(0, 3) == "400");
+  CHECK(post(port, "/txpwr?max=-10") == "200 -10\n");
+  CHECK(wait_for(1000, [&] { return g_power == -10; }));
+  CHECK(post(port, "/txpwr?qdb=-9").substr(0, 3) == "403" && post(port, "/txpwr?qdb=-9&trial_s=5").substr(0, 3) == "403");
+  CHECK(post(port, "/txpwr?qdb=-40") == "200 -40\n" && wait_for(1000, [&] { return g_power == -10; }));  // still lost
+  CHECK(post(port, "/txpwr?max=none") == "200 none\n" && wait_for(1000, [&] { return g_power == -40; }));
+  CHECK(post(port, "/txpwr?qdb=-4") == "200 -4\n");
   // A jump that takes the link down does not end a lower power's trial.
   g_receipts = true;
   const size_t before = texts().size();

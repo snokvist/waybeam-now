@@ -215,6 +215,11 @@ try:
     open(etc + "/now_link.conf", "w").write(text.replace("-51", "-20"))
     check("a conf changed elsewhere is seen", wait(8, txpwr_saved=-20, txpwr_qdb=-20))
 
+    with open(etc + "/now_link.conf", "a") as f:
+        f.write('TXPWR_MAX_QDB="-20"\n')
+    k = ask("txpwr_qdb=-16")
+    check("over the camera's limit: refused, and why", wait(n=k, st="refused", why="limit") and link["power"] == -20)
+
     link["up"] = False
     k = ask("txpwr_qdb=-30")
     check("now_link refusing: refused, nothing saved", wait(n=k, st="refused", why="failed") and conf("now_link.conf", "TXPWR_QDB") == "-20")

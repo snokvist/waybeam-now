@@ -12,6 +12,8 @@
 #   POST action=txpwr&qdb=<-127..0>  the link's TX power (TXPWR_QDB, D19)
 #        &trial_s=<1..60>  live only: now_link takes it back by itself (wbn_set, D51)
 #        &flight=1         keeps the one on trial, then saves it; never restarts the link (wbn_set, D51)
+#   POST action=txmax&qdb=<-127..0>|none  the camera's TX power limit (TXPWR_MAX_QDB,
+#        D52): no power over it, and the link at it while lost; from this page only
 #   POST action=linkmode&kbps=8000|12000|4000|auto|auto60  the link's mode (state/cap, D39, D44, D46)
 #   POST action=fec&fec=auto|keep|on|off  wbn_venc's FEC (wbn_venc.conf FEC=, D40);
 #        with keep the page sets venc's own outgoing.fec itself; on and off are
@@ -28,7 +30,7 @@
 # name: a page cannot rebind either to the camera (DNS rebinding would make
 # its own name pass the Origin check). Every value is checked against a
 # fixed pattern before any file changes, and only wbn_mode.conf's MODE= /
-# UART=, wbn_rc.conf's ARGS=, now_link.conf's TXPWR_QDB= and wbn_venc.conf's FEC= and
+# UART=, wbn_rc.conf's ARGS=, now_link.conf's TXPWR_QDB= and TXPWR_MAX_QDB= and wbn_venc.conf's FEC= and
 # RECORD_BOOT= are edited. The init scripts source those confs, so nothing outside
 # [A-Za-z0-9 ._:/=-] is ever written there; so is now_link's own state/cap
 # (the default --state directory). ROOT=<dir> works under that
@@ -96,6 +98,9 @@ state() {
 	q=$(conf_get now_link TXPWR_QDB)
 	qdb_ok "$q" || q=null
 	printf ',"txpwr_qdb":%s' "$q"
+	q=$(conf_get now_link TXPWR_MAX_QDB)
+	qdb_ok "$q" || q=null
+	printf ',"txpwr_max":%s' "$q"
 	k=
 	{ read -r k < "$ETC/state/cap"; } 2>/dev/null
 	kbps_ok "$k" || k=auto  # no file, or not a mode: now_link's default (AUTO 50, D46)
@@ -217,6 +222,8 @@ txpwr)
 	q=$(field qdb)
 	qdb_ok "$q" || reply false "qdb: -127 to 0"
 	[ -f "$(conf now_link)" ] || reply false "now_link.conf is not installed"
+	m=$(conf_get now_link TXPWR_MAX_QDB)
+	qdb_ok "$m" && [ "$q" -gt "$m" ] && reply false "over the camera's limit"
 	s=$(field trial_s)
 	if [ -n "$s" ]; then
 		case $s in [1-9] | [1-5][0-9] | 60) ;; *) reply false "trial_s: 1 to 60" ;; esac
@@ -242,6 +249,23 @@ txpwr)
 	fi
 	restart_link
 	reply true "TX power saved; the link restarts in 2 s"
+	;;
+txmax)
+	m=$(field qdb)
+	[ "$m" = none ] || qdb_ok "$m" || reply false "qdb: -127 to 0, or none"
+	[ -f "$(conf now_link)" ] || reply false "now_link.conf is not installed"
+	{ conf_plain now_link TXPWR_MAX_QDB && conf_plain now_link TXPWR_QDB; } ||
+		reply false "now_link.conf: TXPWR_MAX_QDB or TXPWR_QDB is not in KEY=\"value\" form; edit it by hand"
+	q=$(conf_get now_link TXPWR_QDB)
+	if [ "$m" != none ] && qdb_ok "$q" && [ "$q" -gt "$m" ]; then  # the power first: never one over the limit
+		set_line now_link TXPWR_QDB "$m" || reply false "could not write now_link.conf"
+	fi
+	[ "$m" = none ] && v= || v=$m
+	set_line now_link TXPWR_MAX_QDB "$v" || reply false "could not write now_link.conf"
+	sync
+	live "/txpwr?max=$m" > /dev/null && reply_live "TX power limit: $m"
+	restart_link
+	reply true "TX power limit saved; the link restarts in 2 s"
 	;;
 linkmode)
 	k=$(field kbps)
@@ -302,5 +326,5 @@ recboot)
 	set_line venc RECORD_BOOT "$v" || reply false "could not write wbn_venc.conf"
 	reply true "record from power-on: $v"
 	;;
-*) reply false "action: mode, key, txpwr, linkmode, fec, record or recboot" ;;
+*) reply false "action: mode, key, txpwr, txmax, linkmode, fec, record or recboot" ;;
 esac

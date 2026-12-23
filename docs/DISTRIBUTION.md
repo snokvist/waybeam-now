@@ -503,7 +503,8 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     its IP address or a `.local` name (a rebound DNS name is refused), every
     value is checked against a fixed pattern, and only `MODE=` / `UART=` of
     `wbn_mode.conf`, `ARGS=` of `wbn_rc.conf`, `TXPWR_QDB=` of
-    `now_link.conf` (an integer from −127 to 0), `FEC=` and `RECORD_BOOT=` of
+    `now_link.conf` (an integer from −127 to 0), its `TXPWR_MAX_QDB=` (the same,
+    or empty: no limit, D52), `FEC=` and `RECORD_BOOT=` of
     `wbn_venc.conf` (`auto` or `keep`; `yes` or `no`), `state/cap` (8000,
     12000, 4000, auto or auto60) and the key file are written. Recording itself is venc's API on
     127.0.0.1.

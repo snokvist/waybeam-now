@@ -132,6 +132,8 @@ static int read_live(int* jump) {
   const int got = wbn_http_get(&live, "/live", b, sizeof b) > 0;
   S.txpwr_qdb = got ? set_json_int(b, "txq") : kSetUnknown;
   S.trial = got ? set_json_int(b, "txt") : kSetUnknown;
+  S.txpwr_max = got ? set_json_int(b, "txm") : kSetUnknown;
+  S.txpwr_full = got ? set_json_int(b, "txl") : kSetUnknown;
   const char* jp = got ? set_json(b, "jp") : NULL;
   *jump = jp && strncmp(jp, "\"idle", 5) != 0;
   return S.txpwr_qdb != kSetUnknown;
@@ -222,7 +224,7 @@ int main(int argc, char** argv) {
         if (!ok) {
           const char* m = set_json(C.out, "msg");
           fprintf(stderr, "wbn_set: request %d refused: %.200s\n", C.req, m ? m : "(no answer)");
-          answer(C.req, "refused", !C.out[0] ? "timeout" : strstr(C.out, "no SD card") ? "no_card" : "failed");
+          answer(C.req, "refused", !C.out[0] ? "timeout" : strstr(C.out, "no SD card") ? "no_card" : strstr(C.out, "over the camera's limit") ? "limit" : "failed");
         } else if (C.kind == kSetTry) {
           trial_req = C.req, trial_qdb = C.qdb;
           answer(C.req, "trying", "");
