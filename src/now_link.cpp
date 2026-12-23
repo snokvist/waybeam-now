@@ -96,7 +96,8 @@ struct Opts {
   bool shared_channel = false; // D47: a camera keeps the chip's own access
   bool stbc = true;        // D26; --no-stbc for a board with a bad second TX chain
   bool fast_ack = false;   // D48
-  bool mute = false;       // bench: no ACKs, no receipts, so the peer stays down and sends blind (D23)
+  bool mute = false;       // no ACKs, no receipts, so the peer stays down and sends blind (D23)
+  bool view_only() const { return mute && role == 1; }  // a muted ground: nothing at all is sent
   bool mute_usr1 = false;  // bench: SIGUSR1 toggles the receipts at run time (B3)
   int8_t usb_agg = -1;     // D41: 1 on, 0 off, -1 on for an RTL8733B camera (RadioCfg)
   bool verbose = false;
@@ -191,8 +192,10 @@ void usage() {
                "  --tx-report N        a chip TX report on every Nth frame, the health report's airings\n"
                "                       and chip-drop sensor, and a camera's early link-down (D49)\n"
                "                       (default 8; 0 = off)\n"
-               "  --mute               bench only: answer no ACKs and send no receipts, so the peer's\n"
-               "                       link stays down and its video arrives blind (D23); still delivers\n"
+               "  --mute               a ground: view only. It transmits nothing (no ACK, receipt, control,\n"
+               "                       jump or mode) and still delivers the video, which arrives blind (D23)\n"
+               "                       unless another ground is linked. Its verdict is what it hears.\n"
+               "                       A camera (bench only): no ACKs and no receipts\n"
                "  --mute-usr1          bench only: SIGUSR1 turns this end's receipts off, the next one on\n"
                "                       again (BENCH B3); ACKs are still answered\n"
                "  --usb-agg on|off     up to 3 queued frames per USB transfer (D41). Default: on for a camera\n"
@@ -327,7 +330,8 @@ bool parse(int argc, char** argv, Opts* o) {
 // D46: auto, rung and probe; D23: blind, on a ground while its camera's frames
 // come blind (Link::peer_blind). A ground's also: per_s, the rates of the last
 // second, and view_only, why it should not transmit to this camera, while
-// receipts come (both src/ground_report.h).
+// receipts come (both src/ground_report.h); mute while it is one
+// that never transmits (--mute; up is then false and the verdict what it hears).
 constexpr uint64_t kLiveIntervalUs = 50000;  // the loop below wakes at least every 20 ms
 
 // Everything the three threads share, under one mutex.
@@ -846,6 +850,10 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         idle(false, 5000);
         continue;
       }
+      if (o.view_only()) {  // the one gate: whatever was queued is never handed to the radio
+        idle(false, 20000);
+        continue;
+      }
       if (now >= next_rcpt) {
         if (o.role == 0) {  // a camera: the chip's reports since the last tick, for the early link-down (sender.h)
           const Adapter::Counters rc = ad->counters();
@@ -940,6 +948,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     const QueueStats& qs = st.link.queues().stats();
     HealthSample hs;
     hs.link_up = link_up;
+    hs.view_only = o.view_only();
     hs.delivered = st.judged_delivered;
     hs.lost = st.judged_lost;
     hs.txr_n = rc.txr_n;
@@ -1439,6 +1448,8 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       {
         std::lock_guard<std::mutex> lk(st.mu);
         s = st.link.statement(now / 1000);
+        // A camera another ground is linked to says it hears "the ground": not this one.
+        if (o.view_only()) s.link_up = false;
         hs = sample(s.link_up, rc);
         blind = st.blind;
         rcpt_age_ms = st.last_rcpt_us && now > st.last_rcpt_us ? (now - st.last_rcpt_us) / 1000 : 0;
@@ -1455,6 +1466,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         if (o.role == 1 && st.link.peer_blind(now / 1000)) cam += ",\"blind\":true";
         if (o.role == 1 && st.last_rcpt_us && rcpt_age_ms <= Sender::kUpWindowMs)
           if (const char* why = view_only_why(st.last_rcpt_ago, km, !o.mute)) cam += std::string(",\"view_only\":\"") + why + "\"";
+        if (o.view_only()) cam += ",\"mute\":true";
       }
       if (o.role == 1) {
         rates.add({(now - t0) / 1000, hs.rx_video, fec.parity_pkts, fec.recovered, fec.failed_blocks, hs.rx_highest, hs.rx_unique,
@@ -1502,7 +1514,8 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     std::lock_guard<std::mutex> lk(st.mu);
     Link& l = st.link;
     const QueueStats& qs = l.queues().stats();
-    const Statement s = l.statement(now / 1000);  // link_up, queue_ms, capacity: one reading
+    Statement s = l.statement(now / 1000);  // link_up, queue_ms, capacity: one reading
+    if (o.view_only()) s.link_up = false;  // as /live
     const Adapter::Counters rc = ad->counters();
     {
       // The longest gap between RC frames this second, an open one included,

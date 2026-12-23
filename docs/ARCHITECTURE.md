@@ -501,6 +501,18 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
     transmits on the camera's link id takes the ground heard to be itself, so
     it never says `other_ground` there, and a ground restarted with `--mute`
     can say it for up to a second about its own last frames.
+- **A view-only ground** is `--mute` with `--role 1`. It hands nothing to
+  the radio: no ACK, receipt, tunnel, control, jump or mode command, whatever
+  is given or posted (a jump or mode gets 409). The video arrives blind (D23),
+  or as sent to the linked ground when there is one.
+  - `/live` has `mute` true and `up` always false. Without this a camera that
+    another ground is linked to would raise this one's link: its receipts say
+    it hears "the ground" (`heard_ago`), not which.
+  - The verdict is what it hears: `down` for a second with no frame from the
+    camera, `degraded` for lost frames over 1 % or a receipt gap, else `good`.
+    It says nothing of whether the video decodes.
+  - It is set at start; changing it is a restart, since the ACK responder is
+    armed when the radio opens. On a camera `--mute` stays a bench flag.
 - **The synced jump** (D32) is `POST /jump?channel=N` on the ground's
   health page (the Cameras panel's "Move the link"). It needs the link up
   with the key on both ends; `/live` shows `jp` (`idle`, `armed`, `trial`),

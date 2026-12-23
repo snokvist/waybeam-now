@@ -185,7 +185,7 @@ function head(s){
  const c=document.getElementById("ctl");c.textContent="control: "+(s.cs||"?");c.className="tag"+(s.cs==="ok"?" on":"");
  const u=document.getElementById("tun");u.textContent=s.un?"tunnel on":"tunnel off";u.className="tag"+(s.un?" on":"");
  CH.forEach((ch,i)=>{if(ch.opt)document.getElementById("cv"+i).parentElement.style.display=s[ch.opt]?"":"none";});
- document.getElementById("why").textContent=stale?"":(s.r.length?s.r.join(", "):(s.up?"link up":"link down"));
+ document.getElementById("why").textContent=stale?"":(s.r.length?s.r.join(", "):(s.mute?"view only":s.up?"link up":"link down"));
  document.getElementById("meta").textContent=`ch ${s.ch} · id ${s.id} · up ${Math.floor(s.t/1000)} s · rcpt ${s.ra} ms · q ${s.q} ms${s.auto?(s.auto60?" · auto 60":" · auto 50"):""}${s.cap?` · cap ${s.cap/1000} Mbit/s`:""}`;
  if(s.sc){pill.textContent="scanning";pill.className="pill";if(!scanLoop)scanShow();}
  if(s.jp!=="idle"){pill.textContent=`moving to ${s.jc}`;pill.className="pill";}
