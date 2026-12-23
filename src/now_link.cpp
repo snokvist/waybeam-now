@@ -439,7 +439,8 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     std::fprintf(stderr, "bad --adapter or --ear\n");
     return 64;
   }
-  if (o.range_km && o.aifs_us < 0) {  // D47: asked for, so a chip that does not apply it is refused
+  // Not with --mute: it sends nothing, so an app may pass its saved range on every start.
+  if (o.range_km && o.aifs_us < 0 && !o.mute) {  // D47: asked for, so a chip that does not apply it is refused
     o.aifs_us = range_aifs_us(o.range_km);
     if (const KnownAdapter* k = known_adapter(spec.vid, spec.pid); k && k->aifs_max_us) o.aifs_us = std::min(o.aifs_us, k->aifs_max_us);
     o.access_asked = true;
