@@ -104,6 +104,8 @@ int main() {
     for (uint16_t p = 18193; p < 18293 && !hp; p++)
       if (h.start(p, false, &err)) hp = p;
     CHECK(hp != 0);
+    now::HealthHttp again;  // a taken port, then none: the thread of the first is put away
+    CHECK(!again.start(hp, false, &err) && again.start(0, false, &err));
     auto saw = [&] { std::lock_guard<std::mutex> lk(seen_mu); return seen; };  // the reply came after the write
     CHECK(post_from("127.0.0.1", hp, "/mode?kbps=12000") == "HTTP/1.1 200 OK" && saw() == "/mode?kbps=12000 lo");
     CHECK(post_from("127.0.0.2", hp, "/txpwr?qdb=-40") == "HTTP/1.1 200 OK" && saw() == "/txpwr?qdb=-40 other");

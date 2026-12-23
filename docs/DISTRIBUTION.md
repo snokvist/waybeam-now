@@ -440,7 +440,11 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     (10·log10(p/100) dB in quarter dB; 100 % is 0), and applied live through
     `now_link`'s `POST /txpwr` on 127.0.0.1 (D43); only a `now_link` older
     than that is restarted instead, 2 s later. A hand-set value that is no
-    step shows in dB. The ground sets its own on its side (now-studio's
+    step shows in dB. **Auto** (`TXPWR_QDB="auto"`, D52) turns it down
+    while the ground hears the camera well and up to the limit
+    (`TXPWR_MAX_QDB`, set on this page only) when it does not. Both ends need
+    D52: an older ground does not say how well it hears, and auto then stays
+    at the limit. The ground sets its own on its side (now-studio's
     Settings › Ground, or `POST /txpwr` on its health page).
   - **Link mode:** 4, 8 or 12 Mbit/s, Auto 50 or Auto 60 (D39, D44, D46; 4 is the range mode; Auto 50 the default), saved as
     `now_link`'s own `state/cap` and applied live from the next frame
@@ -503,7 +507,8 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     its IP address or a `.local` name (a rebound DNS name is refused), every
     value is checked against a fixed pattern, and only `MODE=` / `UART=` of
     `wbn_mode.conf`, `ARGS=` of `wbn_rc.conf`, `TXPWR_QDB=` of
-    `now_link.conf` (an integer from −127 to 0), `FEC=` and `RECORD_BOOT=` of
+    `now_link.conf` (an integer from −127 to 0, or `auto`, D52), its `TXPWR_MAX_QDB=` (the same,
+    or empty: no limit, D52), `FEC=` and `RECORD_BOOT=` of
     `wbn_venc.conf` (`auto` or `keep`; `yes` or `no`), `state/cap` (8000,
     12000, 4000, auto or auto60) and the key file are written. Recording itself is venc's API on
     127.0.0.1.

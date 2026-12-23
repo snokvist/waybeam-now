@@ -9,9 +9,11 @@
 #   POST action=mode&mode=off|wbnow|fc|mixed[&uart=/dev/ttyS2][&tunnel=0|1][&sticks=0|1]
 #        the camera control mode (wbn_mode.conf); uart for fc and mixed
 #   POST action=key&key=<32 hex>   (the page generates a new key itself)
-#   POST action=txpwr&qdb=<-127..0>  the link's TX power (TXPWR_QDB, D19)
+#   POST action=txpwr&qdb=<-127..0>|auto  the link's TX power (TXPWR_QDB, D19)
 #        &trial_s=<1..60>  live only: now_link takes it back by itself (wbn_set, D51)
 #        &flight=1         keeps the one on trial, then saves it; never restarts the link (wbn_set, D51)
+#   POST action=txmax&qdb=<-127..0>|none  the camera's TX power limit (TXPWR_MAX_QDB,
+#        D52): no power over it; from this page only
 #   POST action=linkmode&kbps=8000|12000|4000|auto|auto60  the link's mode (state/cap, D39, D44, D46)
 #   POST action=fec&fec=auto|keep|on|off  wbn_venc's FEC (wbn_venc.conf FEC=, D40);
 #        with keep the page sets venc's own outgoing.fec itself; on and off are
@@ -28,7 +30,7 @@
 # name: a page cannot rebind either to the camera (DNS rebinding would make
 # its own name pass the Origin check). Every value is checked against a
 # fixed pattern before any file changes, and only wbn_mode.conf's MODE= /
-# UART=, wbn_rc.conf's ARGS=, now_link.conf's TXPWR_QDB= and wbn_venc.conf's FEC= and
+# UART=, wbn_rc.conf's ARGS=, now_link.conf's TXPWR_QDB= and TXPWR_MAX_QDB= and wbn_venc.conf's FEC= and
 # RECORD_BOOT= are edited. The init scripts source those confs, so nothing outside
 # [A-Za-z0-9 ._:/=-] is ever written there; so is now_link's own state/cap
 # (the default --state directory). ROOT=<dir> works under that
@@ -68,6 +70,7 @@ svc() { case $1 in rc) echo S97wbn-rc ;; osd) echo S98wbn-osd ;; venc) echo S97w
 qdb_ok() { case $1 in 0 | -[1-9] | -[1-9][0-9] | -1[01][0-9] | -12[0-7]) ;; *) return 1 ;; esac; }
 # A link mode's cap (include/now/link.h kModes, D39, D44).
 kbps_ok() { case $1 in 8000 | 12000 | 4000 | auto | auto60) ;; *) return 1 ;; esac; }
+num() { sed -n "s/.*\"$1\":\(-\{0,1\}[0-9]\{1,\}\).*/\1/p" | grep . || echo null; }  # a number in one line of JSON
 # A request to a program on this camera, its reply or a failure. Under ROOT it
 # reaches nothing unless the test brings its own WGET.
 local_get() {
@@ -94,8 +97,10 @@ state() {
 	for u in $(uarts); do printf '%s"%s"' "$sep" "$u"; sep=,; done
 	printf '],"key":%s' "$([ -s "$ETC/psk" ] && echo true || echo false)"
 	q=$(conf_get now_link TXPWR_QDB)
-	qdb_ok "$q" || q=null
+	[ "$q" = auto ] && q='"auto"' || qdb_ok "$q" || q=null
 	printf ',"txpwr_qdb":%s' "$q"
+	l=$(local_get http://127.0.0.1:8093/live)  # the limit in force and the power on air: now_link's word
+	printf ',"txpwr_max":%s,"txpwr_now":%s' "$(echo "$l" | num txm)" "$(echo "$l" | num txq)"
 	k=
 	{ read -r k < "$ETC/state/cap"; } 2>/dev/null
 	kbps_ok "$k" || k=auto  # no file, or not a mode: now_link's default (AUTO 50, D46)
@@ -154,8 +159,10 @@ set_line() {
 	safe "$3" || return 1
 	if grep -q "^$2=" "$f" 2>/dev/null; then
 		sed -i "s|^$2=.*|$2=\"$3\"|" "$f"
-	else  # on a line of its own, even after a last line with no newline (or a new file)
-		[ ! -s "$f" ] || [ -z "$(tail -c 1 "$f")" ] || echo >> "$f"
+	elif [ -s "$f" ]; then  # a new line, by way of a new file as above: never a half one
+		sed -i "\$a\\
+$2=\"$3\"" "$f"
+	else
 		printf '%s="%s"\n' "$2" "$3" >> "$f"
 	fi
 }
@@ -215,9 +222,12 @@ key)
 	;;
 txpwr)
 	q=$(field qdb)
-	qdb_ok "$q" || reply false "qdb: -127 to 0"
+	[ "$q" = auto ] || qdb_ok "$q" || reply false "qdb: -127 to 0, or auto"
 	[ -f "$(conf now_link)" ] || reply false "now_link.conf is not installed"
+	m=$(local_get http://127.0.0.1:8093/live | num txm)  # it holds to its limit by itself: this is for the message
+	[ "$m" != null ] && [ "$q" != auto ] && [ "$q" -gt "$m" ] && reply false "over the camera's limit"
 	s=$(field trial_s)
+	[ "$q" = auto ] && [ -n "$s$(field flight)" ] && reply false "auto is set at once, not on trial"
 	if [ -n "$s" ]; then
 		case $s in [1-9] | [1-5][0-9] | 60) ;; *) reply false "trial_s: 1 to 60" ;; esac
 		a=$(live "/txpwr?qdb=$q&trial_s=$s") || reply false "the link did not take it"
@@ -229,11 +239,17 @@ txpwr)
 		was=$(conf_get now_link TXPWR_QDB)
 		live "/txpwr?qdb=$q&keep=1" > /dev/null || reply false "not on trial"
 		if ! set_line now_link TXPWR_QDB "$q"; then  # a restart would drop to the old one: go there now
-			qdb_ok "$was" && live "/txpwr?qdb=$was" > /dev/null
+			{ [ "$was" = auto ] || qdb_ok "$was"; } && live "/txpwr?qdb=$was" > /dev/null
 			reply false "could not write now_link.conf"
 		fi
 		sync
 		reply_live "TX power kept"
+	fi
+	if [ "$q" = auto ]; then  # the link first: an older one would take the word for 0
+		live "/txpwr?qdb=auto" > /dev/null || reply false "this camera's now_link has no automatic power, or does not run"
+		set_line now_link TXPWR_QDB auto || reply false "could not write now_link.conf: automatic until a restart"
+		sync
+		reply_live "TX power automatic, applied live and saved"
 	fi
 	set_line now_link TXPWR_QDB "$q" || reply false "could not write now_link.conf"
 	if a=$(live "/txpwr?qdb=$q"); then
@@ -242,6 +258,17 @@ txpwr)
 	fi
 	restart_link
 	reply true "TX power saved; the link restarts in 2 s"
+	;;
+txmax)
+	m=$(field qdb)
+	[ "$m" = none ] || qdb_ok "$m" || reply false "qdb: -127 to 0, or none"
+	[ -f "$(conf now_link)" ] || reply false "now_link.conf is not installed"
+	conf_plain now_link TXPWR_MAX_QDB || reply false "now_link.conf: TXPWR_MAX_QDB is not in KEY=\"value\" form; edit it by hand"
+	[ "$m" = none ] && v= || v=$m
+	set_line now_link TXPWR_MAX_QDB "$v" || reply false "could not write now_link.conf"
+	sync
+	live "/txpwr?max=$m" > /dev/null && reply_live "TX power limit applied live and saved"
+	reply_live "TX power limit saved, but not taken by the link now: from its next start, unless it is older than the limit"
 	;;
 linkmode)
 	k=$(field kbps)
@@ -302,5 +329,5 @@ recboot)
 	set_line venc RECORD_BOOT "$v" || reply false "could not write wbn_venc.conf"
 	reply true "record from power-on: $v"
 	;;
-*) reply false "action: mode, key, txpwr, linkmode, fec, record or recboot" ;;
+*) reply false "action: mode, key, txpwr, txmax, linkmode, fec, record or recboot" ;;
 esac

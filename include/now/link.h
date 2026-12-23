@@ -94,12 +94,12 @@ class Link {
         mode_(c.mode < kNumModes ? c.mode : 0) {}
 
   // The RECEIPT for the interval that ends now, with the next sequence
-  // number: group-addressed, at the floor rate (D16).
-  std::vector<uint8_t> receipt_frame() {
+  // number: group-addressed, at the floor rate (D16). `heard_dbm`: WIRE §5.
+  std::vector<uint8_t> receipt_frame(int8_t heard_dbm = 0) {
     const Receipt r = rx_.make_receipt();
     uint8_t b[kReceiptLen];
     encode_receipt(r, b);
-    return build_mpdu(group_, own_, link_, header(kTypeReceipt, 0, ++rcpt_seq_), b, sizeof b);
+    return build_mpdu(group_, own_, link_, header(kTypeReceipt, uint8_t(-heard_dbm), ++rcpt_seq_), b, sizeof b);
   }
 
   void push(Stream s, std::vector<uint8_t> data, uint64_t now_ms) { q_.push(s, std::move(data), now_ms); }

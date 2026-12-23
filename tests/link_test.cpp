@@ -703,6 +703,15 @@ int main() {
     const auto rf = cam.receipt_frame();
     g.on_frame(rf.data(), rf.size(), 1);
     CHECK(g.peer_cap_kbps(1) == 12000 && g.floor_mcs() == 2);
+    {  // D52: a receipt says how its sender hears the peer, in the flags; 0 and what no reading is: not said
+      auto said = [&](int dbm, int raw = -1) {
+        auto f = g.receipt_frame(int8_t(dbm));
+        if (raw >= 0) f[kDot11Len + 2] = uint8_t(raw);
+        const auto x = cam.on_frame(f.data(), f.size(), 1);
+        return x.v.kind == Verdict::Kind::Receipt ? int(x.v.receipt.heard_dbm) : 1;
+      };
+      CHECK(said(-47) == -47 && said(-1) == -1 && said(-127) == -127 && said(0) == 0 && said(0, 128) == 0 && said(0, 255) == 0);
+    }
     // ... and its rates with it (D44); a mode this build has not: mode 0's.
     Link far(cfg(0, 707, 2));
     auto ff = far.receipt_frame();

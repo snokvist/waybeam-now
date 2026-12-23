@@ -52,6 +52,8 @@ a{color:var(--acc)}
 <h2>Transmit power</h2>
 <div class="row" id="txp"></div>
 <div class="row"><button class="go" id="txapply" disabled>Apply</button><span class="mute" id="txnote"></span></div>
+<div class="row"><label>Limit <select id="txmax"></select></label><button class="go" id="txmaxapply" disabled>Apply</button><span class="mute" id="txmaxnote"></span></div>
+<div class="mute">Auto turns the power down while the ground hears the camera well, and up to the limit when it does not. It stays at the limit if the ground's software is too old to say how well it hears. A fixed power stays as set, also when the link is lost. Auto starts at the limit, so set one that works close up. No power over it is taken, from the ground either: one too low to reach it cannot be raised from there.</div>
 <div class="mute">The camera's radio, as a share of its chip's default power. Applied live; a camera with an older link restarts it, and this page drops for a few seconds.</div>
 </section>
 
@@ -301,31 +303,43 @@ $("modeapply").onclick = async () => {
 // quarter dB, 100 % the default (0); as the ground app's (now-studio words.ts).
 const TXP = [5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
 const txQdb = p => p >= 100 ? 0 : Math.round(40 * Math.log10(p / 100));
-let txChosen = null;
+let txChosen = null, txmChosen;  // txmChosen: undefined nothing, null no limit
 function renderTx() {
-  const q = st ? st.txpwr_qdb : null, cur = TXP.find(p => txQdb(p) === q), sel = txChosen ?? cur;
-  $("txp").replaceChildren(...TXP.map(p => {
+  const q = st ? st.txpwr_qdb : null, has = st && st.txpwr_max !== undefined;  // a CGI older than the page: no limit, no auto
+  const max = has ? st.txpwr_max : null;
+  const at = q => TXP.find(p => txQdb(p) === q), name = q => q === "auto" ? "auto" : at(q) ? `${at(q)}%` : `${(q / 4).toFixed(1)} dB`;
+  const sel = txChosen ?? q, lim = txmChosen === undefined ? max : txmChosen;
+  $("txmax").replaceChildren(...[null, ...TXP.map(txQdb), ...(max != null && !at(max) ? [max] : [])]
+    .map(v => new Option(v == null ? "none" : name(v), v ?? "none", false, v === lim)));
+  $("txmax").disabled = !has;
+  $("txmaxapply").disabled = !has || txmChosen === undefined;
+  $("txmaxnote").textContent = !has ? "" : `now ${max == null ? "none" : name(max)}`;
+  $("txp").replaceChildren(...(has ? ["auto"] : []).concat(TXP.map(txQdb)).map(v => {
     const b = document.createElement("button");
-    b.textContent = `${p}%`;
-    if (p >= 90) b.classList.add("hot");  // the most heat
-    if (p === sel) b.classList.add("on");
-    b.onclick = () => { txChosen = p; renderTx(); };
+    b.textContent = v === "auto" ? "Auto" : name(v);
+    if (v >= txQdb(90)) b.classList.add("hot");  // the most heat
+    if (v === sel) b.classList.add("on");
+    b.disabled = max != null && v > max;
+    b.onclick = () => { txChosen = v; renderTx(); };
     return b;
   }));
-  $("txapply").disabled = sel === cur;
-  $("txnote").textContent = q == null ? "" : cur ? `now ${cur}%` : `now ${(q / 4).toFixed(1)} dB${q < txQdb(TXP[0]) ? `, below ${TXP[0]}%` : ""}`;
+  $("txapply").disabled = sel == null || sel === q || (max != null && sel > max);
+  const air = has ? st.txpwr_now : null;
+  $("txnote").textContent = q == null ? "" : `now ${name(q)}` + (air != null && air !== q ? `, transmitting at ${name(air)} when this page loaded` : "");
 }
-$("txapply").onclick = async () => {
-  $("txapply").disabled = true;
-  try {
-    const r = await cgi({action: "txpwr", qdb: txQdb(txChosen)});
-    if (!r.ok) { renderTx(); $("txnote").textContent = r.msg; return; }
-    $("txnote").textContent = r.msg;
-    txChosen = null;
-    if (!r.live) await sleep(10000);  // an older link restarts, and the page's way here with it
-  } catch (e) { renderTx(); $("txnote").textContent = `Settings service not reachable: ${e.message}`; return; }
+async function txSet(form, note) {
+  $("txapply").disabled = $("txmax").disabled = $("txmaxapply").disabled = true;
+  let r;
+  try { r = await cgi(form); } catch (e) { r = {msg: `Settings service not reachable: ${e.message}`}; }
+  if (!r.ok) { renderTx(); $(note).textContent = r.msg; return; }
+  $(note).textContent = r.msg;
+  txChosen = null, txmChosen = undefined;
+  await sleep(r.live ? 300 : 10000);  // its /live has it; an older link restarts, and the page's way here with it
   await loadSettings();
-};
+}
+$("txmax").onchange = () => { const v = $("txmax").value; txmChosen = v === "none" ? null : +v; renderTx(); };
+$("txmaxapply").onclick = () => txSet({action: "txmax", qdb: txmChosen ?? "none"}, "txmaxnote");
+$("txapply").onclick = () => txSet({action: "txpwr", qdb: txChosen}, "txnote");
 
 // The link's modes (D39, D44): its cap, the datagram wbn_venc holds venc to.
 const LINKM = [

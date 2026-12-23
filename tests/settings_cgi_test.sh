@@ -85,6 +85,7 @@ cat > "$FW" << EOF
 #!/bin/sh
 echo "\$*" >> "$R/wget.log"
 [ -f "$R/wget.fail" ] && exit 1
+case "\$*" in *txpwr\?max=* | *qdb=auto*) [ -f "$R/wget.old" ] && exit 1 ;; *8093/live) cat "$R/wget.out" 2> /dev/null; exit 0 ;; esac
 case "\$*" in
 */api/v1/record/* | */api/v1/live/set*) echo '{"ok":true,"data":{}}' ;;
 *qdb=-60*) echo 0 ;; *txpwr*) echo -40 ;; *) echo from the next frame ;;
@@ -105,6 +106,34 @@ check "...and for the link mode" 'okis "$r" True && [ "$(printf %s "$r" | js "d.
 rm -f "$R/wget.fail"
 r=$(post 'action=txpwr&qdb=-60')
 check "a chip that takes less than asked (0: no runtime control) is said so" 'okis "$r" True && printf %s "$r" | grep -q "took 0 qdB of the -60"'
+post 'action=txpwr&qdb=-40' > /dev/null
+
+# D52: the limit. The one in force is now_link's word; the conf is written, and read by the init script.
+r=$(post 'action=txmax&qdb=-44')
+check "limit: saved and told, the saved power left as it was" 'okis "$r" True && grep -qx "TXPWR_MAX_QDB=\"-44\"" "$N" && grep -qx "TXPWR_QDB=\"-40\"" "$N" && grep -q "txpwr?max=-44" "$R/wget.log"'
+echo '{"up":true,"txq":-44,"txm":-44}' > "$R/wget.out"
+check "GET shows it, and what is on air" '[ "$(get | js "d[\"txpwr_max\"], d[\"txpwr_qdb\"], d[\"txpwr_now\"]")" = "-44 -40 -44" ]'
+for x in '' '&trial_s=20' '&flight=1'; do r=$(post "action=txpwr&qdb=-43$x"); check "a power over it refused ($x)" 'okis "$r" False && printf %s "$r" | grep -q "over the camera.s limit" && grep -qx "TXPWR_QDB=\"-40\"" "$N"'; done
+r=$(post 'action=txpwr&qdb=-44')
+check "the limit itself taken" 'okis "$r" True && grep -qx "TXPWR_QDB=\"-44\"" "$N"'
+for x in 1 -128 '' x '-4%3B'; do r=$(post "action=txmax&qdb=$x"); check "limit '$x' refused" 'okis "$r" False && grep -qx "TXPWR_MAX_QDB=\"-44\"" "$N"'; done
+for x in '&trial_s=20' '&flight=1'; do r=$(post "action=txpwr&qdb=auto$x"); check "auto is no trial ($x)" 'okis "$r" False && grep -qx "TXPWR_QDB=\"-44\"" "$N"'; done
+r=$(post 'action=txpwr&qdb=auto')
+check "auto: told and saved, under a limit too" 'okis "$r" True && grep -qx "TXPWR_QDB=\"auto\"" "$N" && [ "$(get | js "d[\"txpwr_qdb\"]")" = auto ]'
+rm "$R/wget.out"
+r=$(post 'action=txpwr&qdb=-44')
+touch "$R/wget.old"  # it knows no limit and no auto
+r=$(post 'action=txpwr&qdb=auto')
+check "an older now_link: auto refused, not saved" 'okis "$r" False && grep -qx "TXPWR_QDB=\"-44\"" "$N"'
+r=$(post 'action=txmax&qdb=-50')
+check "...a limit saved, said not to be in force, and GET shows none" 'okis "$r" True && printf %s "$r" | grep -q "not taken" && grep -qx "TXPWR_MAX_QDB=\"-50\"" "$N" && [ "$(get | js "d[\"txpwr_max\"], d[\"txpwr_now\"]")" = "None None" ]'
+rm "$R/wget.old"
+sed -i '/TXPWR_MAX_QDB=/d' "$N"; printf 'LAST=1' >> "$N"
+r=$(post 'action=txmax&qdb=-44')
+check "an older conf: a line of its own" 'okis "$r" True && [ "$(tail -n 2 "$N" | tr "\n" ,)" = "LAST=1,TXPWR_MAX_QDB=\"-44\"," ]'
+sed -i '/^LAST=1$/d' "$N"
+r=$(post 'action=txmax&qdb=none')
+check "no limit" 'okis "$r" True && grep -qx "TXPWR_MAX_QDB=\"\"" "$N" && grep -q "txpwr?max=none" "$R/wget.log"'
 post 'action=txpwr&qdb=-40' > /dev/null
 
 # D51, wbn_set's: a trial is live only; flight=1 is live, then saved. Neither ever restarts the link.

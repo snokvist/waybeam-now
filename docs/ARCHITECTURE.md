@@ -85,6 +85,7 @@ fragmentation.
 | D49 | 2026-12-17 (operator: build it and trial it, after BENCH 2026-12-17, the return path cut): **a camera's link goes down early when nothing comes back.** By the 1 s rule (§5.5) a camera whose ground fell silent kept its link up for a second, and for that second the chip sent every frame up to eight times to a peer that could not answer: about a quarter of the video arrived, late or broken, where blind video (D23) would have arrived whole. So a camera's link now also reads the chip's TX reports (D25: one frame in 8), every receipt interval, and goes down once 250 ms have passed with neither a receipt nor a frame the chip saw ACKed, if the chip gave up on at least 4 reported frames (the retry limit or the lifetime) since the later of the two (`Sender::kQuietMs`, `kQuietReports`, `include/now/sender.h`). Everything a link-down does follows at once: video blind at the mode's floor, the statement 0, and in auto the lowest rung with the fast return afterwards (D46). Up again as after any down, on a receipt that says `heard_ago` 1 or less. A receipt keeps the link up whatever the reports say (lost ACKs with the video arriving are not a dead return path: resending is right there), and so does one ACKed report. The 1 s rule stands beside it, and alone for a ground, for `--tx-report 0` and for a chip that gives no reports. The two numbers are the session's first guess (§9). Measured (CV610, near field, the acknowledging ground stopped at once, a silent second ground counting): the link down after 0.32 to 0.40 s where it took 1.02 to 1.08, and full-rate video on time again after 0.50 to 0.60 s where it took 1.22 to 1.37. Counterpart: an abrupt cut only, on one camera chip. Against a second camera jamming the return path it did not go down falsely, but that jam was light (2 to 6 % of receipts lost, BENCH 2026-12-18): On a walk with the Steam Deck as ground it held through 100 s at 25 to 74 % of receipts lost; at the far end of a second walk, where the old rule went down too, it went down as often but for shorter, five times of eight for 0.1 to 0.5 s where the old rule would not have (one pass a build by hand, and all of it with a second camera sending blind beside the first, which a later run that day showed to be what took most of the receipts away; BENCH 2026-12-19, both entries). Whether those short spells of blind video help or hurt the picture is not shown. Numbered 49 because 47 and 48 are taken by PR #104. Amends D2 (one more thing the link does by itself), D20 and D23 (when blind starts) and D25 (the reports no longer only report). |
 | D50 | 2026-12-23 (operator): **a ground may be view only: `now_link --role 1 --mute` is a supported mode, no longer bench only.** It sends no frame: no ACK to the link's address, no receipt, control, tunnel packet, jump or mode, whatever is fed to it or posted. Its link is never up, since a camera's receipts do not say which ground they hear, and before this a muted ground beside a linked one took the link for its own and obeyed a posted jump on air (BENCH 2026-12-23). Its verdict is what it hears (§7). It is set at start; a change is a restart. On a camera `--mute` stays a bench flag. |
 | D51 | 2026-12-23 (operator): **camera settings from the ground, over the link.** Asked for by the operator for a ground app without the tunnel: the camera's TX power, recording and FEC. Two more link commands (WIRE §4): SET, from the ground, one `name=value`, and SETTINGS, from the camera, what is set and what became of the last request. `now_link` carries both as text and knows no name in it (D3); a helper on the camera, `wbn_set`, applies them through the settings page's own CGI, so each check and each store exists once. **A TX power from the ground is a trial:** `now_link` takes it back after 20 s unless the ground keeps it with a second SET, and a lower one at once when the link goes down, except in a jump. The ground app keeps it when its picture has been good for about 10 s: the link being up is no proof, since receipts pass where video does not. Only a kept power is saved. **Limits:** `/set` needs the ground's link up, so a low power kept near home cannot be raised from the ground once the link is lost to it; and any program on the ground's network may use `/set`, as `/mode`, without holding the key. Amends D19 (the power may be set from the ground), D32 ("no other commands") and D39 ("two commands"). |
+| D52 | 2026-12-23 (operator, by the OK to merge PR #113; the wording was drafted for them): **a camera's TX power is manual or auto, under a limit.** The operator asked for an automatic TX power like the analog auto gain, at the highest allowed while no receipts come and adjusted from the link while they do, under a limit set on the camera that also caps a manual power from the ground; and, after a first version with holding times and states, for the simple form. **Manual:** the power as set, whatever the link does. **Auto** (`TXPWR_QDB="auto"`): every receipt says how strongly the ground hears the camera (WIRE §5, a byte sent as 0 before). No word, or frames lost: the limit at once; often retried: within a second. Heard weakly: up at once by what is missing. Heard strongly: slowly down (the numbers: §9). It steers by that reading alone, so what a step really does on a chip does not matter. **The limit** (`TXPWR_MAX_QDB`, from the camera's own page only): no power over it from anywhere; without one auto's is the chip's default. Manual stays the default. With an older ground, which says nothing, auto stays at the limit. A manual power too low to reach the ground still cannot be raised from there once the link is lost (D51). Receipts are not authenticated (D29): a forged one can turn the power down to the floor while the real ground's frames still arrive. Amends D19 ("one level") and is a second exception, after D46, to §10's no throttling on feedback. |
 
 ## 3. Radio mode and rates
 
@@ -325,8 +326,10 @@ It does **not** gate DATA, set the rate, or release anything (D20).
 
 ### 5.4 Transmit power (D19)
 
-Fixed. One level, set once at bring-up with `SetTxPowerOffsetQdb`, in
-quarter-dB units relative to devourer's default for the chip.
+One level at a time, set at bring-up with `SetTxPowerOffsetQdb` and changeable
+live (D43), in quarter-dB units relative to devourer's default for the chip. A
+camera in auto (D52) steers it by how the ground hears it
+(`src/tx_power.h`).
 
 - **Choosing it.** Each end logs the mean RSSI of what it hears from the
   peer. Set the other end's power so that, at the longest working distance,
@@ -663,6 +666,7 @@ vendored commit (`third_party/README.md`).
 | A camera that boots blind | venc's saved bitrate stands until the link is up and states its cap; a saved 12000 on a camera in the 8 mode is then blind video at MCS2 on about 86 % of the air | A boot where that costs frames the operator cares about |
 | RC slot: what qualifies | UDP to port 14550, at most 128 bytes, first frame CRSF RC channels (address 0xC8, 0xEE or 0xEA; type 0x16); everything else to 14550 is telemetry | An RC source that batches several frames per datagram past 128 bytes, or another RC framing |
 | USB TX packing (D41) | on for an RTL8733B camera (B4: 1.5 frames a transfer, `now_link` −11 % in the 8 mode, −15 % in the 12; control RTT +0.2 ms p50 in the 12 mode) | Damaged frames or duplicates beyond the unpacked arms' spread, a camera where packing saves under 10 % of `now_link`, or a jammed channel: a packed transfer stays longer in devourer's cancellable 100 ms bulk window (the 8733B sends through `tx_sync`), where a cut transfer can stall TX |
+| Auto TX power (D52) | Heard between -60 and -55 dBm at the ground (operator, 2026-12-23, after a walk; -45 and -40 before). In a model a 25 dB block within 0.1 s then costs about 60 frames, 0.11 s of picture, where -45 and a fixed full power lose none; a 15 dB one costs that too where full power is heard at -45. One weak reading alone does nothing; down 4 qdB a second, up at once by 4 qdB for each dB missing, where for 300 ms after a step up what is missing counts from the power before it (so one dip is not made up for twice; in a model the camera then trails a 40 dB/s fade by up to 3.8 dB, and one 30 dB deep, looked at every 200 ms, lost 409 frames instead of 351); the limit after 0.5 s without word or over 1 % lost (three at least) of the frames so far in a second, or 6 % retried over the whole of it, and 10 s there before a step down; no lower than -52 qdB, under which an RTL8733BU got no reliably weaker (2026-12-23, one sweep) | Against a fixed power at the limit on the same path: more link-downs, more rung drops or more damaged frames than between two fixed runs; a power that keeps moving on a still link; near field, under 3 dB saved |
 | Auto (D46, 2026-12-13): the fast return | After a drop of two rungs or more, back to the rung that had held with one clean window (250 ms) before each probe, no probation on the return's up-steps, no doubling for a failed return probe; it lapses 10 s after the latest blip, and a blip within 10 s of the last remembers at most one rung below that one's. The settle stays a whole window. Each step's reason and window are in the camera's `rung` line. Left out: an early settle by frame counter, and a two-rung tier | BENCH A3 with a 5→1 arm and a link-down arm: a fast return that fails its probe more often than a normal climb, a return to a rung that collapses again within seconds, or rung changes per minute in a walk or flight well above the old rule's |
 
 **Not shown by any of this:**
@@ -676,8 +680,9 @@ vendored commit (`third_party/README.md`).
 - Let the chip deliver and expire. The host orders, prioritises, watches
   liveness and counts; it does not model the air or throttle on feedback.
 - One fixed rate per stream, in each mode (D39: the user changes the mode; nothing in the link does). No negotiation and no per-chip path in the
-  core. The one exception is auto (D46): its rule, outside the core, moves
-  video's rate and cap by rung; every other stream stays at MCS1.
+  core. One exception is auto (D46): its rule, outside the core, moves
+  video's rate and cap by rung; every other stream stays at MCS1. D52
+  adds a second: a camera's TX power in auto, also outside the core.
 - One beacon, which never gates DATA while the link is up.
 - Two streams in strict priority and no scheduler beyond that.
 - One kind of local interface.
@@ -760,16 +765,19 @@ the radio.
   | SET | values | |
   |---|---|---|
   | `txpwr_qdb` | -127 to 0 | on trial for 20 s; the answer is `st=trying` |
+  | `txpwr_qdb` | `auto` | automatic (D52), saved at once, not on trial, and taken during one (it ends it) |
   | `txpwr_keep` | the power on trial | saves it; `no_trial` when it has gone back |
   | `fec` | `auto`, `on`, `off` | `on` and `off` are live: venc's next restart has its own again |
   | `rec` | `0`, `1` | needs a card: `no_card` |
   | `rec_boot` | `0`, `1` | record from power-on |
 
   The camera's values are `set` in the ground's `/live`, all strings, for 6 s
-  after the last SETTINGS: `txpwr_qdb` (as the radio has it), `txpwr_saved`,
+  after the last SETTINGS: `txpwr_qdb` (as the radio has it), `txpwr_saved`
+  (not in auto), `txpwr_auto` (1: auto is on; no such key: the camera is older than it),
+  `txpwr_max` (the camera's limit, D52, only with one),
   `trial` (only during one), `fec`, `rec`, `card`, `rec_boot`, and `n`, `st`
   (`applying`, `trying`, `ok`, `back`, `refused`) and `why` (`bad`, `busy`,
-  `trial`, `moving`, `no_trial`, `no_card`, `failed`, `timeout`) of the last
+  `trial`, `moving`, `no_trial`, `no_card`, `limit` (over the camera's), `failed`, `timeout`) of the last
   request. A value not known is left out. **One at a time:** an app sends its
   next request once the last has its answer (`trying` for a new power, else
   `ok` or `refused`; a trial ends later in `ok` or `back`). `ok` comes with the
@@ -779,7 +787,7 @@ the radio.
   the camera answers. No `set` there at all: an older camera or
   one without `wbn_set`, no key, or a view-only ground, which cannot check the
   tag. During a trial only the power may be set, during a jump nothing.
-  A trial lives in `now_link` (`src/power_trial.h`), so it ends whatever happens
+  A trial lives in `now_link` (`src/tx_power.h`), so it ends whatever happens
   to `wbn_set`; a chip that refuses the way back is asked again until it takes it;
   and a restarted `now_link` comes up on the saved power.
 - **`wbn_venc`** (`src/venc/`, D40) reads the capacity statement on the

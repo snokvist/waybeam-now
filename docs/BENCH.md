@@ -2976,3 +2976,54 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Again at d2ac4e5, installed on the camera,** 60 s, 0 of 48 200 video frames lost: `trying` came with its own values 8 of 8 times, and the way back at 20 s held. Ten power writes through `wget` took 80 ms more than ten reads of `/live`: about 8 ms each, on a 10 ms clock, one run.
 - **The chip's floor:** at −80, −100 and −127 qdB the ground's RSSI was the same, about −47 dBm, against −35 at −12, though the chip answers each as applied. Where between −12 and −80 it stops was not measured.
 - **Verdict:** on this camera a power that is not kept, or that loses the link, goes back, whichever program dies.
+
+### 2026-12-23 the camera's power, −12 to −127 qdB (CV610 .142 RTL8733BU → RTL8812BU)
+
+- **Setup:** d2ac4e5 on the camera, channel 140, near field, one sweep down and one up. The ground's RSSI, down/up: −12: −37/−35 dBm; −32: −41/−39; −52: −47/−45; −64: −50/−43; −80 and −127: −48/−48.
+- **So:** about 10 dB from −12 to −52, as asked; under about −52 no reliable fall.
+- **Counterpart:** the same setting differed by 1 to 6 dB between the passes. 0 of 65 431 video frames lost in 81 s, near field only.
+- **Raw logs:** `bench/logs/2026-12-23-txpwr-floor/`.
+
+### 2026-12-23 auto TX power (D52): the first run on a camera (CV610 .142 RTL8733BU → RTL8812BU)
+
+- **Setup:** 1ae3863 on both ends, then the camera with the fix below; from `/tmp`, the installed service and its settings put back after. Live venc video in AUTO 50, channel 140, near field, the ground at −127 qdB. One run of each step.
+- **Fixed powers, 12 s each:** −52, −30, −12, −6, 0 qdB heard at −45.9, −39.7, −36.1, −34.5, −33.5 dBm; about 9 600 frames and none lost at each; rung 5 throughout. Full power did not overload this ground at this distance.
+- **Auto from 0:** down 4 qdB a second after 10 s, to −32 in 25 s, one more step to −36, then still, at −41 dBm: 0 of 47 985 lost in 60 s, 1 of 20 163 on the way down.
+- **A power write a second for 40 s (−34/−30):** 0 of 32 078 lost, against 0 of 31 912 without.
+- **Heard too weakly** (held at −72, −46 dBm, then freed): up to −40 in 0.24 s from the first poll.
+- **No receipts, video still arriving,** 3 times: at the limit after 0.57 to 0.62 s, nothing lost meanwhile. **The ground stopped,** 5 times: 0.57 to 0.67 s; linked again 1.5 s after its start, 4 of 4.
+- **A fault this found:** in 2 of 8 relinks the first step down came after 1 s, not 10: a first weak reading cut the calm short. Fixed; then 10.0 s in 4 of 4, started in auto with a limit of −4, which held; 0 of 35 677 lost in 45 s.
+- **Raw logs:** `bench/logs/2026-12-23-auto-txpwr/`.
+- **Counterpart:**
+  - Over the whole trial, recounted from the ground's per-second lines: 5 of 509 122 video frames lost, all heard at about −33.5 dBm, so at or near full power; four packets rebuilt and **one FEC block failed**, in the 3 s run in which the camera's program was swapped.
+  - `p0-all-at-minus52.ndjson` is void as a sweep: no power write reached the camera.
+  - The path was still and near. A fade, a body between the ends, range, interference, a second ground, retries sending it up, lost frames sending it up and an overloaded receiver were not seen on the air.
+- **Verdict:** near field it does what it should. The §9 kill line (against a fixed power at the limit on the same path) is open until the walk.
+
+### 2026-12-23 auto TX power, a walk (CV610 .142 RTL8733BU → Steam Deck, T3U Plus 2357:012d)
+
+- **Setup:** 18bb57e on both ends, installed; auto with no limit, marks −45/−40; the Deck at 0 qdB; channel 140, AUTO 50. Two laps to link loss and back, 214 s. The two laps at fixed full power were not walked.
+- **Auto went to full at 75 and 139 s,** 8 s before the first losses of note. The path did it: the camera, hearing the Deck at a fixed power, went from −32 to −64 dBm in 3 to 4 s, and from −34 to −64. Auto has about 12 dB on this camera.
+- **Beside the camera** it jumped up at mean readings of −33 to −41 dBm, by up to 40 qdB. A short dip counted twice is the likely cause (the next entry); not proven, the service keeps no log of the readings.
+- **What ran out first, both ends at full power:** the video, both laps. Its loss passed 1 % at −72 to −75 dBm at the Deck with the replies still on time (at most 28 ms apart at the camera); they faltered 1 to 4 s later, the camera hearing the Deck at −82 to −86.
+- **Replayed** with one path and 12.4 dB per 52 qdB: at full 49 % of the time with −45, 40 % with −55, 35 % with −60 (56 % in fact).
+- **Raw logs:** `bench/logs/2026-12-23-auto-walk/`; the two ends' clocks are matched to within a few seconds, by the link coming up.
+- **Counterpart:** 23 652 of about 169 900 video frames lost, **270 FEC blocks failed**, 13 s with the link down: nearly all under −70 dBm with the camera at full power.
+- **Verdict:** none against the §9 kill line: there is no fixed-power lap to compare. The marks are now −60/−55 (operator), not yet tried on the air.
+
+### 2026-12-23 auto TX power, auto against full power, a lap each (CV610 .142 RTL8733BU → Steam Deck, T3U Plus 2357:012d)
+
+- **Setup:** ac2a8b2 on the camera (marks −60/−55), 18bb57e on the Deck at 0 qdB; channel 140, AUTO 50; one run, out to link loss and back: auto in seconds 20 to 104, then full power (kept, auto off) in 155 to 228.
+- **Auto below full power,** 33 whole seconds, mean −38 qdB, the weakest second at −54 dBm: 0 of 26 405 video frames lost.
+- **By the Deck's RSSI, auto / full:**
+  - −55 dBm and stronger: 0 of 38 413 / 2 of 23 444 lost.
+  - −65 to −55: 10 of 2 387 (**1 FEC block failed**) / 5 of 4 059 (none).
+  - −72 to −65: 5 of 3 254 / 8 of 2 445 (1 failed).
+  - under −72: 53 % of 23 414 / 45 % of 28 922, 83 / 130 blocks failed; link down 9 / 11 s. Auto was at 0 qdB throughout this part.
+- **On the way out** auto was back at full power at 17:24:40, about 6 s before the losses of the far end. The 10 frames above fell within half a second of that; at full power the same stretch lost 5.
+- **Raw logs:** `bench/logs/2026-12-23-auto-walk2/`; clocks matched to about a second.
+- **Counterpart:**
+  - One lap each, so no spread to judge against. The whole laps: auto lost 12 405 of 67 468 (84 blocks failed), full 13 114 of 58 870 (131), nearly all under −72 dBm at full power.
+  - Two jumps beyond need, nothing lost: −52 to −12 within 0.25 s at 17:24:36, the Deck's seconds at −46 before and −31 in it, and −52 to 0 at 17:25:48, as the lap ended. Both by the weak-reading branch (a step down 1 s later). Likely one short dip counted twice: readings from before a step up came after it and were made up for again. Shown in simulation, where a dip to −64 dBm gives these 40 qdB; not on the air, as the service logs no readings. Fixed after this run.
+  - Not covered: flight, interference, another camera or ground chip.
+- **Verdict:** auto did no worse than full power where it was turned down. The §9 kill line asks for two fixed runs to compare; there is one.

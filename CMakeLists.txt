@@ -231,7 +231,7 @@ add_test(NAME set COMMAND set_test)
 set_tests_properties(set PROPERTIES LABELS now)
 if(Python3_Interpreter_FOUND)
   add_test(NAME wbn_set COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/wbn_set_test.py $<TARGET_FILE:wbn_set>)
-  set_tests_properties(wbn_set PROPERTIES LABELS now)
+  set_tests_properties(wbn_set PROPERTIES LABELS now RESOURCE_LOCK venc_process)  # service_modes starts none beside one
 endif()
 add_test(NAME bundle COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/bundle_test.sh)
 set_tests_properties(bundle PROPERTIES LABELS now)

@@ -39,7 +39,8 @@ class HealthHttp {
   ~HealthHttp() { stop(); }
 
   // Listen on port, on 127.0.0.1 only when local (D38: the page of a link
-  // inside an app), else on every address. false + err when it cannot bind.
+  // inside an app), else on every address; port 0: on none. false + err when it
+  // cannot bind. The thread, and on_tick with it, runs in every case.
   bool start(uint16_t port, bool local, std::string* err);
   void publish(std::string json);       // /health
   void publish_live(std::string json);  // /live
@@ -55,6 +56,7 @@ class HealthHttp {
   void stop();
 
  private:
+  bool listen(uint16_t port, bool local, std::string* err);
   void serve();
   int fd_ = -1;
   std::atomic<bool> stop_{false};

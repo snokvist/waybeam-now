@@ -59,7 +59,9 @@ static int cgi_start(const char* form, set_kind kind, int qdb, int req) {
   if (pipe2(in, O_CLOEXEC)) return -1;
   if (pipe2(out, O_CLOEXEC)) return close(in[0]), close(in[1]), -1;
   const pid_t p = fork();
-  if (p == 0) {  // no blocked signals or ignored SIGPIPE: what it starts (a service) would keep them
+  if (p == 0) {
+    if (!form) setpgid(0, 0);  // a GET starts no service: all of it can be ended
+    // no blocked signals or ignored SIGPIPE: what it starts (a service) would keep them
     sigset_t none;
     sigemptyset(&none);
     sigprocmask(SIG_SETMASK, &none, NULL);
@@ -96,8 +98,8 @@ static int cgi_poll(void) {
     if (r <= 0) close(C.fd), C.fd = -1;
     else if (room) C.n += (size_t)r, C.out[C.n] = 0;
   }
-  if (wbn_now_us() > C.until) {  // the shell alone: a service it restarted is not ours to end
-    kill(C.pid, SIGKILL);
+  if (wbn_now_us() > C.until) {  // a POST's shell alone: a service it restarted is not ours to end
+    kill(C.post ? C.pid : -C.pid, SIGKILL);
     if (C.fd >= 0) close(C.fd), C.fd = -1;
     C.out[0] = 0;
   }
@@ -114,9 +116,10 @@ static void answer(int n, const char* st, const char* why) { S.n = n, S.st = st,
 static int fec_own;  // FEC is venc's own setting, not wbn_venc's
 
 static int take_state(void) {  // the CGI's GET; 0: it gave none
-  const char* j = C.out;
-  if (!set_json(j, "txpwr_qdb")) return fprintf(stderr, "wbn_set: no state from %s\n", cgi), 0;
-  S.txpwr_saved = set_json_int(j, "txpwr_qdb");
+  const char *j = C.out, *q = set_json(j, "txpwr_qdb");
+  if (!q) return fprintf(stderr, "wbn_set: no state from %s\n", cgi), 0;
+  S.txpwr_saved = set_json_int(j, "txpwr_qdb");  // none in auto
+  S.txpwr_auto = !strncmp(q, "\"auto", 5);
   S.rec_boot = set_json_int(j, "rec_boot");
   const char *card = set_json(j, "card"), *fec = set_json(j, "fec");
   S.card = card ? strncmp(card, "null", 4) != 0 : kSetUnknown;
@@ -132,6 +135,7 @@ static int read_live(int* jump) {
   const int got = wbn_http_get(&live, "/live", b, sizeof b) > 0;
   S.txpwr_qdb = got ? set_json_int(b, "txq") : kSetUnknown;
   S.trial = got ? set_json_int(b, "txt") : kSetUnknown;
+  S.txpwr_max = got ? set_json_int(b, "txm") : kSetUnknown;
   const char* jp = got ? set_json(b, "jp") : NULL;
   *jump = jp && strncmp(jp, "\"idle", 5) != 0;
   return S.txpwr_qdb != kSetUnknown;
@@ -204,7 +208,7 @@ int main(int argc, char** argv) {
         const int got = take_state();
         if (got) known = 1;
         else {  // not known, and asked again on the next tick
-          S.txpwr_saved = S.card = S.rec_boot = kSetUnknown;
+          S.txpwr_saved = S.txpwr_auto = S.card = S.rec_boot = kSetUnknown;
           S.fec[0] = 0, fec_own = 0, seen = 0;
           next = wbn_now_us() + kTickUs;
         }
@@ -222,14 +226,15 @@ int main(int argc, char** argv) {
         if (!ok) {
           const char* m = set_json(C.out, "msg");
           fprintf(stderr, "wbn_set: request %d refused: %.200s\n", C.req, m ? m : "(no answer)");
-          answer(C.req, "refused", !C.out[0] ? "timeout" : strstr(C.out, "no SD card") ? "no_card" : "failed");
+          answer(C.req, "refused", !C.out[0] ? "timeout" : strstr(C.out, "no SD card") ? "no_card" : strstr(C.out, "over the camera's limit") ? "limit" : "failed");
         } else if (C.kind == kSetTry) {
           trial_req = C.req, trial_qdb = C.qdb;
           answer(C.req, "trying", "");
         } else {
           done = C.req;
+          if (C.kind == kSetKeep) S.txpwr_auto = 0;  // at once: the conf is read again later
         }
-        if (C.kind == kSetKeep && S.trial == kSetUnknown) trial_req = 0;  // over either way: the keep's answer stands
+        if (C.kind != kSetTry && S.trial == kSetUnknown) trial_req = 0;  // over: a keep's answer, or auto's, stands
         refresh = !ok || C.kind != kSetTry || S.rec_boot == kSetUnknown;  // a trial saves nothing, but a failed GET is still owed
         seen = outside();  // our own write
         next = wbn_now_us() + kSoonUs;
@@ -262,7 +267,7 @@ int main(int argc, char** argv) {
       read_live(&j);
       if (k == kSetBad) answer(n, "refused", "bad");
       else if (j) answer(n, "refused", "moving");
-      else if (k == kSetOther && S.trial != kSetUnknown) answer(n, "refused", "trial");  // it could hide what the new power does
+      else if (k == kSetOther && S.trial != kSetUnknown && strcmp(held, "txpwr_qdb=auto")) answer(n, "refused", "trial");  // it could hide what the new power does
       else if (k == kSetKeep && S.trial != qdb) answer(n, "refused", "no_trial");
       else if (cgi_start(form, k, qdb, n)) answer(n, "refused", "failed");
       else answer(n, "applying", "");
