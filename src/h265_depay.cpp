@@ -103,8 +103,9 @@ void H265Depay::finish(bool damaged) {
     in_fu_ = false;
   }
   au_.damaged |= damaged;
-  if (au_.data.empty()) {  // nothing usable: not emitted, and its flags must not carry over
+  if (au_.data.empty()) {  // nothing usable: not emitted, so the next AU says that one is missing
     au_ = AccessUnit{};
+    lost_ = true;
     return;
   }
   st_.aus++;

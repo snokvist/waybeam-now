@@ -12,6 +12,8 @@
 // - A damaged AU is still emitted, flagged (the hub's emit-partial-au, which
 //   its pipeline turns on): a GDR stream has no keyframe to wait for, and
 //   the decoder conceals better than a freeze.
+// - An AU with nothing left to emit (its first fragment lost, say) marks the
+//   next one damaged, as one lost whole does (operator, 2026-12-23).
 // Packets with payload type 100 (venc FEC parity, coordination
 // protocols/venc-fec.md) are ignored; now_link already strips them. Payload
 // type 98 is venc's Opus audio, interleaved on the same socket when venc has

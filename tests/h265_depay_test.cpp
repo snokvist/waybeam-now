@@ -264,7 +264,8 @@ int main() {
     CHECK(r.out.empty());
     CHECK(r.d.stats().bad == 6);
   }
-  {  // a FU whose start was lost is damage, never a NAL; an AU left empty is not emitted
+  {  // a FU whose start was lost is damage, never a NAL; an AU left empty is not emitted,
+     // and the next one says so; the one after is clean
     Rig r;
     Packetizer pk;
     auto ps = pk.au(idr);
@@ -272,7 +273,20 @@ int main() {
     CHECK(r.out.empty());
     CHECK(r.d.stats().bad == ps.size() - 4);
     r.feed(pk.au(p1));
-    CHECK(r.out.size() == 1 && !r.out[0].damaged);
+    r.feed(pk.au(p1));
+    CHECK(r.out.size() == 2 && r.out[0].damaged && !r.out[1].damaged);
+  }
+  {  // the same in mid-stream: a one-slice frame loses its first fragment
+    Rig r;
+    Packetizer pk;
+    r.feed(pk.au(p1));
+    auto ps = pk.au(p1);
+    ps.erase(ps.begin());
+    r.feed(ps);
+    r.feed(pk.au(p1));
+    r.feed(pk.au(p1));
+    CHECK(r.out.size() == 3 && !r.out[0].damaged && r.out[1].damaged && !r.out[2].damaged);
+    CHECK(r.d.stats().damaged_aus == 1);
   }
   return check_done("h265_depay");
 }
