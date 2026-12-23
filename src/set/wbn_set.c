@@ -26,7 +26,7 @@
 #include "set_rule.h"
 #include "wbn_sys.h"
 
-enum { kTickUs = 5000000, kSoonUs = 1000000, kChildUs = 30000000 };
+enum { kTickUs = 5000000, kSoonUs = 1000000, kChildUs = 30000000, kGetUs = 3000000 };  // a GET takes 0.25 s on a CV610
 
 static const char* cgi = "/usr/share/wbn/www/cgi-bin/settings";
 static const char* etc = "/etc/waybeam-now";
@@ -80,7 +80,7 @@ static int cgi_start(const char* form, set_kind kind, int qdb, int req) {
   close(in[1]);
   if (p < 0) return close(out[0]), -1;
   C.pid = p, C.fd = out[0], C.n = 0, C.out[0] = 0;
-  C.until = wbn_now_us() + kChildUs;
+  C.until = wbn_now_us() + (form ? kChildUs : kGetUs);  // a request waits for a GET under way
   C.post = form != NULL, C.kind = kind, C.qdb = qdb, C.req = req;
   return 0;
 }
@@ -206,12 +206,13 @@ int main(int argc, char** argv) {
         else {  // not known, and asked again on the next tick
           S.txpwr_saved = S.card = S.rec_boot = kSetUnknown;
           S.fec[0] = 0, fec_own = 0, seen = 0;
+          next = wbn_now_us() + kTickUs;
         }
         read_live(&j), read_venc();
         if (!refresh) {  // else the values are older than the request: the next GET
           if (done) answer(done, "ok", "");
-          else if (trial_over && got) answer(trial_over, S.txpwr_saved == trial_qdb ? "ok" : "back", "");  // ok: the page saved it
-          if (done || got) trial_over = 0;
+          else if (trial_over) answer(trial_over, (got ? S.txpwr_saved : S.txpwr_qdb) == trial_qdb ? "ok" : "back", "");  // ok: the page saved it
+          trial_over = 0;
           done = 0;
         }
       } else {
@@ -229,7 +230,7 @@ int main(int argc, char** argv) {
           done = C.req;
         }
         if (C.kind == kSetKeep && S.trial == kSetUnknown) trial_req = 0;  // over either way: the keep's answer stands
-        refresh = !ok || C.kind != kSetTry;  // a trial saves nothing
+        refresh = !ok || C.kind != kSetTry || S.rec_boot == kSetUnknown;  // a trial saves nothing, but a failed GET is still owed
         seen = outside();  // our own write
         next = wbn_now_us() + kSoonUs;
       }

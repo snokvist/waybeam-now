@@ -262,6 +262,30 @@ try:
     ask("rec_boot=1")
     wait(st="ok", rec_boot=1)
 
+    # The CGI's GET hanging, then failing at the start: requests are still taken, and answered.
+    os.rename(root + "/cgi", root + "/cgi.real")
+    with open(root + "/cgi", "w") as f:
+        f.write('[ "$REQUEST_METHOD" = GET ] && [ -e %s/hang ] && exec sleep 20\n[ "$REQUEST_METHOD" = GET ] && [ -e %s/bad ] && exit 1\nexec sh %s/cgi.real\n' % (root, root, root))
+    open(root + "/hang", "w").close()
+    k = ask("rec_boot=1")
+    check("a GET that hangs: the request is answered all the same", wait(5, n=k, st="ok", rec_boot=None))
+    k = ask("txpwr_qdb=-60")
+    check("...and the next one taken", wait(4, n=k, st="trying", trial=-60))
+    check("...and its end said", wait(13, n=k, st="back", trial=None, txpwr_qdb=-20))  # a GET, a pause and a GET later
+    os.remove(root + "/hang")
+    p.kill()
+    p.wait()
+    open(root + "/bad", "w").close()
+    p = start()
+    time.sleep(1)
+    os.remove(root + "/bad")
+    link["hold"] = 8
+    k = ask("txpwr_qdb=-60")
+    check("no state at the start, then a trial: said while it lasts", wait(3, n=k, st="trying", trial=-60, txpwr_saved=-20, rec_boot=1))
+    k = ask("txpwr_keep=-60")
+    check("...and kept", wait(n=k, st="ok", trial=None, txpwr_saved=-60))
+    link["hold"] = 2.5
+
     before = open(etc + "/now_link.conf").read() + open(etc + "/wbn_venc.conf").read()
     for bad in ("rec=2", "txpwr_qdb=5", "key=00", "txpwr_qdb=-40&action=key", "x", "", "fec=auto;reboot"):
         k = ask(bad)
