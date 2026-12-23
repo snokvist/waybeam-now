@@ -10,9 +10,12 @@
 #        the camera control mode (wbn_mode.conf); uart for fc and mixed
 #   POST action=key&key=<32 hex>   (the page generates a new key itself)
 #   POST action=txpwr&qdb=<-127..0>  the link's TX power (TXPWR_QDB, D19)
+#        &trial_s=<1..60>  live only: now_link takes it back by itself (wbn_set, D51)
+#        &flight=1         live, then saved; never restarts the link (wbn_set, D51)
 #   POST action=linkmode&kbps=8000|12000|4000|auto|auto60  the link's mode (state/cap, D39, D44, D46)
-#   POST action=fec&fec=auto|keep  wbn_venc's FEC (wbn_venc.conf FEC=, D40);
-#        with keep the page sets venc's own outgoing.fec itself
+#   POST action=fec&fec=auto|keep|on|off  wbn_venc's FEC (wbn_venc.conf FEC=, D40);
+#        with keep the page sets venc's own outgoing.fec itself; on and off are
+#        keep and that, in one (wbn_set)
 #   POST action=record&on=1|0    venc records to the SD card (the first FAT
 #        card under /mnt), or stops; the page reads venc's record/status itself
 #   POST action=recboot&on=1|0   record from power-on (wbn_venc.conf RECORD_BOOT=,
@@ -214,7 +217,19 @@ txpwr)
 	q=$(field qdb)
 	qdb_ok "$q" || reply false "qdb: -127 to 0"
 	[ -f "$(conf now_link)" ] || reply false "now_link.conf is not installed"
+	s=$(field trial_s)
+	if [ -n "$s" ]; then
+		case $s in [1-9] | [1-5][0-9] | 60) ;; *) reply false "trial_s: 1 to 60" ;; esac
+		a=$(live "/txpwr?qdb=$q&trial_s=$s") || reply false "the link did not take it"
+		[ "$a" = 0 ] && [ "$q" != 0 ] && reply false "this chip has no runtime power control"
+		reply_live "TX power on trial for $s s (offset $a qdB)"
+	fi
 	conf_plain now_link TXPWR_QDB || reply false "now_link.conf: TXPWR_QDB is not in KEY=\"value\" form; edit it by hand"
+	if [ "$(field flight)" = 1 ]; then  # the link carries this: it is not restarted, whatever fails
+		live "/txpwr?qdb=$q" > /dev/null || reply false "the link did not take it"
+		set_line now_link TXPWR_QDB "$q" || reply false "could not write now_link.conf"
+		reply_live "TX power kept"
+	fi
 	set_line now_link TXPWR_QDB "$q" || reply false "could not write now_link.conf"
 	if a=$(live "/txpwr?qdb=$q"); then
 		[ "$a" = "$q" ] && reply_live "TX power applied live (offset $a qdB) and saved"
@@ -236,15 +251,21 @@ linkmode)
 	;;
 fec)
 	fec=$(field fec)
-	case $fec in auto | keep) ;; *) reply false "fec: auto or keep" ;; esac
+	own=
+	case $fec in auto | keep) ;; on) own=true fec=keep ;; off) own=false fec=keep ;; *) reply false "fec: auto, keep, on or off" ;; esac
 	[ -f "$(conf venc)" ] || reply false "wbn_venc is not installed"
 	[ -n "$ROOT" ] || [ -x "/etc/init.d/$(svc venc)" ] || reply false "$(svc venc) is not installed"
 	conf_plain venc FEC || reply false "wbn_venc.conf: FEC is not in KEY=\"value\" form; edit it by hand"
+	was=$(conf_get venc FEC)
 	set_line venc FEC "$fec" || reply false "could not write wbn_venc.conf"
-	if [ -z "$ROOT" ] && ! out=$("/etc/init.d/$(svc venc)" restart 2>&1); then
+	if [ -z "$ROOT" ] && [ "${own:+$was}" != keep ] && ! out=$("/etc/init.d/$(svc venc)" restart 2>&1); then
 		reply false "FEC saved, but wbn_venc did not restart: $out"
 	fi
-	reply true "FEC: $fec"
+	if [ -n "$own" ]; then
+		a=$(venc "/api/v1/set?outgoing.fec=$own") || reply false "venc refused or did not answer"
+		case $a in *'"ok":true'*) ;; *) reply false "venc: $a" ;; esac
+	fi
+	reply true "FEC: $(field fec)"
 	;;
 record)
 	case $(field on) in

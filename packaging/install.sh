@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs (or with --remove, removes) the bundle this script came in:
-# now_link, and wbn_rc / wbn_osd / wbn_venc when it carries them (docs/DISTRIBUTION.md
+# now_link, and wbn_rc / wbn_osd / wbn_venc / wbn_set when it carries them (docs/DISTRIBUTION.md
 # §5). Unpack it in /tmp and run it from there:
 #   tar xf waybeam-now-<ver>-<platform>.tar -C /tmp && sh /tmp/waybeam-now-*/install.sh
 # Re-runnable: a file whose sha256 already matches is left alone. The
@@ -13,11 +13,11 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 MANIFEST="$HERE/MANIFEST"
 ROOT=${ROOT:-}
-SERVICES="S96waybeam-now S97wbn-rc S97wbn-venc S98wbn-osd S99wbn-settings"  # started in this order
+SERVICES="S96waybeam-now S97wbn-rc S97wbn-venc S97wbn-set S98wbn-osd S99wbn-settings"  # started in this order
 # Stopped in reverse: the OSD (overlay teardown) is the likeliest to fail, and
 # an install that aborts then has not yet stopped now_link, the link the
 # camera may only be reachable through.
-STOP_ORDER="S99wbn-settings S98wbn-osd S97wbn-venc S97wbn-rc S96waybeam-now"
+STOP_ORDER="S99wbn-settings S98wbn-osd S97wbn-set S97wbn-venc S97wbn-rc S96waybeam-now"
 kept() { case $1 in /etc/waybeam-now/*.conf | /etc/waybeam-now/psk | /usr/share/osd/*) ;; *) return 1 ;; esac; }  # installed when missing, never replaced
 MARGIN_KB=256
 

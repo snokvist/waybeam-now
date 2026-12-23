@@ -347,7 +347,7 @@ void HealthHttp::serve() {
         reply(c, "200 OK", "application/json", body);
       } else if (std::strncmp(req, "POST /", 6) == 0) {
         const char* t = req + 5;
-        const HttpReply r = post_ ? post_(std::string(t, std::strcspn(t, " \r\n")), loopback) : HttpReply{};
+        const HttpReply r = post_ ? post_(std::string(t, std::strcspn(t, " \r\n")), loopback, strcasestr(t, "\r\nX-Waybeam: 1\r\n") != nullptr) : HttpReply{};
         reply(c, r.status, "text/plain", r.body);
       } else if (std::strncmp(req, "GET / ", 6) == 0) {
         reply(c, "200 OK", "text/html; charset=utf-8", kPage);

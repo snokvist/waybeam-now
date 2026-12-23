@@ -6,8 +6,8 @@
 //                per-second verdict (keys in src/now_link.cpp); the page
 //                takes the differences
 //   GET /scan    the last scan (D31), as JSON
-//   POST ...     handed to the on_post() handler (the ground's scan, pick, jump
-//                and mode; either end's TX power; a camera's own mode, D43)
+//   POST ...     handed to the on_post() handler (the ground's scan, pick, jump,
+//                mode and camera settings; either end's TX power; a camera's own mode, D43)
 //   GET /        one page that polls /live and graphs it
 // No authentication (operator ruling: the page is on the ground's own LAN);
 // a camera takes POSTs from 127.0.0.1 only (D43), its settings CGI's way in.
@@ -45,8 +45,10 @@ class HealthHttp {
   void publish_live(std::string json);  // /live
   void publish_scan(std::string json);  // /scan
   // Called on the server thread with the request target ("/pick?a=1") and
-  // whether the peer is 127.0.0.1 itself (D43). Set before start().
-  void on_post(std::function<HttpReply(const std::string& target, bool loopback)> f) { post_ = std::move(f); }
+  // whether the peer is 127.0.0.1 itself (D43), and whether the request has the
+  // header `X-Waybeam: 1`, which no web page of another origin can send (its
+  // browser asks first, and gets a 404). Set before start().
+  void on_post(std::function<HttpReply(const std::string& target, bool loopback, bool marked)> f) { post_ = std::move(f); }
   void stop();
 
  private:
@@ -56,7 +58,7 @@ class HealthHttp {
   std::thread th_;
   std::mutex mu_;
   std::string json_ = "{}", live_ = "{}", scan_ = "{\"state\":\"idle\",\"hits\":[]}";
-  std::function<HttpReply(const std::string&, bool)> post_;
+  std::function<HttpReply(const std::string&, bool, bool)> post_;
 };
 
 }  // namespace now

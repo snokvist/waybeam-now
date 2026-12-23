@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// now_link's own loop as a ground, on a radio that is not one: this file's
+// now_link's own loop, as a ground and (D51) as a camera, on a radio that is not one: this file's
 // Adapter replaces src/radio.cpp's (see CMakeLists.txt). It plays a camera
 // that another ground is linked to and counts what now_link hands it. A
 // view-only ground (--mute) must hand it nothing and say what it hears.
+#include <arpa/inet.h>
+#include <netinet/in.h>
 #include <sys/eventfd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -18,6 +20,7 @@
 #include <cstring>
 #include <deque>
 #include <fstream>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -34,6 +37,12 @@ static std::atomic<int> g_sent{0};         // frames handed to the radio
 static std::atomic<bool> g_receipts{true};  // the camera's receipts
 static std::atomic<bool> g_alone{false};    // no other ground: the camera hears now_link instead
 static std::atomic<uint8_t> g_cam_key{0};   // xored into the camera's key: not 0, another key
+static std::atomic<bool> g_camera{false};     // now_link is the camera
+static std::atomic<bool> g_settings{false};  // the camera says a SETTINGS every 100 ms
+static std::atomic<int> g_power{0}, g_power_sets{0};
+static std::mutex g_text_mu;
+static std::vector<std::vector<uint8_t>> g_texts;  // SETs a camera heard, or SETTINGS a ground heard
+static std::vector<uint8_t> g_ask;  // a SET for the ground to send now, repeated as a ground repeats it
 static RadioCfg g_cfg;                     // what now_link opened it with
 static Psk test_psk() {
   Psk k{};
@@ -61,8 +70,36 @@ struct Adapter::Impl {
     (void)!write(ev, &one, sizeof one);
     cv.notify_all();
   }
+  static void note(const Verdict& v) {
+    if (v.kind != Verdict::Kind::Command || !v.payload_len || (v.payload[0] != kCmdSet && v.payload[0] != kCmdSettings)) return;
+    std::lock_guard<std::mutex> lk(g_text_mu);
+    g_texts.emplace_back(v.payload, v.payload + v.payload_len);
+  }
+  // The other way about: a ground with its camera, now_link.
+  void run_ground() {
+    LinkConfig c;
+    c.link_id = g_cfg.link_id, c.psk = test_psk(), c.role = 1, c.epoch = 33, c.ctl_nonce = 7;
+    Link ground(c);
+    Handover h;
+    for (int n = 0; !stop; n++, usleep(2000)) {
+      const uint64_t ms = now_us() / 1000;
+      std::deque<std::vector<uint8_t>> heard;
+      {
+        std::lock_guard<std::mutex> lk(mu);
+        heard.swap(sent);
+      }
+      for (const auto& g : heard) note(ground.on_frame(g.data(), g.size(), ms).v);
+      if (n % 13 == 0 && g_receipts) put(ground.receipt_frame());
+      {
+        std::lock_guard<std::mutex> lk(g_text_mu);
+        if (!g_ask.empty()) ground.announce_text(g_ask, ms + 500), g_ask.clear();
+      }
+      while (ground.next(ms, &h) == Link::Next::Frame) put(h.mpdu);
+    }
+  }
   // Video every 2 ms, control for the other ground every 20, a receipt every 26.
   void run() {
+    if (g_camera) return run_ground();
     LinkConfig c;
     Psk key = test_psk();
     key[0] ^= g_cam_key;
@@ -81,7 +118,8 @@ struct Adapter::Impl {
         } else {
           heard.push_back(other.receipt_frame());
         }
-        for (const auto& g : heard) camera.on_frame(g.data(), g.size(), ms);
+        for (const auto& g : heard) note(camera.on_frame(g.data(), g.size(), ms).v);
+        if (g_settings && n % 52 == 0) camera.announce_text({kCmdSettings, 'a', '=', '1', ' ', 'b', '=', '-', '2'}, ms + 10);
         const auto r = camera.receipt_frame();
         if (g_receipts) put(r);
       }
@@ -141,7 +179,7 @@ const char* Adapter::busy_src() const { return nullptr; }
 const char* Adapter::chip_name() const { return "FAKE"; }
 bool Adapter::stbc() const { return false; }
 bool Adapter::be_access() const { return true; }
-std::optional<int> Adapter::set_txpwr_qdb(int qdb) { return qdb; }
+std::optional<int> Adapter::set_txpwr_qdb(int qdb) { return g_power = qdb, g_power_sets++, qdb; }
 uint64_t Adapter::send_stuck_us() const { return 0; }
 bool Adapter::watchdog() const { return false; }
 devourer::TxStats Adapter::tx_stats() { return {}; }
@@ -163,6 +201,47 @@ static int bound(const std::string& n) {
   const sockaddr_un a = name(n, &len);
   CHECK(bind(s, reinterpret_cast<const sockaddr*>(&a), len) == 0);
   return s;
+}
+
+// A POST's status and body.
+static std::string post(uint16_t port, const std::string& target, bool marked = true) {
+  const int s = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  sockaddr_in a{};
+  a.sin_family = AF_INET, a.sin_port = htons(port), a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  std::string r;
+  if (connect(s, reinterpret_cast<const sockaddr*>(&a), sizeof a) == 0) {
+    const std::string q = "POST " + target + " HTTP/1.1\r\nHost: x\r\n" + (marked ? "x-waybeam: 1\r\n" : "") + "\r\n";
+    (void)!write(s, q.data(), q.size());
+    char b[2048];
+    for (ssize_t n; (n = read(s, b, sizeof b)) > 0;) r.append(b, size_t(n));
+  }
+  close(s);
+  const size_t body = r.find("\r\n\r\n");
+  return r.substr(r.find(' ') + 1, 3) + (body == r.npos ? "" : " " + r.substr(body + 4));
+}
+static uint16_t free_port() {
+  const int s = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  sockaddr_in a{};
+  a.sin_family = AF_INET;
+  socklen_t l = sizeof a;
+  (void)!bind(s, reinterpret_cast<const sockaddr*>(&a), l);
+  getsockname(s, reinterpret_cast<sockaddr*>(&a), &l);
+  close(s);
+  return ntohs(a.sin_port);
+}
+static void ms_sleep(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+static std::vector<std::vector<uint8_t>> texts() {
+  std::lock_guard<std::mutex> lk(g_text_mu);
+  return g_texts;
+}
+static std::string said(size_t k) {  // a SETTINGS' text
+  const auto t = texts();
+  return k < t.size() ? std::string(t[k].begin() + 1, t[k].end()) : "";
+}
+static bool wait_for(int ms, const std::function<bool()>& f) {
+  for (; ms > 0; ms -= 10, ms_sleep(10))
+    if (f()) return true;
+  return false;
 }
 
 struct Result {
@@ -214,7 +293,70 @@ static Result run(const std::string& dir, std::vector<std::string> extra, int ms
   return r;
 }
 
-int main() {
+// D51, a camera: a SET once to its helper, the helper's text out, and a power that goes back.
+static void camera_run(const char* dir, const std::string& psk) {
+  const int helper = bound("now-set");
+  const uint16_t port = free_port();
+  std::atomic<bool> stop{false};
+  std::vector<std::string> a = {"now_link", "--role", "0", "--state", dir, "--psk", psk, "--adapter", "0bda:f72b", "--link-id", "5743",
+                                "--txpwr-qdb", "-12", "--http-port", std::to_string(port)};
+  std::vector<char*> argv;
+  for (std::string& s : a) argv.push_back(s.data());
+  g_receipts = true, g_camera = true;
+  std::thread cam([&] { CHECK(now_link_run(int(argv.size()), argv.data(), stop) == 0); });
+  socklen_t len;
+  const sockaddr_un to = name("now-settings", &len);
+  const auto say = [&](const char* t) { return sendto(helper, t, strlen(t), 0, reinterpret_cast<const sockaddr*>(&to), len) > 0; };
+  CHECK(wait_for(2000, [&] { return say("rec=0"); }));
+  CHECK(wait_for(2000, [&] { return !texts().empty(); }));
+  ms_sleep(400);
+  const size_t first = texts().size();  // up to 3: the first tagged frame may only move the ground's nonce (WIRE §7.6)
+  CHECK(first <= 3 && said(0) == "rec=0");
+  say("rec=0 rec=1"), say("Bad"), say("rec=1");  // two that are not a text, and a change
+  ms_sleep(400);
+  CHECK(texts().size() == first + 3 && said(first + 2) == "rec=1");
+  CHECK(wait_for(2500, [&] { return texts().size() == first + 6; }));  // again after 2 s
+  const auto ask = [&](std::vector<uint8_t> p) {
+    std::lock_guard<std::mutex> lk(g_text_mu);
+    g_ask = std::move(p);
+  };
+  const auto helped = [&] {
+    ms_sleep(650);
+    std::vector<std::string> v;
+    char b[100];
+    for (ssize_t n; (n = recv(helper, b, sizeof b, MSG_DONTWAIT)) > 0;) v.emplace_back(b, size_t(n));
+    return v;
+  };
+  ask({kCmdSet, 9, 'r', '=', '1'});
+  CHECK(helped() == std::vector<std::string>{"\x09r=1"});  // ten copies, one request
+  ask({kCmdSet, 10, 'r', '=', '1'});
+  CHECK(helped() == std::vector<std::string>{"\nr=1"});
+  ask({kCmdSet, 11, 'r', '=', '1', '&', 'k', '=', '2'});
+  CHECK(helped().empty());
+  // Lower: back when the link goes. The link is up and stays up on receipts alone, whatever
+  // becomes of the video: the deadline is what ends such a trial.
+  CHECK(post(port, "/txpwr?qdb=-40&trial_s=1") == "200 -40\n" && g_power == -40);
+  CHECK(post(port, "/txpwr?qdb=-40&trial_s=61").substr(0, 3) == "400" && post(port, "/txpwr?qdb=-40&trial_s=x").substr(0, 3) == "400");
+  CHECK(wait_for(1500, [&] { return g_power == -12; }));
+  CHECK(post(port, "/txpwr?qdb=-40&trial_s=30") == "200 -40\n");
+  ms_sleep(200);
+  CHECK(g_power == -40);
+  g_receipts = false;
+  CHECK(wait_for(1800, [&] { return g_power == -12; }));  // the 1 s rule, well before the 30 s
+  CHECK(post(port, "/txpwr?qdb=0&trial_s=2") == "200 0\n");  // higher, with the link down: it gets its time
+  ms_sleep(1000);
+  CHECK(g_power == 0);
+  CHECK(wait_for(1800, [&] { return g_power == -12; }));
+  CHECK(post(port, "/txpwr?qdb=-4&trial_s=1") == "200 -4\n" && post(port, "/txpwr?qdb=-4") == "200 -4\n");  // kept
+  const int sets = g_power_sets;
+  ms_sleep(1300);
+  CHECK(g_power == -4 && g_power_sets == sets);
+  stop = true;
+  cam.join();
+  close(helper);
+}
+
+int main(int argc, char**) {
   char tmpl[] = "/tmp/ground_run_test.XXXXXX";
   const char* dir = mkdtemp(tmpl);
   CHECK(dir != nullptr);
@@ -223,6 +365,8 @@ int main() {
   std::ofstream(psk) << "000102030405060708090a0b0c0d0e0f\n";
   chmod(psk.c_str(), 0600);
 
+  if (argc > 1) camera_run(dir, psk);  // the two halves run side by side
+  else {
   {  // view only, beside a linked ground, with the craft's key and control to send
     const Result r = run(dir, {"--adapter", "0bda:b812", "--mute", "--range-km", "10"}, 2400);
     CHECK(r.rc == 0 && r.live > 20 && r.stmts > 10);
@@ -259,6 +403,33 @@ int main() {
   run(dir, {"--adapter", "0bda:b812", "--range-km", "20", "--aifs", "60"}, 50);
   CHECK(g_cfg.aifs_us == 60);
 
+  {  // D51, a ground: /set goes out as a SET, and the camera's SETTINGS come in /live
+    g_alone = true, g_settings = true;
+    const uint16_t port = free_port();
+    std::vector<std::string> got;
+    std::thread app([&] {
+      wait_for(1500, [&] { return post(port, "/set?rec=1", false).substr(0, 3) == "403"; });
+      wait_for(1500, [&] { return got = {post(port, "/set?rec=1")}, got[0].substr(0, 3) == "202"; });
+      ms_sleep(100);  // the first one taken: 409 until then
+      for (const char* t : {"/set?rec", "/set?rec=1%20a=2", "/set?a=1&b=2", "/set?", "/set?a=0123456789012345678901234567890123456789012345678901234567890123"})
+        got.push_back(post(port, t));
+      got.push_back(post(port, "/txpwr?qdb=-4&trial_s=5"));  // a trial is a camera's
+    });
+    const Result r = run(dir, {"--adapter", "0bda:b812", "--http-port", std::to_string(port)}, 2500);
+    app.join();
+    CHECK(got.size() == 7 && got[0].substr(0, 4) == "202 ");
+    for (size_t i = 1; i < got.size(); i++) CHECK(got[i].substr(0, 3) == "400");
+    const auto t = texts();
+    CHECK(t.size() == 10 && t[0].size() == 7 && t[0][0] == kCmdSet && std::string(t[0].begin() + 2, t[0].end()) == "rec=1");
+    CHECK(!t.empty() && got[0] == "202 " + std::to_string(t[0][1]) + "\n");
+    CHECK(r.has("\"set\":{\"a\":\"1\",\"b\":\"-2\"}") && r.has("\"txq\":0") && !r.has("\"txt\"") && r.has("\"lost\":0.00"));
+    g_alone = false;
+    const Result m = run(dir, {"--adapter", "0bda:b812", "--mute"}, 1200);  // beside the linked one: its tags are not ours
+    CHECK(!m.has("\"set\"") && m.has("\"lost\":0.00"));
+    g_settings = false, g_texts.clear();
+  }
+  }
+  for (const char* f : {"/link_id", "/channel", "/cap"}) unlink((std::string(dir) + f).c_str());
   unlink(psk.c_str());
   CHECK(rmdir(dir) == 0);
   return check_done("ground_run");

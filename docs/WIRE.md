@@ -45,6 +45,9 @@ command, `MODE` (section 4). The statement's capacity is the mode's cap
 (section 9). A build before this sends 0 there, the 8 Mbit/s mode, and
 ignores the command.
 
+Same version, 2026-12-23 (D51, draft): two more commands, `SET` and `SETTINGS`
+(section 4). A build before this ignores them at either end.
+
 Same version, 2026-11-28 (D44, operator): a third mode, 2, the range mode,
 with rates of its own (section 6); a ground's rates follow the mode in its
 camera's link headers. The statement states the cap while the link is down
@@ -152,8 +155,9 @@ take about 3992.
 
 **A link command** (ARCHITECTURE D32, D39) is a control frame, tagged and
 replay-checked like any other, with flag bit 2 set. Its payload is never
-delivered to the control output. There are two, `JUMP` and `MODE`; the
-ground sends one at a time, and a new one replaces the one still repeating.
+delivered to the control output. There are four: `JUMP`, `MODE` and `SET` from
+the ground, `SETTINGS` from the camera. An end sends one at a time, and a new
+one replaces the one still repeating.
 
 `JUMP`:
 
@@ -181,6 +185,28 @@ the camera takes the first copy, uses the mode from its next frame on, and
 keeps it in its state directory; the later copies change nothing. It does
 not answer: the mode byte of its link headers tells the ground. A mode the
 camera's build does not know is ignored.
+
+`SET` (D51, draft):
+
+| Offset | Size | Field | Meaning |
+|---|---|---|---|
+| 0 | 1 | command | 0x03 = SET |
+| 1 | 1 | request | 1 to 255, a new one for each request; the camera takes a request once per ground epoch and number |
+| 2 | 3 to 62 | text | one `name=value` |
+
+The ground sends it like a MODE, every 50 ms for 500 ms.
+
+`SETTINGS` (D51, draft):
+
+| Offset | Size | Field | Meaning |
+|---|---|---|---|
+| 0 | 1 | command | 0x04 = SETTINGS |
+| 1 | 3 to 240 | text | `name=value` pairs, one space between two, no name twice |
+
+The camera sends it while its link is up and keyed: when the text changes and
+every 2 s, each time every 50 ms for 150 ms. A name is of `a-z 0-9 _`, a value
+of `A-Z a-z 0-9 _ . -`; a text of any other form is ignored. The names are not
+the link's (ARCHITECTURE §14).
 
 Any other command value, or a length other than its command's, is ignored.
 

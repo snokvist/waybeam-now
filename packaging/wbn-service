@@ -1,11 +1,13 @@
 #!/bin/sh
 # The camera's CRSF RC relay, installed as S97wbn-rc, its MSP OSD, installed
-# as S98wbn-osd, or its venc adaptor, installed as S97wbn-venc: one script,
+# as S98wbn-osd, its venc adaptor, installed as S97wbn-venc, or its settings
+# helper, installed as S97wbn-set: one script,
 # and the name it runs under picks the program (docs/DISTRIBUTION.md §4).
 #
 # - wbn_venc (D40) has no mode and no UART: it runs whenever it is installed,
 #   with --fec-auto when wbn_venc.conf says FEC=auto. The points below about
-#   modes, UARTs and waybeam_hub are for the other two.
+#   modes, UARTs and waybeam_hub are for the other two. wbn_set (D51) is the
+#   same, and needs no conf.
 # - The mode (wbn_mode.conf, MODE=) decides what each one runs: wbnow (RC
 #   from the ground drawn by wbn_rc, no UART), fc (the FC's OSD on UART, RC
 #   off), mixed (RC to UART, wbn_rc draws it with the UART's telemetry), off.
@@ -19,7 +21,8 @@
 #   the one refused.
 # - Restarts the program 2 s after it exits, but never after a death by
 #   signal (an overlay owner that crashed leaves the SigmaStar MMU faulting,
-#   a burst of read faults, and a respawn would crash the same way again) nor
+#   a burst of read faults, and a respawn would crash the same way again;
+#   wbn_set, which owns nothing, is started again) nor
 #   after exit 2 (a usage error: a bad ARGS would only repeat).
 # - Refuses while the program already runs outside its service (a bench run).
 # - Stop sends SIGTERM and waits up to 10 s for the program and its respawn
@@ -34,7 +37,8 @@ case "$(basename "$0")" in
 	*wbn-rc) NAME=wbn_rc OTHER=wbn_osd ;;
 	*wbn-osd) NAME=wbn_osd OTHER=wbn_rc ;;
 	*wbn-venc) NAME=wbn_venc OTHER= ;;
-	*) echo "run as S97wbn-rc, S98wbn-osd or S97wbn-venc"; exit 1 ;;
+	*wbn-set) NAME=wbn_set OTHER= ;;
+	*) echo "run as S97wbn-rc, S98wbn-osd, S97wbn-venc or S97wbn-set"; exit 1 ;;
 esac
 DIR=/etc/waybeam-now
 CONF=$DIR/$NAME.conf
@@ -95,13 +99,14 @@ rc_osd_checks() {
 }
 
 start() {
-	[ -f "$CONF" ] || { echo "$NAME: no $CONF"; return 1; }
+	[ -f "$CONF" ] || [ "$NAME" = wbn_set ] || { echo "$NAME: no $CONF"; return 1; }
 	MSP_UDP=  # wbn_osd only, and absent from a conf installed before it
-	. "$CONF"
+	ARGS=
+	[ ! -f "$CONF" ] || . "$CONF"
 	[ "$NAME" = wbn_osd ] || MSP_UDP=
 	OSD=     # wbn_rc --osd
 	LOCAL=   # wbn_osd --bind 127.0.0.1 --grid 53x20, after ARGS so they win
-	[ "$NAME" = wbn_venc ] || rc_osd_checks || return 1
+	case $NAME in wbn_venc | wbn_set) ;; *) rc_osd_checks || return 1 ;; esac
 	if loop_alive "$NAME"; then
 		# A stop that timed out: the program still has its SIGTERM and will end.
 		[ -f "$STOPFLAG" ] && { echo "$NAME: still stopping (stop failed), not starting"; return 1; }
@@ -119,6 +124,8 @@ start() {
 			keep) ;;
 			*) echo "$NAME: FEC=\"$FEC\" in $CONF is not auto or keep, not starting"; return 1 ;;
 		esac
+	elif [ "$NAME" = wbn_set ]; then
+		set --
 	elif [ "$NAME" = wbn_rc ]; then
 		set --
 		[ -n "$UART" ] && set -- --uart "$UART"
@@ -138,7 +145,7 @@ start() {
 			"$DAEMON" "$@" $ARGS $LOCAL > /dev/null 2>> "$LOG"
 			rc=$?
 			echo "$(date) $NAME exited $rc" >> "$LOG"
-			if [ $rc -gt 128 ] || [ $rc -eq 2 ]; then
+			if { [ $rc -gt 128 ] && [ "$NAME" != wbn_set ]; } || [ $rc -eq 2 ]; then
 				echo "$(date) $NAME: not restarting (signal death or usage error)" >> "$LOG"
 				rm -f "$LOOPPID"
 				break

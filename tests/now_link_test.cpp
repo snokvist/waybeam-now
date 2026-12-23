@@ -95,9 +95,9 @@ int main() {
     now::HealthHttp h;
     std::string err, seen;
     std::mutex seen_mu;  // written on the server thread
-    h.on_post([&](const std::string& t, bool loopback) {
+    h.on_post([&](const std::string& t, bool loopback, bool marked) {
       std::lock_guard<std::mutex> lk(seen_mu);
-      seen = t + (loopback ? " lo" : " other");
+      seen = t + (loopback ? " lo" : " other") + (marked ? " marked" : "");
       return now::HttpReply{"200 OK", "ok\n"};
     });
     uint16_t hp = 0;

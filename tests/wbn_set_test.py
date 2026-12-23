@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""wbn_set with the real settings CGI, against stand-ins for now_link and venc
+(no radio, no camera). Usage: wbn_set_test.py <path to wbn_set>"""
+import http.server
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.parse
+
+PKG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "packaging")
+link = {"power": -48, "trial": None, "jp": "idle", "up": True}  # now_link: its power, and (way back, deadline)
+venc = {"rec": False, "fec": True, "delay": 0}
+asked = []
+fail = 0
+
+
+def check(what, ok):
+    global fail
+    print(("ok   " if ok else "FAIL ") + what, flush=True)
+    fail |= not ok
+
+
+class Now(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def answer(self, body, code=200):
+        self.send_response(code)
+        self.end_headers()
+        self.wfile.write(body.encode())
+
+    def do_GET(self):
+        if link["trial"] and time.time() >= link["trial"][1]:
+            link["power"], link["trial"] = link["trial"][0], None
+        self.answer('{"t":1,"up":true,"jp":"%s","txq":%d%s}' % (link["jp"], link["power"], ',"txt":1' if link["trial"] else ""))
+
+    def do_POST(self):
+        asked.append(self.path)
+        q = dict(urllib.parse.parse_qsl(self.path.partition("?")[2]))
+        if not link["up"]:
+            return self.answer("no\n", 503)
+        was, link["power"] = link["power"], int(q["qdb"])
+        link["trial"] = (link["trial"][0] if link["trial"] else was, time.time() + 2.5) if "trial_s" in q else None
+        self.answer("%d\n" % link["power"])
+
+
+class Venc(Now):
+    def do_GET(self):
+        time.sleep(venc["delay"])
+        if "/record/start" in self.path or "/record/stop" in self.path:
+            venc["rec"] = "start" in self.path
+        if "outgoing.fec=" in self.path:
+            venc["fec"] = self.path.endswith("true")
+        self.answer('{"ok":true,"data":{"active":%s,"field":"outgoing.fec","value":%s}}' % (str(venc["rec"]).lower(), str(venc["fec"]).lower()))
+
+
+def serve(h):
+    s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), h)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    return s.server_address[1]
+
+
+root = tempfile.mkdtemp()
+etc = root + "/etc/waybeam-now"
+for d in (etc, root + "/proc", root + "/dev", root + "/tmp"):
+    os.makedirs(d)
+for c in ("now_link.conf", "wbn_venc.conf"):
+    shutil.copy(PKG + "/" + c, etc)
+open(root + "/proc/mounts", "w").close()
+np, vp = serve(Now), serve(Venc)
+wget = root + "/wget"  # the CGI's requests, to the stand-ins
+with open(wget, "w") as f:
+    f.write("#!/bin/sh\nfor a; do case $a in http://127.0.0.1:8093*) a=http://127.0.0.1:%d${a#http://127.0.0.1:8093} ;; "
+            "http://127.0.0.1/*) a=http://127.0.0.1:%d${a#http://127.0.0.1} ;; esac; set -- \"$@\" \"$a\"; shift; done\nexec wget \"$@\"\n" % (np, vp))
+os.chmod(wget, 0o755)
+tag = "@wbn-set-test-%d" % os.getpid()
+out = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+out.bind("\0" + tag[1:] + "-out")
+
+
+def start():
+    return subprocess.Popen([sys.argv[1], "--in", tag + "-in", "--out", tag + "-out", "--live", "127.0.0.1:%d" % np, "--venc", "127.0.0.1:%d" % vp,
+                             "--cgi", PKG + "/www/cgi-bin/settings", "--etc", etc], env=dict(os.environ, ROOT=root, WGET=wget))
+
+
+last = {}
+
+
+def wait(s=6, **want):
+    """The first report that says all of `want` (None: a name it must not have)."""
+    end = time.time() + s
+    while time.time() < end:
+        out.settimeout(max(0.01, end - time.time()))
+        try:
+            text = out.recv(512).decode()
+        except socket.timeout:
+            break
+        last.clear()
+        last.update(p.split("=") for p in text.split(" "))
+        if all(last.get(k) == (None if v is None else str(v)) for k, v in want.items()):
+            return True
+    print("     last:", last)
+    return False
+
+
+n = 0
+
+
+def ask(text):
+    global n
+    n += 1
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    s.sendto(bytes([n]) + text.encode(), "\0" + tag[1:] + "-in")
+    s.close()
+    return n
+
+
+def conf(name, key):
+    return [x.split("=")[1].strip().strip('"') for x in open(etc + "/" + name) if x.startswith(key + "=")][-1]
+
+
+p = start()
+try:
+    check("says what is set, unasked", wait(txpwr_qdb=-48, txpwr_saved=-48, fec="auto", rec=0, card=0, rec_boot=0, n=None, trial=None))
+    k = ask("txpwr_qdb=-60")
+    check("a lower power: on trial, not saved", wait(n=k, st="trying", trial=-60, txpwr_qdb=-60, txpwr_saved=-48) and conf("now_link.conf", "TXPWR_QDB") == "-48")
+    check("now_link holds the way back", asked[-1] == "/txpwr?qdb=-60&trial_s=20")
+    b = ask("fec=off")
+    check("another setting during it: refused", wait(n=b, st="refused", why="trial", trial=-60))
+    b = ask("txpwr_keep=-50")
+    check("keeping another power than the one on trial: refused", wait(n=b, st="refused", why="no_trial"))
+    check("not kept: gone back, and said for that request", wait(n=k, st="back", trial=None, txpwr_qdb=-48))
+    b = ask("txpwr_keep=-60")
+    check("too late to keep it", wait(n=b, st="refused", why="no_trial") and link["power"] == -48)
+
+    ask("txpwr_qdb=-20")
+    check("a higher power on trial", wait(st="trying", trial=-20))
+    k = ask("txpwr_keep=-20")
+    check("kept: saved", wait(n=k, st="ok", trial=None, txpwr_qdb=-20, txpwr_saved=-20) and conf("now_link.conf", "TXPWR_QDB") == "-20")
+
+    ask("txpwr_qdb=-70")
+    check("on trial, and the helper dies", wait(st="trying"))
+    p.send_signal(signal.SIGKILL)
+    p.wait()
+    time.sleep(2.6)
+    p = start()
+    check("the power went back without it", wait(txpwr_qdb=-20, txpwr_saved=-20, trial=None) and conf("now_link.conf", "TXPWR_QDB") == "-20")
+
+    link["up"] = False
+    k = ask("txpwr_qdb=-30")
+    check("now_link refusing: refused, nothing saved", wait(n=k, st="refused", why="failed") and conf("now_link.conf", "TXPWR_QDB") == "-20")
+    link["up"], link["jp"] = True, "trial"
+    k = ask("txpwr_qdb=-30")
+    check("during a jump: refused", wait(n=k, st="refused", why="moving"))
+    link["jp"] = "idle"
+
+    k = ask("rec=1")
+    check("record with no card: refused, and why", wait(n=k, st="refused", why="no_card", rec=0))
+    os.makedirs(root + "/mnt/sda1")
+    with open(root + "/proc/mounts", "w") as f:
+        f.write("/dev/sda1 /mnt/sda1 vfat rw 0 0\n")
+    k = ask("rec=1")
+    check("record", wait(n=k, st="ok", rec=1, card=1))
+    k = ask("rec=0")
+    check("and stop", wait(n=k, st="ok", rec=0))
+    k = ask("rec_boot=1")
+    check("record from power-on", wait(n=k, st="ok", rec_boot=1) and conf("wbn_venc.conf", "RECORD_BOOT") == "yes")
+    k = ask("fec=off")
+    check("FEC off: venc's own, off", wait(n=k, st="ok", fec="off") and conf("wbn_venc.conf", "FEC") == "keep" and not venc["fec"])
+    k = ask("fec=on")
+    check("FEC on", wait(n=k, st="ok", fec="on") and venc["fec"])
+    k = ask("fec=auto")
+    check("FEC auto", wait(n=k, st="ok", fec="auto") and conf("wbn_venc.conf", "FEC") == "auto")
+
+    before = open(etc + "/now_link.conf").read() + open(etc + "/wbn_venc.conf").read()
+    for bad in ("rec=2", "txpwr_qdb=5", "key=00", "txpwr_qdb=-40&action=key", "x", "", "fec=auto;reboot"):
+        k = ask(bad)
+        if bad:  # one byte alone is no request
+            check("refused: " + repr(bad), wait(n=k, st="refused", why="bad"))
+    check("nothing written", before == open(etc + "/now_link.conf").read() + open(etc + "/wbn_venc.conf").read())
+
+    venc["delay"] = 1.2
+    a, b = ask("rec=1"), ask("rec_boot=0")
+    check("a second request meanwhile: refused", wait(n=b, st="refused", why="busy"))
+    check("the first one still answered", wait(n=a, st="ok", rec_boot=1))
+    venc["delay"] = 0
+    with open(etc + "/now_link.conf", "a") as f:
+        f.write('TXPWR_QDB="-33"\n')
+    check("a conf changed elsewhere is seen", wait(8, txpwr_saved=-33))
+    p.send_signal(signal.SIGTERM)
+    check("SIGTERM: ends with 0", p.wait(3) == 0)
+finally:
+    p.kill()
+    shutil.rmtree(root)
+sys.exit(fail)

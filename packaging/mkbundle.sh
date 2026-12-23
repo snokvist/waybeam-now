@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the install bundle (docs/DISTRIBUTION.md §5):
 #   packaging/mkbundle.sh <bin dir> <out dir> <BUILD_PLATFORM>...
-# <bin dir> holds the stripped now_link, and wbn_rc, wbn_osd and wbn_venc
+# <bin dir> holds the stripped now_link, and wbn_rc, wbn_osd, wbn_venc and wbn_set
 # when the bundle carries them (each with its init script and conf). It writes
 # <out dir>/waybeam-now-<version>-<first platform>.tar, holding
 # install.sh, MANIFEST and files/ at their camera paths. The camera's busybox
@@ -50,6 +50,10 @@ if [ -f "$BIN/wbn_venc" ]; then
 	case "$*" in
 		*ssc33* | *ssc37* | *star6e* | *maruko*) sed -i 's/^FEC="auto"$/FEC="keep"/' "$ROOT/files/etc/waybeam-now/wbn_venc.conf" ;;
 	esac
+fi
+if [ -f "$BIN/wbn_set" ]; then  # no conf
+	install -D -m 0755 "$BIN/wbn_set" "$ROOT/files/usr/bin/wbn_set"
+	install -D -m 0755 "$PKG/wbn-service" "$ROOT/files/etc/init.d/S97wbn-set"
 fi
 # The camera control mode both read (MODE=manual: their confs decide).
 if [ -f "$BIN/wbn_rc" ] || [ -f "$BIN/wbn_osd" ]; then
