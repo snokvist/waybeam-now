@@ -504,8 +504,13 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
     within 1 s, `heard_ago` 40 or less, and the epoch it holds is not this
     run's), `other_key` (D34) or `none`. **A missing key is not `none`:** on
     `/live` it means no receipt in the last second, elsewhere an older
-    `now_link`. `other_ground` on `/live` holds for a second. A ground that
-    restarts can say it about its own last run for about a second.
+    `now_link`. `other_ground` on `/live` holds for 5 s, since a camera that
+    hears two grounds can seem to hear only one for a while (BENCH
+    2026-12-23). A ground that restarts can say it about its own last run
+    for up to 6 s.
+  - **`none` is what the camera hears now, not leave to transmit.** A linked
+    ground in a fade gives it too, so an app never starts transmitting on it
+    without the user.
 - **A view-only ground** (D50) is `--mute` with `--role 1`. It hands nothing to
   the radio: no ACK, receipt, tunnel, control, jump or mode command, whatever
   is given or posted (a jump or mode gets 409). The video arrives blind (D23),
