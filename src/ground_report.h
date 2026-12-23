@@ -83,12 +83,12 @@ class LiveRates {
   std::deque<LiveTotals> w_;
 };
 
-// A view-only ground's `highest` and `unique`. The camera's control for the
-// linked ground shares the video's counter, but it is tagged for that ground
+// A ground's `highest` and `unique` for its reports. The camera's control for
+// another ground (view only, or two that transmit) shares the video's counter, but it is tagged for that ground
 // (D29), so the receiver drops it uncounted (WIRE §7.6) and the next video
 // frame would show a gap that is no loss. Here each such counter is one frame
 // heard. For the report only: untagged, so anyone can forge one.
-class ViewerCount {
+class HeardCount {
  public:
   void on_frame(const Verdict& v, const uint8_t* mpdu, size_t len, const Receiver& r) {
     if (v.peer_restarted) top_ = 0, extra_ = 0;

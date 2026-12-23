@@ -95,7 +95,7 @@ int main() {
     c.epoch = 33, c.ctl_nonce = 7;
     if (!keyed) c.psk.reset();
     Link viewer(c);
-    ViewerCount vc;
+    HeardCount vc;
     uint64_t ms = 1000;
     auto deliver = [&](const std::vector<uint8_t>& f, bool lost = false) {
       pilot.on_frame(f.data(), f.size(), ms);

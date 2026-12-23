@@ -153,14 +153,14 @@ struct Result {
   bool has(const char* s) const { return last.find(s) != std::string::npos; }
 };
 
-// now_link as a ground for `ms`, with control pushed in all the while; the
+// now_link as a ground for `ms`, with control and video pushed in all the while; the
 // camera's receipts stop after `receipts_ms`.
 static Result run(const std::string& dir, std::vector<std::string> extra, int ms, int receipts_ms = 1 << 30) {
   const std::string tag = "now-ground-run-" + std::to_string(getpid());
   const int live = bound(tag + "-live"), stmt = bound(tag + "-stmt");
   std::vector<std::string> a = {"now_link", "--role", "1", "--state", dir, "--psk", dir + "/psk", "--http-port", "0",
                                 "--live-out", "@" + tag + "-live", "--statement-out", "@" + tag + "-stmt",
-                                "--control-in", "@" + tag + "-ctl"};
+                                "--control-in", "@" + tag + "-ctl", "--video-in", "@" + tag + "-vid"};
   a.insert(a.end(), extra.begin(), extra.end());
   std::vector<char*> argv;
   for (std::string& s : a) argv.push_back(s.data());
@@ -169,7 +169,7 @@ static Result run(const std::string& dir, std::vector<std::string> extra, int ms
   std::atomic<bool> stop{false};
   std::thread app([&] {
     socklen_t len;
-    const sockaddr_un ctl = name(tag + "-ctl", &len);
+    const sockaddr_un ctl = name(tag + "-ctl", &len), vid = name(tag + "-vid", &len);  // names of one length
     char b[4096];
     for (int t = 0; t < ms; t += 5) {
       ssize_t n;
@@ -182,6 +182,7 @@ static Result run(const std::string& dir, std::vector<std::string> extra, int ms
         if (now_statement_decode(reinterpret_cast<uint8_t*>(b), size_t(n), &s)) r.stmts++, r.stmt_up += s.link_up;
       }
       (void)!sendto(live, "hello", 5, MSG_DONTWAIT, reinterpret_cast<const sockaddr*>(&ctl), len);
+      (void)!sendto(live, "hello", 5, MSG_DONTWAIT, reinterpret_cast<const sockaddr*>(&vid), len);
       if (t >= receipts_ms) g_receipts = false;
       usleep(5000);
     }
@@ -219,10 +220,11 @@ int main() {
     CHECK(r.has("\"v\":\"degraded\"") && r.has("\"receipt_gap\"") && !r.has("view_only_why"));
   }
   {  // the same ground without --mute sends, and sees the other one while it does
-    const Result r = run(dir, {"--adapter", "0bda:b812", "--range-km", "10"}, 800);
+    const Result r = run(dir, {"--adapter", "0bda:b812", "--range-km", "10"}, 1200);
     CHECK(r.rc == 0 && r.sent > 10 && g_cfg.ack_addr);
     CHECK(g_cfg.aifs_us == 113 && g_cfg.access_asked);
     CHECK(!r.has("\"mute\"") && r.has("\"view_only_why\":\"other_ground\""));
+    CHECK(r.has("\"lost\":0.00"));  // control for the other ground is not lost video here either
   }
   // The range as the radio gets it: the chip's longest, and --aifs over it.
   run(dir, {"--adapter", "0e8d:7612", "--range-km", "20"}, 50);

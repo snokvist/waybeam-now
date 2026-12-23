@@ -377,7 +377,7 @@ struct State {
   OtherGround other_ground;  // view_only_why
   uint64_t sec_rcpt_gap_max_us = 0, sec_rcpt_tx_gap_max_us = 0;
   uint64_t sec_video_wait_max_ms = 0, sec_video_send_max_us = 0;  // queue wait and send() call, video only
-  ViewerCount viewer;  // a view-only ground's loss count
+  HeardCount heard_count;  // a ground's loss count
   explicit State(const LinkConfig& c) : link(c) {}
 };
 
@@ -964,12 +964,14 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     hs.txr_airings = rc.txr_airings;
     hs.txr_retry_drops = rc.txr_retry_drops;
     hs.txr_expired = rc.txr_expired;
-    hs.expired_video = qs.expired[1];
-    hs.overflow_video = qs.overflow[1];
-    hs.video_in = qs.queued[1];
+    if (!o.view_only()) {  // what is fed to a view-only ground is dropped by design
+      hs.expired_video = qs.expired[1];
+      hs.overflow_video = qs.overflow[1];
+      hs.video_in = qs.queued[1];
+    }
     hs.drains = st.in_drains.load(std::memory_order_relaxed);
-    hs.rx_highest = o.view_only() ? st.viewer.highest(l.receiver()) : l.receiver().highest();
-    hs.rx_unique = o.view_only() ? st.viewer.unique(l.receiver()) : l.receiver().unique();
+    hs.rx_highest = o.role == 1 ? st.heard_count.highest(l.receiver()) : l.receiver().highest();
+    hs.rx_unique = o.role == 1 ? st.heard_count.unique(l.receiver()) : l.receiver().unique();
     hs.rcpt_n = st.rcpt_heard;
     hs.rx_video = st.rx_delivered[1];
     hs.rssi_sum = st.rssi_sum;
@@ -1329,7 +1331,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         std::lock_guard<std::mutex> lk(st.mu);
         const Link::Rx r = st.link.on_frame(fr.mpdu.data(), fr.mpdu.size(), fr.t_us / 1000, !from_ear);
         v = r.v;
-        if (o.view_only()) st.viewer.on_frame(v, fr.mpdu.data(), fr.mpdu.size(), st.link.receiver());
+        if (o.role == 1) st.heard_count.on_frame(v, fr.mpdu.data(), fr.mpdu.size(), st.link.receiver());
         acker_top = st.link.receiver().acker_top();
         const Judgement& j = r.j;
         if (v.heard() && !from_ear) {  // the link's adapter: heard and RSSI are the ACKer's
