@@ -3004,7 +3004,7 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 
 - **Setup:** 18bb57e on both ends, installed; auto with no limit, marks −45/−40; the Deck at 0 qdB; channel 140, AUTO 50. Two laps to link loss and back, 214 s. The two laps at fixed full power were not walked.
 - **Auto went to full at 75 and 139 s,** 8 s before the first losses of note. The path did it: the camera, hearing the Deck at a fixed power, went from −32 to −64 dBm in 3 to 4 s, and from −34 to −64. Auto has about 12 dB on this camera.
-- **Beside the camera** it jumped up at mean readings of −33 to −41 dBm, by up to 40 qdB. Single weak readings are the likely cause, not proven: the service keeps no log of them.
+- **Beside the camera** it jumped up at mean readings of −33 to −41 dBm, by up to 40 qdB. A short dip counted twice is the likely cause (the next entry); not proven, the service keeps no log of the readings.
 - **What ran out first, both ends at full power:** the video, both laps. Its loss passed 1 % at −72 to −75 dBm at the Deck with the replies still on time (at most 28 ms apart at the camera); they faltered 1 to 4 s later, the camera hearing the Deck at −82 to −86.
 - **Replayed** with one path and 12.4 dB per 52 qdB: at full 49 % of the time with −45, 40 % with −55, 35 % with −60 (56 % in fact).
 - **Raw logs:** `bench/logs/2026-12-23-auto-walk/`; the two ends' clocks are matched to within a few seconds, by the link coming up.
@@ -3013,7 +3013,7 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 
 ### 2026-12-23 auto TX power, auto against full power, a lap each (CV610 .142 RTL8733BU → Steam Deck, T3U Plus 2357:012d)
 
-- **Setup:** ac2a8b2 on the camera (marks −60/−55), 18bb57e on the Deck at 0 qdB; channel 140, AUTO 50; one run, out to link loss and back: auto in seconds 20 to 104, then full power (kept, auto off) in 158 to 228.
+- **Setup:** ac2a8b2 on the camera (marks −60/−55), 18bb57e on the Deck at 0 qdB; channel 140, AUTO 50; one run, out to link loss and back: auto in seconds 20 to 104, then full power (kept, auto off) in 155 to 228.
 - **Auto below full power,** 33 whole seconds, mean −38 qdB, the weakest second at −54 dBm: 0 of 26 405 video frames lost.
 - **By the Deck's RSSI, auto / full:**
   - −55 dBm and stronger: 0 of 38 413 / 2 of 23 444 lost.
@@ -3024,6 +3024,6 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Raw logs:** `bench/logs/2026-12-23-auto-walk2/`; clocks matched to about a second.
 - **Counterpart:**
   - One lap each, so no spread to judge against. The whole laps: auto lost 12 405 of 67 468 (84 blocks failed), full 13 114 of 58 870 (131), nearly all under −72 dBm at full power.
-  - One jump not explained: −52 to −12 within 0.25 s at 17:24:36, when the Deck's readings averaged −46 before and −31 in that second and the camera heard the Deck unchanged. Nothing was lost.
+  - Two jumps beyond need, nothing lost: −52 to −12 within 0.25 s at 17:24:36, the Deck's seconds at −46 before and −31 in it, and −52 to 0 at 17:25:48, as the lap ended. Both by the weak-reading branch (a step down 1 s later). Likely one short dip counted twice: readings from before a step up came after it and were made up for again. Shown in simulation, where a dip to −64 dBm gives these 40 qdB; not on the air, as the service logs no readings. Fixed after this run.
   - Not covered: flight, interference, another camera or ground chip.
 - **Verdict:** auto did no worse than full power where it was turned down. The §9 kill line asks for two fixed runs to compare; there is one.

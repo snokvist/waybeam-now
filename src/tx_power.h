@@ -46,7 +46,7 @@ class TxPower {
   static constexpr int kWeakDbm = -60, kStrongDbm = -55, kStepQdb = 4;
   static constexpr int kFloorQdb = -52;  // below it an RTL8733BU gets no reliably weaker
   static constexpr uint32_t kFewLost = 3;  // so one lost frame now and then is no reason
-  static constexpr uint64_t kSilentMs = 500, kDownMs = 1000, kCalmMs = 10000, kCountMs = 1000;  // kCalmMs: no step down this long after the limit
+  static constexpr uint64_t kSilentMs = 500, kDownMs = 1000, kCalmMs = 10000, kCountMs = 1000, kSettleMs = 300;  // kCalmMs: no step down this long after the limit
 
   TxPower(std::optional<int> set, std::optional<int> max) : set_(set), max_(max) {}
 
@@ -74,7 +74,7 @@ class TxPower {
   }
 
  private:
-  // Over 1 % lost, at once; over 6 % retried (the auto rate's clean window, D46), which
+  // Over 1 % lost of the frames so far in a kCountMs, at once; over 6 % retried (the auto rate's clean window, D46), which
   // is common in a few frames, only over the whole of kCountMs.
   bool bad(const PowerHeard& h, uint64_t now) {
     delivered_ += h.delivered, lost_ += h.lost, retried_ += h.retried;
@@ -90,15 +90,19 @@ class TxPower {
     if (set_ || trial_ || now >= silent_at_ || worse) {
       auto_ = top, down_at_ = now + kCalmMs;
     } else if (h.dbm && h.dbm < kWeakDbm) {
-      auto_ = std::min(top, auto_ + 4 * (kWeakDbm - h.dbm) + kStepQdb), down_at_ = std::max(down_at_, now + kDownMs);  // never cuts the calm short
+      // Readings from before a step up still come after it: until kSettleMs, what is missing counts from where it began.
+      if (now >= up_at_) from_ = auto_, up_at_ = now + kSettleMs;
+      auto_ = std::min(top, std::max(auto_, from_ + 4 * (kWeakDbm - h.dbm) + kStepQdb));
+      down_at_ = std::max(down_at_, now + kDownMs);  // never cuts the calm short
     } else if (h.dbm && h.dbm > kStrongDbm && now >= down_at_) {
       auto_ = std::min(top, std::max(kFloorQdb, auto_ - kStepQdb)), down_at_ = now + kDownMs;
     }
   }
 
   std::optional<int> set_, max_, trial_;  // set_ none: auto
+  int from_ = 0;  // auto_ before its last step up
   int auto_ = 0;  // auto's power; the limit while another one is on
-  uint64_t trial_until_ = 0, silent_at_ = 0, down_at_ = 0, count_until_ = 0;
+  uint64_t trial_until_ = 0, silent_at_ = 0, down_at_ = 0, count_until_ = 0, up_at_ = 0;
   uint32_t delivered_ = 0, lost_ = 0, retried_ = 0;  // since count_until_ - kCountMs
 };
 

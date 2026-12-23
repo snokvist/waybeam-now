@@ -223,6 +223,7 @@ try:
     wait(st="trying")
     k = ask("txpwr_qdb=auto")  # during a trial too: the way out of one too low
     check("auto: saved, no trial", wait(n=k, st="ok", txpwr_saved=None, txpwr_auto=1, txpwr_max=-20, trial=None) and conf("now_link.conf", "TXPWR_QDB") == "auto")
+    check("...and the trial it ended says nothing after it", not wait(3, st="back"))
     ask("txpwr_qdb=-20")
     wait(st="trying")
     ask("txpwr_keep=-20")

@@ -232,8 +232,9 @@ int main(int argc, char** argv) {
           answer(C.req, "trying", "");
         } else {
           done = C.req;
+          if (C.kind == kSetKeep) S.txpwr_auto = 0;  // at once: the conf is read again later
         }
-        if (C.kind == kSetKeep && S.trial == kSetUnknown) trial_req = 0;  // over either way: the keep's answer stands
+        if (C.kind != kSetTry && S.trial == kSetUnknown) trial_req = 0;  // over: a keep's answer, or auto's, stands
         refresh = !ok || C.kind != kSetTry || S.rec_boot == kSetUnknown;  // a trial saves nothing, but a failed GET is still owed
         seen = outside();  // our own write
         next = wbn_now_us() + kSoonUs;

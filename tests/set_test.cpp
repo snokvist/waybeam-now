@@ -97,11 +97,31 @@ int main() {
     int q = -12, hi = -99;
     for (int k = 0; k < 1200; k++) {
       PowerHeard h;
-      h.dbm = -30, h.delivered = 22, h.lost = k % 67 == 66, h.retried = k % 3 == 0;
+      h.dbm = -30, h.delivered = 22, h.lost = k % 67 == 66, h.retried = k % 3 ? 0 : 2;  // 3 % retried, 9 % of that look
       q = p.want(false, h, uint64_t(k) * 50);
       if (k > 400) hi = std::max(hi, q);
     }
     CHECK(q == TxPower::kFloorQdb && hi < -12);
+  }
+  for (const int look : {50, 125, 200, 250}) {  // through add(), a reading each 25 ms: a fade is made up for once
+    TxPower p(none, none);
+    PowerHeard h;
+    int q = 0, ups = 0;
+    for (int t = 0; t < 45000; t += 25) {
+      h.add(int((t < 40000 ? -30 : -43) + 0.24 * q - (t < 40000 ? 0 : 7.6)));
+      if (t % look) continue;
+      const int was = q;
+      q = p.want(false, h.take(), uint64_t(t));
+      ups += q > was;
+      if (t >= 40000) CHECK(q <= -32);
+    }
+    CHECK(ups == 1);
+  }
+  {  // manual to auto: from the limit, and calm first
+    TxPower p(none, -8);
+    for (uint64_t t = 0; t < 30000; t += 200) p.want(false, at(-30), t);
+    p.set(-40), p.want(false, at(-30), 30000), p.set(none);
+    CHECK(p.want(false, at(-30), 30200) == -8 && p.want(false, at(-30), 39000) == -8);
   }
   CHECK(TxPower(8, none).want(false, quiet, 0) == 8);  // a flag above the chip's default is not touched without a limit
   {  // back from silence with one weak reading first: still calm for 10 s (seen on a camera, 2026-12-23)

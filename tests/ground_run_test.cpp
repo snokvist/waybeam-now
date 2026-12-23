@@ -35,6 +35,7 @@ using namespace now;
 
 static std::atomic<int> g_sent{0};         // frames handed to the radio
 static std::atomic<int> g_says{0}, g_said{0};  // heard_dbm: the played ground's, and now_link's as the played camera got it
+static std::atomic<bool> g_retry{false};        // the camera's frames come with the Retry bit
 static std::atomic<int> g_drop{0};               // every so many of the camera's frames is lost; 0: none
 static std::atomic<bool> g_receipts{true};  // the camera's receipts
 static std::atomic<bool> g_alone{false};    // no other ground: the camera hears now_link instead
@@ -94,6 +95,8 @@ struct Adapter::Impl {
         heard.swap(sent);
       }
       static int nth = 0;
+      if (g_retry)
+        for (auto& g : heard) g[1] |= 0x08;
       for (const auto& g : heard)
         if (const int d = g_drop; !d || ++nth % d) note(ground.on_frame(g.data(), g.size(), ms).v);
       if (n % 13 == 0 && g_receipts) put(ground.receipt_frame(int8_t(g_says)));
@@ -430,7 +433,9 @@ static void camera_run(const char* dir, const std::string& psk) {
   sa.sin_family = AF_INET;
   socklen_t sl = sizeof sa;
   CHECK(!bind(taken, reinterpret_cast<const sockaddr*>(&sa), sl) && !listen(taken, 1) && !getsockname(taken, reinterpret_cast<sockaddr*>(&sa), &sl));
-  for (const uint16_t p : {ntohs(sa.sin_port), uint16_t(0)}) {
+  int turn = 0;
+  for (const uint16_t p : {ntohs(sa.sin_port), uint16_t(0), uint16_t(0)}) {
+    turn++;
     std::vector<std::string> b = {"now_link", "--role", "0", "--state", dir, "--psk", psk, "--adapter", "0bda:f72b", "--link-id", "5743",
                                   "--txpwr-qdb", "auto", "--txpwr-max-qdb", "-10", "--http-port", std::to_string(p), "--video-in", "@" + stmt_name + "-v"};
     std::vector<char*> bv;
@@ -447,10 +452,12 @@ static void camera_run(const char* dir, const std::string& psk) {
     });
     {
       CHECK(!wait_for(8000, [&] { return g_power != -10; }) && wait_for(6000, [&] { return g_power <= -18; }));
-      p ? void(g_receipts = false) : void(g_drop = 20);  // silence; 5 % lost
-      CHECK(wait_for(1500, [&] { return g_power == -10; }));
+      if (turn == 1) g_receipts = false;  // silence
+      if (turn == 2) g_drop = 20;  // 5 % lost
+      if (turn == 3) g_retry = true;
+      CHECK(wait_for(2500, [&] { return g_power == -10; }));
     }
-    fed = true, feed.join(), g_drop = 0;
+    fed = true, feed.join(), g_drop = 0, g_retry = false;
     stop = true;
     again.join();
     CHECK(rc == 0);

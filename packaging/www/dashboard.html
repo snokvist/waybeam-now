@@ -312,7 +312,7 @@ function renderTx() {
   $("txmax").replaceChildren(...[null, ...TXP.map(txQdb), ...(max != null && !at(max) ? [max] : [])]
     .map(v => new Option(v == null ? "none" : name(v), v ?? "none", false, v === lim)));
   $("txmax").disabled = !has;
-  $("txmaxapply").disabled = !has || lim === max;
+  $("txmaxapply").disabled = !has || txmChosen === undefined;
   $("txmaxnote").textContent = !has ? "" : `now ${max == null ? "none" : name(max)}`;
   $("txp").replaceChildren(...(has ? ["auto"] : []).concat(TXP.map(txQdb)).map(v => {
     const b = document.createElement("button");

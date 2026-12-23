@@ -278,6 +278,7 @@ void reply(int c, const char* status, const char* type, const std::string& body)
 }  // namespace
 
 bool HealthHttp::start(uint16_t port, bool local, std::string* err) {
+  stop(), stop_ = false;  // again, after one that could not bind
   const bool ok = !port || listen(port, local, err);
   th_ = std::thread([this] { serve(); });  // without a listener poll() below only waits
   return ok;
