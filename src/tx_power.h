@@ -2,7 +2,7 @@
 // The TX power an end should have now, without the radio. want() is the one
 // place that decides; whoever has the radio applies it. Two modes:
 // - Manual: the power somebody set, whatever the link does.
-// - Auto (D52, draft; a camera's), like an automatic gain: from what the
+// - Auto (D52; a camera's), like an automatic gain: from what the
 //   ground says in its receipts, fast up and slow down.
 //     no word from it for kSilentMs, or frames lost or often retried: the limit, at once
 //     heard under kWeakDbm: up by what is missing, at once

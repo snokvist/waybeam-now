@@ -69,7 +69,7 @@ is AUTO 50. A camera with no stored mode starts in mode 3. A build before
 this ignores a MODE of 4, and a ground of one sends at mode 0's rates to an
 AUTO 60 camera (section 3): receipts at MCS2, so ship both ends together.
 
-Same version, 2026-12-23 (D52, a draft until the operator rules on it): a
+Same version, 2026-12-23 (D52): a
 ground's RECEIPT says how strongly it hears the camera, `heard_dbm`, in the
 link header's flags byte (section 5), which earlier builds send as 0 and
 ignore. A camera in auto TX power with an earlier ground stays at its limit.
@@ -236,7 +236,7 @@ header. On the air it is 64 bytes with the FCS.
 | 20 | 1 | heard_ago | receipt intervals since this end last heard the peer. 0 = within the current interval; saturates at 255; 255 whenever no peer epoch is held, and until the ACKing adapter first hears the peer (a receive-only ear alone never counts, ARCHITECTURE D35) |
 | 21 | 3 | key_check | D34: 0 if this end holds no PSK; otherwise the low 24 bits of SipHash-2-4 under the PSK over `ctl_nonce` alone (4 bytes, LE), and 1 where those are 0. No control tag's message is 4 bytes long. A receiver holding a PSK compares it with its own computation over the same nonce: equal is the same key, different is another key, 0 is a sender that does not say |
 
-- **`heard_dbm`** (D52, draft, 2026-12-23) is not in the payload but in the
+- **`heard_dbm`** (D52, 2026-12-23) is not in the payload but in the
   link header's `flags`, which earlier builds send as 0 and ignore: how
   strongly a ground's ACKing adapter heard the peer's frames since its last
   receipt, the mean RSSI in dBm, negated: 1 to 127. 0 is "not said": nothing

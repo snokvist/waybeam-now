@@ -2984,7 +2984,7 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Counterpart:** the same setting differed by 1 to 6 dB between the passes. 0 of 65 431 video frames lost in 81 s, near field only.
 - **Raw logs:** `bench/logs/2026-12-23-txpwr-floor/`.
 
-### 2026-12-23 auto TX power (D52, draft): the first run on a camera (CV610 .142 RTL8733BU → RTL8812BU)
+### 2026-12-23 auto TX power (D52): the first run on a camera (CV610 .142 RTL8733BU → RTL8812BU)
 
 - **Setup:** 1ae3863 on both ends, then the camera with the fix below; from `/tmp`, the installed service and its settings put back after. Live venc video in AUTO 50, channel 140, near field, the ground at −127 qdB. One run of each step.
 - **Fixed powers, 12 s each:** −52, −30, −12, −6, 0 qdB heard at −45.9, −39.7, −36.1, −34.5, −33.5 dBm; about 9 600 frames and none lost at each; rung 5 throughout. Full power did not overload this ground at this distance.

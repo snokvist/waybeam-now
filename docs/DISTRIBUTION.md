@@ -440,7 +440,7 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     (10·log10(p/100) dB in quarter dB; 100 % is 0), and applied live through
     `now_link`'s `POST /txpwr` on 127.0.0.1 (D43); only a `now_link` older
     than that is restarted instead, 2 s later. A hand-set value that is no
-    step shows in dB. **Auto** (`TXPWR_QDB="auto"`, D52, draft) turns it down
+    step shows in dB. **Auto** (`TXPWR_QDB="auto"`, D52) turns it down
     while the ground hears the camera well and up to the limit
     (`TXPWR_MAX_QDB`, set on this page only) when it does not. Both ends need
     D52: an older ground does not say how well it hears, and auto then stays
