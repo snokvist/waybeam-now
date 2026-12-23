@@ -461,16 +461,20 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
     ground's MODE command changes the mode.
 - **What an app may offer** is `now_link --capabilities` (in-process:
   `now_link_capabilities()`): one JSON object, printed without a radio, so a
-  ground app keeps no copy that can drift. `channels` and `modes` are
+  ground app keeps no copy that can drift. `features` names what this build
+  has, so an app need not guess from a missing key. `channels` and `modes` are
   `/scan`'s `chs` and `caps`; `rungs_kbps` is auto's rungs (D46), lowest
   first; `adapters` lists the USB ids a picker shows, each with its model,
   its longest `--aifs` and range (0: it refuses both, D47), `fast_ack` (D48)
   and `ground_only` (D10). The list is no gate: `now_link` opens any
-  `VID:PID` and refuses a flag by what devourer says of the chip. Keys are
+  `VID:PID` and refuses a flag by what devourer says of the chip, which is
+  not always the one the id suggests (an RTL8812EU may carry `0bda:8812`). Keys are
   only added. A `now_link` without the flag exits 64.
 - **The ground's range** (D47) is `--range-km N`, 0 to 20: `now_link` sets
   `--aifs` to 43 and 7 more for each km, and stops an MT7612U at 151. It is
-  refused where `--aifs` is, and `--aifs` wins when both are given. For an
+  refused where `--aifs` is (an app offers it only where the adapter's
+  `range_km_max` is over 0), and `--aifs` wins when both are given. With
+  `--mute` it is ignored. For an
   adapter given as `fd:N` the id is not known, and devourer holds the
   MT7612U at 151 itself (the `up` line then shows the value asked for).
 - **The mode** (D39, D44, D46; the command is WIRE §4) is `POST /mode?kbps=8000|12000|4000|auto|auto60`
@@ -491,16 +495,16 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
     sent, `fec_pct` (recovered, of the source datagrams) and `rssi_dbm`.
     `per_s.now` is the same over the newest interval of at least 40 ms. It
     is absent for the first 0.5 s, and a figure with nothing to go on is
-    absent, never 0. Frames missed during a scan or a jump count as lost, as
-    in the verdict (whose reasons say `scan` or `jump`). A camera's `/live`
-    has no `per_s`.
-  - `view_only` on `/live` and on a `/scan` hit says why this ground should
-    not transmit to that camera: `other_ground` (it heard a ground within
-    1 s, `heard_ago` 40 or less) or `other_key` (D34). No key: no reason
-    known. On `/live` it needs a receipt from the last second. A ground that
-    transmits on the camera's link id takes the ground heard to be itself, so
-    it never says `other_ground` there, and a ground restarted with `--mute`
-    can say it for up to a second about its own last frames.
+    absent, never 0. `received` counts parity too. Loss shows when the next
+    frame is heard: during an outage `lost` is absent, and the outage, a scan
+    or a jump is booked at its end. A camera's `/live` has no `per_s`.
+  - `view_only_why` on `/live` and on a `/scan` hit says why this ground
+    should not transmit to that camera: `other_ground` (the camera heard one
+    within 1 s, `heard_ago` 40 or less, and the epoch it holds is not this
+    run's), `other_key` (D34) or `none`. **A missing key is not `none`:** on
+    `/live` it means no receipt in the last second, elsewhere an older
+    `now_link`. `other_ground` on `/live` holds for a second. A ground that
+    restarts can say it about its own last run for about a second.
 - **A view-only ground** is `--mute` with `--role 1`. It hands nothing to
   the radio: no ACK, receipt, tunnel, control, jump or mode command, whatever
   is given or posted (a jump or mode gets 409). The video arrives blind (D23),

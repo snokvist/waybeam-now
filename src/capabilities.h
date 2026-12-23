@@ -7,6 +7,8 @@
 // The adapter table is a list of USB ids for a picker, not a gate: now_link
 // opens any VID:PID, and what a chip really applies is decided from
 // devourer's AdapterCaps when it opens (src/radio.cpp). Keep the two alike.
+// A USB id is not always one chip: devourer has met an RTL8812EU with the
+// RTL8812AU's 0bda:8812. The `up` line's chip is the one that counts.
 #pragma once
 #include <algorithm>
 #include <cstdint>
@@ -64,9 +66,15 @@ inline std::string modes_json() {
   return s + "]";
 }
 
+// What this build has that an app cannot see otherwise, by name. Add one with
+// each flag or /live key that an app must not assume.
+inline constexpr const char* kFeatures[] = {"range_km", "per_s", "view_only_why"};
+
 // One JSON object. Keys are only ever added; an app ignores those it does not know.
 inline std::string capabilities_json() {
-  std::string s = "{\"channels\":" + channels_json() + ",\"modes\":" + modes_json() + ",\"rungs_kbps\":[";
+  std::string s = "{\"features\":[";
+  for (const char* f : kFeatures) s += std::string(f == kFeatures[0] ? "" : ",") + "\"" + f + "\"";
+  s += "],\"channels\":" + channels_json() + ",\"modes\":" + modes_json() + ",\"rungs_kbps\":[";
   for (int k = 0; k < NOW_RUNGS; k++) s += (k ? "," : "") + std::to_string(now_rungs[k].cap_kbps);
   s += "],\"range_km_max\":" + std::to_string(kRangeKmMax) + ",\"adapters\":[";
   bool first = true;

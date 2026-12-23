@@ -337,6 +337,7 @@ struct ScanHit {
   uint8_t heard_ago = 255;  // the camera's receipt: 255 = no ground (§5)
   uint32_t nonce = 0;       // its control nonce: 0 = it holds no key (D29)
   uint32_t key_check = 0;   // D34: whose key, with key_match()
+  uint32_t peer_epoch = 0;  // the ground it holds, by that ground's epoch (§5)
 };
 
 // A camera's (role 0) RECEIPT on any link: this version, group-addressed
@@ -350,7 +351,7 @@ inline std::optional<ScanHit> scan_hit(const uint8_t* d, size_t len) {
   if (f->addr1 != group_addr(id) || f->addr2 != node_addr(id, 0)) return std::nullopt;
   const auto r = decode_receipt(f->payload, f->payload_len);
   if (!r) return std::nullopt;
-  return ScanHit{id, r->heard_ago, r->ctl_nonce, r->key_check};
+  return ScanHit{id, r->heard_ago, r->ctl_nonce, r->key_check, r->peer_epoch};
 }
 
 }  // namespace now

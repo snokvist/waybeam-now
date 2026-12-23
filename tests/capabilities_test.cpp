@@ -20,7 +20,7 @@ int main() {
 
   const std::string j = capabilities_json();
   auto has = [&](const char* s) { return j.find(s) != std::string::npos; };
-  CHECK(has("{\"channels\":[36,40,") && has(",161,165],"));  // 165 is the last
+  CHECK(has("{\"features\":[\"range_km\"") && has("],\"channels\":[36,40,") && has(",161,165],"));  // 165 is the last
   CHECK(has("\"modes\":[8000,12000,4000,\"auto\",\"auto60\"],"));
   CHECK(has("\"rungs_kbps\":[4000,6000,8000,12000,18000],\"range_km_max\":20,"));
   CHECK(has("{\"vidpid\":\"2357:0138\",\"model\":\"RTL8812BU\",\"chip\":\"RTL8822B\",\"name\":\"TP-Link Archer T3U Plus\","
