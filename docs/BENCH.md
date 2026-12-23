@@ -2938,6 +2938,6 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Counterpart:**
   - **One chip, no camera board, no second ground on air.** devourer notes that an RTL8733BU and an MT7612U answer frames to their own factory address with nothing armed; not tested here.
   - Trial 4's remaining loss is taken to be real: 91 % of the reported frames expired in the camera's chip there and none in trial 5.
-  - The muted ground still said `degraded` in 2 of 16 seconds outside the scan in trial 6 (`rx_lost`, over 1 %): blind video is sent once, so near the 1 % line the verdict moves.
+  - The muted ground still said `degraded` in 2 of 15 seconds outside the scan in trial 6 (`rx_lost`, over 1 %): blind video is sent once, so near the 1 % line the verdict moves.
   - Silence was counted by the camera's receiver. Nothing listened for energy that is not a frame.
 - **Verdict:** a muted RTL8812BU ground sends no frame the camera can hear, and before this change it did. Still open: a real second ground, and the other chips.
