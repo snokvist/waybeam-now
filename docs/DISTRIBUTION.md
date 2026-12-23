@@ -176,14 +176,17 @@ so they need only libc and libdl. Strip them as now_link.
 The same build directories again, C only and libc only: `--target wbn_venc`.
 - **Size:** 13.7 KB stripped (CV610, musl, 2026-11-27).
 
+### wbn_set
+The same again: `--target wbn_set`. It needs no conf (D51).
+
 ### The bundles
 ```
 packaging/mkbundle.sh <bin dir> <out dir> <BUILD_PLATFORM>...
 packaging/mkbundle.sh bin-ssc338q out ssc338q_lean
 packaging/mkbundle.sh bin-cv610 out hi3516cv6xx_lean
 ```
-- `<bin dir>` holds the stripped `now_link`, and `wbn_rc`, `wbn_osd` and
-  `wbn_venc` when the bundle should carry them; each comes with its init
+- `<bin dir>` holds the stripped `now_link`, and `wbn_rc`, `wbn_osd`,
+  `wbn_venc` and `wbn_set` when the bundle should carry them; each comes with its init
   script and conf.
 - Each command writes `waybeam-now-<git describe>-<first platform>.tar`.
 
@@ -306,7 +309,7 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
 - **`S96waybeam-now`** does the following before now_link starts:
   - loads `tun`, which is a module on CV610;
   - refuses to start while `waybeam_hub` runs;
-  - restarts now_link 2 s after it exits;
+  - restarts now_link 2 s after it exits, on the TX power saved by then;
   - logs only warnings, to `/tmp/now_link.log` (capped).
 - **Link id and channel** live in `/etc/waybeam-now/state` (D30).
 - **The camera control mode** (`/etc/waybeam-now/wbn_mode.conf`, `MODE=`
@@ -504,6 +507,9 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     `wbn_venc.conf` (`auto` or `keep`; `yes` or `no`), `state/cap` (8000,
     12000, 4000, auto or auto60) and the key file are written. Recording itself is venc's API on
     127.0.0.1.
+- **Settings from the ground** (`S97wbn-set`, ARCHITECTURE §14): `wbn_set`
+  runs in every mode and applies them through the same CGI, from 127.0.0.1's
+  own origin. Without it a ground sees no `set` in `/live`.
 - **Before a bench run by hand,** stop the service
   (`/etc/init.d/S96waybeam-now stop`), and pass the run its own `--state`
   directory in `/tmp`.
@@ -572,6 +578,8 @@ the key.
      first (`: > f` frees blocks when `rm` of a running binary cannot);
   5. never overwrite an operator config or the key.
 
+  Going back to a version without `wbn_set`: run the newer bundle's `--remove`
+  first, or it stays (harmless).
   `install.sh --remove` deletes what MANIFEST lists and leaves the configs,
   the key and the state directory. `ROOT=<dir>` installs under a directory on
   the host, as a test.

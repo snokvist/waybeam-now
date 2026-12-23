@@ -96,6 +96,10 @@ target_link_libraries(wbn_rc PRIVATE wbn_crsf wbn_sys)
 add_executable(wbn_venc src/venc/wbn_venc.c)
 target_include_directories(wbn_venc PRIVATE include)  # now/statement.h
 target_link_libraries(wbn_venc PRIVATE wbn_sys)
+# The camera's settings helper (D51): SETs from the ground, applied by the settings CGI.
+add_executable(wbn_set src/set/wbn_set.c)
+target_include_directories(wbn_set PRIVATE include)  # now/settings.h
+target_link_libraries(wbn_set PRIVATE wbn_sys)
 add_library(wbn_osd_core STATIC src/osd/msp_dp.c src/osd/osd_render.c)
 target_include_directories(wbn_osd_core PUBLIC src/osd)
 # The font sheet's PNG decoder, decode-only (third_party/README.md).
@@ -145,7 +149,8 @@ add_executable(ground_run_test tests/ground_run_test.cpp)
 target_link_libraries(ground_run_test PRIVATE now_link_lib)
 target_link_options(ground_run_test PRIVATE -Wl,--allow-multiple-definition)
 add_test(NAME ground_run COMMAND ground_run_test)
-set_tests_properties(ground_run PROPERTIES LABELS now)
+add_test(NAME camera_run COMMAND ground_run_test camera)
+set_tests_properties(ground_run camera_run PROPERTIES LABELS now)
 # The state directory (D30/D31): headless, files in a temporary directory.
 add_executable(state_test tests/state_test.cpp src/state.cpp)
 target_link_libraries(state_test PRIVATE now_core)  # state.cpp: the modes (now/link.h)
@@ -218,6 +223,16 @@ add_test(NAME settings_cgi COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/settings
 add_test(NAME service_modes COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/service_modes_test.sh)
 set_tests_properties(service_modes PROPERTIES LABELS now RESOURCE_LOCK venc_process)
 set_tests_properties(settings_cgi PROPERTIES LABELS now)
+# Camera settings over the link (D51): the text, the power trial and wbn_set's rule, then
+# wbn_set against stand-ins for now_link and venc, with the real settings CGI.
+add_executable(set_test tests/set_test.cpp)
+target_include_directories(set_test PRIVATE src src/set)
+add_test(NAME set COMMAND set_test)
+set_tests_properties(set PROPERTIES LABELS now)
+if(Python3_Interpreter_FOUND)
+  add_test(NAME wbn_set COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/wbn_set_test.py $<TARGET_FILE:wbn_set>)
+  set_tests_properties(wbn_set PROPERTIES LABELS now)
+endif()
 add_test(NAME bundle COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/bundle_test.sh)
 set_tests_properties(bundle PROPERTIES LABELS now)
 find_program(BUSYBOX busybox)  # the camera's shell runs install.sh

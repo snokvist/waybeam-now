@@ -86,7 +86,7 @@ cat > "$FW" << EOF
 echo "\$*" >> "$R/wget.log"
 [ -f "$R/wget.fail" ] && exit 1
 case "\$*" in
-*/api/v1/record/*) echo '{"ok":true,"data":{}}' ;;
+*/api/v1/record/* | */api/v1/live/set*) echo '{"ok":true,"data":{}}' ;;
 *qdb=-60*) echo 0 ;; *txpwr*) echo -40 ;; *) echo from the next frame ;;
 esac
 EOF
@@ -106,6 +106,26 @@ rm -f "$R/wget.fail"
 r=$(post 'action=txpwr&qdb=-60')
 check "a chip that takes less than asked (0: no runtime control) is said so" 'okis "$r" True && printf %s "$r" | grep -q "took 0 qdB of the -60"'
 post 'action=txpwr&qdb=-40' > /dev/null
+
+# D51, wbn_set's: a trial is live only; flight=1 is live, then saved. Neither ever restarts the link.
+: > "$R/wget.log"
+r=$(post 'action=txpwr&qdb=-41&trial_s=20')
+check "trial: now_link told, nothing saved" 'okis "$r" True && grep -q "txpwr?qdb=-41&trial_s=20" "$R/wget.log" && grep -qx "TXPWR_QDB=\"-40\"" "$N"'
+r=$(post 'action=txpwr&qdb=-60&trial_s=20')
+check "trial on a chip with no runtime control: refused" 'okis "$r" False && grep -qx "TXPWR_QDB=\"-40\"" "$N"'
+r=$(post 'action=txpwr&qdb=-41&flight=1')
+check "flight: live and saved" 'okis "$r" True && grep -qx "TXPWR_QDB=\"-41\"" "$N"'
+: > "$R/wget.fail"
+r=$(post 'action=txpwr&qdb=-42&trial_s=20'); r2=$(post 'action=txpwr&qdb=-42&flight=1')
+check "now_link not answering: both refused, nothing saved" 'okis "$r" False && okis "$r2" False && grep -qx "TXPWR_QDB=\"-41\"" "$N"'
+rm "$R/wget.fail"
+for s in 0 61 x -1 020; do r=$(post "action=txpwr&qdb=-42&trial_s=$s"); check "trial_s=$s refused" 'okis "$r" False'; done
+post 'action=txpwr&qdb=-40' > /dev/null
+r=$(post 'action=fec&fec=on')
+check "FEC on: keep, and venc's own set" 'okis "$r" True && [ "$(get | js "d[\"fec\"]")" = keep ] && grep -q "outgoing.fec=true" "$R/wget.log"'
+r=$(post 'action=fec&fec=off')
+check "FEC off" 'okis "$r" True && grep -q "outgoing.fec=false" "$R/wget.log"'
+post 'action=fec&fec=auto' > /dev/null
 
 # Recording: venc records to the first FAT mount under /mnt; RECORD_BOOT for S99.
 check "GET with no card: card null, rec_boot false" '[ "$(get | js "d[\"card\"], d[\"rec_boot\"]")" = "None False" ]'
@@ -183,7 +203,7 @@ for bad in \
 	'action=linkmode&kbps=12000;reboot' \
 	'action=linkmode&kbps=' \
 	'action=linkmode' \
-	'action=fec&fec=on' \
+	'action=fec&fec=1' \
 	'action=fec&fec=auto%3Breboot' \
 	'action=fec&fec=' \
 	'action=fec' ; do

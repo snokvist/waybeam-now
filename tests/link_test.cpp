@@ -144,6 +144,7 @@ struct Duo {
     uint64_t t;
     JumpCmd j;
   };
+  std::vector<std::vector<uint8_t>> texts[2];  // SET and SETTINGS payloads at each end (D51)
   std::vector<Heard> jumps[2];  // JUMP commands delivered at each end
   std::vector<uint64_t> modes[2];  // when a MODE command was delivered at each end; the camera (e[0]) applies it
   Duo(const LinkConfig& a, const LinkConfig& b) {
@@ -155,6 +156,7 @@ struct Duo {
     if ((loss_pct && (rng >> 16) % 100 < loss_pct) || (deaf0 && to == 0)) return;
     auto r = e[to]->on_frame(f.data(), f.size(), t);
     if (r.v.kind == Verdict::Kind::Command) {
+      if (r.v.payload[0] == kCmdSet || r.v.payload[0] == kCmdSettings) texts[to].emplace_back(r.v.payload, r.v.payload + r.v.payload_len);
       if (const auto j = decode_jump(r.v.payload, r.v.payload_len)) jumps[to].push_back({t, *j});
       if (const auto m = decode_mode_cmd(r.v.payload, r.v.payload_len)) {
         modes[to].push_back(t);
@@ -611,6 +613,21 @@ int main() {
     d.e[1]->announce_mode(0, d.t + 500);  // and back
     d.run(100);
     CHECK(d.e[0]->mode() == 0 && d.e[1]->peer_cap_kbps(d.t) == 8000);
+    {  // D51: a text each way, a camera's too; what counts and what is delivered stay as they are
+      const uint64_t c0 = d.ctl[0], c1 = d.ctl[1];
+      std::vector<uint8_t> big(kCmdMaxLen, 'a');
+      big[0] = kCmdSettings;
+      d.e[0]->announce_text(big, d.t + 150);
+      d.e[1]->announce_text({kCmdSet, 7, 'a', '=', '1'}, d.t + 500);
+      d.run(700);
+      CHECK(d.texts[1].size() == 3 && d.texts[1][0] == big);
+      CHECK(d.texts[0].size() == 10 && d.texts[0][9] == std::vector<uint8_t>({kCmdSet, 7, 'a', '=', '1'}));
+      CHECK(d.jumps[0].empty() && d.jumps[1].empty() && d.modes[0].size() == 12 && d.modes[1].empty());
+      CHECK(d.ctl[0] >= c0 && d.ctl[1] >= c1);
+      big.push_back('a');
+      d.e[0]->announce_text(big, d.t + 150);  // too long: not sent
+      CHECK(d.e[0]->cmd_due_ms(d.t) == 0);
+    }
     d.e[1]->announce_jump(44, d.t + 500);  // one command at a time: a jump replaces the mode's repeats
     d.run(700);
     CHECK(d.modes[0].size() == 12 && d.jumps[0].size() == 10);

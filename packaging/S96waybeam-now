@@ -40,8 +40,10 @@ start() {
 		while [ ! -f "$STOPFLAG" ]; do
 			[ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 65536 ] && tail -c 16384 "$LOG" > "$LOG.1" && mv "$LOG.1" "$LOG"
 			t0=$(date +%s)
+			# The power as saved now: the settings page or the ground may have changed it since the start.
+			q=$(TXPWR_QDB=; . "$CONF"; echo "$TXPWR_QDB")
 			# shellcheck disable=SC2086 # ARGS is a list of options
-			"$DAEMON" --adapter "$ADAPTER" --role "$ROLE" --txpwr-qdb "$TXPWR_QDB" $ARGS > /dev/null 2>> "$LOG"
+			"$DAEMON" --adapter "$ADAPTER" --role "$ROLE" --txpwr-qdb "${q:-$TXPWR_QDB}" $ARGS > /dev/null 2>> "$LOG"
 			echo "$(date) now_link exited $?" >> "$LOG"
 			# Restart at once after a long run (video is black meanwhile); 2 s after a short one, so it can't spin.
 			d=2; [ $(($(date +%s) - t0)) -ge 10 ] && d=0.2

@@ -347,5 +347,12 @@ int main() {
     const auto v = view_mpdu(f.data(), f.size());
     CHECK(f[kDot11Len + 3] == 1 && v && v->hdr.mode == 1);
   }
+  // D51: a SET and a SETTINGS are no JUMP or MODE, at any length: an older end ignores them.
+  for (const uint8_t c : {kCmdSet, kCmdSettings})
+    for (size_t n = 1; n <= kCmdMaxLen; n++) {
+      std::vector<uint8_t> b(n, 1);
+      b[0] = c;
+      CHECK(!decode_jump(b.data(), n) && !decode_mode_cmd(b.data(), n));
+    }
   return check_done("wire");
 }

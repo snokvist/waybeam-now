@@ -1,5 +1,5 @@
 #!/bin/sh
-# packaging/wbn-service (S97wbn-rc, S98wbn-osd, S97wbn-venc) against a scratch directory
+# packaging/wbn-service (S97wbn-rc, S98wbn-osd, S97wbn-venc, S97wbn-set) and S96waybeam-now against a scratch directory
 # and stand-in programs that record their arguments: what each camera control
 # mode (wbn_mode.conf) starts, and MODE=manual / no file as before the modes.
 set -u
@@ -12,8 +12,8 @@ cp "$PKG/wbn_osd.conf" "$PKG/wbn_rc.conf" "$T/etc/"
 sed -i "s|^FONT=.*|FONT=$T/font.png|; s|^ARGS=.*|ARGS=\"--grid 60x22\"|" "$T/etc/wbn_osd.conf"
 sed -i 's|^ARGS=.*|ARGS="--bind 10.5.0.1"|' "$T/etc/wbn_rc.conf"
 cp "$PKG/wbn_venc.conf" "$T/etc/"
-for n in wbn_rc wbn_osd wbn_venc; do printf '#!/bin/sh\necho "%s $*" >> %s/args\nexit 2\n' "$n" "$T" > "$T/bin/$n"; chmod 755 "$T/bin/$n"; done
-for s in S97wbn-rc S98wbn-osd S97wbn-venc; do
+for n in wbn_rc wbn_osd wbn_venc wbn_set; do printf '#!/bin/sh\necho "%s $*" >> %s/args\nexit 2\n' "$n" "$T" > "$T/bin/$n"; chmod 755 "$T/bin/$n"; done
+for s in S97wbn-rc S98wbn-osd S97wbn-venc S97wbn-set; do
 	sed -e "s|\([=\"]\)/tmp/|\1$T/tmp/|g" "$PKG/wbn-service" | sed -e "s|^DIR=.*|DIR=$T/etc|" -e "s|^DAEMON=.*|DAEMON=$T/bin/\$NAME|" > "$T/$s"
 done
 fail=0
@@ -68,4 +68,20 @@ sed -i 's|^FEC=.*|FEC="on"|' "$T/etc/wbn_venc.conf"
 expect "wbn_venc, FEC=on: refused, not started" 0 ""
 sed -i 's|^FEC=.*|FEC="auto"|; s|^ARGS=.*|ARGS="--fec-hold-s 20"|' "$T/etc/wbn_venc.conf"
 expect "wbn_venc, FEC=auto: --fec-auto, then ARGS" 1 "wbn_venc --fec-auto --fec-hold-s 20|"
+# wbn_set (D51): in every mode, with no conf of its own.
+SVC=S97wbn-set
+expect "wbn_set: started, no option, no conf" 1 "wbn_set |"
+# S96waybeam-now: a restart after an exit comes up on the power saved meanwhile, not the one at the start.
+sed -e "s|/tmp/|$T/tmp/|g; s|^CONF=.*|CONF=$T/etc/now_link.conf|; s|^DAEMON=.*|DAEMON=$T/bin/now_link|" -e 's|pidof now_link|false|; s|killall now_link|true|; s|modprobe tun|true|' "$PKG/S96waybeam-now" > "$T/S96"
+printf 'ADAPTER="0bda:f72b"\nROLE=0\nTXPWR_QDB="-48"\nARGS="--tun"\n' > "$T/etc/now_link.conf"
+printf '#!/bin/sh\necho "$*" >> %s/args\nsed -i "s|^TXPWR_QDB=.*|TXPWR_QDB=\\"-10\\"|" %s/etc/now_link.conf\n' "$T" "$T" > "$T/bin/now_link"
+chmod 755 "$T/bin/now_link"
+rm -f "$T/args"
+sh "$T/S96" start > /dev/null
+i=0
+while [ $i -lt 40 ] && [ "$(cat "$T/args" 2>/dev/null | wc -l)" -lt 2 ]; do sleep 0.1; i=$((i + 1)); done
+touch "$T/tmp/now_link.stop"
+got=$(head -n 2 "$T/args" | tr '\n' '|')
+want="--adapter 0bda:f72b --role 0 --txpwr-qdb -48 --tun|--adapter 0bda:f72b --role 0 --txpwr-qdb -10 --tun|"
+if [ "$got" = "$want" ]; then echo "ok   now_link restarts on the saved power"; else echo "FAIL now_link restarts on the saved power: got '$got'"; fail=1; fi
 exit $fail

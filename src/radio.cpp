@@ -238,14 +238,25 @@ struct Adapter::Impl {
 
   std::mutex tx_mu;  // send_packet + control plane
   // D19/D43: the TX power offset, under tx_mu; the applied qdB.
-  int apply_txpwr(int qdb) {
+  // devourer answers 0 to a refusal too. For another power than 0 that is
+  // plain; for 0 itself the chip's own state says it (nullopt: refused).
+  std::optional<int> apply_txpwr(int qdb) {
     const int applied = dev->SetTxPowerOffsetQdb(qdb);
+    if (!applied && !qdb) {
+      const devourer::TxPowerState s = dev->GetTxPowerState();
+      if (s.valid && s.offset_qdb) {
+        logger->error("now: TX power offset 0 refused, still {} qdB", s.offset_qdb);
+        return std::nullopt;
+      }
+    }
+    if (applied || !qdb) txpwr_qdb = applied;  // else refused: the chip keeps what it has
     logger->info("now: TX power offset {} qdB requested, {} qdB applied", qdb, applied);
     return applied;
   }
   // send_batch's frames, under tx_mu, kept across calls: no frame-sized
   // allocation and zero fill per frame (the radiotap header is still built).
   std::vector<uint8_t> tx_buf[kUsbAggMax];
+  std::atomic<int> txpwr_qdb{0};
   bool up = false;
   bool ack_armed = false;
   std::atomic<bool> stopped{false};
@@ -700,6 +711,8 @@ std::optional<int> Adapter::set_txpwr_qdb(int qdb) {
     return std::nullopt;
   }
 }
+
+int Adapter::txpwr_qdb() const { return impl_->txpwr_qdb; }
 
 uint64_t Adapter::send_stuck_us() const {
   const uint64_t s = impl_->send_started_us.load();  // before `now`: s <= now

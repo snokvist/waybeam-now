@@ -11,7 +11,7 @@ check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got '$2',
 same() { cmp -s "$1" "$HERE/packaging/osd/font_btfl_hd.png" && echo same; }
 
 mkdir -p "$T/bin"
-for b in now_link wbn_osd wbn_venc; do printf 'stand-in %s\n' "$b" > "$T/bin/$b"; done
+for b in now_link wbn_osd wbn_venc wbn_set; do printf 'stand-in %s\n' "$b" > "$T/bin/$b"; done
 for p in ssc338q_lean hi3516cv6xx_lean ssc378qe_lean; do
 	# The host builds bundles (GNU tar): /bin/sh even when busybox runs this.
 	/bin/sh "$HERE/packaging/mkbundle.sh" "$T/bin" "$T/out-$p" "$p" > /dev/null || { echo "FAIL mkbundle $p"; exit 1; }
@@ -25,6 +25,7 @@ nostbc() { grep -c '^ARGS=".* --no-stbc"$' "$T"/x-"$1"/*/files/etc/waybeam-now/n
 check "maruko bundle: now_link --no-stbc" "$(nostbc ssc378qe_lean)" 1
 check "ssc338q bundle: STBC on" "$(nostbc ssc338q_lean)" 0
 B=$(echo "$T"/x-hi3516cv6xx_lean/*)
+check "the bundle has wbn_set and its service" "$([ -x "$B/files/usr/bin/wbn_set" ] && [ -x "$B/files/etc/init.d/S97wbn-set" ] && echo yes)" yes
 check "the bundle ships the OSD font" "$(same "$B/files/usr/share/osd/font_btfl_hd.png")" same
 
 # A camera root: os-release, an overlay to measure, and USB devices VID:PID...

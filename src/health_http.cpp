@@ -321,8 +321,25 @@ void HealthHttp::stop() {
   fd_ = -1;
 }
 
+// The header X-Waybeam: 1, and a Host no web page can have as its own name (an
+// IPv4 address, localhost or *.local: DNS rebinding, as the settings CGI). In
+// the header block only, all of it here: a page can put any text in a body.
+static bool marked(const char* req) {
+  const char* end = std::strstr(req, "\r\n\r\n");
+  if (!end) return false;
+  const std::string h(req, end + 2);
+  const char* p = strcasestr(h.c_str(), "\r\nHost:");
+  if (!p || !strcasestr(h.c_str(), "\r\nX-Waybeam: 1\r\n")) return false;
+  p += 7 + std::strspn(p + 7, " \t");
+  const std::string host(p, std::strcspn(p, ": \t\r"));
+  in_addr a;
+  return inet_pton(AF_INET, host.c_str(), &a) == 1 || strcasecmp(host.c_str(), "localhost") == 0 ||
+         (host.size() > 6 && strcasecmp(host.c_str() + host.size() - 6, ".local") == 0);
+}
+
 void HealthHttp::serve() {
   while (!stop_) {
+    if (tick_) tick_();
     pollfd p{fd_, POLLIN, 0};
     if (::poll(&p, 1, 200) <= 0) continue;  // also how stop() is noticed
     sockaddr_in peer{};
@@ -347,7 +364,7 @@ void HealthHttp::serve() {
         reply(c, "200 OK", "application/json", body);
       } else if (std::strncmp(req, "POST /", 6) == 0) {
         const char* t = req + 5;
-        const HttpReply r = post_ ? post_(std::string(t, std::strcspn(t, " \r\n")), loopback) : HttpReply{};
+        const HttpReply r = post_ ? post_(std::string(t, std::strcspn(t, " \r\n")), loopback, marked(req)) : HttpReply{};
         reply(c, r.status, "text/plain", r.body);
       } else if (std::strncmp(req, "GET / ", 6) == 0) {
         reply(c, "200 OK", "text/html; charset=utf-8", kPage);

@@ -112,7 +112,7 @@ class Link {
   }
   uint32_t rc_sent() const { return rc_counter_; }
 
-  // The link commands (ground, WIRE §4): sent every kCmdRepeatMs from now
+  // The link commands (the ground's, and a camera's SETTINGS; WIRE §4): sent every kCmdRepeatMs from now
   // until `until_ms`, ahead of everything else. One at a time: a new call
   // replaces the last. They need the key.
   // D32, the synced jump: "channel `ch` at `deadline_ms`", each copy stamped
@@ -121,6 +121,12 @@ class Link {
   void announce_jump(uint8_t ch, uint64_t deadline_ms) { announce(kCmdJump, ch, deadline_ms); }
   // D39: "use mode `mode`". Nothing is synced: the camera applies the first copy.
   void announce_mode(uint8_t mode, uint64_t until_ms) { announce(kCmdMode, mode, until_ms); }
+  // D51: a SET (ground) or SETTINGS (camera) payload, its command byte first.
+  void announce_text(std::vector<uint8_t> payload, uint64_t until_ms) {
+    if (payload.empty() || payload.size() > kCmdMaxLen) return;
+    announce(payload[0], 0, until_ms);
+    cmd_text_ = std::move(payload);
+  }
   // When next() will next have a command to hand over; 0: none pending.
   uint64_t cmd_due_ms(uint64_t now_ms) const { return cmd_pending(now_ms) ? std::max(cmd_next_ms_, now_ms) : 0; }
 
@@ -306,6 +312,7 @@ class Link {
   // The pending command's payload into `out` (kCmdMaxLen); its length.
   size_t encode_cmd(uint64_t now_ms, uint8_t* out) const {
     if (cmd_ == kCmdMode) return encode_mode_cmd(cmd_arg_, out), kModeCmdLen;
+    if (cmd_ != kCmdJump) return std::copy(cmd_text_.begin(), cmd_text_.end(), out), cmd_text_.size();
     return encode_jump(JumpCmd{cmd_arg_, uint16_t(std::min<uint64_t>(cmd_until_ms_ - now_ms, 0xFFFF))}, out), kJumpLen;
   }
   bool rc_open(uint64_t now_ms) const { return !rc_counter_ || now_ms - last_rc_ms_ >= kRcIntervalMs; }
@@ -316,6 +323,7 @@ class Link {
   uint32_t rc_counter_ = 0;  // RC's own counter (WIRE §3); also how many were sent
   uint64_t last_rc_ms_ = 0;
   uint8_t cmd_ = 0, cmd_arg_ = 0;  // the command announced (kCmdJump, kCmdMode) and its channel or mode; 0: none
+  std::vector<uint8_t> cmd_text_;  // a SET's or SETTINGS' payload
   uint64_t cmd_until_ms_ = 0, cmd_next_ms_ = 0;
   uint8_t mode_;  // D39: this end's mode; a ground's stays 0
   uint8_t rung_ = 0;  // D46: auto's rung (a camera's)

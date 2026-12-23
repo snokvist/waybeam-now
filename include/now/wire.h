@@ -320,7 +320,6 @@ inline std::optional<JumpCmd> decode_jump(const uint8_t* p, size_t len) {
 // The ground asks; the camera applies it to its next frame.
 constexpr uint8_t kCmdMode = 0x02;
 constexpr size_t kModeCmdLen = 2;
-constexpr size_t kCmdMaxLen = kJumpLen;  // the longest command payload
 inline void encode_mode_cmd(uint8_t mode, uint8_t* out) {
   out[0] = kCmdMode;
   out[1] = mode;
@@ -329,6 +328,12 @@ inline std::optional<uint8_t> decode_mode_cmd(const uint8_t* p, size_t len) {
   if (len != kModeCmdLen || p[0] != kCmdMode) return std::nullopt;
   return p[1];
 }
+
+// SET, ground to camera: a request number, then a text; SETTINGS, camera to
+// ground: a text (D51). Opaque here: their form is src/settings_text.h's.
+constexpr uint8_t kCmdSet = 0x03, kCmdSettings = 0x04;
+constexpr size_t kSetTextMax = 62, kSettingsTextMax = 240;
+constexpr size_t kCmdMaxLen = 1 + kSettingsTextMax;  // the longest command payload
 
 // ---- D31: a camera heard by the scan ---------------------------------------
 

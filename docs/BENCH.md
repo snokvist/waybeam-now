@@ -2957,3 +2957,22 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - In trial 14 the view-only ground lost 0.86 % (372 of 43 417; 217 packets rebuilt, **22 FEC blocks failed**) and its verdict moved between `good` and `degraded` around the 1 % line. The loss is real: the camera resent about 2 % of its frames to the pilot there. A view-only ground has no ACK to ask for one again.
   - One run an arm, near field, RTL8812BU grounds only. No range, no walk, and no other ground chip.
   - An earlier run of trial 12 was void (a test harness posted scans to it) and is not used.
+
+### 2026-12-23 camera settings from the ground (D51, draft): the first run on a camera (CV610 .142 RTL8733BU → RTL8812BU)
+
+- **Setup:** commit 89815c0 on both ends, the camera's run from `/tmp` with its own conf and services put back after; live venc video, channel 140, near field, the ground at −127 qdB. The camera at −127, and at −12 (its own setting) for the steps that needed a change to be seen. One run of each step.
+- **A power kept:** −127 to −12, the ground's RSSI −47 to about −35 dBm; `ok` 0.6 s after the keep, saved.
+- **Not kept:** back at 20 s with the link up.
+- **The ground stopped during a lower trial (−12 to −127):** back on −12 by the camera's second look, about a second after the ground's SIGTERM.
+- **`wbn_set` killed during a trial:** `now_link` took the power back by itself. **`now_link` killed during a trial:** up again on the saved power.
+- **A jump to 136 during a trial:** the power held across the retune (−36 dBm before, −32 on 136) and the trial went on. A `/set` during the jump: 409. A mode change during a lower trial: the trial went on.
+- **FEC** auto, off, on: `ok` in 0.5 to 0.7 s, venc's own value agreeing at the end. Record from power-on: 0.5 s. Record with no card: refused, `no_card`.
+- **Raw logs:** `bench/logs/2026-12-23-camera-settings/` (`asks.txt`: every request and answer).
+- **Counterpart:**
+  - The first ground run lost 0 of 68 731 video frames in 84 s. The second lost 12 of about 77 000 in 101 s, all in one second among the jump and mode steps (1 packet rebuilt, 1 FEC block failed).
+  - For up to 1 s after `trying` the camera still reported the old power and no `trial`. Fixed, and confirmed at d2ac4e5, below.
+  - Not seen on a camera: a refused way back to 0 (no chip refused a write here), or an answer after a failed read of the state.
+  - Not tried: recording to a card (none fitted), range, flight, any other camera or ground chip.
+- **Again at d2ac4e5, installed on the camera,** 60 s, 0 of 48 200 video frames lost: `trying` came with its own values 8 of 8 times, and the way back at 20 s held. Ten power writes through `wget` took 80 ms more than ten reads of `/live`: about 8 ms each, on a 10 ms clock, one run.
+- **The chip's floor:** at −80, −100 and −127 qdB the ground's RSSI was the same, about −47 dBm, against −35 at −12, though the chip answers each as applied. Where between −12 and −80 it stops was not measured.
+- **Verdict:** on this camera a power that is not kept, or that loses the link, goes back, whichever program dies.
