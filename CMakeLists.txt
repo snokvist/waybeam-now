@@ -73,6 +73,10 @@ target_link_libraries(now_bench PRIVATE now_io)
 add_library(now_fec STATIC src/fec.cpp src/rlc.cpp)
 target_include_directories(now_fec PUBLIC include)
 
+# RTP H.265 to access units, for ground apps: pure, not used by now_link.
+add_library(now_h265 STATIC src/h265_depay.cpp)
+target_include_directories(now_h265 PUBLIC include)
+
 # D38: the link as a call (include/now/now_link.h), and the program around it.
 add_library(now_link_lib STATIC src/now_link.cpp src/health_http.cpp src/tunnel.cpp src/state.cpp)
 target_link_libraries(now_link_lib PUBLIC now_io now_fec)
@@ -150,6 +154,11 @@ add_executable(ground_report_test tests/ground_report_test.cpp)
 target_link_libraries(ground_report_test PRIVATE now_core)
 add_test(NAME ground_report COMMAND ground_report_test)
 set_tests_properties(ground_report PROPERTIES LABELS now)
+# The ground apps' H.265 depacketizer.
+add_executable(h265_depay_test tests/h265_depay_test.cpp)
+target_link_libraries(h265_depay_test PRIVATE now_h265)
+add_test(NAME h265_depay COMMAND h265_depay_test)
+set_tests_properties(h265_depay PROPERTIES LABELS now)
 # The synced jump's state machine (D32), without the radio.
 add_executable(jump_test tests/jump_test.cpp)
 target_include_directories(jump_test PRIVATE include)

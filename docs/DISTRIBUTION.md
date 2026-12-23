@@ -478,7 +478,8 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
   - **Link key:** paste a key, type a passphrase, or generate one in the
     browser. A passphrase (8 to 63 printable ASCII characters, as WPA2) makes
     the key recreatable anywhere, like an ELRS binding phrase:
-    `printf 'waybeam-now:%s' "$PHRASE" | sha256sum | cut -c1-32`. The phrase
+    `printf 'waybeam-now:%s' "$PHRASE" | sha256sum | cut -c1-32`. An app that
+    makes keys checks itself against `tests/data/phrase_keys.txt`. The phrase
     is the link's whole secret (it authenticates control, D29, and can be
     tried offline against one recorded control frame), so make it long or
     use several random words. The page shows the key before sending; the
