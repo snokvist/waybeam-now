@@ -374,12 +374,10 @@ struct State {
   uint64_t rcpt_send_fail = 0, rcpt_heard = 0, rcpt_lost = 0, rcpt_late = 0, rcpt_rejected = 0;
   uint32_t last_rcpt_seq = 0;
   uint64_t last_rcpt_us = 0;
-  uint8_t last_rcpt_ago = 255;   // its heard_ago
-  uint32_t last_rcpt_epoch = 0;  // and the ground it holds
-  uint64_t other_ground_us = 0;  // the last receipt that held another ground (view_only_why)
+  OtherGround other_ground;  // view_only_why
   uint64_t sec_rcpt_gap_max_us = 0, sec_rcpt_tx_gap_max_us = 0;
   uint64_t sec_video_wait_max_ms = 0, sec_video_send_max_us = 0;  // queue wait and send() call, video only
-  ViewerCount viewer;  // a view-only ground's loss count
+  HeardCount heard_count;  // a ground's loss count
   explicit State(const LinkConfig& c) : link(c) {}
 };
 
@@ -966,12 +964,14 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     hs.txr_airings = rc.txr_airings;
     hs.txr_retry_drops = rc.txr_retry_drops;
     hs.txr_expired = rc.txr_expired;
-    hs.expired_video = qs.expired[1];
-    hs.overflow_video = qs.overflow[1];
-    hs.video_in = qs.queued[1];
+    if (!o.view_only()) {  // what is fed to a view-only ground is dropped by design
+      hs.expired_video = qs.expired[1];
+      hs.overflow_video = qs.overflow[1];
+      hs.video_in = qs.queued[1];
+    }
     hs.drains = st.in_drains.load(std::memory_order_relaxed);
-    hs.rx_highest = o.view_only() ? st.viewer.highest(l.receiver()) : l.receiver().highest();
-    hs.rx_unique = o.view_only() ? st.viewer.unique(l.receiver()) : l.receiver().unique();
+    hs.rx_highest = o.role == 1 ? st.heard_count.highest(l.receiver()) : l.receiver().highest();
+    hs.rx_unique = o.role == 1 ? st.heard_count.unique(l.receiver()) : l.receiver().unique();
     hs.rcpt_n = st.rcpt_heard;
     hs.rx_video = st.rx_delivered[1];
     hs.rssi_sum = st.rssi_sum;
@@ -1049,7 +1049,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       std::string also;
       for (uint8_t c : rows[k].also) also += (also.empty() ? "" : ",") + std::to_string(c);
       const KeyMatch hit_km = key_match(psk, e.h.nonce, e.h.key_check);
-      const char* why = view_only_why(e.h.heard_ago, e.h.peer_epoch, epoch, hit_km);
+      const char* why = view_only_why(holds_other_ground(e.h.heard_ago, e.h.peer_epoch, epoch), hit_km);
       std::snprintf(b, sizeof b, "%s{\"ch\":%u,\"id\":\"%04x\",\"rssi\":%d,\"n\":%u,\"ago\":%u,\"key\":%s,\"km\":\"%s\",\"view_only_why\":\"%s\",\"also\":[%s]}",
                     k ? "," : "", e.ch, e.h.link_id, e.rssi(), e.n, e.h.heard_ago, e.h.nonce ? "true" : "false",
                     key_match_name(hit_km), why, also.c_str());
@@ -1331,7 +1331,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         std::lock_guard<std::mutex> lk(st.mu);
         const Link::Rx r = st.link.on_frame(fr.mpdu.data(), fr.mpdu.size(), fr.t_us / 1000, !from_ear);
         v = r.v;
-        if (o.view_only()) st.viewer.on_frame(v, fr.mpdu.data(), fr.mpdu.size(), st.link.receiver());
+        if (o.role == 1) st.heard_count.on_frame(v, fr.mpdu.data(), fr.mpdu.size(), st.link.receiver());
         acker_top = st.link.receiver().acker_top();
         const Judgement& j = r.j;
         if (v.heard() && !from_ear) {  // the link's adapter: heard and RSSI are the ACKer's
@@ -1351,9 +1351,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
           st.rcpt_heard++;
           st.last_rcpt_seq = v.receipt_seq;
           st.last_rcpt_us = fr.t_us;
-          st.last_rcpt_ago = v.receipt.heard_ago;
-          st.last_rcpt_epoch = v.receipt.peer_epoch;
-          if (v.receipt.heard_ago <= Sender::kHeardAgoMax && v.receipt.peer_epoch != epoch) st.other_ground_us = fr.t_us;
+          st.other_ground.on_receipt(fr.t_us, v.receipt.heard_ago, v.receipt.peer_epoch, epoch);
           st.rcpt_rejected += j.rejected;
           if (j.judged) {
             st.judged_delivered += j.delivered;
@@ -1481,10 +1479,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         if (const uint8_t r = st.link.cam_rung(now / 1000)) cam += ",\"rung\":" + std::to_string(r) + (st.link.cam_probing(now / 1000) ? ",\"probe\":true" : "");
         if (o.role == 1 && st.link.peer_blind(now / 1000)) cam += ",\"blind\":true";
         if (o.role == 1 && st.last_rcpt_us && rcpt_age_ms <= Sender::kUpWindowMs)
-          // Held for a second: a camera that hears two grounds swaps between their epochs.
-          cam += std::string(",\"view_only_why\":\"") +
-                 (st.other_ground_us && now < st.other_ground_us + 1000000 ? "other_ground"
-                                                                           : view_only_why(st.last_rcpt_ago, st.last_rcpt_epoch, epoch, km)) + "\"";
+          cam += std::string(",\"view_only_why\":\"") + view_only_why(st.other_ground.now(now), km) + "\"";
         if (o.view_only()) cam += ",\"mute\":true";
       }
       if (o.role == 1) {

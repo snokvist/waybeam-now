@@ -32,6 +32,8 @@ using namespace now;
 
 static std::atomic<int> g_sent{0};         // frames handed to the radio
 static std::atomic<bool> g_receipts{true};  // the camera's receipts
+static std::atomic<bool> g_alone{false};    // no other ground: the camera hears now_link instead
+static std::atomic<uint8_t> g_cam_key{0};   // xored into the camera's key: not 0, another key
 static RadioCfg g_cfg;                     // what now_link opened it with
 static Psk test_psk() {
   Psk k{};
@@ -44,6 +46,7 @@ struct Adapter::Impl {
   std::mutex mu;
   std::condition_variable cv;
   std::deque<RxFrame> q;
+  std::deque<std::vector<uint8_t>> sent;  // now_link's, for the camera to hear
   int ev = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
   std::atomic<bool> stop{false};
   std::thread cam;
@@ -61,7 +64,9 @@ struct Adapter::Impl {
   // Video every 2 ms, control for the other ground every 20, a receipt every 26.
   void run() {
     LinkConfig c;
-    c.link_id = g_cfg.link_id, c.psk = test_psk(), c.epoch = 11, c.ctl_nonce = 5;
+    Psk key = test_psk();
+    key[0] ^= g_cam_key;
+    c.link_id = g_cfg.link_id, c.psk = key, c.epoch = 11, c.ctl_nonce = 5;
     Link camera(c);
     c.role = 1, c.epoch = 22, c.ctl_nonce = 6;
     Link other(c);
@@ -69,8 +74,14 @@ struct Adapter::Impl {
     for (int n = 0; !stop; n++) {
       const uint64_t ms = now_us() / 1000;
       if (n % 13 == 0) {
-        const auto g = other.receipt_frame();
-        camera.on_frame(g.data(), g.size(), ms);
+        std::deque<std::vector<uint8_t>> heard;
+        if (g_alone) {
+          std::lock_guard<std::mutex> lk(mu);
+          heard.swap(sent);
+        } else {
+          heard.push_back(other.receipt_frame());
+        }
+        for (const auto& g : heard) camera.on_frame(g.data(), g.size(), ms);
         const auto r = camera.receipt_frame();
         if (g_receipts) put(r);
       }
@@ -106,8 +117,15 @@ bool Adapter::pop_rx(RxFrame* out, int timeout_ms) {
   return true;
 }
 int Adapter::rx_fd() const { return impl_->ev; }
-bool Adapter::send(const devourer::TxMode&, const uint8_t*, size_t) { return g_sent++, true; }
-size_t Adapter::send_batch(const Tx*, size_t n) { return g_sent += int(n), n; }
+bool Adapter::send(const devourer::TxMode&, const uint8_t* mpdu, size_t len) {
+  std::lock_guard<std::mutex> lk(impl_->mu);
+  impl_->sent.emplace_back(mpdu, mpdu + len);
+  return g_sent++, true;
+}
+size_t Adapter::send_batch(const Tx* f, size_t n) {
+  for (size_t i = 0; i < n; i++) send(f[i].mode, f[i].mpdu, f[i].len);
+  return n;
+}
 void Adapter::set_tx_report_sink(std::function<void(const devourer::TxReport&)>) {}
 void Adapter::set_scan(bool) {}
 bool Adapter::retune(uint8_t, bool, std::string*) { return true; }
@@ -153,14 +171,14 @@ struct Result {
   bool has(const char* s) const { return last.find(s) != std::string::npos; }
 };
 
-// now_link as a ground for `ms`, with control pushed in all the while; the
+// now_link as a ground for `ms`, with control and video pushed in all the while; the
 // camera's receipts stop after `receipts_ms`.
 static Result run(const std::string& dir, std::vector<std::string> extra, int ms, int receipts_ms = 1 << 30) {
   const std::string tag = "now-ground-run-" + std::to_string(getpid());
   const int live = bound(tag + "-live"), stmt = bound(tag + "-stmt");
   std::vector<std::string> a = {"now_link", "--role", "1", "--state", dir, "--psk", dir + "/psk", "--http-port", "0",
                                 "--live-out", "@" + tag + "-live", "--statement-out", "@" + tag + "-stmt",
-                                "--control-in", "@" + tag + "-ctl"};
+                                "--control-in", "@" + tag + "-ctl", "--video-in", "@" + tag + "-vid"};
   a.insert(a.end(), extra.begin(), extra.end());
   std::vector<char*> argv;
   for (std::string& s : a) argv.push_back(s.data());
@@ -169,7 +187,7 @@ static Result run(const std::string& dir, std::vector<std::string> extra, int ms
   std::atomic<bool> stop{false};
   std::thread app([&] {
     socklen_t len;
-    const sockaddr_un ctl = name(tag + "-ctl", &len);
+    const sockaddr_un ctl = name(tag + "-ctl", &len), vid = name(tag + "-vid", &len);  // names of one length
     char b[4096];
     for (int t = 0; t < ms; t += 5) {
       ssize_t n;
@@ -182,6 +200,7 @@ static Result run(const std::string& dir, std::vector<std::string> extra, int ms
         if (now_statement_decode(reinterpret_cast<uint8_t*>(b), size_t(n), &s)) r.stmts++, r.stmt_up += s.link_up;
       }
       (void)!sendto(live, "hello", 5, MSG_DONTWAIT, reinterpret_cast<const sockaddr*>(&ctl), len);
+      (void)!sendto(live, "hello", 5, MSG_DONTWAIT, reinterpret_cast<const sockaddr*>(&vid), len);
       if (t >= receipts_ms) g_receipts = false;
       usleep(5000);
     }
@@ -219,10 +238,20 @@ int main() {
     CHECK(r.has("\"v\":\"degraded\"") && r.has("\"receipt_gap\"") && !r.has("view_only_why"));
   }
   {  // the same ground without --mute sends, and sees the other one while it does
-    const Result r = run(dir, {"--adapter", "0bda:b812", "--range-km", "10"}, 800);
+    const Result r = run(dir, {"--adapter", "0bda:b812", "--range-km", "10"}, 1200);
     CHECK(r.rc == 0 && r.sent > 10 && g_cfg.ack_addr);
     CHECK(g_cfg.aifs_us == 113 && g_cfg.access_asked);
     CHECK(!r.has("\"mute\"") && r.has("\"view_only_why\":\"other_ground\""));
+    CHECK(r.has("\"lost\":0.00"));  // control for the other ground is not lost video here either
+  }
+  {  // alone with its camera: the ground the camera holds is this one
+    g_alone = true;
+    Result r = run(dir, {"--adapter", "0bda:b812"}, 1500);
+    CHECK(r.up > 0 && r.has("\"up\":true") && r.has("\"km\":\"ours\"") && r.has("\"view_only_why\":\"none\""));
+    g_cam_key = 1;  // and one that holds another key
+    r = run(dir, {"--adapter", "0bda:b812"}, 800);
+    CHECK(r.has("\"up\":true") && r.has("\"view_only_why\":\"other_key\""));
+    g_cam_key = 0, g_alone = false;
   }
   // The range as the radio gets it: the chip's longest, and --aifs over it.
   run(dir, {"--adapter", "0e8d:7612", "--range-km", "20"}, 50);

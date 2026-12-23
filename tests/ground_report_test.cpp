@@ -69,11 +69,20 @@ int main() {
     CHECK(rates_json(a, a).empty());
   }
   // View only: another ground first, then another key. Our own epoch is not another ground.
-  auto why = [](uint8_t ago, uint32_t holds, KeyMatch km) { return std::string(view_only_why(ago, holds, 33, km)); };
+  auto why = [](uint8_t ago, uint32_t holds, KeyMatch km) { return std::string(view_only_why(holds_other_ground(ago, holds, 33), km)); };
   CHECK(why(0, 22, KeyMatch::Ours) == "other_ground" && why(40, 22, KeyMatch::Other) == "other_ground");
   CHECK(why(41, 22, KeyMatch::Ours) == "none" && why(255, 0, KeyMatch::None) == "none" && why(255, 0, KeyMatch::Unknown) == "none");
   CHECK(why(255, 0, KeyMatch::Other) == "other_key" && why(0, 33, KeyMatch::Other) == "other_key");
   CHECK(why(0, 33, KeyMatch::Ours) == "none");
+  {  // held through a camera's receipts that name only us, then let go
+    OtherGround o;
+    CHECK(!o.now(1000000));
+    o.on_receipt(1000000, 0, 33, 33), o.on_receipt(1000000, 41, 22, 33);
+    CHECK(!o.now(1000000));
+    o.on_receipt(2000000, 0, 22, 33);
+    for (uint64_t t = 2025000; t < 9000000; t += 25000) o.on_receipt(t, 0, 33, 33);
+    CHECK(o.now(2000000) && o.now(6999999) && !o.now(7000000));
+  }
   // A view-only ground beside a linked one: the camera's control is tagged for
   // the other, with this ground's own key or with none, and is not lost video.
   for (const bool keyed : {true, false}) {
@@ -86,7 +95,7 @@ int main() {
     c.epoch = 33, c.ctl_nonce = 7;
     if (!keyed) c.psk.reset();
     Link viewer(c);
-    ViewerCount vc;
+    HeardCount vc;
     uint64_t ms = 1000;
     auto deliver = [&](const std::vector<uint8_t>& f, bool lost = false) {
       pilot.on_frame(f.data(), f.size(), ms);
@@ -117,6 +126,20 @@ int main() {
     CHECK(sent == 120 && pilot.receiver().unique() == 120);
     CHECK(r.highest() == 120 && r.unique() == 99);             // the receiver alone: 21 missing
     CHECK(vc.highest(r) == 120 && vc.unique(r) == 119);        // the one frame really lost
+    // One forged counter far ahead changes nothing; a camera that restarts counts from its own first frame.
+    auto forged = [&](uint32_t epoch, uint32_t counter) {
+      LinkHeader lh;
+      lh.epoch = epoch, lh.counter = counter;
+      const uint8_t body[20] = {};
+      return build_mpdu(node_addr(0x5742, 1), node_addr(0x5742, 0), link_addr(0x5742), lh, body, sizeof body);
+    };
+    deliver(forged(11, 0xFFFFFFFF));
+    CHECK(vc.highest(r) == 120 && vc.unique(r) == 119);
+    deliver(forged(12, 3));
+    CHECK(vc.highest(r) == 3 && vc.unique(r) == 1);
+    deliver(cam.receipt_frame());  // back to the camera's own epoch
+    CHECK(vc.highest(r) == 0 && vc.unique(r) == 0);
+    beat();
     // Its link reads up from the other ground's traffic: why now_link overrides it.
     CHECK(viewer.sender().link_up(ms));
   }

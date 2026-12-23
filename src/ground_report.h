@@ -83,18 +83,20 @@ class LiveRates {
   std::deque<LiveTotals> w_;
 };
 
-// A view-only ground's `highest` and `unique`. The camera's control for the
-// linked ground shares the video's counter, but it is tagged for that ground
+// A ground's `highest` and `unique` for its reports. The camera's control for
+// another ground (view only, or two that transmit) shares the video's counter, but it is tagged for that ground
 // (D29), so the receiver drops it uncounted (WIRE §7.6) and the next video
 // frame would show a gap that is no loss. Here each such counter is one frame
-// heard. For the report only: untagged, so anyone can forge one.
-class ViewerCount {
+// heard. For the report only: untagged, so anyone can forge one; a counter far
+// ahead is left out, or a single forged one would hide all loss after it.
+class HeardCount {
  public:
+  static constexpr uint32_t kAheadMax = 2000;  // about 2 s of frames
   void on_frame(const Verdict& v, const uint8_t* mpdu, size_t len, const Receiver& r) {
     if (v.peer_restarted) top_ = 0, extra_ = 0;
     if (v.drop != Drop::BadTag && v.drop != Drop::NoKey) return;
     const auto f = view_mpdu(mpdu, len);
-    if (!f || (f->hdr.flags & kFlagRc) || f->hdr.counter <= highest(r)) return;  // RC counts apart; a resend
+    if (!f || (f->hdr.flags & kFlagRc) || f->hdr.counter <= highest(r) || f->hdr.counter - highest(r) > kAheadMax) return;  // RC counts apart; a resend; forged
     top_ = f->hdr.counter;
     extra_++;
   }
@@ -106,14 +108,32 @@ class ViewerCount {
   uint64_t extra_ = 0;
 };
 
-// Why a ground should not transmit to a camera, from one of the camera's
-// receipts: "other_ground" (it hears one, heard_ago within the limit the link
-// itself uses, WIRE §8, and the epoch it holds is not `own_epoch`, this run's),
+// Why a ground should not transmit to a camera, from the camera's receipts:
+// "other_ground" (it hears one, heard_ago within the limit the link itself
+// uses, WIRE §8, and the epoch it holds is not `own_epoch`, this run's),
 // "other_key" (D34), or "none". An app must read a missing answer as not
-// known, never as "none".
-inline const char* view_only_why(uint8_t heard_ago, uint32_t peer_epoch, uint32_t own_epoch, KeyMatch km) {
-  if (heard_ago <= Sender::kHeardAgoMax && peer_epoch != own_epoch) return "other_ground";
-  return km == KeyMatch::Other ? "other_key" : "none";
+// known, never as "none"; and "none" is only what the camera hears now, so a
+// linked ground in a fade gives it too.
+inline bool holds_other_ground(uint8_t heard_ago, uint32_t peer_epoch, uint32_t own_epoch) {
+  return heard_ago <= Sender::kHeardAgoMax && peer_epoch != own_epoch;
 }
+inline const char* view_only_why(bool other_ground, KeyMatch km) {
+  return other_ground ? "other_ground" : km == KeyMatch::Other ? "other_key" : "none";
+}
+
+// other_ground, held. A camera that hears two grounds holds the one it heard
+// last, and its receipts can stay in step with one of them: 1.9 s at most in
+// 76 s with two RTL8812BUs (BENCH 2026-12-23).
+class OtherGround {
+ public:
+  static constexpr uint64_t kHoldUs = 5000000;
+  void on_receipt(uint64_t t_us, uint8_t heard_ago, uint32_t peer_epoch, uint32_t own_epoch) {
+    if (holds_other_ground(heard_ago, peer_epoch, own_epoch)) until_ = t_us + kHoldUs;
+  }
+  bool now(uint64_t t_us) const { return t_us < until_; }
+
+ private:
+  uint64_t until_ = 0;
+};
 
 }  // namespace now

@@ -509,8 +509,15 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
     within 1 s, `heard_ago` 40 or less, and the epoch it holds is not this
     run's), `other_key` (D34) or `none`. **A missing key is not `none`:** on
     `/live` it means no receipt in the last second, elsewhere an older
-    `now_link`. `other_ground` on `/live` holds for a second. A ground that
-    restarts can say it about its own last run for about a second.
+    `now_link`. `other_ground` on `/live` holds for 5 s, since a camera that
+    hears two grounds can seem to hear only one for a while (BENCH
+    2026-12-23). A ground that restarts can say it about its own last run
+    for up to 6 s.
+  - **`none` is what the camera hears now, not leave to transmit.** A linked
+    ground in a fade gives it too, so an app never starts transmitting on it
+    without the user. Nor does it silence a flying pilot's ground by itself on
+    `other_ground` or `other_key`: receipts are untagged, so anyone can forge
+    either.
 - **A view-only ground** (D50) is `--mute` with `--role 1`. It hands nothing to
   the radio: no ACK, receipt, tunnel, control, jump or mode command, whatever
   is given or posted (a jump or mode gets 409). The video arrives blind (D23),
@@ -521,11 +528,12 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
   - The verdict is what it hears: `down` for a second with no frame from the
     camera, `degraded` for lost frames over 1 % or a receipt gap, else `good`.
     It says nothing of whether the video decodes. The camera's control for the
-    linked ground is counted as heard (`ViewerCount`): it cannot be verified
+    linked ground is counted as heard (`HeardCount`, on every ground): it cannot be verified
     here, and would otherwise read as lost video.
   - "No ACK" is for frames to the link's address. A chip may still answer one
     sent to its own factory address, which nothing on this link uses
-    (devourer: the RTL8733BU and MT7612U do).
+    (devourer: the RTL8733BU and MT7612U do, and by its
+    code perhaps the RTL8812AU). Silence itself was measured on the RTL8812BU.
   - It is set at start; changing it is a restart, since the ACK responder is
     armed when the radio opens. On a camera `--mute` stays a bench flag.
 - **The synced jump** (D32) is `POST /jump?channel=N` on the ground's
