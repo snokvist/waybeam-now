@@ -514,7 +514,12 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
     it hears "the ground" (`heard_ago`), not which.
   - The verdict is what it hears: `down` for a second with no frame from the
     camera, `degraded` for lost frames over 1 % or a receipt gap, else `good`.
-    It says nothing of whether the video decodes.
+    It says nothing of whether the video decodes. The camera's control for the
+    linked ground is counted as heard (`ViewerCount`): it cannot be verified
+    here, and would otherwise read as lost video.
+  - "No ACK" is for frames to the link's address. A chip may still answer one
+    sent to its own factory address, which nothing on this link uses
+    (devourer: the RTL8733BU and MT7612U do).
   - It is set at start; changing it is a restart, since the ACK responder is
     armed when the radio opens. On a camera `--mute` stays a bench flag.
 - **The synced jump** (D32) is `POST /jump?channel=N` on the ground's

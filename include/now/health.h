@@ -20,6 +20,7 @@ namespace now {
 struct HealthSample {
   bool link_up = false;
   bool view_only = false;  // a ground that never transmits (--mute): judged by what it hears
+  uint64_t rcpt_n = 0;     // the peer's receipts heard, by the ear too
   // What this end sends (judged from the peer's receipts, WIRE §8):
   uint64_t delivered = 0, lost = 0;
   // The chip's TX reports, unicast only:
@@ -92,7 +93,7 @@ inline Health assess(const HealthSample& a, const HealthSample& b) {
 
   // View only: no camera hears this end by design, so down is a second with no
   // frame of its own, the ear's included.
-  const bool down = b.view_only ? b.rssi_n <= a.rssi_n && b.rx_unique == a.rx_unique : !b.link_up;
+  const bool down = b.view_only ? b.rssi_n == a.rssi_n && b.rx_unique == a.rx_unique && b.rcpt_n == a.rcpt_n : !b.link_up;
   if (down) h.reasons |= kHealthDown;
   auto lossy = [](uint64_t lost, uint64_t frames) { return lost * 100 > frames * kHealthLossPct; };
   if (lossy(h.tx_lost, h.tx_delivered + h.tx_lost)) h.reasons |= kHealthTxLost;

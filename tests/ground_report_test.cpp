@@ -6,6 +6,7 @@
 
 #include "../src/ground_report.h"
 #include "check.h"
+#include "now/link.h"
 
 using namespace now;
 
@@ -73,5 +74,51 @@ int main() {
   CHECK(why(41, 22, KeyMatch::Ours) == "none" && why(255, 0, KeyMatch::None) == "none" && why(255, 0, KeyMatch::Unknown) == "none");
   CHECK(why(255, 0, KeyMatch::Other) == "other_key" && why(0, 33, KeyMatch::Other) == "other_key");
   CHECK(why(0, 33, KeyMatch::Ours) == "none");
+  // A view-only ground beside a linked one: the camera's control is tagged for
+  // the other, with this ground's own key or with none, and is not lost video.
+  for (const bool keyed : {true, false}) {
+    LinkConfig c;
+    c.psk = Psk{1};
+    c.link_id = 0x5742, c.epoch = 11, c.ctl_nonce = 5;
+    Link cam(c);
+    c.role = 1, c.epoch = 22, c.ctl_nonce = 6;
+    Link pilot(c);
+    c.epoch = 33, c.ctl_nonce = 7;
+    if (!keyed) c.psk.reset();
+    Link viewer(c);
+    ViewerCount vc;
+    uint64_t ms = 1000;
+    auto deliver = [&](const std::vector<uint8_t>& f, bool lost = false) {
+      pilot.on_frame(f.data(), f.size(), ms);
+      if (lost) return;
+      for (int copy = 0; copy < 2; copy++) {  // and a resend: counted once
+        const auto r = viewer.on_frame(f.data(), f.size(), ms);
+        vc.on_frame(r.v, f.data(), f.size(), viewer.receiver());
+      }
+    };
+    auto beat = [&] {
+      const auto p = pilot.receipt_frame();
+      cam.on_frame(p.data(), p.size(), ms);
+      deliver(cam.receipt_frame());
+    };
+    beat(), beat();
+    uint32_t sent = 0;
+    Handover h;
+    auto send = [&](Stream s, bool lost = false) {
+      cam.push(s, std::vector<uint8_t>(50, 1), ms);
+      while (cam.next(ms, &h) == Link::Next::Frame) deliver(h.mpdu, lost), sent++;
+    };
+    for (int i = 0; i < 100; i++) {
+      if (i % 5 == 0) send(Stream::Control);
+      send(Stream::Video, i == 50);
+      if (++ms % 25 == 0) beat();
+    }
+    const Receiver& r = viewer.receiver();
+    CHECK(sent == 120 && pilot.receiver().unique() == 120);
+    CHECK(r.highest() == 120 && r.unique() == 99);             // the receiver alone: 21 missing
+    CHECK(vc.highest(r) == 120 && vc.unique(r) == 119);        // the one frame really lost
+    // Its link reads up from the other ground's traffic: why now_link overrides it.
+    CHECK(viewer.sender().link_up(ms));
+  }
   return check_done("ground_report");
 }
