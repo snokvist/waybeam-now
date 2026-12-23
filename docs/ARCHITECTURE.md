@@ -495,16 +495,16 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
     sent, `fec_pct` (recovered, of the source datagrams) and `rssi_dbm`.
     `per_s.now` is the same over the newest interval of at least 40 ms. It
     is absent for the first 0.5 s, and a figure with nothing to go on is
-    absent, never 0. Frames missed during a scan or a jump count as lost, as
-    in the verdict (whose reasons say `scan` or `jump`). A camera's `/live`
-    has no `per_s`.
-  - `view_only` on `/live` and on a `/scan` hit says why this ground should
-    not transmit to that camera: `other_ground` (it heard a ground within
-    1 s, `heard_ago` 40 or less) or `other_key` (D34). No key: no reason
-    known. On `/live` it needs a receipt from the last second. A ground that
-    transmits on the camera's link id takes the ground heard to be itself, so
-    it never says `other_ground` there, and a ground restarted with `--mute`
-    can say it for up to a second about its own last frames.
+    absent, never 0. `received` counts parity too. Loss shows when the next
+    frame is heard: during an outage `lost` is absent, and the outage, a scan
+    or a jump is booked at its end. A camera's `/live` has no `per_s`.
+  - `view_only_why` on `/live` and on a `/scan` hit says why this ground
+    should not transmit to that camera: `other_ground` (the camera heard one
+    within 1 s, `heard_ago` 40 or less, and the epoch it holds is not this
+    run's), `other_key` (D34) or `none`. **A missing key is not `none`:** on
+    `/live` it means no receipt in the last second, elsewhere an older
+    `now_link`. `other_ground` on `/live` holds for a second. A ground that
+    restarts can say it about its own last run for about a second.
 - **The synced jump** (D32) is `POST /jump?channel=N` on the ground's
   health page (the Cameras panel's "Move the link"). It needs the link up
   with the key on both ends; `/live` shows `jp` (`idle`, `armed`, `trial`),
