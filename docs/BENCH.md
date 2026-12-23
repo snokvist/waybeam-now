@@ -2919,10 +2919,10 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - The access settings and the ACK rates (D47, D48) were not set in these runs.
 - **Verdict:** no difference between the trees on this pair: 2 frames lost of 30013 on the old, 2 of 30018 on the new. Still open: a camera.
 
-### 2026-12-23 a view-only ground (`--mute`): silent, and what it reports (RTL8812BU → RTL8812BU)
+### 2026-12-23 a view-only ground (`--mute`): silent, and what it reports (RTL8812BU → RTL8812BU; CV610 .142 RTL8733BU → two RTL8812BU)
 
 - **Why:** `--mute` becomes a supported view-only ground. By reading, a muted ground's link rose when another ground was linked, and it could then send.
-- **Setup:** `now_link` both ends, `0bda:b812@2-1` (camera) and `0bda:b812@8-1` (ground), channel 36, 8 Mbit/s mode, −40 qdB, 1400 B at 500/s (trial 3: 300/s), near field (RSSI −31 to −34 dBm), arms of 10 to 40 s, one run each. Two adapters, so no real second ground: in trials 2 to 5 the camera was a scratch build that always says it hears a ground, from trial 3 also held its link up, and in 4 and 5 tagged its control for another ground (`fake-camera.patch` beside the logs).
+- **Setup:** `now_link` both ends, `0bda:b812@2-1` (camera) and `0bda:b812@8-1` (ground), channel 36, 8 Mbit/s mode, −40 qdB, 1400 B at 500/s (trial 3: 300/s), near field (RSSI −31 to −34 dBm), arms of 10 to 40 s, one run each. Two adapters only in trials 1 to 6, so no real second ground there: in trials 2 to 5 the camera was a scratch build that always says it hears a ground, from trial 3 also held its link up, and in 4 and 5 tagged its control for another ground (`fake-camera.patch` beside the logs).
 - **Results:**
 
   | Trial | Before | After |
@@ -2933,11 +2933,13 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 
   - Trial 3, does a muted chip ACK: 6.86 airings a report muted, 1.01 with a normal ground, 6.83 muted again after that one was killed (SIGKILL). None is left armed.
   - Trial 6, the final build with an unmodified camera: the camera's heard count stood still for the 29 s after the normal ground's last frames, a scan by the muted ground included; `per_s.received` 499 on both.
+  - **Trial 7, a real second ground** (the CV610 on its installed release, live venc video, channel 140, −12 qdB; `@2-1` linked, `@8-1` view only, no key on either): over 20 s both delivered 1000 access units (50.1/s, 14.7 Mbit/s, rung 5), 0 damaged, by `now_h265`. The view-only ground lost 0 to 8 of about 815 frames a second, all rebuilt or parity, said `good` in all 31 s and `other_ground`; the linked one lost 0.
+  - **Trial 8, the same with this build on the CV610 and one key on all three** (channel 36; 100 control/s fed to the view-only ground, `/mode` and `/jump` posted). Now: 0 control at the camera, both 409, and the camera heard 38 to 41 frames a second, the linked ground's receipts alone. Before: 791 control delivered, the mode set, the camera moved to channel 40, and **the linked ground lost its link for the rest of the run** (9 s of the camera's log, 25 s of its own).
   - Trial 1, `--range-km 10`: the `up` line says AIFS 113. `per_s` recomputed from the pushed totals: 719 snapshots, 0 differences; the largest `/live` 659 bytes.
 - **Raw logs:** `bench/logs/2026-12-23-view-only/`.
 - **Counterpart:**
-  - **One chip, no camera board, no second ground on air.** devourer notes that an RTL8733BU and an MT7612U answer frames to their own factory address with nothing armed; not tested here.
+  - **One ground chip, one camera board,** near field, one run an arm. devourer notes that an RTL8733BU and an MT7612U answer frames to their own factory address with nothing armed; not tested here.
   - Trial 4's remaining loss is taken to be real: 91 % of the reported frames expired in the camera's chip there and none in trial 5.
   - The muted ground still said `degraded` in 2 of 15 seconds outside the scan in trial 6 (`rx_lost`, over 1 %): blind video is sent once, so near the 1 % line the verdict moves.
   - Silence was counted by the camera's receiver. Nothing listened for energy that is not a frame.
-- **Verdict:** a muted RTL8812BU ground sends no frame the camera can hear, and before this change it did. Still open: a real second ground, and the other chips.
+- **Verdict:** a muted RTL8812BU ground sends no frame the camera can hear, and before this change it did. Beside a real linked ground on a CV610 it changed nothing for the pilot. Still open: the other ground chips, and range.
