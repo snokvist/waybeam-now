@@ -144,6 +144,11 @@ int main() {
   CHECK(refused({"--role", "1", "--psk", k, "--tun", "--tun-udp", "14550"}));
   for (const char* p : {"0", "65536", "12abc", ""}) CHECK(refused({"--role", "1", "--psk", k, "--tun-udp", p}));
   CHECK(refused({"--role", "1", "--ear", "fd:4"}));
+  // A PCIe card is the ground's only; as the ground it gets as far as the open.
+  for (const char* c : {"pci:0000:ff:1f.7", "pci-direct:0000:ff:1f.7"}) {
+    CHECK(refused({"--role", "0", "--adapter", c}));
+    CHECK(!refused({"--role", "1", "--adapter", c}));
+  }
   CHECK(!refused({"--role", "1", "--home", "4"}));  // D45: an older conf's --home still starts (ignored)
   CHECK(!refused({"--role", "1", "--no-stbc"}));  // D26
   // D47: a ground takes --aifs only; each value has its range; --cw is 2^k - 1.
