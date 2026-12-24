@@ -7,7 +7,7 @@ below in the same commit.
 
 | Tree | Upstream | Vendored commit | Local delta |
 |---|---|---|---|
-| `devourer/` | https://github.com/OpenIPC/devourer | `20eb5c0` (2026-12-24) | None. Copied without `reference/` and `.gitmodules`. |
+| `devourer/` | https://github.com/OpenIPC/devourer | `92cab87` (2026-12-24) | None. Copied without `reference/` and `.gitmodules`. |
 | `lodepng/` | https://github.com/lvandeve/lodepng | `7b2893e` (2026-11-02, version 20261102) | None. `lodepng.cpp` renamed `lodepng.c`, as its header says for C; only `lodepng.c`, `lodepng.h` and `LICENSE` copied. Built decode-only (`LODEPNG_NO_COMPILE_ENCODER`) for wbn_osd's font sheet. zlib licence. |
 
 **The fork is retired (2026-11-24).** The redesign (`docs/ARCHITECTURE.md`
@@ -17,6 +17,11 @@ upstream (OpenIPC/devourer #595, #598, #599, #600, #601), and this row is plain
 upstream again.
 
 **History.**
+- **2026-12-24, evening: plain upstream `92cab87`,** four commits on, all ours,
+  for a PCIe card as the adapter (`NOW_PCIE`, #115): an RTL8822CE without an
+  IOMMU (#633), its stop (#635), and a queued frame that no longer counts as a
+  failed send (#638). For USB adapters only comments changed (#637), and one
+  Jaguar3 stop step that is skipped off PCIe (#635).
 - **2026-12-24: plain upstream `20eb5c0`,** seven commits on, for #630. No
   option `src/radio.cpp` sets changed its name. What reaches us:
   - RTL8812BU: a register write that stores the wrong value no longer sticks
