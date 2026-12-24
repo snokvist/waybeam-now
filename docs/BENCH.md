@@ -3145,7 +3145,7 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Raw logs:** `bench/logs/2026-12-24-deck-8822ce-camera/` (`sum.py` beside them).
 - **Counterpart:**
   - The RTL8822CE loses more of the video in every run, 0.13 to 0.15 % against 0.01 to 0.03 %.
-  - Near field only. The 22 % did not come back with either adapter, so nothing points at the card; whether distance or a weak signal did it is still open. The camera read about −49 dBm in every run, for both, and that may be the end of its scale.
+  - Near field only. The 22 % did not come back with either adapter, so nothing points at the card; whether distance or a weak signal did it is still open. The camera read about −49 dBm in every run, for both: that was `rx.rssi`, the mean since its `now_link` started, which hardly moves (corrected 2026-12-24; the present value is `health.rssi_dbm`).
   - During the RTL8812BU's runs the Deck's own card was on its normal Wi-Fi. An analog video transmitter was on during the short runs and off during the long one.
 - **Verdict:** works near by for 10 minutes. No range, no weak signal, one Deck.
 
@@ -3165,3 +3165,61 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - Channel 36 carried other Wi-Fi and 165 none, but the seconds with loss did not have more foreign frames than the others, so the cause on 36 is not shown.
   - No run came near the 12 % of the earlier pair. The RTL8812CU, the USB speed and the hour changed together, so this does not clear or blame the RTL8812CU: that takes the old pair on both channels.
 - **Verdict:** compare drivers or adapters on channel 165 here, not on 36.
+
+### 2026-12-24 the Steam Deck's built-in RTL8822CE as the ground, farther away and across channels (`now_link`, camera on channel 140)
+
+- **Why:** the entry above is near field only. Asked by the operator, to judge the card as a supported ground.
+- **Setup:** the same camera, Deck and two adapters, `main` dd4b338 (devourer `92cab87`), one run after the other, MCS1 towards the ground. "Heard at" is the median of the camera's `health.rssi_dbm`. The channel changes are synced jumps (D32) with the camera's key, 140 → 36 → 140 twice.
+- **Results,** 15 to 24 s a run, the jump runs 74 s:
+
+  | Place, `--txpwr-qdb` | Ground | Runs | Heard at, dBm | Receipts missed | Video frames lost |
+  |---|---|---|---|---|---|
+  | Near, −127 | RTL8822CE | 2 | −52, −53 | 1.2, 1.0 % | 0.17, 0.14 % |
+  | Near, −127 | RTL8812BU | 2 | −49, −50 | 1.1, 1.5 % | 0.01, 0.02 % |
+  | Near, −127, four jumps | RTL8822CE | 1 | −53 | 1.7 % | 0.16 % |
+  | Near, −127, four jumps | RTL8812BU | 1 | −51 | 2.1 % | 0.05 % |
+  | Other room, −127 | RTL8822CE | 8 | −84 to −91 | 65, 13, 21, 21, 10, 12, 24, 1.0 % | 0.06 to 0.28 % |
+  | Other room, −127 | RTL8812BU | 4 | −78 to −82 | 2.8, 4.0, 2.5, 1.0 % | 0.05, 0.92, 0.01, 0 % |
+  | Other room, 0 | RTL8822CE | 3 | −79 to −81 | 1.2, 1.2, 1.0 % | 0.19, 0.14, 0.09 % |
+  | Other room, 0 | RTL8812BU | 1 | −68 | 0.7 % | 0 % |
+
+  All eight jumps held, the link stayed up, the longest gap was 0.29 s with either card.
+- **Raw logs:** `bench/logs/2026-12-24-deck-8822ce-vetting/` (`sum.py`, `cams.py`).
+- **Counterpart:**
+  - The RTL8822CE was heard mostly 7 to 12 dB weaker than the RTL8812BU from the other room at the same setting, 2 dB in one pair. The next entry has a cause for part of it.
+  - One run each at −60, not in the table: 35 % of the receipts missed with the RTL8822CE, 2.8 % with the RTL8812BU.
+  - It loses a little of the video everywhere, near and far; the RTL8812BU mostly does not. Open, issue #120.
+  - The first of its runs in the other room was down for 5 of 19 s. The Deck and its adapters were replugged and restarted between runs, so places are not exactly equal. Three RTL8812BU runs did not start, for a changed USB port.
+- **Verdict:** works from the next room at normal power, not reliably at the lowest. One Deck, one card.
+
+### 2026-12-24 the RTL8822C's 5 GHz power from its efuse (devourer #645, not vendored): RTL8822CE and RTL8812CU
+
+- **Why:** devourer sets a flat power index of 40 for this chip. The Deck's card is calibrated at 76 to 84.
+- **Loss over power:** the RTL8822CE sends each frame once, no ACK (1400 B, 1000 a second, channel 165), to an RTL8812BU in another room; 2590 to 5230 frames a cell. `now_bench` with a trial patch (`now_bench-sweep.patch`):
+
+  | Under the calibrated index | MCS3 | MCS4 | MCS5 | MCS7 |
+  |---|---|---|---|---|
+  | 0 | 99.7 % | 39 % | 0 % | 0 % |
+  | −12 (3 dB) | 100 % | 99.7 % | 12 % | 1 % |
+  | −24 (6 dB) | 99.9 % | 99.4 % | 98.6 % | 19 % |
+  | −36, about the old level | not run | 96.5 % | 97.7 % | 11 % |
+
+  A second RTL8812BU agreed on the zeros, but got only 51 % at MCS5 and 52 % at MCS4 at −24, for a reason not found. So #645 stays 24 steps under the calibration.
+- **An RTL8812CU** on the PC, close by, MCS5: 97.2 % at the old level, 97.7 % at the new and 98.3 % at the full index on channel 36; 97.1, 97.4 and 97.4 % on 165. The new level came in about 3 and 5 dB stronger. The same receiver took these at −33 to −38 dBm, so the RTL8822CE's zeros at −46 dBm are not receiver overload. Its missing PA linearisation (DPK) is the likely cause, an inference.
+- **On the camera's link,** #645 against the present driver, power 0, 16 s a run, from a room farther away:
+
+  | Driver | Heard at, dBm | Receipts missed | Video frames lost |
+  |---|---|---|---|
+  | #645 | −81, −86, −86 | 6.1, 0.9, 1.3 % (47 of 1715) | 0.16, 0.07, 0.12 % |
+  | `92cab87` | −84, −88, −89 | 1.0, 1.8, 1.5 % (25 of 1750) | 0.13, 0.04, 0.11 % |
+
+- **Live power steps** on that link from the other room, before the margin was in: 0, −20, −40, −60, −80 qdB read −62, −67, −72, −78, −84 dBm with the RTL8822CE; the RTL8812BU −69, −74, −79, −82, −82.
+- **Four channel jumps** with the card's calibration followed, near by: held, 2.0 % of the receipts missed, 0.26 % of the video lost.
+- **Ten minutes,** #645 near the camera at −127 qdB: up 594 of 594 s, 133 of 23679 receipts missed (0.6 %), 613 of 478414 video frames lost (0.13 %), longest gap 58.5 ms. The present driver's ten minutes, in the entry of the first camera runs above: 0.6 % and 0.13 %. At that setting both send at index 0, so this shows no harm, not a gain, and the video loss stays.
+- **Raw logs:** `bench/logs/2026-12-24-deck-8822ce-vetting/` (`dist/`, `cu/`, `dist.py`, `cams.py`).
+- **Counterpart:**
+  - A stronger signal is shown, fewer losses are not: #645 missed more receipts, all of the excess in one run in which the signal dropped to −89 dBm for a while.
+  - The 6 dB rest on one card, one channel and mostly one receiver. The RTL8812CU did not need them.
+  - At the full index without the margin this card was heard about 11 dB stronger than today. Do not quote that for #645.
+  - Not measured: heat, current draw, an RTL8812CU over distance, 40 MHz.
+- **Verdict:** #645 is worth taking once merged, 2 to 5 dB. Nothing is vendored yet.
