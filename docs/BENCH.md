@@ -3099,13 +3099,13 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 
 - **Why:** the devourer changes for a PCIe card (#633, #635, #638) are upstream. For USB adapters only comments changed, plus one RTL8812CU stop step that is skipped off PCIe; this checks that.
 - **Setup:** `now_bench`, `0bda:b812@2-1` (role 0) and `0bda:c812@7-1` (role 1), 14 s each, channel 36, MCS3, 1300 B, 500 frames/s each way, −127 qdB, near field (RSSI about −45 to −48 dBm). Both ends of a run on the same tree. Builds of #115 with `NOW_PCIE` off.
-- **Results,** lost of about 14 000, both ways together, in the order run:
+- **Results,** frames lost, both ways together, in the order run. About 14 000 were sent a run; about 10 400 count, the rest went out before the link was up:
 
   | new 1 | old 1 | old 2 | new 2 | old 3 | new 4 | new 5 | old 6 | new 7 | old 8 | old 9 | new 10 |
   |---|---|---|---|---|---|---|---|---|---|---|---|
   | 9 | 27 | 17 | 417 | 883 | 203 | 27 | 13 | 10 | 49 | 11 | 78 |
 
-- **Again with the transmitter off,** half an hour later, same setup:
+- **Again, about a minute later,** same setup. An analog 5.8 GHz video transmitter had been running at bench distance; it was off for these:
 
   | new 1 | old 2 | old 3 | new 4 | new 5 | old 6 | old 7 | new 8 |
   |---|---|---|---|---|---|---|---|
@@ -3114,7 +3114,8 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Builds:** host `ctest -L now` 32/32, with `NOW_PCIE` on and off; `now_link`, `wbn_rc` and `wbn_venc` cross-build for the CV610, SSC338Q and SSC378QE.
 - **Raw logs:** `bench/logs/2026-12-24-devourer-92cab87/` (`reduce.py` beside them).
 - **Counterpart:**
-  - Three runs in a row lost 203 to 883 frames, on both trees, the most on the old one. An analog 5.8 GHz video transmitter ran at bench distance then, but the losses came back with it off, so it is not the (only) cause. What is, is open: something on the channel, the PC or an adapter.
-  - Over all 20 runs the median is 57 lost a run on the new tree and 38 on the old one, the most 679 and 1202. With this spread a small difference cannot be ruled out.
+  - Three runs in a row lost 203 to 883 frames, on both trees, the most on the old one. The losses came back with the video transmitter off, so it is not the (only) cause; all of it is one 8-minute session. What is, is open: something on the channel, the PC or an adapter.
+  - Over all 20 runs the median is 57 lost a run on the new tree and 38 on the old one, the most 679 (6.5 %) and 1202 (11.5 %). With this spread a small difference cannot be ruled out.
+  - One start on the new tree (`new5`, the RTL8812BU) needed a second try to load its firmware, and none of the ten on the old one. The same was seen at that port before (search `FW ready`).
   - Only this pair. No camera, no RTL8733BU, RTL8812AU, RTL8812EU or MT7612U.
-- **Verdict:** no worse than `20eb5c0` on this pair.
+- **Verdict:** no regression seen against `20eb5c0` on this pair; the spread would hide a small one.
