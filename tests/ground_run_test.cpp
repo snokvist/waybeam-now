@@ -314,6 +314,15 @@ static Result run(const std::string& dir, std::vector<std::string> extra, int ms
 
 // D51, a camera: a SET once to its helper, the helper's text out, and a power that goes back.
 static void camera_run(const char* dir, const std::string& psk) {
+  // The name is the camera's own, one per machine: a run of another build tree has its turn first.
+  CHECK(wait_for(240000, [] {
+    const int s = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    socklen_t n;
+    const sockaddr_un a = name("now-set", &n);
+    const bool is_free = bind(s, reinterpret_cast<const sockaddr*>(&a), n) == 0;
+    close(s);
+    return is_free || (ms_sleep(200), false);
+  }));
   const int helper = bound("now-set");
   const std::string stmt_name = "now-camera-run-" + std::to_string(getpid());
   const int stmt = bound(stmt_name);
