@@ -17,6 +17,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <exception>
@@ -317,6 +318,14 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
 #ifndef NOW_PCIE
   if (pci) return fail("this build has no PCIe support (NOW_PCIE)");
 #endif
+  // Without an IOMMU the card must have the runner's page, and be handed back by
+  // it: a start by hand could take the page of a run, or of a failed hand-back.
+  if (spec.pci_direct) {
+    const char* on = std::getenv("DEVOURER_PCIE_DIRECT");
+    const char* bdf = std::getenv("DEVOURER_PCIE_BDF");
+    if (!on || !*on || !bdf || spec.pci != bdf)
+      return fail("pci-direct: only under devourer's tests/pcie_direct_run.py, for the card it was given");
+  }
   if (by_fd && libusb_set_option(nullptr, LIBUSB_OPTION_NO_DEVICE_DISCOVERY) != LIBUSB_SUCCESS)
     return fail("libusb cannot turn device discovery off (needs libusb 1.0.24)");
   libusb_context* ctx = nullptr;
