@@ -215,6 +215,7 @@ add_library(devourer
     src/UsbDeviceLock.h
     src/UsbOpen.cpp
     src/UsbOpen.h
+    src/UsbReenum.h
     src/SelectedChannel.h
     src/RateDefinitions.h
     src/RxPacket.h
@@ -553,6 +554,7 @@ if(DEVOURER_KESTREL)
         src/kestrel/KestrelFw.cpp src/kestrel/KestrelFw.h
         src/kestrel/KestrelFwSched.cpp
         src/kestrel/KestrelLe.h
+        src/kestrel/KestrelUsb3Switch.cpp src/kestrel/KestrelUsb3Switch.h
         src/kestrel/RtlKestrelDevice.cpp src/kestrel/RtlKestrelDevice.h)
     target_compile_definitions(devourer PUBLIC DEVOURER_HAVE_KESTREL=1)
 endif()
@@ -1053,6 +1055,30 @@ target_link_libraries(KestrelAddrCamSelftest PRIVATE devourer)
 
 add_test(NAME kestrel_addr_cam COMMAND KestrelAddrCamSelftest)
 
+if(DEVOURER_KESTREL_8852C)
+    add_executable(KestrelResponderSelftest tests/kestrel_responder_selftest.cpp)
+    target_link_libraries(KestrelResponderSelftest PRIVATE devourer PkgConfig::libusb)
+    add_test(NAME kestrel_responder COMMAND KestrelResponderSelftest)
+endif()
+
+# Headless guard for the transfer status of the Kestrel indirect SRAM read
+# (src/kestrel/KestrelIndirectRead.h): one failed read never passes as data.
+add_executable(KestrelIndirectReadSelftest
+    tests/kestrel_indirect_read_selftest.cpp
+)
+target_link_libraries(KestrelIndirectReadSelftest PRIVATE devourer)
+add_test(NAME kestrel_indirect_read COMMAND KestrelIndirectReadSelftest)
+
+# Headless guard for the rule that finds a USB device again after it
+# re-enumerated at another port (src/UsbReenum.h, used by the Kestrel USB 3
+# switch): a second identical adapter, missing port paths, the old path.
+add_executable(UsbReenumSelftest
+    tests/usb_reenum_selftest.cpp
+)
+target_link_libraries(UsbReenumSelftest PRIVATE devourer)
+
+add_test(NAME usb_reenum COMMAND UsbReenumSelftest)
+
 # Headless guard for the radio contract: a radio implementing only IRadio's
 # pure-virtual core must compile without any Realtek type, its not-ported
 # defaults must hold, and it must not be an IRtlRadio. A Realtek-typed pure
@@ -1406,6 +1432,17 @@ add_executable(AckResponderSelftest
 target_link_libraries(AckResponderSelftest PRIVATE devourer PkgConfig::libusb)
 
 add_test(NAME ack_responder_recipe COMMAND AckResponderSelftest)
+
+# Headless guard for what Jaguar2 writes again and again on its own (DIG's
+# counter reset and gain, the 8822B thermal tracker): a register write that
+# stores something else must not reach the bits outside the bytes meant
+# (0x9a4[31], the DAC clock select: TX dies, RX goes on), and later passes must
+# put those right.
+if(DEVOURER_JAGUAR2_8822B)
+    add_executable(Jaguar2PeriodicWritesSelftest tests/jaguar2_periodic_writes_selftest.cpp)
+    target_link_libraries(Jaguar2PeriodicWritesSelftest PRIVATE devourer PkgConfig::libusb)
+    add_test(NAME jaguar2_periodic_writes COMMAND Jaguar2PeriodicWritesSelftest)
+endif()
 
 # Headless guard for the Realtek station arm (src/StationArm.h over the
 # AckResponder.h station recipe) - the Jaguar1/2/3 half of
@@ -1950,6 +1987,16 @@ if(DEVOURER_JAGUAR3 OR DEVOURER_JAGUAR2_8822B OR DEVOURER_JAGUAR2_8821C)
     add_test(NAME rx_physt_bit COMMAND RxPhystSelftest)
 endif()
 
+# Headless guard for the Jaguar1 CCK receive power: the vendor AGC-report table
+# and the parser taking the CCK branch by RX rate (the per-path gain bytes the
+# OFDM path reads are not written for a CCK frame).
+if(DEVOURER_JAGUAR1)
+    add_executable(Jaguar1CckRssiSelftest tests/jaguar1_cck_rssi_selftest.cpp)
+    target_link_libraries(Jaguar1CckRssiSelftest PRIVATE devourer)
+    target_include_directories(Jaguar1CckRssiSelftest PRIVATE src)
+    add_test(NAME jaguar1_cck_rssi COMMAND Jaguar1CckRssiSelftest)
+endif()
+
 # Headless guard for the USB TX-aggregation URB packing (src/TxAggPlan.h) —
 # block alignment, the never-a-bulk-multiple boundary shim, the OQT
 # descs-per-bulk guard, the frame/byte caps — plus the HalMAC descriptor agg
@@ -1972,6 +2019,15 @@ add_executable(TxQueueSelftest tests/txqueue_selftest.cpp)
 target_link_libraries(TxQueueSelftest PRIVATE devourer)
 target_include_directories(TxQueueSelftest PRIVATE src)
 add_test(NAME txqueue_map COMMAND TxQueueSelftest)
+
+# The same routing at its call sites: a headless Jaguar3 device on a fake
+# transport, over USB with too few endpoints and over PCIe.
+if(DEVOURER_JAGUAR3_8822C)
+    add_executable(Jaguar3TxQueueSelftest tests/jaguar3_tx_queue_selftest.cpp)
+    target_link_libraries(Jaguar3TxQueueSelftest PRIVATE devourer PkgConfig::libusb)
+    target_include_directories(Jaguar3TxQueueSelftest PRIVATE src)
+    add_test(NAME jaguar3_tx_queue COMMAND Jaguar3TxQueueSelftest)
+endif()
 
 # Headless guard for the monitor RX filter knobs (src/RxFilter.h): the RCR
 # and RXFLTMAP1 values drop_ctrl / own_addr_only produce, and that the

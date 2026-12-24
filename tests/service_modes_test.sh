@@ -13,8 +13,9 @@ sed -i "s|^FONT=.*|FONT=$T/font.png|; s|^ARGS=.*|ARGS=\"--grid 60x22\"|" "$T/etc
 sed -i 's|^ARGS=.*|ARGS="--bind 10.5.0.1"|' "$T/etc/wbn_rc.conf"
 cp "$PKG/wbn_venc.conf" "$T/etc/"
 for n in wbn_rc wbn_osd wbn_venc wbn_set; do printf '#!/bin/sh\necho "%s $*" >> %s/args\nexit 2\n' "$n" "$T" > "$T/bin/$n"; chmod 755 "$T/bin/$n"; done
+# (pidof sees the whole machine: a program of that name, such as another build's test, is not this test's)
 for s in S97wbn-rc S98wbn-osd S97wbn-venc S97wbn-set; do
-	sed -e "s|\([=\"]\)/tmp/|\1$T/tmp/|g" "$PKG/wbn-service" | sed -e "s|^DIR=.*|DIR=$T/etc|" -e "s|^DAEMON=.*|DAEMON=$T/bin/\$NAME|" > "$T/$s"
+	sed -e "s|\([=\"]\)/tmp/|\1$T/tmp/|g" "$PKG/wbn-service" | sed -e "s|^DIR=.*|DIR=$T/etc|" -e "s|^DAEMON=.*|DAEMON=$T/bin/\$NAME|" -e "s/pidof/false/" > "$T/$s"
 done
 fail=0
 SVC="S97wbn-rc S98wbn-osd"

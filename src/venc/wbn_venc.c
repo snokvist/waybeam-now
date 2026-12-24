@@ -400,13 +400,14 @@ static int venc_sync(const struct sockaddr_in* venc, const venc_rule* r) {
 
 // A venc process: the daemon, or either side of its restart (venc's names).
 static int venc_running(void) {
-  DIR* d = opendir("/proc");
+  char proc[256];
+  DIR* d = opendir(rooted("/proc", proc, sizeof proc));
   if (!d) return 1;  // cannot tell: never start a second one
   int found = 0;
   for (struct dirent* e; !found && (e = readdir(d));) {
     if (e->d_name[0] < '1' || e->d_name[0] > '9') continue;
-    char path[300], comm[32] = "";
-    snprintf(path, sizeof path, "/proc/%s/comm", e->d_name);
+    char path[520], comm[32] = "";
+    snprintf(path, sizeof path, "%s/%s/comm", proc, e->d_name);
     FILE* f = fopen(path, "r");
     if (!f) continue;  // gone meanwhile
     if (fgets(comm, sizeof comm, f))
@@ -472,7 +473,7 @@ static void usage(void) {
           "  --venc ADDR:PORT   venc's HTTP API (default 127.0.0.1:80), used while\n"
           "                     " kVencCtl " is not there\n"
           "  --state DIR        where venc's sensor mode and frame rate are kept through the range mode (default " NOW_STATE_DIR ")\n"
-          "  --root DIR         (tests) look for venc's init script, pidfile, socket and logs under DIR\n");
+          "  --root DIR         (tests) look for venc's init script, pidfile, socket, logs and process under DIR\n");
 }
 
 int main(int argc, char** argv) {

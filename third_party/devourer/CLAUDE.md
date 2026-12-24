@@ -318,6 +318,9 @@ those are the ones listed below.
   helps when firmware state is intact). Kestrel adapters skip the reset
   unconditionally — a USB reset on running firmware can land the chip in the
   dead ZeroCD DISK id (`src/kestrel/CLAUDE.md`).
+- `DEVOURER_KESTREL_USB3=1` — rxdemo/txdemo: switch an 8852C found at USB 2
+  onto USB 3 before bring-up (default off; only `1` turns it on). Cost and
+  risk of losing the adapter: `src/kestrel/CLAUDE.md`.
 - `DEVOURER_TX_GAP_US=N` — txdemo inter-frame gap (default 2000, ~500 fps;
   `0` = max duty for heating experiments).
 - `DEVOURER_TX_FRAMES=N` — txdemo finite frame bound (default `0` =
@@ -585,8 +588,9 @@ MAC-latched `tsfl` RX timestamp — on the four Jaguar/Kestrel generations,
 auto-transmits at each TBTT with the live TSF stamped at the TX instant — the
 sub-µs downlink. The chip beacons **autonomously**, so `StopBeacon()` is what
 stops it mid-session; a session that ends via `Stop()` or destruction powers the
-chip down and takes the beacon with it (Jaguar1/Jaguar3 — Jaguar2 has no
-teardown power-down yet, so there it keeps airing until the adapter is
+chip down and takes the beacon with it (Jaguar1/Jaguar3. On Jaguar2 over USB
+only destruction does: `Stop()` leaves the chip up, and with
+`DEVOURER_TEARDOWN_POWER_DOWN=0` the beacon keeps airing until the adapter is
 re-enumerated).
 `UpdateBeaconPayload` swaps the airing content in place (frame-atomic on air,
 TBTT-quantized latency); `PinBeaconTbtt` steers the TBTT to an absolute TSF
