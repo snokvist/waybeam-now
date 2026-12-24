@@ -45,7 +45,7 @@ option(DEVOURER_KESTREL_8852C "RTL8852CU / 8832CU (Kestrel 11ax, G6)"           
 # parts (RTL8812AE/8821AE) CANNOT — pre-HalMAC silicon with the older
 # rtlwifi-style own-bit descriptor DMA, a different engine.
 # OFF by default — libusb-only builds are bit-identical.
-option(DEVOURER_PCIE          "PCIe transport via vfio-pci (Linux; RTL8821CE, RTL8822BE, RTL8822CE, RTL8852BE, RTL8852CE)"  OFF)
+option(DEVOURER_PCIE          "PCIe transport via vfio-pci, or for the RTL8822CE without an IOMMU (Linux; RTL8821CE, RTL8822BE, RTL8822CE, RTL8852BE, RTL8852CE)"  OFF)
 # MediaTek MT7612U / MT7662U — the first non-Realtek part. Compiles the
 # src/mt7612u subtree (its own C++ library with a C ABI, landed unwired in #412)
 # into libdevourer along with Mt7612uRadio, the IRadio backend WiFiDriver
@@ -683,6 +683,7 @@ if(DEVOURER_PCIE)
         examples/pcieprobe/main.cpp
     )
     target_link_libraries(pcieprobe PUBLIC devourer)
+    target_include_directories(pcieprobe PRIVATE examples/common)
 endif()
 
 # kestrel_tbtt_probe — bench probe for the AX beacon TBTT vs port-TSF semantics
@@ -2021,12 +2022,23 @@ target_include_directories(TxQueueSelftest PRIVATE src)
 add_test(NAME txqueue_map COMMAND TxQueueSelftest)
 
 # The same routing at its call sites: a headless Jaguar3 device on a fake
-# transport, over USB with too few endpoints and over PCIe.
+# transport, over USB with too few endpoints and over PCIe. Also the order of
+# Stop() on PCIe.
 if(DEVOURER_JAGUAR3_8822C)
     add_executable(Jaguar3TxQueueSelftest tests/jaguar3_tx_queue_selftest.cpp)
     target_link_libraries(Jaguar3TxQueueSelftest PRIVATE devourer PkgConfig::libusb)
     target_include_directories(Jaguar3TxQueueSelftest PRIVATE src)
     add_test(NAME jaguar3_tx_queue COMMAND Jaguar3TxQueueSelftest)
+endif()
+
+# The 88xx PCIe TX ring on a register file in memory whose read pointer the test
+# moves: what a send reports, and that a queued frame is not written over.
+if(DEVOURER_PCIE AND (DEVOURER_JAGUAR2_8821C OR DEVOURER_JAGUAR2_8822B OR
+                      DEVOURER_JAGUAR3_8822C))
+    add_executable(PcieDma88xxSelftest tests/pcie_dma88xx_selftest.cpp)
+    target_link_libraries(PcieDma88xxSelftest PRIVATE devourer)
+    target_include_directories(PcieDma88xxSelftest PRIVATE src)
+    add_test(NAME pcie_dma88xx COMMAND PcieDma88xxSelftest)
 endif()
 
 # Headless guard for the monitor RX filter knobs (src/RxFilter.h): the RCR
@@ -2043,6 +2055,14 @@ add_executable(AcTxQueueSelftest tests/ac_tx_queue_selftest.cpp)
 target_link_libraries(AcTxQueueSelftest PRIVATE devourer PkgConfig::libusb)
 target_include_directories(AcTxQueueSelftest PRIVATE src)
 add_test(NAME ac_tx_queue COMMAND AcTxQueueSelftest)
+
+# Headless guard for what PcieTransport's direct mode (no IOMMU) must refuse.
+if(DEVOURER_PCIE AND DEVOURER_JAGUAR3_8822C)
+    add_executable(PcieDirectSelftest tests/pcie_direct_selftest.cpp)
+    target_link_libraries(PcieDirectSelftest PRIVATE devourer)
+    target_include_directories(PcieDirectSelftest PRIVATE src)
+    add_test(NAME pcie_direct COMMAND PcieDirectSelftest)
+endif()
 
 # Headless guard for the beamforming-report decoder (src/BfReportDecode.h) — the
 # LSB-first Givens-angle unpacking + per-tone variance behind sense. It
