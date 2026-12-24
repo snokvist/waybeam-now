@@ -160,7 +160,7 @@ def main():
     # start and the signals it got blocked: Python, since dash clears the
     # mask it inherits), pidfile and log; never the host's.
     root = tempfile.TemporaryDirectory()
-    for d in ("etc/init.d", "var/run", "tmp"):
+    for d in ("etc/init.d", "var/run", "tmp", "proc"):
         os.makedirs(os.path.join(root.name, d))
     init = os.path.join(root.name, "etc/init.d/S95waybeam")
     started = os.path.join(root.name, "started")
@@ -584,15 +584,14 @@ def main():
         check("the start's end logged", until(lambda: statement(1, 8000) or log_lines("start ended: exit 0") == 1))
         # A venc process there (a restart's other side, or a hand-run venc): never.
         restart()
-        fake = os.path.join(root.name, "waybeam")
-        with open("/bin/sleep", "rb") as a, open(fake, "wb") as b:
-            b.write(a.read())
-        os.chmod(fake, 0o755)
-        held = subprocess.Popen([fake, "12"])
+        held = os.path.join(root.name, "proc/4242")
+        os.mkdir(held)
+        with open(os.path.join(held, "comm"), "w") as f:
+            f.write("waybeam\n")
         n = starts()
         check("a venc process there: not started", not until(lambda: statement(1, 8000) or starts() > n, 9.0))
-        held.terminate()
-        held.wait()
+        os.unlink(os.path.join(held, "comm"))
+        os.rmdir(held)
         # No pidfile (a stop, or a Star6E/Maruko start), but wbn_venc asked
         # venc to restart (the range mode's pin) and it never came back: started.
         os.unlink(pidfile)
