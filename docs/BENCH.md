@@ -3111,11 +3111,17 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   |---|---|---|---|---|---|---|---|
   | 679 | 1202 | 288 | 18 | 140 | 15 | 281 | 36 |
 
+- **After a restart of the PC,** 19:34 to 19:37, transmitter off, the RTL8812BU now at `@1-1` on USB 2 (before: USB 3). About 13 100 frames a run count here:
+
+  | new 1 | old 2 | old 3 | new 4 | new 5 | old 6 | old 7 | new 8 |
+  |---|---|---|---|---|---|---|---|
+  | 9 | 51 | 7 | 39 | 3 | 1599 | 27 | 6 |
+
 - **Builds:** host `ctest -L now` 32/32, with `NOW_PCIE` on and off; `now_link`, `wbn_rc` and `wbn_venc` cross-build for the CV610, SSC338Q and SSC378QE.
 - **Raw logs:** `bench/logs/2026-12-24-devourer-92cab87/` (`reduce.py` beside them).
 - **Counterpart:**
-  - Three runs in a row lost 203 to 883 frames, on both trees, the most on the old one. The losses came back with the video transmitter off, so it is not the (only) cause; all of it is one 8-minute session. What is, is open: something on the channel, the PC or an adapter.
-  - Over all 20 runs the median is 57 lost a run on the new tree and 38 on the old one, the most 679 (6.5 %) and 1202 (11.5 %). With this spread a small difference cannot be ruled out.
-  - One start on the new tree (`new5`, the RTL8812BU) needed a second try to load its firmware, and none of the ten on the old one. The same was seen at that port before (search `FW ready`).
+  - Three runs in a row lost 203 to 883 frames, on both trees, the most on the old one. The losses came back with the video transmitter off, so it is not the (only) cause. After the restart one run of eight was bad, the worst of all, on the old tree. The cause is open: something on the channel, the PC or an adapter.
+  - Over all 28 runs, 14 a tree, the median loss is 0.27 % on the new tree and 0.32 % on the old one, the most 6.5 % and 12.2 %; over 1 % in 4 and 5 runs. With this spread a small difference cannot be ruled out.
+  - One start on the new tree (`new5`, the RTL8812BU) needed a second try to load its firmware, and none on the old one. The same was seen at that port before (search `FW ready`).
   - Only this pair. No camera, no RTL8733BU, RTL8812AU, RTL8812EU or MT7612U.
 - **Verdict:** no regression seen against `20eb5c0` on this pair; the spread would hide a small one.
