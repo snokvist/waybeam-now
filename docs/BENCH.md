@@ -3125,3 +3125,43 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - One start on the new tree (`new5`, the RTL8812BU) needed a second try to load its firmware, and none on the old one. The same was seen at that port before (search `FW ready`).
   - Only this pair. No camera, no RTL8733BU, RTL8812AU, RTL8812EU or MT7612U.
 - **Verdict:** no regression seen against `20eb5c0` on this pair; the spread would hide a small one.
+
+### 2026-12-24 the Steam Deck's built-in RTL8822CE as the ground of a real camera (`now_link`, near field)
+
+- **Why:** the only run so far with this card had an RTL8812BU as the camera; that end missed 307 of 1400 receipts (22 %) at −60 dBm, against 96 of 1441 (7 %) at −51 dBm with a USB RTL8812BU as the ground. Card or distance was open.
+- **Setup:** the operator's camera, link id 5743, channel 140, its settings untouched, MCS1 towards the ground. The Deck as the ground at −127 qdB: its own card (`pci-direct`, under devourer's runner) and a TP-Link T3U Plus (RTL8812BU, `2357:012d`, USB 3) in turn, nothing moved. `now_link` of the build before `main` 26558bc with the same `src/radio.cpp` and devourer. Run by another session of the operator's.
+- **Results,** the camera's counters from its `/health`, recounted from the logs:
+
+  | Run | Ground | Up, s | Receipts missed | Video frames lost | Longest gap, ms |
+  |---|---|---|---|---|---|
+  | p1 | RTL8822CE | 29 of 29 | 4 of 1081 | 32 of 22011 | 47.9 |
+  | u1 | RTL8812BU | 31 of 31 | 12 of 1199 | 6 of 25008 | 51.6 |
+  | p2 | RTL8822CE | 29 of 29 | 8 of 1115 | 34 of 23308 | 47.0 |
+  | u2 | RTL8812BU | 31 of 31 | 12 of 1159 | 2 of 24320 | 54.7 |
+  | p3 | RTL8822CE | 29 of 29 | 8 of 1120 | 29 of 23141 | 49.7 |
+  | u3 | RTL8812BU | 31 of 31 | 12 of 1193 | 7 of 24998 | 55.3 |
+  | p10m | RTL8822CE | 599 of 599 | 149 of 23921 | 644 of 498488 | 57.0 |
+
+- **Raw logs:** `bench/logs/2026-12-24-deck-8822ce-camera/` (`sum.py` beside them).
+- **Counterpart:**
+  - The RTL8822CE loses more of the video in every run, 0.13 to 0.15 % against 0.01 to 0.03 %.
+  - Near field only. The 22 % did not come back with either adapter, so nothing points at the card; whether distance or a weak signal did it is still open. The camera read about −49 dBm in every run, for both, and that may be the end of its scale.
+  - During the RTL8812BU's runs the Deck's own card was on its normal Wi-Fi. An analog video transmitter was on during the short runs and off during the long one.
+- **Verdict:** works near by for 10 minutes. No range, no weak signal, one Deck.
+
+### 2026-12-24 heavy loss in single runs: channel 36 against 165 (RTL8812BU ↔ RTL8812BU)
+
+- **Why:** 9 of the 28 runs with devourer `92cab87` and `20eb5c0` above lost more than 1 %, on both trees, also after a restart of the PC.
+- **Setup:** `now_bench` as there (MCS3, 1300 B, 500 frames/s each way, −127 qdB, 14 s), but two RTL8812BUs, `@2-1` and `@8-1`, both on USB 3. 24 runs, the channels in turn. No analog transmitter; the camera sending on channel 140. Run by another session of the operator's.
+- **Results,** lost of the frames that count, both ways:
+
+  | Channel | Runs | Over 1 % | Median | Worst |
+  |---|---|---|---|---|
+  | 36 | 12 | 1 | 0.35 % | 1.62 % |
+  | 165 | 12 | 0 | 0.11 % | 0.40 % |
+
+- **Raw logs:** `bench/logs/2026-12-24-8812bu-pair-ch36-ch165/` (`red.py` beside them).
+- **Counterpart:**
+  - Channel 36 carried other Wi-Fi and 165 none, but the seconds with loss did not have more foreign frames than the others, so the cause on 36 is not shown.
+  - No run came near the 12 % of the earlier pair. The RTL8812CU, the USB speed and the hour changed together, so this does not clear or blame the RTL8812CU: that takes the old pair on both channels.
+- **Verdict:** compare drivers or adapters on channel 165 here, not on 36.
