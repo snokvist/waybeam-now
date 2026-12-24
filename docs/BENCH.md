@@ -3073,3 +3073,24 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - Without an IOMMU nothing confines the card's memory accesses: a driver fault can overwrite any memory.
   - It needs two devourer changes that are not upstream yet; without one of them data rides the management queue, and D20's lifetime does not reach it.
 - **Verdict:** works near by; not a supported adapter.
+
+### 2026-12-24 devourer at plain upstream `20eb5c0`: smoke (RTL8812BU ↔ RTL8812BU)
+
+- **Why:** OpenIPC/devourer #630 merged, the fix for the RTL8812BU's wrong register writes (2026-12-23 above). `third_party/README.md` has what else came along.
+- **Setup:** `now_bench`, `0bda:b812@2-1` (role 0, 15 s) and `0bda:b812@8-1` (role 1, 18 s, started 2 s earlier), channel 36, MCS3, 1400 B, 500 frames/s each way, −127 qdB, near field (RSSI −43 to −48 dBm). Both ends of a run on the same tree; order new, new, old, new, old, the last three straight after one another. Old is `fd9bdaf`.
+- **Results,** whole runs, from the summary lines:
+
+  | | New 1 | New 2 | Old 1 | New 3 | Old 2 |
+  |---|---|---|---|---|---|
+  | `@2-1` → `@8-1`: lost of 7501 | 25 | 33 | 22 | 18 | 28 |
+  | retried | 288 | 201 | 391 | 230 | 299 |
+  | `@8-1` → `@2-1`: lost of 9002 to 9005 | 31 | 38 | 39 | 20 | 33 |
+  | retried | 445 | 190 | 423 | 260 | 385 |
+  | latency p99, ms (`@2-1`, `@8-1`) | 38, 19 | 9, 9 | 47, 39 | 18, 21 | 10, 9 |
+
+- **Builds:** host `ctest -L now` 32/32; `now_link`, `wbn_rc` and `wbn_venc` cross-build for the CV610, SSC338Q and SSC378QE.
+- **Raw logs:** `bench/logs/2026-12-24-smoke-devourer-20eb5c0/`.
+- **Counterpart:**
+  - The loss, 0.2 to 0.4 %, is on both trees and higher than on 2026-12-20 (0 to 1 lost a run, at −40 qdB and −33 to −35 dBm). The lower power and other traffic on the channel are likely causes; neither was separated.
+  - Only the RTL8812BU, and no test of the fix itself here: that is in the 2026-12-23 entry. The RTL8733BU, RTL8812AU and RTL8812EU, a camera, and a channel change on USB 2 (25 to 39 % slower, says upstream's maintainer) were not run.
+- **Verdict:** no worse than `fd9bdaf` on this pair.

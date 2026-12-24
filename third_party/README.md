@@ -7,7 +7,7 @@ below in the same commit.
 
 | Tree | Upstream | Vendored commit | Local delta |
 |---|---|---|---|
-| `devourer/` | https://github.com/OpenIPC/devourer | `fd9bdaf` (2026-12-20) | None. Copied without `reference/` and `.gitmodules`. |
+| `devourer/` | https://github.com/OpenIPC/devourer | `20eb5c0` (2026-12-24) | None. Copied without `reference/` and `.gitmodules`. |
 | `lodepng/` | https://github.com/lvandeve/lodepng | `7b2893e` (2026-11-02, version 20261102) | None. `lodepng.cpp` renamed `lodepng.c`, as its header says for C; only `lodepng.c`, `lodepng.h` and `LICENSE` copied. Built decode-only (`LODEPNG_NO_COMPILE_ENCODER`) for wbn_osd's font sheet. zlib licence. |
 
 **The fork is retired (2026-11-24).** The redesign (`docs/ARCHITECTURE.md`
@@ -17,6 +17,18 @@ upstream (OpenIPC/devourer #595, #598, #599, #600, #601), and this row is plain
 upstream again.
 
 **History.**
+- **2026-12-24: plain upstream `20eb5c0`,** seven commits on, for #630. No
+  option `src/radio.cpp` sets changed its name. What reaches us:
+  - RTL8812BU: a register write that stores the wrong value no longer sticks
+    (#630, ours). That fault left a link silent or deaf until a restart. A full
+    channel change reads its writes back, so it takes longer: 25 to 39 % on
+    USB 2, measured by upstream's maintainer.
+  - RTL8812BU: the chip is powered down when the program ends (#624). Before,
+    it stayed up until the next start.
+  - RTL8812AU: the power-off follows the kernel driver's (#627).
+  - Not used here: RSSI of CCK frames on the RTL8812AU (#629, 2.4 GHz), the
+    PCIe fixes for the RTL8822CE (#632, PCIe is off in our build), and the
+    RTL8852C (#619, #620, off).
 - **2026-12-20: plain upstream `fd9bdaf`,** the merge of OpenIPC/devourer #621
   (the access settings and ACK rates, D47 and D48). From 2026-12-19 until then
   this tree was `d76fb90` with that PR's change at `b1a44c1` applied, so that
