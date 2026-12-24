@@ -28,7 +28,7 @@ set(DEVOURER_8733B          ON  CACHE BOOL "" FORCE)
 set(DEVOURER_KESTREL_8852B  OFF CACHE BOOL "" FORCE)
 set(DEVOURER_KESTREL_8852C  OFF CACHE BOOL "" FORCE)
 set(DEVOURER_MT7612U        ${_now_not_camera} CACHE BOOL "" FORCE)  # ground only (radio.cpp refuses it as the camera)
-# A PCIe card as the adapter (--adapter pci:BDF; the ground only so far, an
+# A PCIe card as the adapter (--adapter pci:BDF; the ground only, an
 # RTL8822CE). Needs a devourer with PcieTransport::Config::direct.
 option(NOW_PCIE "PCIe adapters (Linux)" OFF)
 set(DEVOURER_PCIE ${NOW_PCIE} CACHE BOOL "" FORCE)

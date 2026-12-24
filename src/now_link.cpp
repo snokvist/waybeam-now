@@ -148,7 +148,7 @@ void usage() {
   std::fprintf(stderr,
                "usage: now_link --adapter VID:PID[@BUS-PORT]|fd:N --role 0|1 [options]\n"
                "       now_link --capabilities   the adapters, channels and modes as JSON, and exit\n"
-               "  pci:DDDD:BB:DD.F     a PCIe card (NOW_PCIE builds), bound to vfio-pci; pci-direct:... without an IOMMU,\n"
+               "  pci:DDDD:BB:DD.F     ground: a PCIe card (NOW_PCIE builds), bound to vfio-pci; pci-direct:... without an IOMMU,\n"
                "                       only under devourer's tests/pcie_direct_run.py\n"
                "  fd:N                 an open usbfs fd (Android's UsbManager): no discovery, no reset (D38)\n"
                "  --link-id HEX        16-bit link id while the state directory has none (default: the\n"
@@ -305,6 +305,10 @@ bool parse(int argc, char** argv, Opts* o) {
     if (o->fast_edca < 0) o->fast_edca = 0;
     if (o->cw < 0) o->cw = 0;
     if (o->aifs_us < 0) o->aifs_us = 25;
+  }
+  if (o->role == 0 && o->adapter.rfind("pci", 0) == 0) {
+    std::fprintf(stderr, "a PCIe card is the ground's (--role 1) adapter only: never tried as a camera\n");
+    return false;
   }
   if (!o->ear.empty() && (o->role != 1 || o->ear == o->adapter)) {
     std::fprintf(stderr, "--ear is the ground's (--role 1) second adapter\n");
