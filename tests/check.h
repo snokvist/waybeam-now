@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // Minimal test harness: failures print, a summary line ends the run, the exit
 // code is the failure count (capped).
 #pragma once

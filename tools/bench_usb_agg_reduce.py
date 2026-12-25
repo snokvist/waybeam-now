@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-2.0-only
 """Reduce BENCH cell B4 arms (tools/bench_usb_agg.sh), one line each:
 video datagrams/s, frames per USB transfer (camera tx.usb_frames /
 tx.usb_urbs), now_link and venc CPU ms/s, USB interrupts/s, venc held ms/s,

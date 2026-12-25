@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // wbn_set's rule, without sockets or processes (ARCHITECTURE D51): which
 // settings a ground may ask for, the settings CGI's form for each, and the text
 // that says what is set. Plain C; tests/set_test.cpp.

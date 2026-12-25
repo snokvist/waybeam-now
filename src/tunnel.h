@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The IP tunnel's glue (ARCHITECTURE D32): which control path a packet read
 // from the TUN interface takes, and the rate caps. Pure, so it is tested
 // headless (tests/tunnel_test.cpp); the interface itself is open_tun().

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // wbn_rc: the camera's CRSF RC relay. RC frames from the ground (UDP, through
 // now_link's tunnel at 10.5.0.1:14550, D32) go to the flight controller's
 // UART verbatim; the FC's CRSF telemetry goes back to the RC sender. No

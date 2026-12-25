@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // wbn_rc's forwarding logic without a UART or sockets (src/rc/crsf_fwd.h).
 #include <cerrno>
 #include <cstring>

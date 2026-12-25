@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The ground's scan (ARCHITECTURE D31), without the radio: which channel to
 // tune to and when, which frames are heard, and the list it ends with. The
 // caller (now_link's main thread) does the tuning and hands every received

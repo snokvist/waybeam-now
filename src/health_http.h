@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The link health page (operator, 2026-11-21): now_link serves its latest
 // per-second report over HTTP.
 //   GET /health  the last per-second line, as JSON

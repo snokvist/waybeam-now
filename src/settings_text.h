@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The text SET and SETTINGS carry (WIRE §4, ARCHITECTURE D51): `name=value`
 // pairs, one space between two. The link checks the form and knows no name:
 // what they mean is between the camera's helper (wbn_set) and the ground app.

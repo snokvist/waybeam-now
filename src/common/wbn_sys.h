@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // What wbn_rc, wbn_osd and wbn_venc share: the monotonic clock, a raw UART
 // at any baud (termios2 + BOTHER), a GET to venc's API, and stop/stats
 // signals that cannot be missed around ppoll().

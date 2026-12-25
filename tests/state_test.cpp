@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The state directory (D30, D31): values, files, and an atomic replace.
 // Headless: a temporary directory.
 #include <sys/stat.h>

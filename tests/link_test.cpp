@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // A whole link with no radio: two Links passing MPDUs in memory, 1 ms steps,
 // receipts every 25 ms. Covers what the sender thread decides (ARCHITECTURE
 // §5.2–§5.5, WIRE §6–§8): priority and rates, link-up, no flow control on a

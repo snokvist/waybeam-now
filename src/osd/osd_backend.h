@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The overlay wbn_osd draws into. Exactly one implementation is linked per
 // build: osd_backend_file.c (host: a PPM picture), osd_backend_mirgn.c
 // (Star6E MI_RGN) or osd_backend_hirgn.c (CV610 ss_mpi region). wbn_osd draws into its own window buffer; a commit copies

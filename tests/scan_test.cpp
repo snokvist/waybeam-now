@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The ground's scan without the radio (D31): the dwell schedule, the settle
 // window, refused channels, and one row per camera.
 #include <vector>

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-2.0-only
 """Reduce now_bench NDJSON logs to the numbers docs/BENCH.md records.
 
 usage: tools/summarize.py RUN_DIR_OR_FILE...

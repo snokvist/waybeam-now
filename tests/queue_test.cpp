@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // ARCHITECTURE §5.2 / §5.5 / §5.6 stream queues: priority, deadlines (D21),
 // drop-oldest bounds (D5), the video hold (D37).
 #include "check.h"

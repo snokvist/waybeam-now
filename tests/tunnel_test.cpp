@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The tunnel's glue (D32): which path a packet from wbn0 takes, and the caps.
 #include <cstring>
 #include <vector>

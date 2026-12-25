@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // Compile-only check that src/osd/hirgn_abi.h matches the HiSilicon CV610 SDK:
 //   arm-openipc-linux-musleabi-gcc -fsyntax-only \
 //     -I<opensdk>/kernel/include/hi3516cv6xx -Isrc/osd tools/abi_check_hirgn.c

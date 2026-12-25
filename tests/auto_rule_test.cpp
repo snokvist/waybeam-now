@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The auto mode's rule (D46), without the radio: the climb in two halves (the
 // probe at the next rung's MCS, then its cap), down on loss and on retry
 // share, the lowest rung on a severe window and while down, the retry band,

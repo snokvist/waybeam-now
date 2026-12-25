@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-2.0-only
 """wbn_set with the real settings CGI, against stand-ins for now_link and venc
 (no radio, no camera). Usage: wbn_set_test.py <path to wbn_set>"""
 import http.server

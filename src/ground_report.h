@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // What a ground app shows, worked out here once instead of in every app: the
 // last second's rates from /live's running totals, and why this ground should
 // be view only. Both are reports (D2, D25): nothing in the link acts on them.

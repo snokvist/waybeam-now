@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // ARCHITECTURE §7 local interface, headless: binding (stale replaced, live
 // and non-socket refused, cleanup that spares a successor), round trip,
 // oversize and empty datagrams, and the never-waiting output.

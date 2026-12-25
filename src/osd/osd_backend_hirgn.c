@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The CV610 (Hi3516CV6xx) overlay: one ss_mpi region, ARGB4444, attached to
 // the encoder's channel (VENC 0/0). From waybeam-hub 69f98d6
 // src/osd_backend_hirgn.c (relicensed GPL-2.0-or-later by its author),

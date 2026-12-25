@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // MSP DisplayPort: an MSPv1 stream parser and the character grid it draws.
 // From waybeam-hub 69f98d6 src/mod_msp.c (relicensed GPL-2.0-or-later by its
 // author for waybeam-now), trimmed to the DisplayPort path: no telemetry

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // What a ground app needs to know before it starts now_link: the adapters,
 // channels and modes it may offer, and the range rule (D47). An app reads it
 // from `now_link --capabilities` (or now_link_capabilities(), in-process)

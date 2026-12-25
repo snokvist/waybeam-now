@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The capacity statement's reader (docs/WIRE.md §9), plain C: wire.h and the
 // camera's venc adaptor, wbn_venc, share it.
 #pragma once

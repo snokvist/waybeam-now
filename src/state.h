@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The state directory (D30, D31, D39): `link_id` (4 hex digits), `channel`
 // (decimal) and a camera's `cap` (its throughput mode's cap in kbit/s,
 // decimal), one value per file, each written atomically (temporary file,

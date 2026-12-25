@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // docs/WIRE.md §10 and §12: the byte examples, encoded and decoded exactly, and the
 // control tag's SipHash-2-4 against its 64 reference vectors.
 #include <cstring>

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The link's own transmit queues (docs/ARCHITECTURE.md §5.2, §5.5, §5.6, D13):
 // one bounded FIFO per stream, strict priority control first, a deadline per
 // stream. Receipts are not queued; the sender sends them on their timer ahead

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // `now_link --capabilities` and the range rule (D47), without the radio.
 #include <string>
 

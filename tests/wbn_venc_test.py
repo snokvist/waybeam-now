@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-2.0-only
 """wbn_venc against a stand-in venc and hand-sent statements (no radio, no
 camera): what only the process shows. Its rule is tests/venc_test.cpp.
 Usage: wbn_venc_test.py <path to wbn_venc> [ctl]. ctl: venc has its control

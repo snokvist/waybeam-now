@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-2.0-only
 """Reduce a pcap of now_link's --video-out: RTP H.265 (PT 97) over UDP on lo.
 
 usage: tools/rtpcap.py PCAP [EVENTS.ndjson] [--win-before S] [--win-after S]

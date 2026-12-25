@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The health verdict (include/now/health.h): each reason on its own, the
 // healthy case, down over everything, and counters that go backwards.
 #include "check.h"

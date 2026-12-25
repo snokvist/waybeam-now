@@ -12,7 +12,7 @@ Runs on the dev host, not on the camera.
 Usage:
   crsf_sim.py <host> [port] [--hz 100] [--seconds N] [--no-stats] [--selftest]
 """
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-2.0-only
 # CRC8 and the LINK_STATISTICS layout as Waybeam-backpack-android tools/crsf.py.
 import argparse
 import math

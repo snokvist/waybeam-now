@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-2.0-only
 """BENCH cell B2, what the datagram size costs the camera: one steady arm.
 A snapshot of the camera's /proc over ssh (root, BatchMode) at each end
 (uptime, intr, ctxt, the xhci line, utime+stime of now_link, venc and

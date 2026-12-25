@@ -113,4 +113,5 @@ sudo timeout -k 2 30 build/now_bench --adapter <B> --role 1 --pps sat --mcs 4 --
 - `third_party/README.md`: where the vendored devourer comes from and why.
 - `CLAUDE.md`: agent and contributor rules.
 
-GPL-2.0-or-later, like the vendored devourer.
+GPL-2.0-only ([LICENSE](LICENSE)): the vendored devourer has Realtek code under version 2 alone. Parts by others keep their
+own licence, beside them: `third_party/`, `packaging/osd/NOTICE`.

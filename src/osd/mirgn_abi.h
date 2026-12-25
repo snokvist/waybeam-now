@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The few SigmaStar Star6E MI_RGN types osd_backend_mirgn.c passes to
 // libmi_rgn.so, declared locally so the repo carries no SDK headers (the
 // approach waybeam_venc's sdk/ssc338q/hal/star/i6_rgn.h takes). Field for

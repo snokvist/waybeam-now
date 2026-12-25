@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // wbn_osd: the flight controller's MSP DisplayPort grid on the camera's
 // encoder overlay, msposd-style. MSP arrives from the FC's UART or as UDP
 // datagrams (a ground relay, or tools/mspdp_sim.py); the grid is scaled to

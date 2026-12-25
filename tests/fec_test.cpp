@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The venc FEC filter (include/now/fec.h) against protocols/venc-fec.md: the
 // spec's byte vectors, then streams built to the spec with losses placed.
 #include <algorithm>

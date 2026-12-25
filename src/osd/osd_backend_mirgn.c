@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The Star6E (SSC338Q) overlay: one MI_RGN OSD region, ARGB4444, on VPE
 // channel 0 port 0, the encoder's input. From waybeam-hub 69f98d6
 // src/osd_backend_mirgn.c and src/rgn_backend_star6e.c (relicensed

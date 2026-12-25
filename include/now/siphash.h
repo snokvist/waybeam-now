@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // SipHash-2-4 (Aumasson & Bernstein), the control tag's MAC (ARCHITECTURE
 // D29, WIRE §4). From waybeam-p2p src/auth.cpp (same author), with update()
 // taking whole 8-byte words straight from the input instead of byte by byte.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The link report's codec (docs/WIRE.md §12), plain C: now_link and wbn_rc share it.
 #pragma once
 #include <stddef.h>

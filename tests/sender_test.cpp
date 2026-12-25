@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // docs/WIRE.md §8 sender rules and ARCHITECTURE §5.5 link up/down. The
 // receipt is a beacon: it raises and drops the link and gives statistics;
 // nothing here gates DATA (D20).

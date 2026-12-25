@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // wbn_rc's forwarding logic (crsf_fwd.h).
 #include "crsf_fwd.h"
 

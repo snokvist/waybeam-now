@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // waybeam-now devourer glue, forked from waybeam-p2p src/radio.{h,cpp} (D9:
 // own repo, so not shared). One USB adapter = one libusb context + one claimed
 // handle + one IRadio, brought up by InitWrite, then received on by

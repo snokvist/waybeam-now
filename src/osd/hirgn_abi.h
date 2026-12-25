@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The few HiSilicon CV610 (Hi3516CV6xx) region types osd_backend_hirgn.c
 // passes to libss_mpi.so, declared locally so the repo carries no SDK
 // headers. Field for field from the SDK's ot_common_region.h, ot_common.h and

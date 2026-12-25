@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // Copied from waybeam-link 2dd2912 core/src/{gf256,rlc}.cpp (same author),
 // without its NEON path and duplicate-symbol bookkeeping.
 #include "now/rlc.h"
