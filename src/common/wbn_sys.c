@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // wbn_sys.h. uart_open from waybeam-hub 69f98d6 src/mod_telemetry.c.
 #include "wbn_sys.h"
 

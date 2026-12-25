@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // Compile-only check that src/osd/mirgn_abi.h matches the SigmaStar SDK:
 //   arm-openipc-linux-gnueabihf-gcc -fsyntax-only -I<sdk include> \
 //     -Isrc/osd tools/abi_check_mirgn.c

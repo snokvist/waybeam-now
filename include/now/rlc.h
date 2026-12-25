@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // Systematic Cauchy Reed-Solomon over GF(256), polynomial 0x11D, generator 2:
 // the code of protocols/venc-fec.md (coordination repo). Copied from
 // waybeam-link core/{include/wblink,src}/{rlc,gf256} at 2dd2912 (same author),

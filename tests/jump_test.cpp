@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The synced jump without the radio (D32): arming, the earliest deadline, and
 // the commit-or-revert rule both ends share.
 #include "check.h"

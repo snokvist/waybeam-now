@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The host's overlay: each commit writes the whole video frame as a PPM
 // (grey checks for the video, the overlay blended on top) to $WBN_OSD_PPM
 // (default wbn_osd.ppm), replaced atomically. For looking at, and for the

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // now_link: the link (docs/ARCHITECTURE.md §4–§7). Both ends run the same
 // program with opposite roles. Applications talk to it through Unix datagram
 // sockets, one per stream and direction (D12, D13): a datagram in is one DATA

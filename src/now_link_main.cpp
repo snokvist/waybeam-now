@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The now_link program: SIGINT and SIGTERM stop the run (D38: now_link_run);
 // with --mute-usr1 (bench), SIGUSR1 turns this end's receipts off and on.
 #include <signal.h>

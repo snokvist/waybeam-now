@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The camera's settings helper (ARCHITECTURE D51): what a ground asks for over
 // the link (SET, WIRE §4), applied, and what is set, said back (SETTINGS).
 //

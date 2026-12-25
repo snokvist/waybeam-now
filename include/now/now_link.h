@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // now_link as a call (ARCHITECTURE D38): an app runs the link in-process.
 #pragma once
 #include <csignal>

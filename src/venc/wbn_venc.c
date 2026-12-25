@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // wbn_venc: the camera's venc adaptor (ARCHITECTURE D4, D40). The capacity
 // statement in (docs/WIRE.md §9), venc's API out, over its control socket or
 // HTTP (venc_get); what it wants venc set to is venc_rule.h. It is outside

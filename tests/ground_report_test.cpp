@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // A ground's rates and view-only reason (src/ground_report.h). The first
 // figures are now-studio's own test of the code this replaces, but fec_pct,
 // which counts the recovered datagrams in its base here.

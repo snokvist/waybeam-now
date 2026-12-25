@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The link's event lines, written by a thread of their own. The main thread
 // prints most of them and also delivers the video, so a reader that stops
 // (a hung SSH session, a full pipe) must cost lines, never video. Asking the

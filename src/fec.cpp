@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The ground's venc FEC filter: contract in include/now/fec.h, wire in
 // protocols/venc-fec.md (coordination repo).
 #include "now/fec.h"

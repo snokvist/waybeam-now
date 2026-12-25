@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The sender rules of docs/WIRE.md §8 and the link up/down rule of
 // docs/ARCHITECTURE.md §5.5, as a pure state machine. Fed the frame counter
 // as DATA is handed to the radio and every RECEIPT the Receiver accepts.

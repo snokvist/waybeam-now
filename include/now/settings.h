@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // Camera settings over the link (ARCHITECTURE D51): the two abstract datagram
 // sockets between a camera's now_link and its helper, wbn_set. Plain C.
 #pragma once

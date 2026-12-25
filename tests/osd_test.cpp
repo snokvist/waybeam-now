@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // wbn_osd's core without an overlay: the MSP DisplayPort parser, the grid
 // layout, the glyph atlas and the per-cell blit (src/osd/).
 #include <cstring>

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // now_bench: the tool for bench cells 1 and 2 (docs/BENCH.md). Both ends run
 // the same binary with opposite roles. Each end sends unicast DATA to WIRE v2
 // (counter + epoch, hardware ACK, retry 16 pinned at the rate) and a RECEIPT

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // docs/WIRE.md §7: every drop rule, epoch adoption, duplicates, the Retry bit,
 // the receipt's heard_ago, and the control tag and replay rules (D29).
 #include <vector>

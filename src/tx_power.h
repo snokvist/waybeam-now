@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The TX power an end should have now, without the radio. want() is the one
 // place that decides; whoever has the radio applies it. Two modes:
 // - Manual: the power somebody set, whatever the link does.

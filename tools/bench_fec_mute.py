@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-2.0-only
 """BENCH cell B3, one run: mute this host's ground (now_link --mute-usr1) for
 2 s every 30 s from 15 s on, poll venc's outgoing.fec every 200 ms, read the
 ground's FEC counters at both ends, and capture its --video-out (udp 5600 on

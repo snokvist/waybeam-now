@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // D46: the auto mode's rule, without the radio. A camera in auto feeds it one
 // window of its receipts' judgements (sender.h) about every kWindowMs (now_link
 // closes it at the first 100 ms statement tick after that: about 300 ms) and

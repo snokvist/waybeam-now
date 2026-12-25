@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The receiver rules of docs/WIRE.md §7, as a pure state machine. One Receiver
 // per process, for the one peer. Feed it every FCS-clean MPDU (FCS stripped);
 // it says what to do with the frame and keeps the state a RECEIPT reports.

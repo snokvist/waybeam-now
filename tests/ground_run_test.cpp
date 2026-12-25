@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // now_link's own loop, as a ground and (D51) as a camera, on a radio that is not one: this file's
 // Adapter replaces src/radio.cpp's (see CMakeLists.txt). It plays a camera
 // that another ground is linked to and counts what now_link hands it. A

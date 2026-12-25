@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-2.0-only
 """BENCH cell B2, the live swap: POST /mode on the ground's health page (this
 host, :8093), then time the camera's cap (its /live) and venc's bitrate and
 payload size (venc's API on port 80) by polling every ~10 ms for up to 2 s.

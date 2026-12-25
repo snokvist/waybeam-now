@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // Camera settings over the link (D51), the pure parts: the text's form, the
 // TX power, and wbn_set's forms and report.
 #include "check.h"

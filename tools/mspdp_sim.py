@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 """mspdp_sim — fabricate an MSP DisplayPort stream over UDP (bench aid).
 
 From waybeam-hub 69f98d6 tools/mspdp_sim.py (relicensed GPL-2.0-or-later by
@@ -23,7 +24,7 @@ Modes select the OSD load, which is the point of the exercise:
              this isolates the invalidate/flush path from the glyph blit
   churn      every cell of the grid rewritten each frame (worst case)
 """
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-2.0-only
 import argparse
 import math
 import socket

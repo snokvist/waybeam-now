@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // Layout, font atlas and per-cell blit (osd_render.h).
 #include "osd_render.h"
 

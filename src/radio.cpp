@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // Forked from waybeam-p2p src/radio.cpp (main, 2026-11-19). Differences are
 // the fixed parameters in include/now/radio.h; the open / claim / teardown
 // order and the RX-thread stop dance are unchanged.

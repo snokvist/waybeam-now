@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // D38: now_link_run returns and runs again in the same process. A run that
 // fails at the radio (no such adapter) must leave no fd behind, the
 // --tun-udp socket included, which it opens before the radio.

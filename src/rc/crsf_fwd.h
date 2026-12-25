@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // wbn_rc's forwarding logic, without sockets or a UART: CRSF frame checks,
 // the RC source lock, the UART write queue and the UART stream parser.
 // Logic from waybeam-hub 69f98d6 src/mod_telemetry.c and src/mod_crsf.c

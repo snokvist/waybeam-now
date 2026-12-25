@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // MSP DisplayPort parser and grid (msp_dp.h).
 #include "msp_dp.h"
 

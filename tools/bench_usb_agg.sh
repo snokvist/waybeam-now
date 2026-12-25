@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-2.0-only
 # BENCH cell B4 (D41), one arm: restart the camera's now_link from
 # CAMERA:/tmp/now_link with the service's arguments (any --usb-agg removed)
 # plus --usb-agg on|off; wait for the link and SETTLE_S more (default 15);

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // wbn_venc's rule, without sockets (ARCHITECTURE D40): what venc should be
 // set to, from the capacity statements now_link sends (docs/WIRE.md §9).
 // Plain C; tests/venc_test.cpp.

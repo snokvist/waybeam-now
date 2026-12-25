@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // H265Depay: the RFC 7798 packet kinds and the hub's damage rules
 // (include/now/h265_depay.h). now-studio's test, moved with the code.
 #include <algorithm>

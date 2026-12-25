@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The ground's venc FEC filter (protocols/venc-fec.md, ARCHITECTURE D3): sits
 // between the receiver and --video-out and forwards source RTP only.
 //

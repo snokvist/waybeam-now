@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // One end of the link, without the radio: the receiver rules (WIRE §7), the
 // sender rules and link up/down (§8, ARCHITECTURE §5.5) and the stream queues
 // (§5.2), wired together. It builds every frame it hands over and

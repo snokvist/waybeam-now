@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // waybeam-now wire format v3: docs/WIRE.md is the contract, this header is its
 // codec. Pure: no devourer, no I/O. All multi-byte fields little-endian.
 //

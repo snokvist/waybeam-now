@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // wbn_venc's rule (src/venc/venc_rule.h, ARCHITECTURE D40): the bitrate
 // follows the stated cap and survives a link that is down, and FEC follows
 // the link with its hold-off.

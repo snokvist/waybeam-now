@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The link health report (operator, 2026-11-21): one verdict per second, from
 // counters this end already keeps plus the chip's TX reports (Adapter::Counters
 // txr_*). Pure: no clock, no I/O. It only reports. Nothing in the link acts on

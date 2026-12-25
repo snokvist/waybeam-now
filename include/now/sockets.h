@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The local interface (docs/ARCHITECTURE.md §7, D12): Unix datagram sockets,
 // one per stream and direction, so a datagram carries no waybeam-now header.
 //

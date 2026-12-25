@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The synced jump (ARCHITECTURE D32), without the radio: when both ends
 // retune, and whether the new channel is kept. The ground announces "channel
 // X in kAnnounceMs"; the camera arms on the first authentic JUMP and keeps

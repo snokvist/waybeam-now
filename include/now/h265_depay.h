@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // RTP H.265 depacketizer (RFC 7798): single NAL units, aggregation packets
 // (48) and fragmentation units (49) in; whole Annex-B access units out.
 //

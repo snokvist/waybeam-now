@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The MSP grid as pixels: where the grid sits on the video (layout), the
 // glyph atlas at the cell size (font), and the per-cell diff that writes
 // changed cells into an ARGB4444 overlay buffer (canvas). No I/O, no SDK.

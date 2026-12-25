@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // The event lines (src/line_out.h): in order and whole while they are read,
 // and neither print() nor the destructor waits for a reader that stopped.
 #include <unistd.h>

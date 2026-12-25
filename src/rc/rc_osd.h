@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 // wbn_rc's own OSD (the camera control modes, coordination
 // specs/cross/2026-11-23-camera-control-modes): what the RC owner sends, what
 // the camera's now_link and venc report locally, and what wbn_rc measures,
