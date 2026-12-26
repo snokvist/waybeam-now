@@ -461,8 +461,8 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
       `state/venc_mode`, so a reboot in between is fine) when the link
       leaves the mode; otherwise it never touches the sensor mode. A video
       preset applied in the range mode is put back to 50 fps within about
-      13 s. The SSC338Q's frame rate is not held yet: there `wbn_venc` acts
-      only if the running mode's range leaves out 50.
+      13 s. On the SSC338Q it holds 50 fps
+      without changing the sensor mode where that mode allows it (D44).
     - **Both ends need D44:** an older ground does not offer the range mode,
       and if the camera's page sets it, that ground keeps its receipts at
       MCS2 and its RC at MCS1, so the link has no more reach toward the
@@ -559,13 +559,11 @@ runs that tested it.
 
 - **Copies go on the page, not links:** builder's and venc's own release pages
   each hold one rolling build, so a link would not stay pinned.
-- **Downloads need a GitHub login,** since waybeam-now is private. That's fine
-  while a host pushes to the camera, but not if cameras ever pull.
 
 **The shared key.** Every bundle carries the same `psk`, and with it anyone
 holding a bundle can join the link and reach the camera's IP stack. Together
 with the bench root password, that is a bench default, not a flight setup.
-Before flight, put a fresh 32-byte key in `/etc/waybeam-now/psk` (mode 0600)
+Before flight, put a fresh key of 32 hex digits (16 bytes) in `/etc/waybeam-now/psk` (mode 0600)
 on the camera and in the ground's `--psk` file. The bundle never overwrites
 the key.
 

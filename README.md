@@ -6,7 +6,7 @@
 
 waybeam-now is the radio link between one camera and one viewer. It drives the Wi-Fi adapter on each end directly, through
 [devourer](https://github.com/OpenIPC/devourer), and lets the adapter's chip do the fast work: confirm each packet, send a lost one again, and throw
-away what is too old to be worth showing. The idea comes from ESP-NOW.
+away what is too old to be worth showing.
 
 ```mermaid
 flowchart LR
@@ -32,8 +32,9 @@ needs to be installed on that side.
 - **Repairs lost video:** a lost packet is sent again within milliseconds, for as long as it is still useful.
 - **Keeps going one way:** when the way back fails, the camera still sends, and the viewer shows what arrives.
 - **Adapts:** in the Auto modes the camera changes speed and picture quality with the link.
-- **Carries more than video:** sound, your radio's sticks to the flight controller, and the camera's settings page, over a link with a key.
-- **Finds cameras:** the ground scans all 5 GHz channels, and moves camera and viewer to another channel together.
+- **Carries more than video:** sound, and with a key the camera's settings page and an RC link to the flight controller. fpvNOW does not send your sticks, and flying by
+  this RC link is untried.
+- **Finds cameras:** the ground scans the 5 GHz channels, and with the key moves camera and viewer to another one together.
 
 | Mode | Video | |
 |---|---|---|
@@ -47,30 +48,37 @@ needs to be installed on that side.
 
 | Adapter | Camera | Ground |
 |---|---|---|
+| RTL8812BU, such as TP-Link Archer T3U or T3U Plus | only in a build without `NOW_CAMERA` | yes, the best choice for fpvNOW |
 | RTL8733BU, RTL8812EU, RTL8812AU | yes, the installer finds it | yes |
-| RTL8812CU | yes | yes |
-| RTL8812BU | yes, but not with the ready camera build | yes |
+| RTL8812CU | yes, set `ADAPTER` by hand | yes |
 | MT7612U | no | yes |
-| RTL8822CE, the Steam Deck LCD's own card | no | yes, with a [small steady loss](https://github.com/snokvist/waybeam-now/issues/120) |
+| RTL8822CE, the Steam Deck LCD's own card | no | with fpvNOW, with a [small steady loss](https://github.com/snokvist/waybeam-now/issues/120) |
 
-**A camera** that runs [OpenIPC](https://openipc.org) with the [waybeam encoder](https://github.com/OpenIPC/waybeam). Tried on the bench: **SSC338Q** (IMX415) and
+**A camera** that runs [OpenIPC](https://openipc.org) with the [waybeam encoder](https://github.com/OpenIPC/waybeam). Tried on the bench: **SSC338Q** (IMX415, IMX335) and
 **Hi3516CV610** (IMX662). SSC378QE builds exist, hardly tried.
 
-Setting up a camera means building and flashing its system: [step by step](docs/DISTRIBUTION.md). It is not yet for beginners.
+Setting up a camera means building and flashing its system. [The notes](docs/DISTRIBUTION.md) are the author's own: they name folders and tools you do not have, and
+there is no ready image to download yet. Flashing can go wrong: make a backup first, and have a serial adapter at hand.
 
 ## Before you fly
 
-- **Change the key.** Every camera package starts with the same key, which is in this repository. Anyone who has it can control your camera. On the camera's settings
-  page, under **Link key**, set your own passphrase, and enter the same one in the viewer. Make it long. Do it over the network cable: over the radio others could read it.
-- **Change the camera's root password.** The camera images come with a known one.
+- **You are responsible for what you transmit.** The driver knows no legal limits and does not look for radar (channels 52 to 144). Check which channels and how much
+  power your country allows. The camera's settings page can limit its power.
+- **The camera transmits as soon as it has power,** and does not make room for others: use a channel nobody else is on, and never two cameras on one.
+- **Change the key.** Every camera package starts with the same key, and it is published here. Anyone who has it can change your camera's settings, and send sticks to your
+  flight controller if you use that. Connect the camera by network cable, open `http://` and its IP address, and set a long passphrase of your own under **Link key**. Not
+  over the radio: others could read it. Enter the same one in the viewer (fpvNOW: **Camera key**).
+- **Change the camera's root password.** It is `12345` at first: `ssh root@` and the camera's address, then `passwd`.
 - **Nothing is encrypted.** The key only keeps others from controlling the camera. Anyone near can watch the video, and read the rest.
-- **Transmit power and channel are up to you.** The driver knows no legal limits. The camera's settings page can set a limit for its power.
+- **Sticks over this link:** keep your normal radio link. If you try it anyway, set and test the flight controller's failsafe with the props off: nothing else stops the
+  drone when the link is lost.
 
 ## Build
 
-CMake 3.20, a C++20 compiler, Ninja and libusb-1.0:
+On Ubuntu:
 
 ```bash
+sudo apt install build-essential cmake ninja-build pkg-config libusb-1.0-0-dev
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ctest --test-dir build -L now
@@ -83,19 +91,19 @@ For a camera it is a cross build: [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md#2-
 On the ground, with the video as RTP to a viewer on UDP port 5600:
 
 ```bash
-sudo build/now_link --adapter 0bda:b812 --role 1 --video-out udp://127.0.0.1:5600
+sudo build/now_link --adapter 0bda:b812 --role 1 --http-local --video-out udp://127.0.0.1:5600
 ```
 
-Then open `http://localhost:8093/`: it shows how the link is doing, and its scan finds your camera. On the camera the installed service does the same with `--role 0`.
-`now_link --help` lists every option.
+Put your adapter's id from `lsusb` in place of `0bda:b812`. **It transmits as soon as it starts.** Open `http://localhost:8093/`, scan, and pick your camera: now_link saves it
+and ends. Start it again, and the video comes. A command to watch it is in [DISTRIBUTION](docs/DISTRIBUTION.md#4-installing-the-bundle), all options in `build/now_link --help`.
 
-To use control as well, both ends need the same key, as a file with 32 hex digits. This makes one from a passphrase, the same way as the viewer and the camera do:
+To use control as well, both ends need the same key, as a file with 32 hex digits. This makes one from a passphrase (8 to 63 plain characters), as fpvNOW and the camera do:
 
 ```bash
-printf 'waybeam-now:%s' "your long passphrase" | sha256sum | cut -c1-32 > psk && chmod 600 psk
+(umask 077; printf 'waybeam-now:%s' 'your long passphrase' | sha256sum | cut -c1-32 > psk)
 ```
 
-With `--psk psk --tun` the camera is then at `10.5.0.1` for its settings page and SSH.
+With `--psk psk --tun` the camera is then at `10.5.0.1`, for its settings page and SSH.
 
 ## Documentation
 
@@ -105,11 +113,10 @@ With `--psk psk --tun` the camera is then at `10.5.0.1` for its settings page an
 | [ARCHITECTURE](docs/ARCHITECTURE.md) | How the link works, and every decision behind it |
 | [WIRE](docs/WIRE.md) | The format on the air, byte by byte |
 | [BENCH](docs/BENCH.md) | What was measured, and how |
-| [CLAUDE.md](CLAUDE.md) | Rules for contributors and AI agents |
 
 These are working papers, written along the way: exact, but not easy reading.
 
 ## License
 
 [GPL-2.0-only](LICENSE), because the devourer driver holds Realtek code under version 2 alone. Parts by others keep their own licence, beside them:
-[third_party](third_party/README.md), [the OSD font](packaging/osd/NOTICE).
+[third_party](third_party/README.md), [the OSD font](packaging/osd/NOTICE). Rules for contributors: [CLAUDE.md](CLAUDE.md).
