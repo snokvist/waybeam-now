@@ -11,7 +11,7 @@
 //   late (or again) and is left out: its place has passed, and it does no more harm
 //   than one that never came. (now_link puts an ear's late packets back in order
 //   before this.) Another SSRC is a restarted sender: a gap, whatever its numbers.
-//   (One that keeps its SSRC and starts again that close behind loses those few.)
+//   (One that keeps its SSRC and starts again that close behind loses those few, without a flag. venc draws a new one.)
 // - A timestamp change without a marker closes the AU in progress, damaged.
 // - The marker bit closes the AU.
 // - A damaged AU is still emitted, flagged (the hub's emit-partial-au, which
