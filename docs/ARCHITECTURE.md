@@ -436,7 +436,7 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
 - **The ground side** feeds waybeam-hub's RTP input with
   `--video-out udp://127.0.0.1:5600`.
 - **The FEC filter** (D3, `include/now/fec.h`) sits before video out and is
-  always on. It acts only on a stream that carried venc parity (PT 100) in
+  always on. It repairs only a stream that carried venc parity (PT 100) in
   one of its last 8 frames, so a small frame venc sends without parity
   does not disarm the next:
   - In-order packets pass at once.
@@ -446,9 +446,18 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
   - Backstops: 50 ms without progress, or 256 datagrams held.
   - Parity is never forwarded.
   - Anything else passes untouched: a stream without parity, and other SSRCs.
+  - With an ear (D35) and no parity, video still waits a little after a gap,
+    because the other adapter's copy of the missing packet can come after the
+    packets behind it. They wait until it is there, or 5 ms, or until 16
+    wait; then they go on past the gap. In-order packets pass at once, audio
+    never waits, and nothing is dropped. A packet lost at both adapters so
+    costs up to 5 ms, once, and up to 1 ms more for the loop's wake-up.
   - Counters: `fec.recovered`, `fec.failed_blocks` and `fec.parity` on the
     per-second line and `/health`, `fr`/`ff`/`fp` on `/live`. The health page
     draws them as an FEC chart, an FEC on/off tag and the parity share.
+    `fec.reordered` counts packets put back in their place without parity,
+    `fec.late_passed` those that came after the wait was over (per-second
+    line only). Many of the second say that 5 ms are too short.
 - **For a ground app that decodes** there is `now_h265`
   (`include/now/h265_depay.h`): RTP H.265 in, whole access units out, each
   flagged when a loss damaged it, with venc's audio (PT 98) handed over
@@ -650,6 +659,7 @@ vendored commit (`third_party/README.md`).
 | Queues | video 4, control 32; video socket 48 deep | The stall run on .142 (D37) |
 | Full input queue | video holds (D37); control drops the oldest | — |
 | FEC filter backstops | 50 ms stall, 256 datagrams held | A device run where a hold ends on a backstop rather than on order, or a keyframe block larger than the bound |
+| An ear's late packets, no parity | video waits up to 5 ms or 16 packets behind a gap (`kEarHoldUs`, `kEarHoldPackets`). A guess: how late the copies are was never measured in ms. BENCH 2026-11-23 counts them (0.29 % of frames), and two later runs with the link up on another pair (MT7612U with an RTL8812BU ear, near field, 148,400 frames, the second run mostly without parity; `bench/logs/2026-12-07-87b-premerge/`) had none | A ground with an ear and parity off where `fec.late_passed` is more than a small part of `ear.late`, or where the wait after real losses is seen |
 | TX power | devourer's default for the chip | A receiver overloaded at the working distance, or RSSI short of the target at the longest |
 | Tunnel: what never goes on the air | multicast (224.0.0.0/4) and broadcast (255.255.255.255, 10.5.0.3) are dropped and counted (`tun.drop_multicast`); a bench host's discovery daemons (SSDP, WS-Discovery, mDNS, IGMP) sent them into wbn0 unasked | An application that needs broadcast or multicast over the tunnel |
 | Tunnel caps: queue, then drop | 16 packets held per cap (operator, 2026-11-22); at 500 kbit/s that is up to about 360 ms before a bulk packet reaches the control queue, whose 200 ms deadline starts only then. Bulk TCP reached about 470 kbit/s one way (pure drop: about 170). Latency-sensitive traffic belongs on port 14550 or RC, not bulk | Interactive use (SSH, a web UI) that stalls behind a transfer |

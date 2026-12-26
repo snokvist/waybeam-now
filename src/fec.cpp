@@ -41,24 +41,67 @@ void FecFilter::push(const uint8_t* d, size_t n, uint64_t now_us, uint32_t count
     if (earlier(be32(d + 4))) return;  // an earlier frame's parity, late: its frame is released
     return parity(d, n, now_us, counter);
   }
-  if (!have_ssrc_ || ssrc != ssrc_) return emit_(d, n);
+  if (!have_ssrc_ || ssrc != ssrc_) return pass(d, n, now_us);
   resync(get_be16(d + 2), be32(d + 4), now_us);
   pt_ = d[1] & 0x7F;
   // Late, from a second receiving adapter (an ear): an earlier frame's
   // datagram never ends this frame, and armed, a source already released
   // (rebuilt or given up on) is never forwarded twice or out of order.
-  if (earlier(be32(d + 4))) return armed() ? void(late_dropped++) : emit_(d, n);
+  if (earlier(be32(d + 4))) return armed() ? void(late_dropped++) : pass(d, n, now_us);
   new_frame(be32(d + 4));
   const uint32_t e = ext(get_be16(d + 2));
   if (!armed()) {
     next_ = std::max(next_, e + 1);
-    return emit_(d, n);
+    return pass(d, n, now_us);
   }
   if (e < next_) return void(late_dropped++);
   if (!pkts_.try_emplace(e, d, d + n).second) return;  // a duplicate of one held
   held_bytes_ += n;
   if (blk_.k && !blk_.done && e - blk_.base < blk_.k) try_decode();  // late, after its parity (an ear)
   drain(now_us);
+}
+
+// RTP that no parity covers: at once, or with an ear in order (fec.h).
+void FecFilter::pass(const uint8_t* d, size_t n, uint64_t now_us) {
+  if (!hold_l) {
+    ear_release(UINT32_MAX);  // what waited when the ear went
+    return emit_(d, n);
+  }
+  if ((d[1] & 0x7F) == kAudioPt) return emit_(d, n);
+  const uint32_t ssrc = be32(d + 8);
+  const uint16_t seq = get_be16(d + 2);
+  int step = int16_t(uint16_t(seq - uint16_t(ear_next_)));
+  if (!ear_next_ || ssrc != ear_ssrc_ || step >= kEarWindow || step <= -kEarWindow) {
+    ear_release(UINT32_MAX);
+    ear_ssrc_ = ssrc;
+    ear_next_ = 1u << 20 | seq;
+    step = 0;
+  }
+  if (step < 0) {
+    late_passed++;
+    return emit_(d, n);
+  }
+  const uint32_t e = ear_next_ + uint32_t(step);
+  reordered += !ear_wait_.empty() && e < ear_wait_.rbegin()->first;
+  if (step == 0) {
+    ear_next_++;
+    emit_(d, n);
+    return ear_release(0);
+  }
+  ear_wait_.emplace(e, Waiting{now_us, std::vector<uint8_t>(d, d + n)});
+  if (ear_wait_.size() > kEarHoldPackets) ear_release(ear_wait_.begin()->first);
+}
+
+// Forward what waits up to `upto`, past its gaps, and what follows in order.
+void FecFilter::ear_release(uint32_t upto) {
+  while (!ear_wait_.empty()) {
+    const auto it = ear_wait_.begin();
+    if (it->first > upto && it->first > ear_next_) return;
+    ear_next_ = it->first + 1;
+    const std::vector<uint8_t> p = std::move(it->second.p);
+    ear_wait_.erase(it);
+    emit_(p.data(), p.size());
+  }
 }
 
 // After a long silence the seq may have moved by any amount: start the
@@ -196,15 +239,24 @@ void FecFilter::end_frame() {
   pkts_.clear();
   blk_ = Block{};
   l_wait_ = false;
+  if (armed() && ssrc_ == ear_ssrc_) {  // from here on the parity's rules order this stream
+    ear_release(UINT32_MAX);
+    ear_next_ = 0;
+  }
 }
 
-void FecFilter::tick(uint64_t now_us) {
+void FecFilter::tick(uint64_t now_us, uint64_t heard_us) {
   if (hold_since_ && now_us - hold_since_ >= kFecStallUs) give_up(end_all());
+  uint32_t upto = 0;  // the last one that has waited its time; those before it need not wait on
+  for (const auto& [e, w] : ear_wait_)
+    if (w.since + kEarHoldUs <= heard_us) upto = e;
+  if (upto) ear_release(upto);
 }
 
 uint64_t FecFilter::due_us(uint64_t now_us) const {
-  if (!hold_since_) return UINT64_MAX;
-  const uint64_t at = hold_since_ + kFecStallUs;
+  uint64_t at = hold_since_ ? hold_since_ + kFecStallUs : UINT64_MAX;
+  for (const auto& [e, w] : ear_wait_) at = std::min(at, w.since + kEarHoldUs);
+  if (at == UINT64_MAX) return at;
   return at > now_us ? at - now_us : 0;
 }
 

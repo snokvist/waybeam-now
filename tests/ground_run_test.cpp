@@ -45,6 +45,8 @@ static std::atomic<bool> g_settings{false};  // the camera says a SETTINGS every
 static std::atomic<int> g_power{0}, g_power_sets{0}, g_power_skip{0}, g_power_refuse{0};  // after skip writes, refuse: the next so many, as a chip does: 0
 static std::atomic<bool> g_jump{false};  // the ground announces a jump now
 static std::atomic<bool> g_power_block{false};  // a power write waits
+static std::atomic<bool> g_two{false};  // a ground with an ear: one camera, heard by both adapters
+static int g_two_up = 0;  // adapters brought up while g_two: the second is the ear
 static std::mutex g_text_mu;
 static std::vector<std::vector<uint8_t>> g_texts;  // SETs a camera heard, or SETTINGS a ground heard
 static std::vector<uint8_t> g_ask;  // a SET for the ground to send now, repeated as a ground repeats it
@@ -108,9 +110,52 @@ struct Adapter::Impl {
       while (ground.next(ms, &h) == Link::Next::Frame) put(h.mpdu);
     }
   }
+  // One camera for two adapters (g_two), this one and the ear: RTP video, no
+  // parity. Of 10 datagrams this one misses one and the ear brings it, but only
+  // after the next; one of 97 reaches neither.
+  static inline std::mutex two_mu;
+  static inline Impl* ear = nullptr;
+  void run_two() {
+    LinkConfig c;
+    c.link_id = g_cfg.link_id, c.psk = test_psk(), c.epoch = 11, c.ctl_nonce = 5;
+    Link camera(c);
+    Handover h;
+    std::vector<uint8_t> late;
+    for (uint16_t seq = 65000; !stop; seq++, usleep(2000)) {
+      const uint64_t ms = now_us() / 1000;
+      std::vector<uint8_t> rtp(200, 1);
+      rtp[0] = 0x80, rtp[1] = 97, rtp[2] = uint8_t(seq >> 8), rtp[3] = uint8_t(seq);
+      camera.push(Stream::Video, rtp, ms);
+      while (camera.next(ms, &h) == Link::Next::Frame) {
+        if (seq % 97 == 0) continue;
+        if (seq % 10 == 5 && late.empty()) {
+          late = h.mpdu;
+          continue;
+        }
+        std::lock_guard<std::mutex> lk(two_mu);
+        if (!ear) continue;
+        {
+          std::scoped_lock both(mu, ear->mu);  // seen together: the order is the stamps'
+          const auto add = [](Impl* a, std::vector<uint8_t> f, uint64_t t) {
+            RxFrame x;
+            x.t_us = t, x.rssi_dbm = -50, x.mpdu = std::move(f);
+            a->q.push_back(std::move(x));
+          };
+          const uint64_t t = now_us();
+          add(this, h.mpdu, t);
+          if (!late.empty()) add(ear, std::move(late), t + 1), late.clear();
+          add(ear, h.mpdu, t + 2);
+        }
+        const uint64_t one = 1;
+        (void)!write(ev, &one, sizeof one);
+        (void)!write(ear->ev, &one, sizeof one);
+      }
+    }
+  }
   // Video every 2 ms, control for the other ground every 20, a receipt every 26.
   void run() {
     if (g_camera) return run_ground();
+    if (g_two) return run_two();
     LinkConfig c;
     Psk key = test_psk();
     key[0] ^= g_cam_key;
@@ -152,10 +197,12 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec&, const RadioCfg& cfg, 
   return std::unique_ptr<Adapter>(new Adapter);
 }
 bool Adapter::bring_up(std::string*) {
+  if (std::lock_guard<std::mutex> lk(Impl::two_mu); g_two && g_two_up++) return Impl::ear = impl_.get(), true;
   impl_->cam = std::thread([im = impl_.get()] { im->run(); });
   return true;
 }
 void Adapter::stop() {
+  if (std::lock_guard<std::mutex> lk(Impl::two_mu); Impl::ear == impl_.get()) Impl::ear = nullptr;
   impl_->stop = true;
   if (impl_->cam.joinable()) impl_->cam.join();
 }
@@ -514,6 +561,32 @@ int main(int argc, char**) {
     r = run(dir, {"--adapter", "0bda:b812"}, 800);
     CHECK(r.has("\"up\":true") && r.has("\"view_only_why\":\"other_key\""));
     g_cam_key = 0, g_alone = false;
+  }
+  {  // an ear (D35), no parity: what only it heard comes late and leaves in its place
+    g_two = true, g_two_up = 0;
+    const std::string out = "now-ground-run-" + std::to_string(getpid()) + "-out";
+    const int vid = bound(out);
+    std::atomic<bool> done{false};
+    int n = 0, back = 0, filled = 0;
+    std::thread app([&] {
+      uint8_t b[4096];
+      for (int last = -1; !done;) {
+        if (recv(vid, b, sizeof b, MSG_DONTWAIT) < 4) {
+          usleep(500);
+          continue;
+        }
+        const uint16_t seq = uint16_t(b[2] << 8 | b[3]);
+        back += last >= 0 && int16_t(uint16_t(seq - last)) <= 0;
+        filled += seq % 10 == 5;
+        last = seq, n++;
+      }
+    });
+    const Result r = run(dir, {"--adapter", "0bda:b812", "--ear", "0bda:c812", "--mute", "--video-out", "@" + out}, 2000);
+    done = true;
+    app.join();
+    close(vid);
+    CHECK(r.rc == 0 && n > 300 && filled > 20 && back == 0);
+    g_two = false;
   }
   // The range as the radio gets it: the chip's longest, and --aifs over it.
   run(dir, {"--adapter", "0e8d:7612", "--range-km", "20"}, 50);
