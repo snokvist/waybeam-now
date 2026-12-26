@@ -460,7 +460,8 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
     line only). Many of the second say that 5 ms are too short.
 - **For a ground app that decodes** there is `now_h265`
   (`include/now/h265_depay.h`): RTP H.265 in, whole access units out, each
-  flagged when a loss damaged it, with venc's audio (PT 98) handed over
+  flagged when a loss damaged it (a packet that comes up to 16 behind the
+  last one is left out, as if lost), with venc's audio (PT 98) handed over
   apart. It is a library of its own: `now_link` does not link it, and the link
   still knows nothing of the codec (D3).
 - **`net.unix.max_dgram_qlen`** bounds a Unix sender's wait. A socket takes

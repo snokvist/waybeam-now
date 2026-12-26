@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "check.h"
+#include "now/fec.h"
 #include "now/h265_depay.h"
 
 using namespace now;
@@ -291,6 +292,67 @@ int main() {
     r.feed(pk.au(p1));
     CHECK(r.out.size() == 3 && !r.out[0].damaged && r.out[1].damaged && !r.out[2].damaged);
     CHECK(r.d.stats().damaged_aus == 1);
+  }
+  {  // a packet a little behind the last one: left out, no more harm than one that never came
+    auto run = [&](size_t gone, int later) {  // the packet `gone` comes `later` places late; 0 = never
+      Rig r;
+      Packetizer pk;
+      std::vector<Bytes> v;
+      for (int i = 0; i < 4; i++)
+        for (const Bytes& p : pk.au(idr)) v.push_back(p);
+      const Bytes p = v[gone];
+      v.erase(v.begin() + long(gone));
+      if (later) v.insert(v.begin() + long(gone) + later, p);
+      r.feed(v);
+      CHECK(r.d.stats().gaps == 1 && r.d.stats().late == (later ? 1 : 0));
+      return std::move(r.out);
+    };
+    Packetizer pk;
+    const size_t n = pk.au(idr).size();
+    for (size_t gone : {n + 5, 2 * n - 1})  // a fragment in the middle; a frame's last packet
+      for (int later : {1, 2, 5, 15}) {
+        const std::vector<AccessUnit> a = run(gone, 0), b = run(gone, later);
+        CHECK(a.size() == 4 && b.size() == a.size());
+        for (size_t i = 0; i < std::min(a.size(), b.size()); i++)
+          CHECK(a[i].data == b[i].data && a[i].damaged == b[i].damaged && a[i].rtp_ts == b[i].rtp_ts);
+      }
+  }
+  {  // a sender that restarts gets going: far off at once, just behind after those few packets
+    for (int back : {1, 5, 16, 17, 64, 5000, -5000}) {
+      Rig r;
+      Packetizer pk;
+      pk.seq = 3;  // across the wrap
+      for (int i = 0; i < 20; i++) r.feed(pk.au(p1));
+      pk.seq = uint16_t(pk.seq - back);
+      pk.ts = 5;
+      const size_t before = r.out.size();
+      for (int i = 0; i < 10; i++) r.feed(pk.au(p1));
+      CHECK(r.out.size() >= before + (back > 0 && back <= 17 ? 4 : 10) && !r.out.back().damaged);
+      CHECK(r.d.stats().late <= H265Depay::kLatePackets);
+    }
+  }
+  {  // now_link's filter with an ear in front, no parity: what the second
+     // adapter brings late damages no frame.
+    std::vector<AccessUnit> whole, got;
+    H265Depay ref([&](AccessUnit&& a) { whole.push_back(std::move(a)); });
+    H265Depay d([&](AccessUnit&& a) { got.push_back(std::move(a)); });
+    FecFilter f([&](const uint8_t* p, size_t n) { d.push(p, n); });
+    f.hold_l = true;
+    Packetizer pk;
+    pk.seq = 60000;
+    std::vector<std::pair<uint64_t, Bytes>> air;  // by arrival, 700 us apart; every 50th 1 to 4 ms late
+    uint64_t t = 1000000;
+    size_t k = 0;
+    for (int i = 0; i < 1000; i++)
+      for (const Bytes& p : pk.au(i % 10 ? p1 : idr)) {
+        ref.push(p.data(), p.size());
+        air.push_back({t += 700, p});
+        if (k++ % 50 == 20) air.back().first += 1000 + k % 4 * 1000;
+      }
+    std::stable_sort(air.begin(), air.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (const auto& [at, p] : air) f.push(p.data(), p.size(), at, 0), f.tick(at);
+    CHECK(whole.size() == 1000 && got.size() == whole.size() && d.stats().damaged_aus == 0 && d.stats().gaps == 0);
+    for (size_t i = 0; i < std::min(whole.size(), got.size()); i++) CHECK(got[i].data == whole[i].data);
   }
   return check_done("h265_depay");
 }

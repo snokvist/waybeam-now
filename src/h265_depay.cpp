@@ -168,6 +168,10 @@ void H265Depay::push(const uint8_t* d, size_t n) {
       st_.dup++;
       return;
     }
+    if (uint16_t(last_seq_ - seq) <= kLatePackets) {
+      st_.late++;
+      return;
+    }
     if (step != 1) {
       st_.gaps++;
       lost_ = true;
