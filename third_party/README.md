@@ -7,7 +7,7 @@ below in the same commit.
 
 | Tree | Upstream | Vendored commit | Local delta |
 |---|---|---|---|
-| `devourer/` | https://github.com/OpenIPC/devourer | `92cab87` (2026-12-24) | None. Copied without `reference/` and `.gitmodules`. |
+| `devourer/` | https://github.com/OpenIPC/devourer | `14b1642` (2026-12-26) | None. Copied without `reference/` and `.gitmodules`. |
 | `lodepng/` | https://github.com/lvandeve/lodepng | `7b2893e` (2026-11-02, version 20261102) | None. `lodepng.cpp` renamed `lodepng.c`, as its header says for C; only `lodepng.c`, `lodepng.h` and `LICENSE` copied. Built decode-only (`LODEPNG_NO_COMPILE_ENCODER`) for wbn_osd's font sheet. zlib licence. |
 
 **The fork is retired (2026-11-24).** The redesign (`docs/ARCHITECTURE.md`
@@ -17,6 +17,32 @@ upstream (OpenIPC/devourer #595, #598, #599, #600, #601), and this row is plain
 upstream again.
 
 **History.**
+- **2026-12-26: plain upstream `14b1642`,** nine commits on. No option
+  `src/radio.cpp` sets changed its name. What reaches us:
+  - **RTL8812CU and RTL8822CE: another power on 5 GHz at every setting (#645,
+    ours).** The level comes from the card's efuse, less 6 dB, in place of a flat
+    index of 40. On the two cards measured that is 2 to 5 dB more as received
+    (BENCH.md, 2026-12-24), up to 7.5 dB on one antenna by the numbers; a module
+    calibrated below index 64 gets quieter. Offsets count from the new level:
+    - The cameras' `TXPWR_QDB=-48` was the lowest index on an RTL8812CU. On the
+      one measured it is now up to 5.5 dB above that.
+    - `TXPWR_MAX_QDB` lets that much more through. Set it again if it is there
+      for heat or for a legal limit: the driver knows no regulatory limits.
+    - Automatic power goes down to -52, which is no longer the lowest index
+      either. From about -80 down nothing changes.
+    Heat and current at the new level are not measured.
+  - RTL8812BU: the calibration waits for the synthesizer (#651) and runs again
+    on a change of band (#650). We tune 5 GHz only, so the second does not run.
+  - RTL8812CU, RTL8812EU, RTL8822CE: the coex thread's firmware commands no
+    longer get lost when the mailboxes are out of step (#646, #655). A start
+    waits for them: about 0.1 s on an RTL8812CU, 0.4 s at most. On the RTL8812BU
+    only the firmware's channel switch uses them, which is off here.
+  - RTL8812BU: a second bring-up on one object no longer ends the process, and
+    one under a running RX loop throws (#648). `bring_up` runs once per object.
+  - RTL8822CE: a card whose bus mastering cannot be turned off is a fault
+    (#641); the RX ring can be read in place (#642, for fpvNOW's receiver).
+  - Not used here: the USB 3 switch for the RTL8812BU (#649, off by default).
+  - Not on air yet with this tree (built, and `ctest -L now` 32 of 32).
 - **2026-12-24, evening: plain upstream `92cab87`,** four commits on, all ours,
   for a PCIe card as the adapter (`NOW_PCIE`, #115): an RTL8822CE without an
   IOMMU (#633), its stop (#635), and a queued frame that no longer counts as a

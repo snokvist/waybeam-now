@@ -96,7 +96,18 @@ narrowband dividers, RF18 encoding), strategy interfaces `Jaguar3Calibration`
 - **Firmware channel switch** (H2C 0x1D via `fastretune_fw`, both dies): the
   fw-switch H2C must ride `HalJaguar3::send_h2c_raw`'s HMEBOX box counter —
   the coex runtime thread shares it (both callers hold `_reg_mu`); a second
-  counter would corrupt the mailbox rotation. On the 8822C the fw and sw
+  counter would corrupt the mailbox rotation. So does writing over a box the
+  firmware has not read, or a counter that is not back at 0 after a firmware
+  download: every later H2C is then lost. One RTL8812CU takes about 100 ms over
+  the bring-up's `0x60`, so a hop right after `InitWrite` filled all four boxes;
+  one RTL8822CE took it at once. A switch can also be late (up to 43 ms for the
+  first few of a session on that RTL8812CU, now and then up to 107 ms on the
+  RTL8822CE hopping every 10 ms): never retune over one before the firmware has
+  read its boxes and had time to land it, or it lands on top. After a failed
+  mailbox write that may have arrived (`_h2c_unsure`) no switch is sent until the
+  next bring-up; hops take the full path. `H2cReinitCheck` checks the rest of
+  this on an adapter. On the
+  8822C the fw and sw
   fast paths tie on-air (~2.3 ms — RF settle dominates); the fw win is ~3×
   lower per-hop host/USB cost, plus ~2.6 ms cross-band. 8822E spur channels
   decline every fast path, fw included.
@@ -199,8 +210,14 @@ register writes instead of 8 + 32.
 
 The one real divergence is the *default shape*: the **E** derives per-path
 references from the efuse power-by-rate table and walks `phy_reg_pg` for the
-diffs; the **C** uses a flat `JAGUAR3_TXPWR_REF_BASE_8822C` on both paths with
-no calibrated shape underneath. A caller table (`SetTxPowerRateDiffs`) replaces
+diffs; the **C** takes per-path 5 GHz references from the efuse too (`TxPwrPg8822c.h`,
+the vendor's MCS7 HT20 index before its regulatory limit), 6 dB under it, and one
+level for every rate. The 6 dB rest on one RTL8822CE on ch165, where two receivers
+got no MCS5 frame at the full index, 12 and 26 % 3 dB under it, and 99 and 51 % at
+6 dB; one RTL8812CU lost nothing extra at the full index (ch36 and ch165, one
+receiver close by) and gives the 6 dB up. That the missing DPK is the cause is an
+inference, not measured. On 2.4 GHz, or without a programmed table, both paths get the flat
+`JAGUAR3_TXPWR_REF_BASE_8822C`. A caller table (`SetTxPowerRateDiffs`) replaces
 that shape on either die. Note the 2SS consequence on the 2T2R C: the caller
 struct describes the 1SS ladder only, so MCS8..15 stay at the reference while
 MCS0..7 carries the caller's shape.

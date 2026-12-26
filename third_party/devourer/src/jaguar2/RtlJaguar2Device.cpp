@@ -76,6 +76,10 @@ void RtlJaguar2Device::bring_up(SelectedChannel channel) {
    * chip-version -> init_system_cfg -> firmware DLFW -> post-DLFW MAC cfg +
    * USB RX-DMA + BB/RF enable -> BB/AGC/RF phydm tables -> TRX mode -> channel
    * -> LCK -> IQK -> coex WL grant -> enable RX/TX MAC engine. */
+  /* A second bring-up on a live device: the thermal thread of the previous one
+   * uses the registers and _cal, both replaced below, and starting the next
+   * one over it would end the process. */
+  stop_pwrtrack();
   /* 5/10 MHz narrowband: bring the chip up at 20 MHz and re-clock at the END
    * (kernel-flow parity — the vendor NB switch only ever runs as a retune on
    * an initialized interface via iw / the OpenHD monitor_chan_override; with
@@ -130,6 +134,7 @@ void RtlJaguar2Device::bring_up(SelectedChannel channel) {
   }
   if (!fw_ok)
     throw std::runtime_error("RtlJaguar2Device: firmware DLFW failed");
+  _hal.h2c_box_reset();
   _logger->info("RtlJaguar2Device: firmware booted (bw={})", (int)bw);
 
   if (!_macinit.init_mac_cfg(channel.ChannelWidth))
@@ -221,9 +226,12 @@ void RtlJaguar2Device::bring_up(SelectedChannel channel) {
   _cal = jaguar2::make_jaguar2_calibration(
       _variant, _device, _logger, _hal.chip_version().cut,
       _hal.chip_version().rf_2t2r != 0);
+  _iqk_due = false;
   if (!_cfg.tuning.skip_iqk) {
     _cal->iqk_trigger(channel.Channel <= 14);
+    _iqk_band2g = channel.Channel <= 14 ? 1 : 0;
   } else {
+    _iqk_band2g = -1;
     _logger->info("Jaguar2: IQK SKIPPED (tuning.skip_iqk)");
   }
   /* Re-assert the TX/RX antenna-path routing AFTER IQK. In the vendor flow
@@ -536,6 +544,7 @@ void RtlJaguar2Device::ClearAmpduMode() { SetAmpduMode(devourer::AmpduMode{}); }
 
 void RtlJaguar2Device::Init(Action_ParsedRadioPacket packetProcessor,
                             SelectedChannel channel) {
+  refuse_if_rx_running("Init");
   _rx_stop = false;
 
   /* A window armed before a (re-)bring-up describes a chip state that no
@@ -636,6 +645,14 @@ void RtlJaguar2Device::start_rx_loop(Action_ParsedRadioPacket packetProcessor, b
   if (g_devourer_should_stop)
     return;
 
+  if (_rx_running.exchange(true))
+    throw std::runtime_error(
+        "Jaguar2: StartRxLoop while the RX loop is running - stop it and join its thread first");
+  struct RunningGuard {
+    std::atomic<bool> &f;
+    ~RunningGuard() { f = false; }
+  } running_guard{_rx_running}; /* the last to go: after the DIG thread */
+
   _packetProcessor = std::move(packetProcessor);
 
   if (clear_stale) {
@@ -648,6 +665,13 @@ void RtlJaguar2Device::start_rx_loop(Action_ParsedRadioPacket packetProcessor, b
   /* Start the DIG thread: track IGI to the false-alarm rate so weak signals are
    * caught without an FA storm (a fixed IGI can't span the range). */
   _dig_stop = false;
+  /* Joined on every way out, a throw below included (the tone mask reads
+   * registers): left running, the next loop would start its own over it and end
+   * the process. */
+  struct DigGuard {
+    RtlJaguar2Device *dev;
+    ~DigGuard() { dev->stop_dig(); }
+  } dig_guard{this};
   if (!_cfg.tuning.skip_dig) {
     _dig_thread = std::thread([this] {
       uint64_t skipped = 0;
@@ -818,15 +842,9 @@ void RtlJaguar2Device::start_rx_loop(Action_ParsedRadioPacket packetProcessor, b
   int rx_urb_bytes = _cfg.rx.urb_bytes.value_or(16 * 1024);
   if (rx_urb_bytes < 4096)
     rx_urb_bytes = 4096;
-  struct RunningGuard {
-    std::atomic<bool> &f;
-    explicit RunningGuard(std::atomic<bool> &flag) : f(flag) { f = true; }
-    ~RunningGuard() { f = false; }
-  } running_guard{_rx_running};
   _device.bulk_read_async_loop(rx_urb_bytes, 8, on_data, [this]() -> bool {
     return _rx_stop || g_devourer_should_stop;
   });
-  stop_dig();
   _logger->info("RtlJaguar2Device: RX loop exited ({} frames, {} reads)", frames,
                 reads);
 }
@@ -905,7 +923,18 @@ void RtlJaguar2Device::stop_dig() {
     _dig_thread.join();
 }
 
+/* A running RX loop cannot be stopped from here (it is the caller's thread), and
+ * neither a bring-up under it nor a second loop beside it can work: the chip is
+ * powered down under its DIG thread, and a second loop would start its own DIG
+ * thread over that one and end the process. As Jaguar3's InitWrite. */
+void RtlJaguar2Device::refuse_if_rx_running(const char *what) const {
+  if (_rx_running.load())
+    throw std::runtime_error(std::string("Jaguar2: ") + what +
+                             " while the RX loop is running - stop it and join its thread first");
+}
+
 void RtlJaguar2Device::InitWrite(SelectedChannel channel) {
+  refuse_if_rx_running("InitWrite");
   /* A window armed before a (re-)bring-up describes a chip state that no
    * longer exists; leaving it armed would make the next unrelated
    * GetChannelBusy() take the armed branch and report a stale period. */
@@ -1139,6 +1168,57 @@ void RtlJaguar2Device::StopContinuousTx() {
   _logger->info("Modulated continuous TX stopped — chip restored");
 }
 
+/* The tune of SetMonitorChannel; caller holds _reg_mu and the busy-window lock.
+ *
+ * set_channel_bw is a pure tune (RF18 + bandwidth registers) - no per-channel
+ * LCK/IQK/TX-power - so it is cheap enough to drive a live spectrum sweep
+ * within a band. A band change costs the 8822B an IQK (below); a sweep over both
+ * bands turns that off with tuning.skip_band_iqk.
+ *
+ * 8822B: the other band's IQK costs up to 2 dB of EVM (8812BU, CLAUDE.md), so a
+ * band change runs it again. By itself that left RX deaf in every change into 2.4G
+ * after a 5G bring-up, with RF_A 0xb2 near its 5G value: the synthesizer looks to
+ * be off the channel. Tuning again puts RF18 through its re-latch edge and
+ * brings it back; so would an LCK, for over 100 ms more. The bring-up's own
+ * order (tune, LCK, IQK) has not shown it.
+ *
+ * Not while a tone, continuous TX or a hardware beacon is on: the IQK pauses TX
+ * and toggles EN_BCN_FUNCTION, which stops an 8812BU's beacon until its page is
+ * downloaded again. It then waits for the next SetMonitorChannel without. */
+void RtlJaguar2Device::tune_locked(const SelectedChannel &channel) {
+  const int band2g = channel.Channel <= 14 ? 1 : 0;
+  const uint8_t bw = static_cast<uint8_t>(channel.ChannelWidth);
+  const bool due = _brought_up && _variant == jaguar2::ChipVariant::C8822B &&
+                   !_cfg.tuning.skip_band_iqk && _iqk_band2g >= 0 &&
+                   (_iqk_due || _iqk_band2g != band2g);
+  const bool calibrate = due && !_cw_active && !_cont_active &&
+                         _bcn_mpdu.empty() && !_bcn_hw_touched;
+  if (due && !calibrate)
+    _logger->info("Jaguar2: the IQK stays the other band's while a tone, "
+                  "continuous TX or a beacon is on");
+  /* 5/10 MHz only at the end, as in bring_up: not on the divided BB clock. */
+  const bool nb = bw == 5 || bw == 6;
+  _hal.set_channel_bw(static_cast<uint8_t>(channel.Channel),
+                      calibrate && nb ? 0 : bw, _rfe, channel.ChannelOffset);
+  if (!calibrate)
+    return;
+  _iqk_due = true; /* until all of it is through */
+  std::exception_ptr failed;
+  try {
+    _cal->iqk_trigger(band2g != 0);
+    if (!_cfg.tuning.skip_trx_reassert)
+      _hal.config_trx_mode(); /* as after the bring-up's IQK */
+  } catch (const std::exception &) {
+    failed = std::current_exception(); /* tuned all the same, then reported */
+  }
+  _hal.set_channel_bw(static_cast<uint8_t>(channel.Channel), bw, _rfe,
+                      channel.ChannelOffset);
+  if (failed)
+    std::rethrow_exception(failed);
+  _iqk_band2g = band2g;
+  _iqk_due = false;
+}
+
 void RtlJaguar2Device::SetMonitorChannel(SelectedChannel channel) {
   /* A window armed before this retune would integrate across the channel
    * change and report the blend as one channel's occupancy. */
@@ -1150,15 +1230,13 @@ void RtlJaguar2Device::SetMonitorChannel(SelectedChannel channel) {
    * Ordering is always the family's register lock first, then this one. */
   std::lock_guard<std::mutex> ccx(busy_window_mutex());
   busy_window_note_retune();
+  set_channel_locked(channel);
+}
+
+/* SetMonitorChannel; caller holds _reg_mu and the busy-window lock. */
+void RtlJaguar2Device::set_channel_locked(const SelectedChannel &channel) {
   _channel = channel;
-  /* Retune the RF/BB to the new channel. set_channel_bw is a pure tune (RF18 +
-   * bandwidth registers) — no per-channel LCK/IQK/TX-power — so it is cheap
-   * enough to drive a live spectrum sweep. The stale IQK from bring-up slightly
-   * degrades RX quality on the new channel but does not affect the frame-free
-   * CCA/FA energy counters the sweep reads. */
-  _hal.set_channel_bw(static_cast<uint8_t>(channel.Channel),
-                      static_cast<uint8_t>(channel.ChannelWidth), _rfe,
-                      channel.ChannelOffset);
+  tune_locked(channel);
   /* Stored after the retune. rxsc 0 is resolved against the width configured
    * when the frame is PARSED, as the vendor does (phydm_rxsc_2_bw reads the
    * current dm->band_width): a frame delivered while the retune runs uses the
@@ -1182,16 +1260,22 @@ void RtlJaguar2Device::SetMonitorChannel(SelectedChannel channel) {
 }
 
 void RtlJaguar2Device::FastRetune(uint8_t channel, bool cache_rf) {
-  if (channel == _channel.Channel)
-    return; /* no tune, so nothing to spoil */
   /* Serialize against the thermal-track tick's RF-window read. */
   std::lock_guard<std::mutex> lk(_reg_mu);
+  if (channel == _channel.Channel && !_iqk_due)
+    return; /* no tune, so nothing to spoil */
   /* The note must not be able to land before a concurrent arm that then
    * commits while this tune runs. _reg_mu above is what spans the tune, and
    * with_ccx takes _reg_mu BEFORE this lock, so an arm cannot interleave.
    * Ordering is always the family's register lock first, then this one. */
   std::lock_guard<std::mutex> ccx(busy_window_mutex());
   busy_window_note_retune();
+  if (_iqk_due) { /* the last change broke off: this one in full */
+    SelectedChannel full = _channel;
+    full.Channel = channel;
+    set_channel_locked(full);
+    return;
+  }
   const bool band_change = (_channel.Channel <= 14) != (channel <= 14);
   if (_hal.fast_retune(channel, static_cast<uint8_t>(_channel.ChannelWidth),
                        _channel.ChannelOffset, cache_rf)) {
@@ -1206,10 +1290,11 @@ void RtlJaguar2Device::FastRetune(uint8_t channel, bool cache_rf) {
     return;
   }
   /* Fast path declined (band change / never tuned) — full channel set at the
-   * current bandwidth + offset. */
-  _channel.Channel = channel;
+   * current bandwidth + offset. Noted after it: if it throws, the same hop again
+   * must not be taken for no change. */
   _hal.set_channel_bw(channel, static_cast<uint8_t>(_channel.ChannelWidth),
                       _rfe, _channel.ChannelOffset);
+  _channel.Channel = channel;
 }
 
 void RtlJaguar2Device::FastSetBandwidth(ChannelWidth_t bw) {
@@ -1223,14 +1308,15 @@ void RtlJaguar2Device::FastSetBandwidth(ChannelWidth_t bw) {
      * locks itself. */
     std::lock_guard<std::mutex> ccx(busy_window_mutex());
     busy_window_note_retune();
-    if (_hal.fast_set_bandwidth(static_cast<uint8_t>(bw))) {
+    if (!_iqk_due && _hal.fast_set_bandwidth(static_cast<uint8_t>(bw))) {
       _channel.ChannelWidth = bw;
       _rx_bw_code.store(channel_width_to_bw_code(bw),
                         std::memory_order_relaxed);
       return;
     }
   }
-  /* Fast path declined (40/80 endpoint, 8821C, or cold cache) — full set. */
+  /* Fast path declined (40/80 endpoint, 8821C, or cold cache), or the last band
+   * change broke off — full set. */
   SetMonitorChannel(SelectedChannel{.Channel = _channel.Channel,
                                     .ChannelOffset = _channel.ChannelOffset,
                                     .ChannelWidth = bw});
@@ -2513,10 +2599,10 @@ void RtlJaguar2Device::Stop() {
    * exists. Measured on an RTL8822BU with this reset removed: an
    * arm/Stop/retune/read sequence reports spoil=retuned; with it, none.
    *
-   * Note this Stop does NOT tear the chip down — it only joins the runtime
+   * Note this Stop does NOT tear the chip down — it only ends the runtime
    * threads below — so after the reset the sampled path still answers, with
    * a live 2 ms window. That is why the on-air `revive` arm asserts the spoil
-   * REASON rather than the reading's validity. Scoped; neither joined thread
+   * REASON rather than the reading's validity. Scoped; neither thread
    * takes the CCX lock.
    *
    * What this does NOT close: no lock spans this Stop(), so a concurrent
@@ -2531,7 +2617,9 @@ void RtlJaguar2Device::Stop() {
     busy_window_reset();
   }
   stop_pwrtrack();
-  stop_dig();
+  /* The RX loop joins its DIG thread itself; a join here as well, while that loop
+   * winds down, left its thread waiting for ever. */
+  _dig_stop = true;
   /* This Stop leaves the chip powered, so a station arm would outlive the
    * session: port 0 on MACID = own / Infra keeps acknowledging for the
    * station after the process has gone. Clear it here (best effort; a
