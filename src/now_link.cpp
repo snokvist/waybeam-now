@@ -703,8 +703,8 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     if (t.rfind("/ear?", 0) == 0) {  // another ear, or the first, while the link runs: whoever runs now_link knows what is plugged in
       if (!loopback || !marked) return {"403 Forbidden", "from this computer only, with the header X-Waybeam: 1\n"};
       AdapterSpec s;
-      if (!parse_adapter_spec(arg("adapter="), &s) || !known_adapter(s.vid, s.pid) || s.bus < 0 || s.port.empty())
-        return {"400 Bad Request", "need adapter=VID:PID@BUS-PORT, one of --capabilities\n"};
+      if (!parse_adapter_spec(arg("adapter="), &s) || s.bus < 0 || s.port.empty())  // (any id, as --ear: the chip says whether it can)
+        return {"400 Bad Request", "need adapter=VID:PID@BUS-PORT\n"};
       if (spec.fd >= 0) return {"409 Conflict", "not with an adapter given as fd:N\n"};
       if (s.vid == spec.vid && s.pid == spec.pid && s.bus == spec.bus && s.port == spec.port) return {"409 Conflict", "that is the link's own\n"};
       if (ear_state != kEarNone) return {"409 Conflict", ear_state == kEarOn ? "there is one\n" : "one is being opened or closed\n"};
@@ -1860,6 +1860,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     lines.print("%s\n", line);  // one call: with -v, devourer's event lines come from other threads
   }
 
+  ear_stop = true;
   {
     ShutdownWatchdog wd(logger, 3000);
     st.wake();
@@ -1869,7 +1870,6 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     ad->stop();
   }
   if (ear_work.valid()) {  // the link is over; one still being opened or closed gets its own time
-    ear_stop = true;
     ShutdownWatchdog wd(logger, 5000, exit_code);
     ear_work.get();
   }
