@@ -449,7 +449,7 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
   - With an ear (D35) and no parity, video still waits a little after a gap,
     because the other adapter's copy of the missing packet can come after the
     packets behind it. They wait until it is there, or 5 ms, or until 16
-    wait; then they go on past the gap. In-order packets pass at once, audio
+    wait; then they go on past the gap. In-order packets pass at once, audio (Opus)
     never waits, and nothing is dropped. A packet lost at both adapters so
     costs up to 5 ms, once, and up to 1 ms more for the loop's wake-up.
   - Counters: `fec.recovered`, `fec.failed_blocks` and `fec.parity` on the
@@ -460,7 +460,7 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
     line only). Many of the second say that 5 ms are too short.
 - **For a ground app that decodes** there is `now_h265`
   (`include/now/h265_depay.h`): RTP H.265 in, whole access units out, each
-  flagged when a loss damaged it (a packet that comes up to 16 behind the
+  flagged when a loss damaged it (a packet that comes less than 64 behind the
   last one is left out, as if lost), with venc's audio (PT 98) handed over
   apart. It is a library of its own: `now_link` does not link it, and the link
   still knows nothing of the codec (D3).
@@ -660,7 +660,7 @@ vendored commit (`third_party/README.md`).
 | Queues | video 4, control 32; video socket 48 deep | The stall run on .142 (D37) |
 | Full input queue | video holds (D37); control drops the oldest | — |
 | FEC filter backstops | 50 ms stall, 256 datagrams held | A device run where a hold ends on a backstop rather than on order, or a keyframe block larger than the bound |
-| An ear's late packets, no parity | video waits up to 5 ms or 16 packets behind a gap (`kEarHoldUs`, `kEarHoldPackets`). Measured 2026-12-26, two RTL8812BU on a PC, near field, ground muted: had the first adapter missed a packet, the other's copy would have come after the packet behind it by at most 0.4 ms with both at USB 3 (1 to 2 % of packets), at most 0.8 ms with the ear at USB 2 (47 %), and with every core busy by up to 7.5 ms (99 % within 2.6). Not measured: other chips, a phone, a weak signal | A ground with an ear and parity off where `fec.late_passed` is more than a small part of `ear.late`, or where the wait after real losses is seen |
+| An ear's late packets, no parity | video waits up to 5 ms or 16 packets behind a gap (`kEarHoldUs`, `kEarHoldPackets`). Measured 2026-12-26 (BENCH), two RTL8812BU on a PC, near field, ground muted: had the first adapter missed a packet, the other's copy would have come after the packet behind it by at most 0.4 ms with both at USB 3 (1 to 2 % of packets), at most 0.8 ms with the ear at USB 2 (47 %), and with every core busy by up to 7.5 ms (99 % within 2.6). Not measured: other chips, a phone, a weak signal | A ground with an ear and parity off where `fec.late_passed` is more than a small part of `ear.late`, or where the wait after real losses is seen |
 | TX power | devourer's default for the chip | A receiver overloaded at the working distance, or RSSI short of the target at the longest |
 | Tunnel: what never goes on the air | multicast (224.0.0.0/4) and broadcast (255.255.255.255, 10.5.0.3) are dropped and counted (`tun.drop_multicast`); a bench host's discovery daemons (SSDP, WS-Discovery, mDNS, IGMP) sent them into wbn0 unasked | An application that needs broadcast or multicast over the tunnel |
 | Tunnel caps: queue, then drop | 16 packets held per cap (operator, 2026-11-22); at 500 kbit/s that is up to about 360 ms before a bulk packet reaches the control queue, whose 200 ms deadline starts only then. Bulk TCP reached about 470 kbit/s one way (pure drop: about 170). Latency-sensitive traffic belongs on port 14550 or RC, not bulk | Interactive use (SSH, a web UI) that stalls behind a transfer |

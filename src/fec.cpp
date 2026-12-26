@@ -71,7 +71,7 @@ void FecFilter::pass(const uint8_t* d, size_t n, uint64_t now_us) {
   const uint32_t ssrc = be32(d + 8);
   const uint16_t seq = get_be16(d + 2);
   int step = int16_t(uint16_t(seq - uint16_t(ear_next_)));
-  if (!ear_next_ || ssrc != ear_ssrc_ || step >= kEarWindow || step <= -kEarWindow) {
+  if (!ear_next_ || ssrc != ear_ssrc_ || step >= kEarWindow || step < -kEarWindow) {
     ear_release(UINT32_MAX);
     ear_ssrc_ = ssrc;
     ear_next_ = 1u << 20 | seq;

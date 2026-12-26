@@ -23,9 +23,10 @@ struct Packetizer {
   uint32_t ts = 90000;
   uint8_t pt = 97;
   size_t mtu = 200;  // small, so the test clips fragment
+  uint8_t ssrc = 1;
   Bytes header(bool marker) {
     Bytes h = {0x80, uint8_t((marker ? 0x80 : 0) | pt), uint8_t(seq >> 8), uint8_t(seq),
-               uint8_t(ts >> 24), uint8_t(ts >> 16), uint8_t(ts >> 8), uint8_t(ts), 0, 0, 0, 1};
+               uint8_t(ts >> 24), uint8_t(ts >> 16), uint8_t(ts >> 8), uint8_t(ts), 0, 0, 0, ssrc};
     seq++;
     return h;
   }
@@ -298,7 +299,7 @@ int main() {
       Rig r;
       Packetizer pk;
       std::vector<Bytes> v;
-      for (int i = 0; i < 4; i++)
+      for (int i = 0; i < 20; i++)
         for (const Bytes& p : pk.au(idr)) v.push_back(p);
       const Bytes p = v[gone];
       v.erase(v.begin() + long(gone));
@@ -310,15 +311,15 @@ int main() {
     Packetizer pk;
     const size_t n = pk.au(idr).size();
     for (size_t gone : {n + 5, 2 * n - 1})  // a fragment in the middle; a frame's last packet
-      for (int later : {1, 2, 5, 15}) {
+      for (int later : {1, 2, 5, 15, 17, 40}) {
         const std::vector<AccessUnit> a = run(gone, 0), b = run(gone, later);
-        CHECK(a.size() == 4 && b.size() == a.size());
+        CHECK(a.size() == 20 && b.size() == a.size());
         for (size_t i = 0; i < std::min(a.size(), b.size()); i++)
           CHECK(a[i].data == b[i].data && a[i].damaged == b[i].damaged && a[i].rtp_ts == b[i].rtp_ts);
       }
   }
-  {  // a sender that restarts gets going: far off at once, just behind after those few packets
-    for (int back : {1, 5, 16, 17, 64, 5000, -5000}) {
+  {  // a sender that restarts with its old SSRC gets going: far off at once, just behind after those few packets
+    for (int back : {1, 5, 16, 63, 64, 65, 5000, -5000}) {
       Rig r;
       Packetizer pk;
       pk.seq = 3;  // across the wrap
@@ -326,9 +327,26 @@ int main() {
       pk.seq = uint16_t(pk.seq - back);
       pk.ts = 5;
       const size_t before = r.out.size();
+      for (int i = 0; i < 80; i++) r.feed(pk.au(p1));
+      CHECK(r.out.size() >= before + (back > 0 && back <= 64 ? 80 - size_t(back) : 80) && !r.out.back().damaged);
+      CHECK(r.d.stats().late < H265Depay::kReorderPackets);
+    }
+  }
+  {  // ... with another SSRC, as venc does: nothing is left out, whatever its numbers, and the first is flagged
+    for (int back : {-1, 0, 1, 2, 5, 17, 63, 64, 5000}) {
+      Rig r;
+      Packetizer pk;
+      pk.seq = 3;
+      r.feed(pk.au(idr));
+      for (int i = 0; i < 20; i++) r.feed(pk.au(p1));
+      pk.seq = uint16_t(pk.seq - back);
+      pk.ts = 5;
+      pk.ssrc = 2;
+      const size_t before = r.out.size();
+      r.feed(pk.au(idr));
       for (int i = 0; i < 10; i++) r.feed(pk.au(p1));
-      CHECK(r.out.size() >= before + (back > 0 && back <= 17 ? 4 : 10) && !r.out.back().damaged);
-      CHECK(r.d.stats().late <= H265Depay::kLatePackets);
+      CHECK(r.out.size() == before + 11 && r.out[before].damaged && r.out[before].irap && !r.out[before].sps.empty());
+      CHECK(r.d.stats().late == 0 && r.d.stats().dup == 0 && r.d.stats().damaged_aus == 1);
     }
   }
   {  // now_link's filter with an ear in front, no parity: what the second

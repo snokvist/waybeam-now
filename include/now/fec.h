@@ -13,7 +13,8 @@
 //   at once; after a gap, later datagrams wait until it is filled, until one of
 //   them has waited kEarHoldUs, or until more than kEarHoldPackets wait. Then
 //   the gap is final. Nothing is dropped or changed, only put back in order: a
-//   datagram later than that passes when it comes. Audio (kAudioPt) and
+//   datagram later than that passes when it comes. Audio (kAudioPt: Opus; PCM
+//   on this socket is not known as audio, and ends the wait) and
 //   anything that is not RTP never wait; a step of kEarWindow or more, or
 //   another SSRC, ends the wait (the stream restarted, or nothing can fill it).
 // - Armed: in-order packets pass at once
@@ -56,7 +57,7 @@ inline constexpr uint64_t kFecResyncUs = 1000000;
 inline constexpr unsigned kFecArmFrames = 8;  // frames without parity before disarming
 inline constexpr uint8_t kAudioPt = 98;       // venc's Opus, on the video socket (D3)
 // The unarmed hold with an ear. How late one adapter's copy comes after the
-// packet behind it from the other, measured on 2026-12-26 with two RTL8812BU
+// packet behind it from the other, measured on 2026-12-26 (BENCH) with two RTL8812BU
 // on a PC, near field, ground muted: both at USB 3 at most 0.4 ms (1 to 2 % of
 // the packets would come late at all), one at USB 2 at most 0.8 ms (47 %), and
 // with every core busy 99 % within 2.6 ms, or 12 ms for the few late ones that

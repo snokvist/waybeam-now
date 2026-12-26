@@ -7,10 +7,11 @@
 // its rules kept and GStreamer removed:
 // - A sequence gap marks the AU in progress damaged (or, at an AU boundary,
 //   the next one) and drops the fragment in progress. A duplicate is ignored.
-// - A packet up to kLatePackets behind the last one came late (or again) and is
-//   left out: its place has passed, and it does no more harm than one that never
-//   came. (now_link puts an ear's late packets back in order before this.) A
-//   sender that restarts that close behind loses those few packets.
+// - A packet less than kReorderPackets behind the last one, of the same SSRC, came
+//   late (or again) and is left out: its place has passed, and it does no more harm
+//   than one that never came. (now_link puts an ear's late packets back in order
+//   before this.) Another SSRC is a restarted sender: a gap, whatever its numbers.
+//   (One that keeps its SSRC and starts again that close behind loses those few.)
 // - A timestamp change without a marker closes the AU in progress, damaged.
 // - The marker bit closes the AU.
 // - A damaged AU is still emitted, flagged (the hub's emit-partial-au, which
@@ -73,10 +74,7 @@ class H265Depay {
   static constexpr size_t kMaxAuBytes = 4 << 20;
   static constexpr uint8_t kParityPt = 100;
   static constexpr uint8_t kAudioPt = 98;
-  static constexpr uint16_t kReorderPackets = 64;  // an audio packet this far behind is late, not a restart
-  // Video: at about 1400 packets a second (BENCH, 100 fps), 16 are 11 ms, twice the
-  // time now_link waits for a second adapter's copy (kEarHoldUs).
-  static constexpr uint16_t kLatePackets = 16;
+  static constexpr uint16_t kReorderPackets = 64;  // less far behind is late, not a restart (now_link delivers nothing later: WIRE §7.6)
   static constexpr unsigned kRelatchPackets = 64;  // other-type packets in a row that move the lock
 
   explicit H265Depay(Sink sink, AudioSink audio = nullptr) : sink_(std::move(sink)), audio_(std::move(audio)) {}
@@ -102,6 +100,7 @@ class H265Depay {
   unsigned foreign_run_ = 0;  // other-type packets since the last one of pt_
   bool have_seq_ = false;
   uint16_t last_seq_ = 0;
+  uint32_t ssrc_ = 0;  // of last_seq_
   bool have_aseq_ = false;  // the audio stream's own sequence
   uint16_t last_aseq_ = 0;
 };

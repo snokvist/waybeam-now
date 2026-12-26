@@ -706,6 +706,20 @@ int main() {
     // kFecArmFrames without it, 38 to 45. The others are the parity's to order.
     CHECK(r.f.reordered == 16 + 8);
   }
+  {  // The latest the Receiver delivers, 63 behind the newest: late, not a restart.
+    Stream s;
+    Rig r;
+    r.f.hold_l = true;
+    const std::vector<Bytes> v = sources(s, 6);
+    for (unsigned i = 0; i < 66; i++) {
+      if (i == 2) r.t += kEarHoldUs, r.f.tick(r.t);
+      if (i != 1) r.push(v[i]);
+      if (i == 2) r.t += kEarHoldUs, r.f.tick(r.t);
+    }
+    r.push(v[2]);  // (again, as far behind as it can be)
+    r.push(v[66]);
+    CHECK(r.out.back() == v[66] && r.f.late_passed == 1 && r.f.due_us(r.t) == UINT64_MAX);
+  }
   {  // Parity begins while a gap waits: what waits goes out first, in order.
     Stream s;
     Rig r;
