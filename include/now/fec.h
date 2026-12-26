@@ -55,14 +55,14 @@ inline constexpr uint64_t kFecStallUs = 50000;
 inline constexpr uint64_t kFecResyncUs = 1000000;
 inline constexpr unsigned kFecArmFrames = 8;  // frames without parity before disarming
 inline constexpr uint8_t kAudioPt = 98;       // venc's Opus, on the video socket (D3)
-// The unarmed hold with an ear. How late the second adapter's copy is was never
-// measured in ms: BENCH 2026-11-23 only counts such copies (0.29 % of frames;
-// none in two later runs on another pair). The guess rests on two things: a busy
-// stream has a datagram every 0.7 ms or so on the air (BENCH: 12 in a frame's
-// 9 ms), and the Realtek chips hand up what they heard in USB transfers of at
-// most 12 to 16 KB, about 8 datagrams of 1400 bytes, or sooner on their own
-// timer. 5 ms is about 7 datagrams, and less than a frame at 120 fps. It is
-// also what a datagram lost at both adapters can cost, at most, once.
+// The unarmed hold with an ear. How late one adapter's copy comes after the
+// packet behind it from the other, measured on 2026-12-26 with two RTL8812BU
+// on a PC, near field, ground muted: both at USB 3 at most 0.4 ms (1 to 2 % of
+// the packets would come late at all), one at USB 2 at most 0.8 ms (47 %), and
+// with every core busy 99 % within 2.6 ms, or 12 ms for the few late ones that
+// the USB 2 one had missed. 5 ms leaves out 0.05 to 0.2 % of all then, and is less
+// than a frame at 120 fps. It is also what a datagram lost at both adapters can
+// cost, at most, once.
 inline constexpr uint64_t kEarHoldUs = 5000;
 inline constexpr size_t kEarHoldPackets = 16;  // twice what 5 ms brings: the timer decides, this bounds the memory
 inline constexpr int kEarWindow = 64;          // the Receiver delivers nothing further behind (WIRE §7.6)
