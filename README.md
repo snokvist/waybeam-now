@@ -64,7 +64,9 @@ there is no ready image to download yet. Flashing can go wrong: make a backup fi
 
 - **You are responsible for what you transmit.** The driver knows no legal limits and does not look for radar (channels 52 to 144). Check which channels and how much
   power your country allows. The camera's settings page can limit its power.
-- **The camera transmits as soon as it has power,** and does not make room for others: use a channel nobody else is on, and never two cameras on one.
+- **The camera transmits as soon as it has power,** and does not make room for others: use a channel nobody else is on, never two cameras on one, and switch
+  off the cameras you do not fly. One close by disturbs yours on another channel too.
+- **Do not change the mode in flight.** On an SSC338Q, going from Auto 60 back to Auto 50 once froze the picture until the camera was restarted.
 - **Change the key.** Every camera package starts with the same key, and it is published here. Anyone who has it can change your camera's settings, and send sticks to your
   flight controller if you use that. Connect the camera by network cable, open `http://` and its IP address, and set a long passphrase of your own under **Link key**. Not
   over the radio: others could read it. Enter the same one in the viewer (fpvNOW: **Camera key**).

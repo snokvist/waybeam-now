@@ -6,7 +6,7 @@ overlay. Each set is a release on this repo, with every file attached (§5).
 
 **Status on 2026-11-28:** both bench cameras run the images of
 `camera-set-2026.11.28` with the bundles of `camera-set-2026.11.28d`. The first
-set was `camera-set-2026.11.22`.
+set was `camera-set-2026.11.22`. Only the newest set is kept.
 - **.232** (SSC338Q, IMX415, RTL8812EU) is now at **192.168.2.119**. The image
   replaced its placeholder MAC (§3).
 - **.181** (Hi3516CV610, IMX662, RTL8733BU) is now at 192.168.2.142.
