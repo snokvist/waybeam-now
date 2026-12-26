@@ -1479,6 +1479,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     busy_tick(t_pass);
     const uint64_t wait_us = jump.wait_us(t_pass, scan.wait_us(t_pass, std::min<uint64_t>(20000, fec.due_us(t_pass))));
     bool got = pop(int((wait_us + 999) / 1000));
+    const uint64_t heard_us = got ? fr.t_us : UINT64_MAX;  // no frame: both queues are empty
     // The scan's, not the Link's. The ear stays home: its frames go on to the Link.
     if (got && !from_ear && scan.take(fr.t_us, fr.mpdu.data(), fr.mpdu.size(), fr.rssi_dbm)) got = false;
     if (got) {
@@ -1579,7 +1580,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       fec.reach(acker_top);  // an ear's L closes once the ACKing adapter has reached it
     }
     const uint64_t now = now_us();
-    fec.tick(now);
+    fec.tick(now, std::min(heard_us, now));
     if (ad->watchdog()) {
       exit_code = 2;
       stop = true;
@@ -1589,6 +1590,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       ShutdownWatchdog wd(logger, 3000);  // a wedged ear must not hang the link
       ear.reset();
       has[1] = false;
+      fec.hold_l = false;  // nothing to wait for any more
     }
     if (now >= next_stmt) {
       if (o.role == 0) settings_tick(now);
@@ -1739,7 +1741,8 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         ",\"rejected\":%" PRIu64 ",\"gap_max_ms\":%.1f,\"tx_gap_max_ms\":%.1f},"
         "\"out\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"absent\":%" PRIu64 ",\"full\":%" PRIu64
         ",\"errors\":%" PRIu64 ",\"statements\":%" PRIu64 ",\"statements_missed\":%" PRIu64 "},"
-        "\"fec\":{\"recovered\":%" PRIu64 ",\"failed_blocks\":%" PRIu64 ",\"parity\":%" PRIu64 ",\"late_dropped\":%" PRIu64 "},"
+        "\"fec\":{\"recovered\":%" PRIu64 ",\"failed_blocks\":%" PRIu64 ",\"parity\":%" PRIu64 ",\"late_dropped\":%" PRIu64
+        ",\"reordered\":%" PRIu64 ",\"late_passed\":%" PRIu64 "},"
         "\"ctl\":{\"status\":\"%s\",\"peer_nonce\":%s,\"no_key\":%" PRIu64 ",\"bad_tag\":%" PRIu64
         ",\"new_epoch\":%" PRIu64 "},"
         "\"tun\":{\"on\":%s,\"tx_pkts\":%" PRIu64 ",\"tx_bytes\":%" PRIu64 ",\"rx_pkts\":%" PRIu64 ",\"rx_bytes\":%" PRIu64
@@ -1759,7 +1762,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         out[1].sent, out[0].sent,
         out[0].absent + out[1].absent, out[0].full + out[1].full, out[0].errors + out[1].errors, stmt_sent,
         stmt_missed, fec.recovered, fec.failed_blocks, fec.parity_pkts, fec.late_dropped,
-        ctl_status,
+        fec.reordered, fec.late_passed, ctl_status,
         l.peer_nonce() ? "true" : "false", l.receiver().drops(Drop::NoKey), l.receiver().drops(Drop::BadTag),
         l.receiver().drops(Drop::NewControlEpoch), tun_fd >= 0 ? "true" : "false", u.tx_pkts, u.tx_bytes, u.rx_pkts,
         u.rx_bytes, u.drop_cap, u.drop_tel, u.drop_mcast, u.write_fail, u.rc_queued, u.rc_replaced, u.rc_expired, u.rc_sent,

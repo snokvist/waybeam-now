@@ -3223,3 +3223,25 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - At the full index without the margin this card was heard about 11 dB stronger than today. Do not quote that for #645.
   - Not measured: heat, current draw, an RTL8812CU over distance, 40 MHz.
 - **Verdict:** #645 is worth taking once merged, 2 to 5 dB. Nothing is vendored yet.
+
+### 2026-12-26 how late the other adapter's copy is (CV610 RTL8733BU → two RTL8812BU on one PC, near field, ground muted)
+
+- **Why:** without parity, video behind a gap waits for the ear's copy (`kEarHoldUs`). How long it has to was a guess.
+- **How:** `now_link --mute --ear` with a line for each video frame an adapter handed over (counter, adapter, host time), camera on channel 60, about 810 frames a second with parity on, −32 dBm. For every frame N: had the first adapter missed it, how long after its N+1 would the other's N have come? The adapters sit on two USB controllers. The first 3 s of a run are left out; the table says how much was evaluated.
+
+  | Main, ear | Evaluated | The one that misses it | Copy late at all | Median | 99 % | Most | Over 5 ms, of all |
+  |---|---|---|---|---|---|---|---|
+  | USB 3, USB 3 | 20 s | main | 1.5 % | 0.01 ms | 0.04 ms | 0.04 ms | 0 |
+  | | | ear | 1.4 % | 0.01 ms | 0.03 ms | 0.06 ms | 0 |
+  | USB 3, USB 3, the other way round | 20 s | main | 1.2 % | 0.01 ms | 0.03 ms | 0.37 ms | 0 |
+  | | | ear | 1.2 % | 0.01 ms | 0.04 ms | 0.04 ms | 0 |
+  | USB 3, USB 2 | 9 s | main | 47 % | 0.15 ms | 0.74 ms | 0.78 ms | 0 |
+  | | | ear | 0 | | | | 0 |
+  | USB 3, USB 2, 12 busy loops on 12 cores | 10 s | main | 46 % | 0.17 ms | 2.6 ms | 7.5 ms | 0.05 % |
+  | | | ear | 2.7 % | 0.55 ms | 12.3 ms | 13.5 ms | 0.22 % |
+
+- **Raw logs:** `bench/logs/2026-12-26-ear-late/` (`a.txt` to `f.txt`, `an.py`, the patch). The table is `b`, `c`, `d` and `f`; `a` and `e` are shorter runs of the same as `b` and `d` (at most 0.07 and 0.81 ms).
+- **Counterpart:**
+  - Worked out from frames both heard. Really late were 0 to 1 frames a run: with this signal almost none is missed.
+  - Not measured: a weak signal, both on one controller, other chips, a phone, a ground that transmits.
+- **Verdict:** 5 ms cover an ear at USB 2 with a wide margin and a loaded PC almost always. 1 ms would do on an idle one.

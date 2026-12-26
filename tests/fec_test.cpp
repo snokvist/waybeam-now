@@ -559,5 +559,191 @@ int main() {
     r.f.reach(r.counter);
     CHECK(r.out.size() == from + 8 && r.f.failed_blocks == 1 && r.f.due_us(r.t) == UINT64_MAX);
   }
+  // Unarmed with an ear (kEarHoldUs): what one adapter missed comes from the
+  // other a little later and is put back in its place.
+  auto sources = [](Stream& s, unsigned frames) {
+    std::vector<Bytes> v;
+    for (unsigned i = 0; i < frames; i++)
+      for (const Bytes& b : s.frame({{12, 0}}).src) v.push_back(b);
+    return v;
+  };
+  {  // In order: each passes on arrival, across the seq wrap. Two late ones, one
+     // a frame's last: in order again, and nothing waits once the gap is filled.
+    Stream s;
+    Rig r;
+    r.f.hold_l = true;
+    const std::vector<Bytes> v = sources(s, 3);
+    for (unsigned i = 0; i < 4; i++) {
+      r.push(v[i]);
+      CHECK(r.out.size() == i + 1 && r.f.due_us(r.t) == UINT64_MAX);
+    }
+    r.push(v[5]);
+    r.push(v[6]);
+    CHECK(r.out.size() == 4 && r.f.due_us(r.t) == kEarHoldUs);
+    r.push(v[4]);
+    CHECK(r.out.size() == 7 && r.f.due_us(r.t) == UINT64_MAX);
+    for (unsigned i = 7; i < 11; i++) r.push(v[i]);
+    for (unsigned i = 12; i < 14; i++) r.push(v[i]);  // the next frame's, before source 11, the marker
+    CHECK(r.out.size() == 11);
+    r.push(v[11]);
+    for (unsigned i = 14; i < v.size(); i++) r.push(v[i]);
+    CHECK(r.out == v && r.f.reordered == 2 && r.f.late_passed == 0 && r.f.failed_blocks == 0);
+  }
+  {  // Lost at both: given up kEarHoldUs after the first behind it came,
+     // whatever comes meanwhile. Later than that, the copy passes as it comes.
+    Stream s;
+    Rig r;
+    r.f.hold_l = true;
+    const std::vector<Bytes> v = sources(s, 1);
+    r.push(v[0]);
+    r.push(v[2]);
+    r.t += 3000;
+    r.push(v[3]);
+    r.f.tick(r.t);
+    CHECK(r.out.size() == 1 && r.f.due_us(r.t) == kEarHoldUs - 3000);
+    r.t += kEarHoldUs - 3000 - 1;
+    r.f.tick(r.t);
+    CHECK(r.out.size() == 1);
+    r.f.tick(r.t + 1);
+    CHECK(r.out == std::vector<Bytes>({v[0], v[2], v[3]}) && r.f.due_us(r.t) == UINT64_MAX);
+    r.push(v[1]);
+    r.push(v[4]);
+    CHECK(r.out == std::vector<Bytes>({v[0], v[2], v[3], v[1], v[4]}));
+    CHECK(r.f.late_passed == 1 && r.f.reordered == 0 && r.f.failed_blocks == 0);
+  }
+  {  // Two gaps, each with its own time: the first one's end leaves the second open.
+    Stream s;
+    Rig r;
+    r.f.hold_l = true;
+    const std::vector<Bytes> v = sources(s, 1);
+    r.push(v[0]);
+    r.push(v[2]);
+    r.t += 2000;
+    r.push(v[4]);
+    r.t += 3000;
+    r.f.tick(r.t);
+    CHECK(r.out == std::vector<Bytes>({v[0], v[2]}) && r.f.due_us(r.t) == 2000);
+    r.push(v[3]);
+    CHECK(r.out == std::vector<Bytes>({v[0], v[2], v[3], v[4]}) && r.f.due_us(r.t) == UINT64_MAX);
+  }
+  {  // A caller running late: the clock is past the time, but not everything
+     // heard has been pushed. Nothing is given up yet, and nothing is slept over.
+    Stream s;
+    Rig r;
+    r.f.hold_l = true;
+    const std::vector<Bytes> v = sources(s, 1);
+    r.push(v[0]);
+    r.push(v[2]);
+    r.f.tick(r.t + 40000, r.t);
+    CHECK(r.out.size() == 1 && r.f.due_us(r.t + 40000) == 0);
+    r.push(v[1]);
+    CHECK(r.out == std::vector<Bytes>({v[0], v[1], v[2]}));
+  }
+  {  // The bound: with more than kEarHoldPackets waiting, the first gap is final.
+    Stream s;
+    Rig r;
+    r.f.hold_l = true;
+    const std::vector<Bytes> v = sources(s, 3);
+    r.push(v[0]);
+    for (unsigned i = 2; i < 2 + kEarHoldPackets; i++) r.push(v[i]);
+    CHECK(r.out.size() == 1);
+    r.push(v[2 + kEarHoldPackets]);
+    CHECK(r.out.size() == 2 + kEarHoldPackets && r.f.due_us(r.t) == UINT64_MAX);
+  }
+  {  // Never waiting: audio, what is not RTP, and a gap nothing can fill. A
+     // restart (another SSRC, or the seq far off) goes on at once, after what waited.
+    Stream s, s2;
+    Rig r;
+    r.f.hold_l = true;
+    const std::vector<Bytes> v = sources(s, 1);
+    r.push(v[0]);
+    r.push(v[2]);
+    const Bytes audio = rtp(kAudioPt, false, 1, 0, 0xAABBCCDD, Bytes(40, 1)), junk = {1, 2, 3};
+    const Bytes audio2 = rtp(kAudioPt, false, 9, 0, 0xAABBCCDD, Bytes(40, 1));
+    r.push(audio);
+    r.push(junk);
+    r.push(audio2);
+    CHECK(r.out == std::vector<Bytes>({v[0], audio, junk, audio2}));
+    s2.ssrc = 0x55667788;
+    std::vector<Bytes> want = {v[0], audio, junk, audio2, v[2]};
+    auto go_on = [&](Stream& x) {
+      const std::vector<Bytes> w = sources(x, 1);
+      for (const Bytes& b : w) r.push(b), want.push_back(b);
+      CHECK(r.out == want && r.f.due_us(r.t) == UINT64_MAX);
+    };
+    go_on(s2);
+    s2.seq = uint16_t(s2.seq + kEarWindow);  // a long outage
+    go_on(s2);
+    s2.seq = uint16_t(s2.seq + 40000);
+    go_on(s2);
+    s2.seq = uint16_t(s2.seq - 5000);
+    go_on(s2);
+    s2.seq = uint16_t(s2.seq - 30);  // restarted close behind: late by its seq, and passed all the same
+    go_on(s2);
+    go_on(s2);
+    go_on(s2);
+    CHECK(r.f.reordered == 0 && r.f.late_passed == 30);
+  }
+  {  // Parity starts and stops in the middle, with a late datagram in every
+     // frame: one stream, all of it, in order. (A frame's first datagram ends
+     // the frame before for the parity's rules: never the late one here.)
+    Stream s;
+    Rig r;
+    r.f.hold_l = true;
+    std::vector<Bytes> want;
+    for (unsigned f = 0; f < 60; f++) {
+      const Stream::Frame fr = s.frame({{12, f / 15 % 2 ? 3u : 0u}});
+      const unsigned late = 1 + f % 10;
+      for (unsigned i = 0; i < 12; i++) {
+        if (i != late) r.push(fr.src[i]);
+        if (i == late + 1) r.push(fr.src[late]);
+        want.push_back(fr.src[i]);
+      }
+      for (const Bytes& p : fr.par) r.push(p);
+    }
+    CHECK(r.out == want && r.f.late_passed == 0 && r.f.failed_blocks == 0 && r.f.recovered == 0);
+    // Unarmed: frames 0 to 15 (the first with parity arms the next), and, after
+    // kFecArmFrames without it, 38 to 45. The others are the parity's to order.
+    CHECK(r.f.reordered == 16 + 8);
+  }
+  {  // The latest the Receiver delivers, 63 behind the newest: late, not a restart.
+    Stream s;
+    Rig r;
+    r.f.hold_l = true;
+    const std::vector<Bytes> v = sources(s, 6);
+    for (unsigned i = 0; i < 66; i++) {
+      if (i == 2) r.t += kEarHoldUs, r.f.tick(r.t);
+      if (i != 1) r.push(v[i]);
+      if (i == 2) r.t += kEarHoldUs, r.f.tick(r.t);
+    }
+    r.push(v[2]);  // (again, as far behind as it can be)
+    r.push(v[66]);
+    CHECK(r.out.back() == v[66] && r.f.late_passed == 1 && r.f.due_us(r.t) == UINT64_MAX);
+  }
+  {  // Parity begins while a gap waits: what waits goes out first, in order.
+    Stream s;
+    Rig r;
+    r.f.hold_l = true;
+    const Stream::Frame a = s.frame({{12, 3}}), b = s.frame({{12, 3}});
+    r.push(a, {10});
+    CHECK(r.out.size() == 10);
+    r.push(b, {4});  // armed: rebuilt
+    std::vector<Bytes> want(a.src.begin(), a.src.end());
+    want.erase(want.begin() + 10);
+    want.insert(want.end(), b.src.begin(), b.src.end());
+    CHECK(r.out == want && r.f.recovered == 1 && r.f.failed_blocks == 0 && r.f.due_us(r.t) == UINT64_MAX);
+  }
+  {  // The ear goes while a gap waits: everything goes on, in order, and no gap waits again.
+    Stream s;
+    Rig r;
+    r.f.hold_l = true;
+    const std::vector<Bytes> v = sources(s, 1);
+    r.push(v[0]);
+    r.push(v[2]);
+    r.f.hold_l = false;
+    r.push(v[3]);
+    r.push(v[5]);
+    CHECK(r.out == std::vector<Bytes>({v[0], v[2], v[3], v[5]}) && r.f.due_us(r.t) == UINT64_MAX);
+  }
   return check_done("fec");
 }

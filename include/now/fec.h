@@ -8,6 +8,15 @@
 //   stream without parity is therefore forwarded byte-identically. The window
 //   lets a producer skip parity on a small frame (r = 0) without disarming the
 //   next.
+// - Unarmed with an ear (hold_l), video waits a little behind a gap, since the
+//   other adapter may still bring the missing datagram: what is in order passes
+//   at once; after a gap, later datagrams wait until it is filled, until one of
+//   them has waited kEarHoldUs, or until more than kEarHoldPackets wait. Then
+//   the gap is final. Nothing is dropped or changed, only put back in order: a
+//   datagram later than that passes when it comes. Audio (kAudioPt: Opus; PCM
+//   on this socket is not known as audio, and ends the wait) and
+//   anything that is not RTP never wait; a step of kEarWindow or more, or
+//   another SSRC, ends the wait (the stream restarted, or nothing can fill it).
 // - Armed: in-order packets pass at once
 //   and a copy is kept for the frame's blocks; after a gap, later packets wait.
 //   A block holding k of its k + r symbols is rebuilt and released in order.
@@ -21,8 +30,8 @@
 // - Give up by order: the link never reorders, so parity of a later block, or
 //   a datagram of a later frame, means an earlier gap is final. A ground with
 //   an ear (two receiving adapters) can reorder by their USB skew: a late
-//   datagram of an earlier frame is then ignored (armed) or passed (unarmed),
-//   never ending the current frame, and a source already released is dropped. Release what
+//   datagram of an earlier frame is then ignored (armed) or put in its place
+//   or passed (unarmed, above), never ending the current frame, and a source already released is dropped. Release what
 //   arrived, in order, with the gap. Backstops: kFecStallUs with nothing new,
 //   and kFecHoldBytes held.
 // - Parity is never forwarded. A new parity SSRC (a venc restart) flushes and
@@ -46,6 +55,18 @@ inline constexpr uint32_t kFecSsrcXor = 0x52534643;   // parity SSRC = media SSR
 inline constexpr uint64_t kFecStallUs = 50000;
 inline constexpr uint64_t kFecResyncUs = 1000000;
 inline constexpr unsigned kFecArmFrames = 8;  // frames without parity before disarming
+inline constexpr uint8_t kAudioPt = 98;       // venc's Opus, on the video socket (D3)
+// The unarmed hold with an ear. How late one adapter's copy comes after the
+// packet behind it from the other, measured on 2026-12-26 (BENCH) with two RTL8812BU
+// on a PC, near field, ground muted: both at USB 3 at most 0.4 ms (1 to 2 % of
+// the packets would come late at all), one at USB 2 at most 0.8 ms (47 %), and
+// with every core busy 99 % within 2.6 ms, or 12 ms for the few late ones that
+// the USB 2 one had missed. 5 ms leaves out 0.05 to 0.2 % of all then, and is less
+// than a frame at 120 fps. It is also what a datagram lost at both adapters can
+// cost, at most, once.
+inline constexpr uint64_t kEarHoldUs = 5000;
+inline constexpr size_t kEarHoldPackets = 16;  // twice what 5 ms brings: the timer decides, this bounds the memory
+inline constexpr int kEarWindow = 64;          // the Receiver delivers nothing further behind (WIRE §7.6)
 inline constexpr size_t kFecHoldBytes = 256 * kMaxPayload;  // waiting datagrams, at least 256 (the frame's copies kept
                                                       // for decoding are bounded by the frame itself)
 
@@ -55,10 +76,15 @@ class FecFilter {
   explicit FecFilter(Emit emit) : emit_(std::move(emit)) {}
 
   void push(const uint8_t* d, size_t n, uint64_t now_us, uint32_t counter);
-  void tick(uint64_t now_us);             // the stall backstop
+  // The backstops. `heard_us`: every datagram stamped before it has been
+  // pushed. The ear's hold runs on it, so that a caller running late does not
+  // give up a datagram that is waiting in an adapter's queue.
+  void tick(uint64_t now_us, uint64_t heard_us);
+  void tick(uint64_t now_us) { tick(now_us, now_us); }
   uint64_t due_us(uint64_t now_us) const;  // until tick() is needed; UINT64_MAX when nothing waits
   // With an ear (D35), L closes only once the ACKing adapter's
   // highest counter has reached L's: its retries may still fill a gap.
+  // Unarmed, a gap waits for the other adapter (kEarHoldUs).
   bool hold_l = false;
   void reach(uint32_t acker_top);
 
@@ -66,6 +92,8 @@ class FecFilter {
   uint64_t parity_pkts = 0;    // parity datagrams received
   uint64_t failed_blocks = 0;  // releases that skipped a lost packet
   uint64_t late_dropped = 0;   // sources come after their frame or block was released (two adapters reorder)
+  uint64_t reordered = 0;      // unarmed, an ear: put back in order behind a gap
+  uint64_t late_passed = 0;    // unarmed, an ear: come after their gap was given up, passed out of order
 
  private:
   void parity(const uint8_t* d, size_t n, uint64_t now_us, uint32_t counter);
@@ -79,6 +107,8 @@ class FecFilter {
   uint32_t ext(uint16_t seq) const;
   void release(const std::vector<uint8_t>& p);
   uint32_t end_all() const;
+  void pass(const uint8_t* d, size_t n, uint64_t now_us);
+  void ear_release(uint32_t upto);
 
   Emit emit_;
   bool armed() const { return since_parity_ < kFecArmFrames; }
@@ -100,6 +130,14 @@ class FecFilter {
     };
     std::vector<Parity> parity;
   } blk_;  // the latest block with parity (k = 0: none); earlier ones are final
+
+  // The unarmed hold with an ear.
+  struct Waiting {
+    uint64_t since;
+    std::vector<uint8_t> p;
+  };
+  std::multimap<uint32_t, Waiting> ear_wait_;  // by extended seq; a repeated seq passes too, as it does unheld
+  uint32_t ear_ssrc_ = 0, ear_next_ = 0;       // ear_next_: the next in order (extended seq), 0 = none yet
 };
 
 }  // namespace now

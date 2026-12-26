@@ -175,7 +175,7 @@ add_test(NAME ground_report COMMAND ground_report_test)
 set_tests_properties(ground_report PROPERTIES LABELS now)
 # The ground apps' H.265 depacketizer.
 add_executable(h265_depay_test tests/h265_depay_test.cpp)
-target_link_libraries(h265_depay_test PRIVATE now_h265)
+target_link_libraries(h265_depay_test PRIVATE now_h265 now_fec)
 add_test(NAME h265_depay COMMAND h265_depay_test)
 set_tests_properties(h265_depay PROPERTIES LABELS now)
 # The synced jump's state machine (D32), without the radio.

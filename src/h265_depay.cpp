@@ -162,10 +162,21 @@ void H265Depay::push(const uint8_t* d, size_t n) {
     lost_ = true;
   }
   foreign_run_ = 0;
+  const uint32_t ssrc = uint32_t(d[8]) << 24 | uint32_t(d[9]) << 16 | uint32_t(d[10]) << 8 | d[11];
+  if (have_seq_ && ssrc != ssrc_) {
+    st_.gaps++;  // a restarted sender: its numbers say nothing about the last ones
+    lost_ = true;
+    in_fu_ = false;
+    have_seq_ = false;
+  }
   if (have_seq_) {
     const uint16_t step = uint16_t(seq - last_seq_);
     if (step == 0) {
       st_.dup++;
+      return;
+    }
+    if (uint16_t(last_seq_ - seq) < kReorderPackets) {
+      st_.late++;
       return;
     }
     if (step != 1) {
@@ -176,6 +187,7 @@ void H265Depay::push(const uint8_t* d, size_t n) {
   }
   have_seq_ = true;
   last_seq_ = seq;
+  ssrc_ = ssrc;
   st_.packets++;
 
   if (have_au_ && ts != au_.rtp_ts) finish(true);  // its marker was lost
