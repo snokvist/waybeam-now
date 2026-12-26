@@ -564,6 +564,14 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
   fresh under the replay rule until the next control frame; replayed, it
   moves the camera alone, which reverts in 10 s: the same cost as jamming.
   A camera ignores a JUMP with more than 500 ms left.
+- **An ear while the link runs** (D35) is `POST /ear?adapter=VID:PID@BUS-PORT`
+  on the ground, from this computer only and with the header `X-Waybeam: 1`:
+  `202`, and it is opened on a thread of its own, so the link and the video go
+  on. An ear that is lost is closed the same way. `now_link` looks for none
+  itself: who runs it knows what is plugged in and at which USB speed. `/live`'s
+  `ea` says whether one runs, `now_link`'s lines `{"ev":"ear","what":...}` what
+  became of it (`lost`, `on`). `409` while there is one, one is being opened or
+  closed, for the link's own adapter, and with adapters given as `fd:N`.
 - **The ground's scan and pick** (D31) are `POST /scan` and
   `POST /pick?channel=N&link_id=HHHH` on the health page, ground only; the
   list is `GET /scan`. While the scan runs the ground transmits nothing:

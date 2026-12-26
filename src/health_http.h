@@ -7,7 +7,7 @@
 //                takes the differences
 //   GET /scan    the last scan (D31), as JSON
 //   POST ...     handed to the on_post() handler (the ground's scan, pick, jump,
-//                mode and camera settings; either end's TX power; a camera's own mode, D43)
+//                ear, mode and camera settings; either end's TX power; a camera's own mode, D43)
 //   GET /        one page that polls /live and graphs it
 // No authentication (operator ruling: the page is on the ground's own LAN);
 // a camera takes POSTs from 127.0.0.1 only (D43), its settings CGI's way in.

@@ -38,6 +38,7 @@
 #include <algorithm>
 #include <atomic>
 #include <deque>
+#include <future>
 #include <cinttypes>
 #include <cstdio>
 #include <charconv>
@@ -343,7 +344,7 @@ bool parse(int argc, char** argv, Opts* o) {
 // the last second's longest RC gap in ms; D30/D31: ro role, id link id, ch
 // channel, sc 1 while a scan runs; bp the home channel's busy % (ground
 // only, -1 none) and bt 1 when this radio sent in those windows; the ear:
-// ea 1 while one runs, eo Receiver::ear_only, lt Receiver::late; D39: cap the
+// ea 1 while one runs (one lost can be opened again: POST /ear), eo Receiver::ear_only, lt Receiver::late; D39: cap the
 // camera's throughput mode as its cap in kbit/s (a camera's own; on a ground
 // the one its camera's frames say, and no key before the first of them);
 // D46: auto, rung and probe; D23: blind, on a ground while its camera's frames
@@ -597,15 +598,19 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   // The ear (D35): no ACK responder (one ACKer), so no own_addr_only;
   // it never sends. If it cannot open, the link runs without it.
   std::unique_ptr<Adapter> ear;
-  if (!o.ear.empty()) {
+  auto ear_cfg = [&] {
     RadioCfg ec = cfg;
+    ec.channel = o.channel;  // the home channel now: a jump may have moved it
     ec.ack_addr.reset();
     ec.lifetime_us = 0;
     ec.tx_report = 0;
     ec.usb_agg = 0;  // it never sends
     ec.aifs_us = ec.cw = ec.fast_edca = -1;  // so no access values of its own either (D47): with no lifetime the radio would refuse an AIFS
     ec.fast_ack = false;  // nor ACKs (D48)
-    if ((ear = Adapter::open(ear_spec, ec, logger, &err)) && !ear->bring_up(&err)) ear.reset();
+    return ec;
+  };
+  if (!o.ear.empty()) {
+    if ((ear = Adapter::open(ear_spec, ear_cfg(), logger, &err)) && !ear->bring_up(&err)) ear.reset();
     if (!ear) logger->error("ear {}: {}; running without it", o.ear, err);
   }
   // D31, D32, D39: who has the radio's channel or the link's command. Only
@@ -614,6 +619,11 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   // The sender is quiet during a scan.
   enum : int { kIdle, kScanReq, kScan, kJumpReq, kJump, kModeReq, kSetReq };
   std::atomic<int> owner{kIdle};
+  // The ear's: none, asked for by /ear (which writes ear_to, then this), one being closed or opened, running.
+  // The HTTP thread only goes from none to asked, the main thread does the rest.
+  enum : int { kEarNone, kEarAsked, kEarBusy, kEarOn };
+  std::atomic<int> ear_state{ear ? kEarOn : kEarNone};
+  AdapterSpec ear_to;
   std::atomic<int> jump_to{0}, home_ch{o.channel};  // the channel a jump asks for; the stored one
   std::atomic<int> mode_to{0};                      // the mode a /mode asks for
   // D51: the camera setting a /set asks for (the HTTP thread writes it, then owner), and its request number.
@@ -689,6 +699,18 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       mode_to = *m;
       owner = kModeReq;
       return {"202 Accepted", "from the next frame\n"};
+    }
+    if (t.rfind("/ear?", 0) == 0) {  // another ear, or the first, while the link runs: whoever runs now_link knows what is plugged in
+      if (!loopback || !marked) return {"403 Forbidden", "from this computer only, with the header X-Waybeam: 1\n"};
+      AdapterSpec s;
+      if (!parse_adapter_spec(arg("adapter="), &s) || s.bus < 0 || s.port.empty())  // (any id, as --ear: the chip says whether it can)
+        return {"400 Bad Request", "need adapter=VID:PID@BUS-PORT\n"};
+      if (spec.fd >= 0) return {"409 Conflict", "not with an adapter given as fd:N\n"};
+      if (s.vid == spec.vid && s.pid == spec.pid && s.bus == spec.bus && s.port == spec.port) return {"409 Conflict", "that is the link's own\n"};
+      if (ear_state != kEarNone) return {"409 Conflict", ear_state == kEarOn ? "there is one\n" : "one is being opened or closed\n"};
+      ear_to = s;
+      ear_state = kEarAsked;
+      return {"202 Accepted", "opening\n"};
     }
     if (t != "/scan" && t.rfind("/pick?", 0) != 0 && t.rfind("/jump?", 0) != 0 && t.rfind("/set?", 0) != 0 && !mode) return {};
     if (owner != kIdle) return {"409 Conflict", "a scan, a jump or a setting is under way\n"};
@@ -1253,6 +1275,13 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     if (ear->retune(ch, false, &e)) ear_ch = ch;
     else ear_lost = true, logger->error("ear: channel {} refused: {}", ch, e);
   };
+  // One that is lost is closed, and one that /ear asks for opened, on a thread of its own: either takes seconds on a
+  // bad day, and the link goes on meanwhile. One at a time.
+  std::future<std::unique_ptr<Adapter>> ear_work;
+  std::atomic<bool> ear_stop{false};
+  auto ear_log = [&](const char* what) {
+    lines.print("{\"ev\":\"ear\",\"what\":\"%s\",\"adapter\":\"%s\"}\n", what, format_adapter_spec(ear_spec).c_str());
+  };
   auto go_home = [&] {
     std::string e;
     if (!ad->retune(o.channel, true, &e)) home_failed(e);
@@ -1587,10 +1616,43 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     }
     if (ear && (ear_lost || ear->watchdog())) {  // it never sends: a failed RX worker or retune
       logger->error("ear detached; the link runs on");
-      ShutdownWatchdog wd(logger, 3000);  // a wedged ear must not hang the link
-      ear.reset();
+      ear_log("lost");
+      ear_state = kEarBusy;
+      ear_lost = false;
       has[1] = false;
       fec.hold_l = false;  // nothing to wait for any more
+      ear_work = std::async(std::launch::async, [gone = std::move(ear)]() mutable {
+        gone.reset();
+        return std::unique_ptr<Adapter>();
+      });
+    }
+    if (ear_state == kEarAsked) {
+      ear_state = kEarBusy;
+      ear_spec = ear_to;
+      const RadioCfg ec = ear_cfg();
+      ear_ch = ec.channel;
+      ear_work = std::async(std::launch::async, [&ear_stop, logger, ec, s = ear_spec]() -> std::unique_ptr<Adapter> {
+        std::string e;
+        try {
+          auto a = Adapter::open(s, ec, logger, &e);
+          if (a && !ear_stop && a->bring_up(&e)) return a;
+        } catch (const std::exception& x) {
+          e = x.what();
+        }
+        if (!ear_stop) logger->error("ear {}: {}; running without it", format_adapter_spec(s), e);
+        return nullptr;
+      });
+    }
+    if (ear_work.valid() && ear_work.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+      const bool opened = (ear = ear_work.get()) != nullptr;
+      if (opened) {
+        RxFrame old;  // stale, as at the start
+        for (int i = 0; i < 4096 && ear->pop_rx(&old, 0); i++) rx_stale++;
+        ear_tune(jump.state() == SyncedJump::State::Trial ? jump.channel() : o.channel);  // the link moved meanwhile
+        fec.hold_l = true;
+        ear_log("on");
+      }
+      ear_state = opened ? kEarOn : kEarNone;
     }
     if (now >= next_stmt) {
       if (o.role == 0) settings_tick(now);
@@ -1798,6 +1860,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     lines.print("%s\n", line);  // one call: with -v, devourer's event lines come from other threads
   }
 
+  ear_stop = true;
   {
     ShutdownWatchdog wd(logger, 3000);
     st.wake();
@@ -1805,6 +1868,10 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     if (reader.joinable()) reader.join();
     if (ear) ear->stop();
     ad->stop();
+  }
+  if (ear_work.valid()) {  // the link is over; one still being opened or closed gets its own time
+    ShutdownWatchdog wd(logger, 5000, exit_code);
+    ear_work.get();
   }
   return exit_code;
 }
