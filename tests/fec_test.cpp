@@ -720,6 +720,18 @@ int main() {
     r.push(v[66]);
     CHECK(r.out.back() == v[66] && r.f.late_passed == 1 && r.f.due_us(r.t) == UINT64_MAX);
   }
+  {  // The ear goes and another comes, a little further on: where the first one was waiting is forgotten.
+    Stream s;
+    Rig r;
+    r.f.hold_l = true;
+    const std::vector<Bytes> v = sources(s, 4);
+    for (unsigned i = 0; i < 4; i++) r.push(v[i]);
+    r.f.hold_l = false;
+    for (unsigned i = 4; i < 20; i++) r.push(v[i]);
+    r.f.hold_l = true;
+    for (unsigned i = 20; i < 30; i++) r.push(v[i]);
+    CHECK(r.out == std::vector<Bytes>(v.begin(), v.begin() + 30) && r.f.due_us(r.t) == UINT64_MAX && r.f.late_passed == 0);
+  }
   {  // Parity begins while a gap waits: what waits goes out first, in order.
     Stream s;
     Rig r;

@@ -65,6 +65,7 @@ void FecFilter::push(const uint8_t* d, size_t n, uint64_t now_us, uint32_t count
 void FecFilter::pass(const uint8_t* d, size_t n, uint64_t now_us) {
   if (!hold_l) {
     ear_release(UINT32_MAX);  // what waited when the ear went
+    ear_next_ = 0;            // another ear starts anew
     return emit_(d, n);
   }
   if ((d[1] & 0x7F) == kAudioPt) return emit_(d, n);
