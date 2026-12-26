@@ -1,117 +1,124 @@
-# waybeam-now
+<h1 align="center">waybeam-now</h1>
+<p align="center">Digital FPV video from a camera to the ground, over cheap USB Wi-Fi adapters. No Wi-Fi network, no pairing, low delay.</p>
+<p align="center">
+    <a href="LICENSE"><img alt="License: GPL-2.0-only" src="https://img.shields.io/badge/license-GPL--2.0--only-ff5a1f"></a>
+</p>
 
-A strictly 1:1 802.11 link layer on the
-[devourer](https://github.com/OpenIPC/devourer) userspace driver, modelled on
-ESP-NOW. It is built for low-to-medium-range links that are robust and
-low-latency, and it doesn't care which application is sending.
+waybeam-now is the radio link between one camera and one viewer. It drives the Wi-Fi adapter on each end directly, through
+[devourer](https://github.com/OpenIPC/devourer), and lets the adapter's chip do the fast work: confirm each packet, send a lost one again, and throw
+away what is too old to be worth showing.
 
-- **Delivery** is the chip's hardware ACK and retry (limit 7, D33), pinned at the
-  frame's own rate. **The chip expires stale frames** (a 68 ms AC-queue
-  lifetime and fast retry). The host never throttles on feedback.
-- **The video rate is the mode's** (D45): MCS4 in the 8 and 12 Mbit/s modes,
-  MCS1 in the 4 Mbit/s range mode; one stream, 20 MHz, 5 GHz. The mode is
-  switched live from either end. Blind video goes at the mode's slowest rate
-  that carries its cap: MCS2, MCS3 (65 % of a quiet channel's air at 12 Mbit/s,
-  BENCH B1) and MCS1.
-- **A receipt every 25 ms** is the peer's beacon. It carries link up/down and
-  statistics, and never gates data.
-- **A capacity statement** gives the cap while the link is up and 0 while it
-  is down. The link never calls into an application; on the camera a small
-  adaptor, `wbn_venc`, reads the statement and sets the encoder's bitrate.
-- **Received frames are checked on the host:** the FCS is recomputed, and USB
-  zero-copy RX stays off. On ARM cameras, the chip's CRC bit alone was not
-  enough (`docs/BENCH.md`, 2026-11-20 and 2026-11-21).
+```mermaid
+flowchart LR
+  subgraph Camera
+    V[Encoder<br>H.265, sound] --> L1[now_link]
+  end
+  subgraph Ground
+    L2[now_link] --> A[Viewer<br>such as fpvNOW]
+  end
+  L1 == "video, 5 GHz" ==> L2
+  L2 -. "what arrived, 40 times a second<br>radio control, settings" .-> L1
+```
 
-Target adapters: RTL8733BU, RTL8812BU, RTL8812CU, RTL8812EU, RTL8812AU, and the
-MT7612U as the ground only. The camera is
-an SSC338Q.
+**Just want to watch?** Use [**fpvNOW**](https://github.com/snokvist/fpvNOW), for the PC and the Steam Deck. It has the ground end built in: nothing here
+needs to be installed on that side.
 
-## Status
+> [!WARNING]
+> This is early software, built with a lot of help from AI and tried mostly on a bench. Its range has not been measured. Do not fly by it alone: keep your drone in
+> sight, and have a spotter.
 
-- **The link:**
-  - `now_link` carries datagrams between Unix sockets (UDP is also an
-    output option) and runs on the SSC338Q next to waybeam_venc.
-  - `now_bench` is the bench tool.
-  - The design is `docs/ARCHITECTURE.md` (redesigned on 2026-11-20).
-- **Proven on the bench** (`docs/BENCH.md`):
-  - venc's real video carried from the camera to the ground (cell 4);
-  - the kernel fix for zero-copy RX on the SSC338Q;
-  - the devourer fix for frames that never left the chip;
-  - the 68 ms chip lifetime.
-- **devourer** is vendored unmodified from upstream OpenIPC/devourer, which
-  carries the AC-queue knobs and fixes (`third_party/README.md`).
-- **Not built yet:** releases. How the lean camera image, venc and waybeam-now
-  are built, flashed and installed is in `docs/DISTRIBUTION.md`.
+## What it does
+
+- **Repairs lost video:** a lost packet is sent again within milliseconds, for as long as it is still useful.
+- **Keeps going one way:** when the way back fails, the camera still sends, and the viewer shows what arrives.
+- **Adapts:** in the Auto modes the camera changes speed and picture quality with the link.
+- **Carries more than video:** sound, and with a key the camera's settings page and an RC link to the flight controller. fpvNOW does not send your sticks, and flying by
+  this RC link is untried.
+- **Finds cameras:** the ground scans the 5 GHz channels, and with the key moves camera and viewer to another one together.
+
+| Mode | Video | |
+|---|---|---|
+| **Auto 50**, **Auto 60** | 4 to 18 Mbit/s | follows the link, at 50 or 60 frames a second |
+| **12**, **8** | 12 or 8 Mbit/s | fixed |
+| **4** | 4 Mbit/s, 50 frames a second | the slowest and most robust rate |
+
+## What you need
+
+**An adapter on each end:**
+
+| Adapter | Camera | Ground |
+|---|---|---|
+| RTL8812BU, such as TP-Link Archer T3U or T3U Plus | only in a build without `NOW_CAMERA` | yes, the best choice for fpvNOW |
+| RTL8733BU, RTL8812EU, RTL8812AU | yes, the installer finds it | yes |
+| RTL8812CU | yes, set `ADAPTER` by hand | yes |
+| MT7612U | no | yes |
+| RTL8822CE, the Steam Deck LCD's own card | no | with fpvNOW, with a [small steady loss](https://github.com/snokvist/waybeam-now/issues/120) |
+
+**A camera** that runs [OpenIPC](https://openipc.org) with the [waybeam encoder](https://github.com/OpenIPC/waybeam). Tried on the bench: **SSC338Q** (IMX415, IMX335) and
+**Hi3516CV610** (IMX662). SSC378QE builds exist, hardly tried.
+
+Setting up a camera means building and flashing its system. [The notes](docs/DISTRIBUTION.md) are the author's own: they name folders and tools you do not have, and
+there is no ready image to download yet. Flashing can go wrong: make a backup first, and have a serial adapter at hand.
+
+## Before you fly
+
+- **You are responsible for what you transmit.** The driver knows no legal limits and does not look for radar (channels 52 to 144). Check which channels and how much
+  power your country allows. The camera's settings page can limit its power.
+- **The camera transmits as soon as it has power,** and does not make room for others: use a channel nobody else is on, never two cameras on one, and switch
+  off the cameras you do not fly. One close by disturbs yours on another channel too.
+- **Do not change the mode in flight.** On an SSC338Q, going from Auto 60 back to Auto 50 once froze the picture until the camera was restarted.
+- **Change the key.** Every camera package starts with the same key, and it is published here. Anyone who has it can change your camera's settings, and send sticks to your
+  flight controller if you use that. Connect the camera by network cable, open `http://` and its IP address, and set a long passphrase of your own under **Link key**. Not
+  over the radio: others could read it. Enter the same one in the viewer (fpvNOW: **Camera key**).
+- **Change the camera's root password.** It is `12345` at first: `ssh root@` and the camera's address, then `passwd`.
+- **Nothing is encrypted.** The key only keeps others from controlling the camera. Anyone near can watch the video, and read the rest.
+- **Sticks over this link:** keep your normal radio link. If you try it anyway, set and test the flight controller's failsafe with the props off: nothing else stops the
+  drone when the link is lost.
 
 ## Build
 
-Requires CMake ≥ 3.20, a C++20 compiler, and libusb-1.0 (found with
-pkg-config).
+On Ubuntu:
 
 ```bash
+sudo apt install build-essential cmake ninja-build pkg-config libusb-1.0-0-dev
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ctest --test-dir build -L now
 ```
 
-The cross build for the SSC338Q is in `docs/DISTRIBUTION.md` §2.
+For a camera it is a cross build: [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md#2-building).
 
-## Run
+## Run it by hand
 
-On the camera, venc sends to `unix://now-video`:
-
-```bash
-now_link --adapter 0bda:a81a --role 0 --video-in @now-video
-```
-
-On the ground, the link hands the video on as RTP on UDP:
+On the ground, with the video as RTP to a viewer on UDP port 5600:
 
 ```bash
-sudo timeout -k 2 600 build/now_link --adapter 0bda:f72b --role 1 --video-out udp://127.0.0.1:5600
+sudo build/now_link --adapter 0bda:b812 --role 1 --http-local --video-out udp://127.0.0.1:5600
 ```
 
-`now_link --help` lists the rest: `--channel`, `--link-id`, `--state`, `--txpwr-qdb`,
-`--control-in`/`--control-out`, `--psk`, `--tun`, `--statement-out`. A viewer recipe is in
-`docs/DISTRIBUTION.md` §4.
+Put your adapter's id from `lsusb` in place of `0bda:b812`. **It transmits as soon as it starts.** Open `http://localhost:8093/`, scan, and pick your camera: now_link saves it
+and ends. Start it again, and the video comes. A command to watch it is in [DISTRIBUTION](docs/DISTRIBUTION.md#4-installing-the-bundle), all options in `build/now_link --help`.
 
-The camera draws its own link id at first start and keeps it, with the
-channel, in `/etc/waybeam-now/state` (`--state DIR`). The ground finds it
-with the scan button on its health page (`http://<ground>:8093/`): pick a
-camera, and the ground restarts on it. `--link-id` and `--channel` only apply
-while that directory holds no value.
-
-Control needs the same pre-shared key on both ends (`--psk FILE`, 32 hex
-digits, mode 600); video works without one:
+To use control as well, both ends need the same key, as a file with 32 hex digits. This makes one from a passphrase (8 to 63 plain characters), as fpvNOW and the camera do:
 
 ```bash
-head -c 16 /dev/urandom | hexdump -e '16/1 "%02x"' > /etc/waybeam-now/psk && chmod 600 /etc/waybeam-now/psk
+(umask 077; printf 'waybeam-now:%s' 'your long passphrase' | sha256sum | cut -c1-32 > psk)
 ```
 
-With the key on both ends, `--tun` makes control an IP tunnel instead of the
-control sockets: interface `wbn0`, camera 10.5.0.1, ground 10.5.0.2, capped at
-500 kbit/s. The ground reaches the camera's hub, SSH and web UI at 10.5.0.1;
-CRSF RC to 10.5.0.1:14550 takes the RC slot (docs/ARCHITECTURE.md D32).
+With `--psk psk --tun` the camera is then at `10.5.0.1`, for its settings page and SSH.
 
-## Bench
+## Documentation
 
-```bash
-sudo build/now_bench --adapter 0bda:f72b --role 0 --probe
-sudo timeout -k 2 30 build/now_bench --adapter <A> --role 0 --pps sat --mcs 4 --duration 20
-sudo timeout -k 2 30 build/now_bench --adapter <B> --role 1 --pps sat --mcs 4 --duration 20
-```
+| | |
+|---|---|
+| [DISTRIBUTION](docs/DISTRIBUTION.md) | Build, flash and set up a camera; its services and settings page |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | How the link works, and every decision behind it |
+| [WIRE](docs/WIRE.md) | The format on the air, byte by byte |
+| [BENCH](docs/BENCH.md) | What was measured, and how |
 
-`now_bench` also takes `--retry`, `--lifetime-us`, `--no-ack` and
-`--tx-report` for the sweeps in `docs/BENCH.md`.
+These are working papers, written along the way: exact, but not easy reading.
 
-## Docs
+## License
 
-- `docs/ARCHITECTURE.md`: the design and the operator's rulings.
-- `docs/WIRE.md`: the wire format, version 3.
-- `docs/BENCH.md`: the bench cells and results.
-- `docs/DISTRIBUTION.md`: the lean camera image, installing the userspace,
-  the planned releases, and upstream follow-ups.
-- `third_party/README.md`: where the vendored devourer comes from and why.
-- `CLAUDE.md`: agent and contributor rules.
-
-GPL-2.0-only ([LICENSE](LICENSE)): the vendored devourer has Realtek code under version 2 alone. Parts by others keep their
-own licence, beside them: `third_party/`, `packaging/osd/NOTICE`.
+[GPL-2.0-only](LICENSE), because the devourer driver holds Realtek code under version 2 alone. Parts by others keep their own licence, beside them:
+[third_party](third_party/README.md), [the OSD font](packaging/osd/NOTICE). Rules for contributors: [CLAUDE.md](CLAUDE.md).
