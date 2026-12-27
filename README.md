@@ -52,6 +52,7 @@ needs to be installed on that side.
 | RTL8733BU, RTL8812EU, RTL8812AU | yes, the installer finds it | yes |
 | RTL8812CU | yes, set `ADAPTER` by hand | yes |
 | MT7612U | no | yes |
+| MT7921, MT7922, PCIe cards on Linux | no | on the bench, and not in the normal builds yet |
 | RTL8822CE, the Steam Deck LCD's own card | no | with fpvNOW, with a [small steady loss](https://github.com/snokvist/waybeam-now/issues/120) |
 
 **A camera** that runs [OpenIPC](https://openipc.org) with the [waybeam encoder](https://github.com/OpenIPC/waybeam). Tried on the bench: **SSC338Q** (IMX415, IMX335) and

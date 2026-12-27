@@ -3288,4 +3288,4 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - The MT7922 opens each acknowledged frame with RTS, about 14 dB stronger than the data: `--txpwr-qdb` does not reach it. A camera that is gone costs it about 7 ms of air per frame (29 RTS, then the 8 tries).
   - One card of each kind. No real camera, no range, no other camera chip than the RTL8812BU, no `now_link` killed on these cards.
   - CI builds without `NOW_PCIE` and against the vendored devourer, so it never compiles the part of `src/radio.cpp` that opens these cards.
-- **Verdict:** works as a ground at near field. Against an RTL8812BU at the same place the differences are within what single runs can tell. D10 does not list these chips: the operator's to rule.
+- **Verdict:** works as a ground at near field. Against an RTL8812BU at the same place the differences are within what single runs can tell. D10: ground only, ruled 2026-12-27.
