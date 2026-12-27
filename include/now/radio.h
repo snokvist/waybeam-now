@@ -54,6 +54,16 @@ std::string format_adapter_spec(const AdapterSpec& s);
 // D41: frames per USB bulk transfer, HalMAC's BLK_DESC_NUM.
 inline constexpr size_t kUsbAggMax = 3;
 
+// The AIFS an MT7921 / MT7922 ground is given for the one asked for (-1: none), D47.
+// It acknowledges at 12 or 24 Mbit/s, and a camera waits as long as for an ACK at 6
+// (D48), so counted from the end of a video frame this ground is 12 to 16 us early: at 43
+// it met every frame of a camera at 25, and half of its receipts were lost. Two slots
+// more. The chip takes 151 at most.
+constexpr int kMt7921AifsMaxUs = 151 - 18;
+constexpr int mt7921_aifs_us(int asked) {
+  return (asked < 0 ? 43 : asked > kMt7921AifsMaxUs ? kMt7921AifsMaxUs : asked) + 18;
+}
+
 struct RadioCfg {
   uint8_t channel = 36;
   uint16_t link_id = 0;            // addr3 filter in the RX callback (WIRE §1)
@@ -90,6 +100,9 @@ struct RadioCfg {
   // (the chip B4 measured; any other's family is known only once devourer has
   // made the device, when the setting is already fixed).
   int8_t usb_agg = 0;
+  // An MT7921 / MT7922: the directory with linux-firmware's files for it, decompressed.
+  // Empty: /lib/firmware/mediatek, where most distributions keep them compressed.
+  std::string fw_dir;
   Logger::Level log_level = Logger::Level::Warn;
 };
 

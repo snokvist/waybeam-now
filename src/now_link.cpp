@@ -80,6 +80,7 @@ constexpr uint64_t kStatementIntervalUs = 100000;  // WIRE §9
 
 struct Opts {
   std::string adapter;
+  std::string fw_dir;  // MT7921 / MT7922
   uint8_t role = 0;
   std::optional<uint16_t> link_id_flag;  // --link-id, --channel: the defaults while the state has none
   std::optional<uint8_t> channel_flag;
@@ -151,6 +152,7 @@ void usage() {
                "       now_link --capabilities   the adapters, channels and modes as JSON, and exit\n"
                "  pci:DDDD:BB:DD.F     ground: a PCIe card (NOW_PCIE builds), bound to vfio-pci; pci-direct:... without an IOMMU,\n"
                "                       only under devourer's tests/pcie_direct_run.py\n"
+               "  --fw-dir DIR         an MT7921 / MT7922's firmware files, decompressed (default /lib/firmware/mediatek)\n"
                "  fd:N                 an open usbfs fd (Android's UsbManager): no discovery, no reset (D38)\n"
                "  --link-id HEX        16-bit link id while the state directory has none (default: the\n"
                "                       camera draws one and keeps it, D30; the ground uses 5742)\n"
@@ -184,9 +186,9 @@ void usage() {
                "                       never start together. On a ground: 43 and 7 more for each km of\n"
                "                       range, and no more than 220 (a stock camera waits 250 itself; a\n"
                "                       stock RTL8812EU camera loses receipts from about 110). An MT7612U's own is 34;\n"
-               "                       it takes whole slots, rounded up, and 151 at most\n"
+               "                       it takes whole slots, rounded up, and 151 at most; an MT7921 / MT7922 133\n"
                "  --range-km N         D47, ground only: that --aifs for a range of N km, 0..20 (0: the chip's\n"
-               "                       own); --aifs, when given, wins. An MT7612U stops at 15; refused on an\n"
+               "                       own); --aifs, when given, wins. An MT7612U stops at 15, an MT7921 / MT7922 at 12; refused on an\n"
                "                       RTL8812AU, as --aifs is\n"
                "  --cw N               D47, camera only: its contention window in slots, 0, 1, 3, 7 .. 1023\n"
                "                       (default 0: no backoff; the chip's own: 15)\n"
@@ -223,6 +225,7 @@ bool parse(int argc, char** argv, Opts* o) {
     auto val = [&]() -> const char* { return i + 1 < argc ? argv[++i] : nullptr; };
     const char* v = nullptr;
     if (a == "--adapter" && (v = val())) o->adapter = v;
+    else if (a == "--fw-dir" && (v = val())) o->fw_dir = v;
     else if (a == "--role" && (v = val())) o->role = uint8_t(std::atoi(v));
     else if (a == "--link-id" && (v = val())) {
       if (!(o->link_id_flag = parse_link_id(v))) return false;  // 4 hex digits, not 0000 (D30)
@@ -574,6 +577,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   if (o.role != 0) o.txpwr_max.reset(), o.txpwr_auto = false;
   cfg.txpwr_offset_qdb = o.txpwr_qdb;
   if (o.txpwr_max) cfg.txpwr_offset_qdb = std::min(o.txpwr_qdb.value_or(0), *o.txpwr_max);
+  if (!spec.pci.empty() || ear_spec.pci.empty()) cfg.fw_dir = o.fw_dir;  // else it is the ear's
   cfg.tx_report = o.tx_report;
   cfg.retry_limit = uint8_t(o.retry);
   cfg.aifs_us = o.aifs_us;
@@ -607,6 +611,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     ec.usb_agg = 0;  // it never sends
     ec.aifs_us = ec.cw = ec.fast_edca = -1;  // so no access values of its own either (D47): with no lifetime the radio would refuse an AIFS
     ec.fast_ack = false;  // nor ACKs (D48)
+    ec.fw_dir = ear_spec.pci.empty() ? "" : o.fw_dir;
     return ec;
   };
   if (!o.ear.empty()) {

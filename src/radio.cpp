@@ -427,7 +427,19 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   WiFiDriver driver(logger);
   std::unique_ptr<IRadio> dev;
 #ifdef NOW_PCIE
-  if (pci) {
+#ifdef DEVOURER_HAVE_MT7921
+  // By address, and first: it opens vfio itself, and refuses any other card.
+  if (pci && !spec.pci_direct) {
+    devourer::DeviceConfig mc = dc;
+    if (!cfg.fw_dir.empty()) mc.mt7921.firmware_dir = cfg.fw_dir;
+    if (dc.tx.data_on_be) mc.tx.be_aifs_us = mt7921_aifs_us(cfg.aifs_us);
+    dev = driver.CreateRadioMt7921(spec.pci, mc);
+    if (dev && dc.tx.data_on_be && cfg.aifs_us > kMt7921AifsMaxUs)
+      logger->warn("now: an AIFS of {} us is more than an MT7921 / MT7922 takes; {} it is (D47)", cfg.aifs_us, kMt7921AifsMaxUs);
+  }
+#endif
+  if (dev) {  // the MediaTek card
+  } else if (pci) {
     devourer::PcieTransport::Config pc;
     pc.direct = spec.pci_direct;
     auto t = devourer::PcieTransport::Open(spec.pci, logger, pc);
@@ -448,7 +460,14 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   // this adapter programs it (an 8812A or 8822B needs its 3 bulk-OUT
   // endpoints). Any other adapter is ground only.
   const bool lifetime = caps.tx_ac_lifetime_ok;
-  if (pci && cfg.lifetime_us != 0 && !lifetime)
+#ifdef DEVOURER_HAVE_MT7921
+  const bool mediatek = caps.generation == devourer::ChipGeneration::Mt7921;
+#else
+  const bool mediatek = false;
+#endif
+  if (!cfg.fw_dir.empty() && !mediatek) logger->warn("now: --fw-dir is for an MT7921 / MT7922 in a NOW_PCIE build; {} does not use it", im.chip);
+  // (The MediaTek card has none and is a ground only, like the MT7612U: below.)
+  if (pci && cfg.lifetime_us != 0 && !lifetime && !mediatek)
     return fail(im.chip + " does not apply the chip lifetime (D20) here, so stale frames would not expire");
   // own_addr_only is honoured where devourer has the RX filters, inert elsewhere.
   im.rx_all = !(caps.rx_mac_filters_ok && dc.rx.own_addr_only);
@@ -461,7 +480,7 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   // (a ground) applies the AIFS and the window to the one queue it sends on.
   const bool on_be = caps.tx_be_fast_retry_ok && lifetime && cfg.lifetime_us != 0;
   im.be_access = !((cfg.fast_edca >= 0 && !on_be) ||
-                   ((cfg.aifs_us >= 0 || cfg.cw >= 0) && !(on_be || (g == Gen::Mt7612u && caps.tx_be_aifs_ok))));
+                   ((cfg.aifs_us >= 0 || cfg.cw >= 0) && !(on_be || ((g == Gen::Mt7612u || mediatek) && caps.tx_be_aifs_ok))));
   if (!im.be_access) {
     if (cfg.access_asked) return fail("--aifs/--cw/--fast-edca: " + im.chip + " does not apply them (D47)");
     if (lifetime) logger->warn("now: {} keeps its own channel access: it does not apply the camera's defaults (D47)", im.chip);

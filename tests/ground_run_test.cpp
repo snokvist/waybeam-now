@@ -593,6 +593,14 @@ int main(int argc, char**) {
   CHECK(g_cfg.aifs_us == 151);
   run(dir, {"--adapter", "0bda:b812", "--range-km", "20", "--aifs", "60"}, 50);
   CHECK(g_cfg.aifs_us == 60);
+  // An MT7921 / MT7922's is 18 us longer than asked, in 9 us steps, and stops at 151 (D47).
+  static_assert(mt7921_aifs_us(-1) == 61 && mt7921_aifs_us(43) == 61 && mt7921_aifs_us(0) == 18);
+  static_assert(mt7921_aifs_us(127) == 145 && mt7921_aifs_us(133) == 151 && mt7921_aifs_us(183) == 151);
+  // Its firmware's directory reaches the radio, and nothing without the flag.
+  run(dir, {"--adapter", "0bda:b812", "--fw-dir", "/fw"}, 50);
+  CHECK(g_cfg.fw_dir == "/fw");
+  run(dir, {"--adapter", "0bda:b812"}, 50);
+  CHECK(g_cfg.fw_dir.empty());
 
   {  // D51, a ground: /set goes out as a SET, and the camera's SETTINGS come in /live
     g_alone = true, g_settings = true;

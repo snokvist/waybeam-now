@@ -491,12 +491,14 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
   not always the one the id suggests (an RTL8812EU may carry `0bda:8812`). Keys are
   only added. A `now_link` without the flag exits 64.
 - **The ground's range** (D47) is `--range-km N`, 0 to 20: `now_link` sets
-  `--aifs` to 43 and 7 more for each km, and stops an MT7612U at 151. It is
+  `--aifs` to 43 and 7 more for each km, and stops an MT7612U at 151 and an
+  MT7921 / MT7922 at 133 (12 km). It is
   refused where `--aifs` is (an app offers it only where the adapter's
   `range_km_max` is over 0), and `--aifs` wins when both are given. With
   `--mute` it is ignored. For an
   adapter given as `fd:N` the id is not known, and devourer holds the
-  MT7612U at 151 itself (the `up` line then shows the value asked for).
+  MT7612U at 151 itself (the `up` line then shows the value asked for, as it
+  does for a `pci:` card).
 - **The mode** (D39, D44, D46; the command is WIRE §4) is `POST /mode?kbps=8000|12000|4000|auto|auto60`
   on the ground's health page (the Cameras panel's "Set the camera's video
   cap"). Like a jump it needs the link up with the key on both ends, and is
@@ -590,7 +592,7 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
     strongest of them, `null` when there were none. What a chip hands up
     differs: a Realtek end with `own_addr_only` (D24) drops other stations'
     unicast, so it counts only beacons and group frames (`occ_rx` `group`).
-    The MT7612U's filters are inert (`all`). The counts compare between
+    The filters of the MT7612U, MT7921 and MT7922 are inert (`all`). The counts compare between
     scans of one ground, not between chips.
   - `busy_pct` is devourer's busy window (`ArmChannelBusy`), armed when the
     tune returns; `busy_ms` is its length. On Realtek it is the hardware's
@@ -628,6 +630,7 @@ vendored commit (`third_party/README.md`).
 | 8812EU | 8822E | data on BE; 64.8 ms retry chains; send blocks 30–85 ms on a dead peer | `tx.report`; up 4.75 s after open |
 | 8812AU | 8812A (Jaguar1) | data on BE (LOW endpoint), 68 ms lifetime, no BE fast retry (devourer skips it); deaf peer: delivered age max 69 ms | `tx.report`; host FCS checked |
 | MT7612U | MT7612U | ground only (D10): no chip lifetime; control 300/300, 0 retried | no `tx.report`; FCS stripped; cell 2 MCS2 13.2 Mbit/s as receiver |
+| MT7921, MT7922 (PCIe, `NOW_PCIE` builds) | MT7921, MT7922 | ground only: no chip lifetime; **not in D10** | needs a devourer with its ACK support, newer than the vendored one; `tx.report`; FCS stripped; the MT7922 opens each acknowledged frame with RTS |
 
 - **The devourer knobs** (§5.2) make all three measured chips behave alike:
   a 9.2 ms chain on a dead peer, delivered age at the lifetime, and no cost
@@ -673,7 +676,7 @@ vendored commit (`third_party/README.md`).
 | Tunnel: what never goes on the air | multicast (224.0.0.0/4) and broadcast (255.255.255.255, 10.5.0.3) are dropped and counted (`tun.drop_multicast`); a bench host's discovery daemons (SSDP, WS-Discovery, mDNS, IGMP) sent them into wbn0 unasked | An application that needs broadcast or multicast over the tunnel |
 | Tunnel caps: queue, then drop | 16 packets held per cap (operator, 2026-11-22); at 500 kbit/s that is up to about 360 ms before a bulk packet reaches the control queue, whose 200 ms deadline starts only then. Bulk TCP reached about 470 kbit/s one way (pure drop: about 170). Latency-sensitive traffic belongs on port 14550 or RC, not bulk | Interactive use (SSH, a web UI) that stalls behind a transfer |
 | One row per camera, its strongest channel | A camera is on one channel, and D30 ids are unique. Bench 2026-11-22: the RTL8812EU camera near the ground was also heard 25-30 dB weaker at +60 MHz (channel 112 for 100) by both the MT7612U and the RTL8812CU ground, so the scan lists the camera once, on its strongest channel, and names the others (`also`) | Two cameras sharing an id, or a weak far camera whose real channel reads weaker than a leak elsewhere |
-| Scan dwell: 150 ms, the first 10 ms dropped | A camera sends a receipt every 25 ms, so a dwell hears about 5 of a camera on that channel even at 10 % loss; the whole scan is 25 dwells plus 25 retunes: 3.9 s without video on an RTL8812CU ground (retune at most 24 ms), but 24.7 s on the MT7612U, whose backend has no fast retune (each one a full channel set, up to 0.85 s) | A chip whose retune takes so long the dwell misses receipts, or a camera that misses no ground and sends fewer receipts |
+| Scan dwell: 150 ms, the first 10 ms dropped | A camera sends a receipt every 25 ms, so a dwell hears about 5 of a camera on that channel even at 10 % loss; the whole scan is 25 dwells plus 25 retunes: 3.9 s without video on an RTL8812CU ground (retune at most 24 ms), but 24.7 s on the MT7612U, whose backend has no fast retune (each one a full channel set, up to 0.85 s), and 9.6 s on an MT7922 | A chip whose retune takes so long the dwell misses receipts, or a camera that misses no ground and sends fewer receipts |
 | Upgrade: a camera's first start draws a new id | A camera that ran with the shared default 5742 gets a random id at its first start on this build; its grounds find it by a scan and a pick. `--link-id 5742` in the camera's config, once, keeps the old id instead | Many deployed pairs to move at once |
 | The 12 mode's air (D39) | §3: 65 % at MCS3 with its 2200-byte datagrams on a quiet channel (8733BU, 8812BU, 8812EU); 69–73 % at MCS3 and 51 % at MCS4 from the 8812CU, and 67–69 % and 53 % from a camera's 8733BU, on a channel with about 150 foreign frames a second (BENCH B1, 2026-11-27; the estimate was 61 % and 44 %); 69 % and 51 % at 1400 bytes, from cell 2's saturated rates | BENCH cell B1: 12 Mbit/s needs over 70 % of the air at MCS3. On the line on 2026-11-27 from the 8812CU (73 % toward the 8812AU, 69–70 % toward the MT7612U), under it from the 8733BU (67–69 %); MCS3 stays (operator) |
 | The 12 mode's swap is clean | from one frame to the next, nothing lost or reordered (`tests/link_test.cpp`: no radio) | BENCH cell B2: a swap damages a frame other than through the IDR it causes, or control p99 passes 10 ms at the mode's MCS4 |

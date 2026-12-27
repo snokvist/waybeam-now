@@ -52,6 +52,7 @@ struct Opts {
   bool ack = true;      // arm the ACK responder on our node address
   bool mute = false;    // no ACKs and no receipts: the peer's return path fails (D23)
   bool tx_report = false;
+  std::string fw_dir;
   bool stbc = true;  // D26; --no-stbc for an A/B
   bool probe = false;
   bool verbose = false;
@@ -74,6 +75,7 @@ void usage() {
                "  --mute             no ACKs and no receipts: the peer's return path fails (D23)\n"
                "  --tx-report        per-frame CCX reports\n"
                "  --no-stbc          no STBC on a two-chain sender (D26 A/B)\n"
+               "  --fw-dir DIR       MT7921/MT7922: its firmware files, decompressed\n"
                "  --probe            bring the adapter up, print what it is, exit\n"
                "  -v                 info logging on stderr\n",
                kMinBenchPayload, kMaxPayload);
@@ -102,6 +104,7 @@ bool parse(int argc, char** argv, Opts* o) {
     else if (a == "--mute") o->mute = true, o->ack = false;
     else if (a == "--tx-report") o->tx_report = true;
     else if (a == "--no-stbc") o->stbc = false;
+    else if (a == "--fw-dir" && (v = val())) o->fw_dir = v;
     else if (a == "--probe") o->probe = true;
     else if (a == "-v") o->verbose = true;
     else return false;
@@ -184,6 +187,7 @@ int main(int argc, char** argv) {
   cfg.link_id = o.link_id;
   if (o.ack) cfg.ack_addr = own;
   cfg.txpwr_offset_qdb = o.txpwr_qdb;
+  cfg.fw_dir = o.fw_dir;
   cfg.tx_report = o.tx_report;  // 1: every frame
   cfg.stbc = o.stbc;
   cfg.retry_limit = o.retry;
