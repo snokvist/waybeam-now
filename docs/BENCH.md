@@ -3245,3 +3245,47 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - Worked out from frames both heard. Really late were 0 to 1 frames a run: with this signal almost none is missed.
   - Not measured: a weak signal, both on one controller, other chips, a phone, a ground that transmits.
 - **Verdict:** 5 ms cover an ear at USB 2 with a wide margin and a loaded PC almost always. 1 ms would do on an idle one.
+
+### 2026-12-27 MT7921 and MT7922 (PCIe) as the ground (`now_link`, near field)
+
+- **Why:** waybeam-sdr #119: these cards without their kernel driver, as far as this link needs it.
+- **Setup:** an MT7921 in a Radxa X2L and an MT7922 in the bench PC, both `--adapter pci:`, bound to vfio-pci, with devourer's branch `mt7921-ack` (on master with OpenIPC/devourer#660 at the end; not vendored). The camera end is an RTL8812BU with a made-up video source, −127 qdB, STBC. Ground at its lowest power, 16 dB under its own. Tunnel load: 1 kB pings, 50 a second. The control is an RTL8812BU as the ground, at the same place.
+- **Against the control:** channel 149, 40 s, 800 datagrams of 1300 B a second, one after the other. The second run of each card is the final build, an hour after its control. The camera reached rung 5 each time.
+
+  | Ground | Video datagrams | Pings | Ping, mean / max ms | Receipts the camera missed |
+  |---|---|---|---|---|
+  | MT7922 | 22 400 of 22 400 | 1469 of 1469 | 3.2 / 20 | 6 of 1389 |
+  | MT7922, final | 22 400 of 22 400 | 1470 of 1470 | 3.1 / 21 | 2 of 1388 |
+  | RTL8812BU there | 22 400 of 22 400 | 1454 of 1454 | 3.5 / 16 | 2 of 1401 |
+  | MT7921 | 22 400 of 22 400 | 1464 of 1464 | 3.1 / 16 | 5 of 1353 |
+  | MT7921, final | 22 400 of 22 400 | 1461 of 1461 | 3.0 / 15 | 15 of 1397 |
+  | RTL8812BU there | 22 400 of 22 400 | 1455 of 1455 | 3.5 / 15 | 9 of 1387 |
+
+- **Longer and larger,** both cards at once, no control, builds from earlier that evening:
+
+  | Ground | Video datagrams | Pings | Ping, mean / max ms | Receipts the camera missed |
+  |---|---|---|---|---|
+  | MT7922, channel 36, 4 min, 1300 B | 190 384 of 190 400 | 11 746 of 11 746 | 3.4 / 84 | 257 of 9800 |
+  | MT7921, channel 149, 4 min, 1300 B | 190 400 of 190 400 | 11 708 of 11 708 | 2.7 / 9 | 166 of 9777 |
+  | MT7922, channel 36, 56 s, 2200 B | 19 797 of 19 800 | 2244 of 2244 | 10.6 / 121 | 183 of 2024 |
+  | MT7921, channel 149, 56 s, 3700 B | 11 440 of 11 440 | 2252 of 2252 | 2.9 / 13 | 34 of 1979 |
+
+- **A nearly full channel:** channel 36, 7.9 Mbit/s of 2200 B at rung 1, 24 s, in turns:
+
+  | Ground | Pings lost | Longest ping, ms | Receipts the camera missed |
+  |---|---|---|---|
+  | RTL8812BU | 1 of 681, 10 of 680 | 46, 75 | 20 and 39 of 761 |
+  | MT7922 | 0 of 684, 0 of 684 | 132, 61 | 21 and 26 of 761 |
+
+- **Scan, jump, a camera that dies** (both cards): a scan of 25 channels took 9.6 s (MT7922) and 10.2 s (MT7921) and found the camera; a jump to 153 and back; the camera killed and started again. 40 of 40 pings before and after each.
+- **What it took:**
+  - The camera missed 475 of 921 receipts of the MT7922 at first (`l3`), 37 of 855 of the MT7921 (`l1`). At the usual AIFS of 43 (D47) the card's next frame met the camera's. Its ACK takes 28 or 32 µs, and the camera, set to 25, waits as long as for one at 6 Mbit/s, 44 µs (D48), so counted from the end of a video frame this ground was 12 to 16 µs early. That is inferred from the frame times in `cap.500`. `src/radio.cpp` gives it 61, and adds the same 18 to `--aifs` and `--range-km`, which then end at 133 µs and 12 km.
+  - One run of an early build (`l5`) lost nearly everything the ground sent, 65 of 751 pings came back: the MT7922 sent its RTS to `00:00:00:00:00:00`. devourer's branch gives the chip an entry for each peer.
+- **Raw logs:** `bench/logs/2026-12-27-mt7921-ground/` (`e*` the final build, `c*` the one before and the controls, `g*` 4 min, `f*` large, `p*` full channel, `v*` scan and jump, `l*` early builds; `ctlr.py` summarises). The counts are the end's own, from `/health` once before it stops, not recounted from the per-second lines.
+- **Counterpart:**
+  - No chip lifetime (D20), so ground only, like the MT7612U. ACK timeout fixed; `--fast-ack` refused; the ACKs go at 12 or 24 Mbit/s whatever the flag says. RX filters inert (D24), no busy airtime in a scan. The FCS is stripped, so every frame counts as `unverified`.
+  - A first visit to a channel took up to 0.53 s, so a scan is slower.
+  - The MT7922 opens each acknowledged frame with RTS, about 14 dB stronger than the data: `--txpwr-qdb` does not reach it. A camera that is gone costs it about 7 ms of air per frame (29 RTS, then the 8 tries).
+  - One card of each kind. No real camera, no range, no other camera chip than the RTL8812BU, no `now_link` killed on these cards.
+  - CI builds without `NOW_PCIE` and against the vendored devourer, so it never compiles the part of `src/radio.cpp` that opens these cards.
+- **Verdict:** works as a ground at near field. Against an RTL8812BU at the same place the differences are within what single runs can tell. D10: ground only, ruled 2026-12-27.

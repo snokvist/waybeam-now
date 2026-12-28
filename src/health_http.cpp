@@ -82,7 +82,7 @@ font-size:11px;max-height:45vh;color:var(--fg)}
  <div class="k"><b id="k4">&ndash;</b><span>parity %</span></div>
 </div>
 <div id="scan" class="ch" style="display:none"><div class="hd"><span class="t">Cameras</span><span class="lg" id="scst"></span></div>
- <div class="row"><button class="btn" id="scbtn">Scan channels</button><span class="meta">no video while it runs: about 4 s (25 s on an MT7612U)</span></div>
+ <div class="row"><button class="btn" id="scbtn">Scan channels</button><span class="meta">no video while it runs: about 4 s (10 s on an MT7922, 25 s on an MT7612U)</span></div>
  <table id="sctab"></table>
  <div class="row" id="mv" style="display:none;margin-top:6px"><span class="meta">Move the link (both ends) to</span>
   <select id="mvch"></select><button class="btn" id="mvbtn">Move</button><span class="meta" id="mvst"></span></div>
