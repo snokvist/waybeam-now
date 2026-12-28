@@ -64,6 +64,9 @@
 #include "IRtlRadio.h"
 #include "env_config.h"
 #include "usb_select.h"
+#if defined(DEVOURER_HAVE_SDIO)
+#include "SdioTransport.h"
+#endif
 #if defined(DEVOURER_HAVE_PCIE)
 #include "PcieTransport.h"
 #include "pcie_env.h"
@@ -318,7 +321,8 @@ static const uint32_t g_qd_poll_ms = []() -> uint32_t {
 /* DEVOURER_THERMAL_POLL_MS=N: periodic snapshot of the chip thermal meter
  * (RF[A][0x42][15:10]), one `thermal` event per interval. Works on every
  * generation. 0 = disabled. DEVOURER_THERMAL_WARN_DELTA overrides the warn
- * threshold (thermal units above the EFUSE baseline; default 15).
+ * threshold (thermal units above the EFUSE baseline; default 15). MT7921 / MT7922:
+ * steps of 2 C above the session's first reading, so 15 warns at +30 C.
  *
  * Telemetry only: the meter is a PA-bias tracking index, not a calibrated °C
  * sensor, and docs/warm-tx-degradation.md shows it is not a validated
@@ -1501,12 +1505,86 @@ int main(int argc, char **argv) {
    * unwinds whatever has been adopted so far. */
   devourer::DeviceSession session{logger};
 
-#if defined(DEVOURER_HAVE_PCIE)
+#if defined(DEVOURER_HAVE_SDIO)
+  /* DEVOURER_SDIO_DEV=/dev/devourer_sdio0 — drive an SDIO adapter (RTL8733BS)
+   * through the devourer_sdio shim instead of libusb. Minimal RX flow, as on
+   * the PCIe branch below: transport -> factory -> Init. */
+  if (const char *sdio_dev = std::getenv("DEVOURER_SDIO_DEV")) {
+    auto transport = devourer::SdioTransport::Open(sdio_dev, logger);
+    if (!transport)
+      return 1;
+    devourer::Ev(*g_ev, "init.timing")
+        .f("stage", "demo.open_device")
+        .f("ms", ms_since_start());
+    WiFiDriver wifi_driver(logger);
+    auto owned_device = wifi_driver.CreateRadioSdio(
+        std::move(transport), devourer_config_from_env());
+    if (!owned_device) {
+      logger->error("No driver for this SDIO chip in this build — exiting");
+      return 1;
+    }
+    session.adopt_device(std::move(owned_device));
+    IRadio *const dev = session.device();
+    devourer::Ev(*g_ev, "init.timing")
+        .f("stage", "demo.create_device")
+        .f("ms", ms_since_start());
+    devourer::emit_adapter_caps(*g_ev, dev);
+    if (const char *sta = std::getenv("DEVOURER_STA_IDENTITY");
+        sta != nullptr && *sta != '\0') {
+      logger->error("DEVOURER_STA_IDENTITY is wired on the USB path only - "
+                    "refusing rather than running an unarmed station");
+      return 1;
+    }
+    int sch = 6;
+    if (const char *ch_env = std::getenv("DEVOURER_CHANNEL"))
+      sch = std::atoi(ch_env);
+    ChannelWidth_t swidth = CHANNEL_WIDTH_20;
+    uint8_t soff = 0;
+    if (const char *bw_env = std::getenv("DEVOURER_BW")) {
+      if (std::atoi(bw_env) == 40) {
+        swidth = CHANNEL_WIDTH_40;
+        soff = 1;
+        if (const char *off_env = std::getenv("DEVOURER_CHOFFSET"))
+          soff = static_cast<uint8_t>(std::atoi(off_env));
+      }
+    }
+    if (const char *nb = std::getenv("DEVOURER_NB_BW")) {
+      if (std::atoi(nb) == 10) {
+        swidth = CHANNEL_WIDTH_10;
+        soff = 0;
+      }
+    }
+    logger->info("SDIO RX: {} ch={} bw={}", sdio_dev, sch, (int)swidth);
+    try {
+      dev->Init(packetProcessor,
+                SelectedChannel{.Channel = static_cast<uint8_t>(sch),
+                                .ChannelOffset = soff,
+                                .ChannelWidth = swidth});
+    } catch (const std::exception &e) {
+      logger->error("SDIO bring-up failed: {}", e.what());
+      return 1;
+    }
+    dev->Stop();
+    emit_txhit_final();
+    return 0;
+  }
+#endif /* DEVOURER_HAVE_SDIO */
+
+#if defined(DEVOURER_HAVE_PCIE) || defined(DEVOURER_HAVE_MT7921)
   /* DEVOURER_PCIE_BDF=0000:01:00.0 — drive a PCIe adapter (RTL8821CE) through
    * the vfio transport instead of libusb. The device must be bound to vfio-pci
    * (tests/pcie_vfio_bind.sh). Minimal RX flow: transport -> factory -> Init;
    * the USB-side pollers/sweep extras are not wired on this branch (yet). */
   if (const char *bdf = std::getenv("DEVOURER_PCIE_BDF")) {
+    WiFiDriver wifi_driver(logger);
+    std::unique_ptr<IRadio> owned_device;
+#if defined(DEVOURER_HAVE_MT7921)
+    /* A MediaTek card opens itself, at Init. */
+    owned_device =
+        wifi_driver.CreateRadioMt7921(bdf, devourer_config_from_env());
+#endif
+#if defined(DEVOURER_HAVE_PCIE)
+    if (!owned_device) {
     devourer::PcieTransport::Config pcfg = pcie_config_from_env();
     if (const char *pp = std::getenv("DEVOURER_PCIE_RX_POLL_US"))
       pcfg.rx_poll_us = std::atoi(pp);
@@ -1520,9 +1598,10 @@ int main(int argc, char **argv) {
     devourer::Ev(*g_ev, "init.timing")
         .f("stage", "demo.open_device")
         .f("ms", ms_since_start());
-    WiFiDriver wifi_driver(logger);
-    auto owned_device = wifi_driver.CreateRadioPcie(
+    owned_device = wifi_driver.CreateRadioPcie(
         std::move(transport), devourer_config_from_env());
+    }
+#endif
     if (!owned_device) {
       logger->error("No driver for this PCIe chip in this build — exiting");
       return 1;
@@ -1619,7 +1698,7 @@ int main(int argc, char **argv) {
     emit_txhit_final();
     return 0;
   }
-#endif /* DEVOURER_HAVE_PCIE */
+#endif /* DEVOURER_HAVE_PCIE || DEVOURER_HAVE_MT7921 */
 
   if (termux_mode) {
     logger->info("Termux/Android mode: wrapping USB fd {}", termux_fd);
@@ -2809,12 +2888,19 @@ int main(int argc, char **argv) {
   uint8_t rx_band = 0;
   if (const char *b = std::getenv("DEVOURER_BAND"))
     rx_band = static_cast<uint8_t>(std::atoi(b));
-  rtlDevice->Init(packetProcessor, SelectedChannel{
-                                       .Channel = static_cast<uint8_t>(channel),
-                                       .ChannelOffset = ch_offset,
-                                       .ChannelWidth = width,
-                                       .Band = rx_band,
-                                   });
+  try {
+    rtlDevice->Init(packetProcessor, SelectedChannel{
+                                         .Channel = static_cast<uint8_t>(channel),
+                                         .ChannelOffset = ch_offset,
+                                         .ChannelWidth = width,
+                                         .Band = rx_band,
+                                     });
+  } catch (const std::exception &e) {
+    /* A backend may end a bring-up that was asked to stop with an exception. */
+    if (!g_devourer_should_stop)
+      throw;
+    logger->info("stopped during bring-up: {}", e.what());
+  }
   stop_background_emitters.Run();
   if (la_thread.joinable())
     la_thread.join();

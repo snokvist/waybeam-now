@@ -7,7 +7,7 @@ below in the same commit.
 
 | Tree | Upstream | Vendored commit | Local delta |
 |---|---|---|---|
-| `devourer/` | https://github.com/OpenIPC/devourer | `14b1642` (2026-12-26) | None. Copied without `reference/` and `.gitmodules`. |
+| `devourer/` | https://github.com/OpenIPC/devourer | `bb6fb56` (2026-12-28) | None. Copied without `reference/` and `.gitmodules`. |
 | `lodepng/` | https://github.com/lvandeve/lodepng | `7b2893e` (2026-11-02, version 20261102) | None. `lodepng.cpp` renamed `lodepng.c`, as its header says for C; only `lodepng.c`, `lodepng.h` and `LICENSE` copied. Built decode-only (`LODEPNG_NO_COMPILE_ENCODER`) for wbn_osd's font sheet. zlib licence. |
 
 **The fork is retired (2026-11-24).** The redesign (`docs/ARCHITECTURE.md`
@@ -17,6 +17,32 @@ upstream (OpenIPC/devourer #595, #598, #599, #600, #601), and this row is plain
 upstream again.
 
 **History.**
+- **2026-12-28: plain upstream `bb6fb56`,** eight commits on, for the MT7921 and
+  MT7922 as the ground (#127): with `NOW_PCIE` this tree has their backend (#660)
+  and its ACK and TX reports (#664), so no other devourer is needed. No option
+  `src/radio.cpp` sets changed its name. What else reaches us:
+  - **RTL8812CU and RTL8822CE: louder at the same setting (#658, ours),** 1 to
+    12 dB more as received with STBC, which is what we send, on the two cards
+    measured and on top of #645's change. Both antennas now send an STBC frame, and
+    the card's own trims from the efuse apply, with STBC or without.
+    - At the default level it brought no clear gain in frames received; on channel
+      48 one of the RTL8822CE's two receivers got 5 points fewer in two starts, and
+      91 and 86 % in two later ones (91 % before). The RTL8822CE gains from 1.5 dB
+      above that level on channels 36 and 48, from 3 dB on 161; the RTL8812CU only
+      at 6 dB, on 161.
+    - The second antenna alone adds up to 3 dB in all. What the trims add was not
+      measured at the antenna socket, nor were heat and current. Set
+      `TXPWR_MAX_QDB` again if it is there for heat or a legal limit.
+    - A bring-up reads the efuse once more; if that fails it takes a second longer
+      and nothing is trimmed.
+  - RTL8733BU: its code now serves an SDIO variant too (#666, #670). On USB the
+    steps are the same by reading; not run on one here.
+  - RTL8812BU, RTL8812EU, RTL8812AU, MT7612U: no change of behaviour. Shared by
+    all: the stop flag is atomic, and a TX report's count is finished when its
+    receiver throws.
+  - Compiled in but not called: the RTL8733B's SDIO steps, and with `NOW_PCIE` a
+    program of one's own on the PCIe cards (#665). Off: the SDIO transport, the
+    MT7921AU over USB (#659).
 - **2026-12-26: plain upstream `14b1642`,** nine commits on. No option
   `src/radio.cpp` sets changed its name. What reaches us:
   - **RTL8812CU and RTL8822CE: another power on 5 GHz at every setting (#645,

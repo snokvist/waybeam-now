@@ -630,7 +630,7 @@ vendored commit (`third_party/README.md`).
 | 8812EU | 8822E | data on BE; 64.8 ms retry chains; send blocks 30–85 ms on a dead peer | `tx.report`; up 4.75 s after open |
 | 8812AU | 8812A (Jaguar1) | data on BE (LOW endpoint), 68 ms lifetime, no BE fast retry (devourer skips it); deaf peer: delivered age max 69 ms | `tx.report`; host FCS checked |
 | MT7612U | MT7612U | ground only (D10): no chip lifetime; control 300/300, 0 retried | no `tx.report`; FCS stripped; cell 2 MCS2 13.2 Mbit/s as receiver |
-| MT7921, MT7922 (PCIe, `NOW_PCIE` builds) | MT7921, MT7922 | ground only (D10): no chip lifetime | needs a devourer with its ACK support, newer than the vendored one; `tx.report`; FCS stripped; the MT7922 opens each acknowledged frame with RTS |
+| MT7921, MT7922 (PCIe, `NOW_PCIE` builds) | MT7921, MT7922 | ground only (D10): no chip lifetime | `tx.report`; FCS stripped; the MT7922 opens each acknowledged frame with RTS |
 
 - **The devourer knobs** (§5.2) make all three measured chips behave alike:
   a 9.2 ms chain on a dead peer, delivered age at the lifetime, and no cost

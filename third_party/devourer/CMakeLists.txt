@@ -46,6 +46,7 @@ option(DEVOURER_KESTREL_8852C "RTL8852CU / 8832CU (Kestrel 11ax, G6)"           
 # rtlwifi-style own-bit descriptor DMA, a different engine.
 # OFF by default — libusb-only builds are bit-identical.
 option(DEVOURER_PCIE          "PCIe transport via vfio-pci, or for the RTL8822CE without an IOMMU (Linux; RTL8821CE, RTL8822BE, RTL8822CE, RTL8852BE, RTL8852CE)"  OFF)
+option(DEVOURER_SDIO          "SDIO transport via the devourer_sdio kernel shim (Linux; RTL8733BS)"  OFF)
 # MediaTek MT7612U / MT7662U — the first non-Realtek part. Compiles the
 # src/mt7612u subtree (its own C++ library with a C ABI, landed unwired in #412)
 # into libdevourer along with Mt7612uRadio, the IRadio backend WiFiDriver
@@ -69,6 +70,13 @@ option(DEVOURER_MT7612U       "MediaTek MT7612U / MT7662U (2T2R 11ac USB)"      
 # factory's MediaTek id gate stays unconditional: with this OFF an MT76x0U
 # adapter is refused by name.
 option(DEVOURER_MT76X0U       "MediaTek MT7610U / MT7630U / MT7650U (1T1R 11ac USB, receive-only)" OFF)
+option(DEVOURER_MT7921U      "MediaTek MT7921AU: load a program through its boot ROM (raw IQ, no Wi-Fi)" OFF)
+
+# MediaTek MT7921 / MT7922 (Connac2, 2T2R 802.11ax) over vfio-pci. Compiles
+# src/mt7921 into libdevourer with Mt7921Radio, and builds its bench tool
+# mt7921probe. Linux-only, and independent of DEVOURER_PCIE, which is the Realtek
+# transport. OFF by default; it counts as chip support below.
+option(DEVOURER_MT7921        "MediaTek MT7921E / MT7922E (2T2R 11ax PCIe via vfio-pci, Linux)" OFF)
 
 # Compile-time diagnostics floor (src/logger.h). Calls below the floor —
 # including their argument expressions at DVR_TRACE/DVR_DEBUG sites — compile
@@ -114,12 +122,24 @@ if(NOT DEVOURER_JAGUAR1 AND NOT DEVOURER_JAGUAR2 AND NOT DEVOURER_JAGUAR3
    AND NOT DEVOURER_8733B
    AND NOT DEVOURER_KESTREL
    AND NOT DEVOURER_MT7612U
-   AND NOT DEVOURER_MT76X0U)
+   AND NOT DEVOURER_MT76X0U
+   AND NOT DEVOURER_MT7921)
     message(FATAL_ERROR
         "No chip support selected. Enable at least one of DEVOURER_JAGUAR1 / "
         "DEVOURER_JAGUAR2_8822B / DEVOURER_JAGUAR2_8821C / DEVOURER_JAGUAR3_8822C "
         "/ DEVOURER_JAGUAR3_8822E / DEVOURER_8733B / DEVOURER_KESTREL_8852B "
-        "/ DEVOURER_KESTREL_8852C / DEVOURER_MT7612U / DEVOURER_MT76X0U.")
+        "/ DEVOURER_KESTREL_8852C / DEVOURER_MT7612U / DEVOURER_MT76X0U "
+        "/ DEVOURER_MT7921.")
+endif()
+if(DEVOURER_SDIO)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        message(FATAL_ERROR "DEVOURER_SDIO=ON requires Linux (the devourer_sdio shim).")
+    endif()
+    if(NOT DEVOURER_8733B)
+        message(FATAL_ERROR
+            "DEVOURER_SDIO=ON requires DEVOURER_8733B=ON: the RTL8733BS is the "
+            "only part with an SDIO path, and it rides the RTL8733B HAL.")
+    endif()
 endif()
 if(DEVOURER_PCIE)
     if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -386,13 +406,23 @@ if(DEVOURER_JAGUAR2_8821C)
 endif()
 
 # --- MediaTek USB transport (shared) ---
-# The USB transport both MediaTek backends share (src/mt76usb): compiled once
-# when either is on.
-if(DEVOURER_MT7612U OR DEVOURER_MT76X0U)
+# The USB transport the MediaTek subtrees share (src/mt76usb): compiled once
+# when any of them is on.
+if(DEVOURER_MT7612U OR DEVOURER_MT76X0U OR DEVOURER_MT7921U)
     target_sources(devourer PRIVATE
         src/mt76usb/usb.cpp
         src/mt76usb/ring.cpp
         src/mt76usb/mt76usb.h)
+endif()
+
+# --- MediaTek MT7921AU (MT7961): the boot ROM only ---
+# Loads a program of the caller's; no vendor firmware, no Wi-Fi, not an IRadio.
+if(DEVOURER_MT7921U)
+    target_sources(devourer PRIVATE src/mt7921u/boot.cpp src/mt7921u/internal.h
+        src/mt7921u/include/mt7921u/mt7921u.h)
+    set_source_files_properties(src/mt7921u/boot.cpp PROPERTIES
+        INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/mt7921u/include)
+    target_compile_definitions(devourer PUBLIC DEVOURER_HAVE_MT7921U=1)
 endif()
 
 # --- MediaTek MT7612U (MT7662 MAC) ---
@@ -471,6 +501,26 @@ if(DEVOURER_MT76X0U)
     target_compile_definitions(devourer PUBLIC DEVOURER_HAVE_MT76X0U=1)
 endif()
 
+# --- MediaTek MT7921 / MT7922 (Connac2), PCIe ---
+if(DEVOURER_MT7921)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        message(FATAL_ERROR "DEVOURER_MT7921=ON requires Linux (vfio-pci).")
+    endif()
+    target_sources(devourer PRIVATE
+        src/mt7921/Chip.cpp src/mt7921/Chip.h
+        src/mt7921/PcieBus.cpp src/mt7921/PcieBus.h
+        src/mt7921/Mt7921Radio.cpp src/mt7921/Mt7921Radio.h
+        src/mt7921/Mt7921Mapping.h src/mt7921/Mt7921PciIds.h
+        src/mt7921/Bus.h src/mt7921/regs.h)
+    target_compile_definitions(devourer PUBLIC DEVOURER_HAVE_MT7921=1)
+endif()
+
+# --- SDIO transport (devourer_sdio shim; see src/SdioTransport.h) ---
+if(DEVOURER_SDIO)
+    target_sources(devourer PRIVATE src/SdioTransport.cpp src/SdioTransport.h)
+    target_compile_definitions(devourer PUBLIC DEVOURER_HAVE_SDIO=1)
+endif()
+
 # --- PCIe transport (vfio-pci; see src/PcieTransport.h) ---
 if(DEVOURER_PCIE)
     target_sources(devourer PRIVATE
@@ -495,6 +545,7 @@ if(DEVOURER_JAGUAR3)
         src/jaguar3/ChipVariant.h
         src/jaguar3/RtlJaguar3Device.cpp src/jaguar3/RtlJaguar3Device.h
         src/jaguar3/HalJaguar3.cpp src/jaguar3/HalJaguar3.h
+        src/jaguar3/Trim8822c.h
         src/jaguar3/TxPwrPg8822c.h
         src/jaguar3/HalmacJaguar3Fw.cpp src/jaguar3/HalmacJaguar3Fw.h
         src/jaguar3/HalmacJaguar3MacInit.cpp src/jaguar3/HalmacJaguar3MacInit.h
@@ -693,6 +744,13 @@ if(DEVOURER_PCIE)
     target_include_directories(pcieprobe PRIVATE examples/common)
 endif()
 
+# mt7921probe — staged bring-up, monitor and fixed-rate transmit on the MT7921
+# core directly, without Mt7921Radio.
+if(DEVOURER_MT7921)
+    add_executable(mt7921probe examples/mt7921probe/main.cpp)
+    target_link_libraries(mt7921probe PRIVATE devourer)
+endif()
+
 # kestrel_tbtt_probe — bench probe for the AX beacon TBTT vs port-TSF semantics
 # (two RTL8852CEs: one beacons, the other reads the on-air egress TSF). The
 # ground truth behind Kestrel's PinBeaconTbtt.
@@ -722,7 +780,8 @@ endif()
 # examples/common/radio_open.h (DEVOURER_PCIE_BDF selects the vfio radio).
 # POSIX bench tools (unistd.h / _exit), so not on Windows.
 if(NOT WIN32)
-foreach(m0probe dl_departure_tx txegress_witness beacon_update_probe ue_rx_probe)
+foreach(m0probe dl_departure_tx txegress_witness beacon_update_probe ue_rx_probe
+        tsf_under_rx)
     add_executable(${m0probe}
         tests/${m0probe}.cpp
         examples/common/env_config.cpp
@@ -804,6 +863,15 @@ if(DEVOURER_MT76X0U)
     target_include_directories(mt76x0u_recover PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src/mt76x0u
         ${CMAKE_CURRENT_SOURCE_DIR}/src/mt76x0u/include)
+endif()
+
+# mt7921uprobe — src/mt7921u on an adapter: adopt, ROM up, and optionally load
+# and start a program (examples/mt7921uprobe/main.cpp). C API only.
+if(DEVOURER_MT7921U)
+    add_executable(mt7921uprobe examples/mt7921uprobe/main.cpp)
+    target_link_libraries(mt7921uprobe PRIVATE devourer PkgConfig::libusb)
+    target_include_directories(mt7921uprobe PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/mt7921u/include)
 endif()
 
 # reglat — register round-trip latency microbench (USB ctrl-xfer vs PCIe MMIO).
@@ -1222,6 +1290,21 @@ if(DEVOURER_MT7612U)
         ${CMAKE_CURRENT_SOURCE_DIR}/src/mt7612u/include)
     add_test(NAME mt7612u_rx_ring COMMAND Mt7612uRxRingSelftest)
     set_tests_properties(mt7612u_rx_ring PROPERTIES TIMEOUT 10)
+endif()
+
+# The MT7921AU's ROM commands, byte for byte, and the whole start-up against a
+# scripted chip.
+if(DEVOURER_MT7921U)
+    foreach(_t Frame Wire)
+        string(TOLOWER ${_t} _l)
+        add_executable(Mt7921u${_t}Selftest tests/mt7921u_${_l}_selftest.cpp)
+        target_link_libraries(Mt7921u${_t}Selftest PRIVATE devourer PkgConfig::libusb)
+        target_include_directories(Mt7921u${_t}Selftest PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/src/mt7921u
+            ${CMAKE_CURRENT_SOURCE_DIR}/src/mt7921u/include)
+        add_test(NAME mt7921u_${_l} COMMAND Mt7921u${_t}Selftest)
+        set_tests_properties(mt7921u_${_l} PROPERTIES TIMEOUT 30)
+    endforeach()
 endif()
 
 # The MT76x0U RX ring's completion bookkeeping, through the same kind of test
@@ -1818,6 +1901,37 @@ target_link_libraries(LinkHealthSelftest PRIVATE devourer)
 
 add_test(NAME link_health_classify COMMAND LinkHealthSelftest)
 
+# A program on an MT7921 whose process died: going on in its place, on a made-up card.
+if(DEVOURER_MT7921)
+    add_executable(Mt7921TakeoverSelftest tests/mt7921_takeover_selftest.cpp)
+    target_link_libraries(Mt7921TakeoverSelftest PRIVATE devourer)
+    add_test(NAME mt7921_takeover COMMAND Mt7921TakeoverSelftest)
+endif()
+
+# examples/mt7921probe/program.h is GENERATED from program.S; --check assembles that again
+# and compares every byte. Without the NDS32 assembler (NDS32_CROSS, or in the PATH) it
+# compares the constants and the ROM's checksum only, and is skipped (77).
+if(DEVOURER_MT7921 AND Python3_Interpreter_FOUND)
+    add_test(
+        NAME mt7921_program_generated
+        COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/examples/mt7921probe/build_program.py --check
+    )
+    set_tests_properties(mt7921_program_generated PROPERTIES SKIP_RETURN_CODE 77)
+endif()
+
+# Headless guard for the MT7921 core (src/mt7921): rate and radiotap parsing, the
+# transmit descriptor, received-frame parsing on truncated input, BAR0 windows.
+if(DEVOURER_MT7921)
+    add_executable(Mt7921CoreSelftest tests/mt7921_core_selftest.cpp)
+    target_link_libraries(Mt7921CoreSelftest PRIVATE devourer)
+    add_test(NAME mt7921_core COMMAND Mt7921CoreSelftest)
+    # The radio class on a modelled chip: peers, address, reports, waits.
+    add_executable(Mt7921RadioSelftest tests/mt7921_radio_selftest.cpp)
+    target_link_libraries(Mt7921RadioSelftest PRIVATE devourer)
+    add_test(NAME mt7921_radio COMMAND Mt7921RadioSelftest)
+endif()
+
 # Headless guard for the adapter-health classifier + EFUSE-stability probe
 # loop (src/AdapterHealth.h) — the verdict mapping behind examples/doctor,
 # with cases encoding the verdicts measured on a real dying unit vs its
@@ -1864,6 +1978,15 @@ if(DEVOURER_8733B)
     )
     target_link_libraries(Rtl8733bEfuseSelftest PRIVATE devourer)
     add_test(NAME rtl8733b_efuse_parse COMMAND Rtl8733bEfuseSelftest)
+
+    # Device-free: the SDIO address arithmetic and the RTL8733BS TX page
+    # accounting are pure headers, so this runs on every platform whether or
+    # not DEVOURER_SDIO builds the Linux-only transport itself.
+    add_executable(SdioSelftest
+        tests/sdio_selftest.cpp
+    )
+    target_link_libraries(SdioSelftest PRIVATE devourer)
+    add_test(NAME sdio_addr_txgate COMMAND SdioSelftest)
 
     add_executable(Rtl8733bPhyTableSelftest
         tests/rtl8733b_phy_table_selftest.cpp
@@ -2094,6 +2217,13 @@ if(DEVOURER_JAGUAR3_8822C)
     target_link_libraries(Jaguar3TxPower8822cSelftest PRIVATE devourer PkgConfig::libusb)
     target_include_directories(Jaguar3TxPower8822cSelftest PRIVATE src)
     add_test(NAME jaguar3_txpower_8822c COMMAND Jaguar3TxPower8822cSelftest)
+
+    # RTL8822C: the TX trims, from the physical EFUSE to the RF registers, and
+    # the TX antenna map.
+    add_executable(Jaguar3Trim8822cSelftest tests/jaguar3_trim_8822c_selftest.cpp)
+    target_link_libraries(Jaguar3Trim8822cSelftest PRIVATE devourer PkgConfig::libusb)
+    target_include_directories(Jaguar3Trim8822cSelftest PRIVATE src)
+    add_test(NAME jaguar3_trim_8822c COMMAND Jaguar3Trim8822cSelftest)
 endif()
 
 # The H2C mailboxes of both generations on a fake transport: a box the firmware

@@ -66,6 +66,9 @@
 #if defined(DEVOURER_HAVE_KESTREL)
 #include "kestrel/KestrelUsb3Switch.h"
 #endif
+#if defined(DEVOURER_HAVE_SDIO)
+#include "SdioTransport.h"
+#endif
 #if defined(DEVOURER_HAVE_JAGUAR2_8822B)
 #include "jaguar2/Jaguar2Usb3Switch.h"
 #endif
@@ -469,6 +472,10 @@ static void packetProcessor(const Packet &packet) {
 }
 
 void usb_event_loop(Logger_t _logger, libusb_context *ctx) {
+  /* No context on the SDIO path: an SDIO host need not have a USB bus at
+   * all, and libusb_init fails outright on one that does not. */
+  if (ctx == nullptr)
+    return;
   /* Poll with a timeout (not the blocking libusb_handle_events) so the thread
    * notices g_devourer_should_stop and returns — letting main() join it before
    * libusb_exit. A still-running event thread inside libusb at exit time trips
@@ -526,8 +533,13 @@ int main(int argc, char **argv) {
    * demo). USB open/claim is skipped; libusb is still initialised so the
    * (idle) event thread below runs unchanged. */
   const char *pcie_bdf = std::getenv("DEVOURER_PCIE_BDF");
+  /* DEVOURER_SDIO_DEV=/dev/devourer_sdio0 — likewise for an SDIO adapter
+   * (RTL8733BS) behind the devourer_sdio shim (DEVOURER_SDIO builds). */
+  const char *sdio_dev = std::getenv("DEVOURER_SDIO_DEV");
 
-  if (pcie_bdf) {
+  if (sdio_dev) {
+    /* Nothing to open: libusb is never initialised on this path. */
+  } else if (pcie_bdf) {
     rc = libusb_init(&context);
     if (rc < 0)
       return rc;
@@ -640,7 +652,7 @@ int main(int argc, char **argv) {
   }
 
   std::shared_ptr<devourer::UsbDeviceLock> usb_lock;
-  if (!pcie_bdf) {
+  if (!pcie_bdf && !sdio_dev) {
     libusb_device *device = libusb_get_device(handle);
     libusb_device_descriptor desc{};
     libusb_get_device_descriptor(device, &desc);
@@ -849,6 +861,14 @@ int main(int argc, char **argv) {
 
   WiFiDriver wifi_driver{logger};
   std::unique_ptr<IRadio> owned_device;
+#if defined(DEVOURER_HAVE_MT7921)
+  if (pcie_bdf)
+    owned_device = wifi_driver.CreateRadioMt7921(pcie_bdf,
+                                                 devourer_config_from_env());
+#endif
+  if (owned_device) {
+    /* a MediaTek card: it opens itself at InitWrite */
+  } else
 #if defined(DEVOURER_HAVE_PCIE)
   if (pcie_bdf) {
     auto transport = devourer::PcieTransport::Open(
@@ -862,9 +882,26 @@ int main(int argc, char **argv) {
                                                    devourer_config_from_env());
   } else
 #endif
+#if defined(DEVOURER_HAVE_SDIO)
+  if (sdio_dev) {
+    auto transport = devourer::SdioTransport::Open(sdio_dev, logger);
+    if (!transport)
+      return 1;
+    devourer::Ev(*g_ev, "init.timing")
+        .f("stage", "txdemo.open_device")
+        .f("ms", ms_since_start());
+    owned_device = wifi_driver.CreateRadioSdio(std::move(transport),
+                                               devourer_config_from_env());
+  } else
+#endif
   {
+    if (sdio_dev) {
+      logger->error("DEVOURER_SDIO_DEV set but this build has DEVOURER_SDIO=OFF");
+      return 1;
+    }
     if (pcie_bdf) {
-      logger->error("DEVOURER_PCIE_BDF set but this build has DEVOURER_PCIE=OFF");
+      logger->error("DEVOURER_PCIE_BDF: no such card, or no driver for it in "
+                    "this build (DEVOURER_PCIE is OFF)");
       return 1;
     }
     owned_device = wifi_driver.CreateRadio(handle, nullptr, usb_lock,
@@ -1385,6 +1422,8 @@ int main(int argc, char **argv) {
     static const uint8_t kRtap[10] = {0x00, 0x00, 0x0a, 0x00, 0x00,
                                       0x80, 0x00, 0x00, 0x08, 0x00};
     std::vector<uint8_t> f(kRtap, kRtap + sizeof(kRtap));
+    if (!noack && !(ra[0] & 1))
+      f[8] = 0x00; /* TX_FLAGS without NOACK: the MediaTek backends obey it */
     const uint8_t qos_hdr[26] = {
         0x88, 0x00, /* FC: QoS Data, no To/FromDS */
         0x00, 0x00, /* duration */
@@ -1474,6 +1513,7 @@ int main(int argc, char **argv) {
   size_t stdin_max = 4096;
   long stdin_bodies = 0;
   bool stdin_done = false, stdin_truncated = false;
+  bool hop_failed = false;
   if (stdin_src) {
     /* Each of these either writes into the caller's body or replays one, and
      * a silently duplicated FEC shard is worse to a decoder than a lost one. */
@@ -1512,7 +1552,8 @@ int main(int argc, char **argv) {
    * wall-clock deadline: frame-count conversion becomes wrong as soon as a
    * caller changes the inter-frame delay. DEVOURER_THERMAL_POLL_MS=0 disables
    * polling. DEVOURER_THERMAL_WARN_DELTA overrides the warn threshold (thermal
-   * units above the EFUSE baseline; default 15). */
+   * units above the EFUSE baseline; default 15. MT7921 / MT7922: steps of 2 C
+   * above the session's first reading, so 15 warns at +30 C). */
   long thermal_poll_ms = 0;
   if (const char *e = std::getenv("DEVOURER_THERMAL_POLL_MS")) {
     long ms = std::strtol(e, nullptr, 0);
@@ -2382,27 +2423,35 @@ int main(int argc, char **argv) {
       }
       auto sw0 = std::chrono::steady_clock::now();
       const char *mode = nullptr;
-      if (hop_radiotap) {
-        /* Library retunes from the CHANNEL field on the next send_packet; the
-         * 802.11 body is beacon_frame past its 10-byte radiotap. */
-        tx_buf = build_frame_with_channel(devourer::chan_to_freq(ch),
-                                          beacon_frame + 10,
-                                          sizeof(beacon_frame) - 10);
-        mode = "radiotap";
-      }
-      else if (hop_fast) {
-        /* IRadio virtual: every generation implements the lean fast path
-         * (cached RF18 write + on-change constants, with the internal
-         * band-change fallback to the full set). */
-        rtlDevice->FastRetune(static_cast<uint8_t>(ch),
-                              /*cache_rf=*/hop_fast != 2);
-        mode = "fast";
-      }
-      else {
-        rtlDevice->SetMonitorChannel(SelectedChannel{
-            .Channel = static_cast<uint8_t>(ch),
-            .ChannelOffset = init_offset,
-            .ChannelWidth = init_width});
+      try {
+        if (hop_radiotap) {
+          /* Library retunes from the CHANNEL field on the next send_packet; the
+           * 802.11 body is beacon_frame past its 10-byte radiotap. */
+          tx_buf = build_frame_with_channel(devourer::chan_to_freq(ch),
+                                            beacon_frame + 10,
+                                            sizeof(beacon_frame) - 10);
+          mode = "radiotap";
+        }
+        else if (hop_fast) {
+          /* IRadio virtual: every generation implements the lean fast path
+           * (cached RF18 write + on-change constants, with the internal
+           * band-change fallback to the full set). */
+          rtlDevice->FastRetune(static_cast<uint8_t>(ch),
+                                /*cache_rf=*/hop_fast != 2);
+          mode = "fast";
+        }
+        else {
+          rtlDevice->SetMonitorChannel(SelectedChannel{
+              .Channel = static_cast<uint8_t>(ch),
+              .ChannelOffset = init_offset,
+              .ChannelWidth = init_width});
+        }
+      } catch (const std::exception &e) {
+        /* A backend may refuse a channel by exception (one that does not exist
+         * at this width): leave through the ordinary teardown below. */
+        logger->error("hop to channel {} failed: {}", ch, e.what());
+        hop_failed = true;
+        break;
       }
       long long switch_us =
           std::chrono::duration_cast<std::chrono::microseconds>(
@@ -2863,7 +2912,7 @@ int main(int argc, char **argv) {
   session.close();
   /* A truncated caller stream is a producer fault, and a harness that scored
    * the run as if it had ended cleanly would be scoring a short measurement. */
-  if (sta_failed)
+  if (sta_failed || hop_failed)
     return 1;
   return stdin_truncated ? 2 : 0;
 }

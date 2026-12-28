@@ -49,7 +49,10 @@ enum class ChipGeneration : uint8_t {
   /* MediaTek mt76x0 MAC (MT7610U / MT7630U / MT7650U, 1T1R 11ac USB). Same
    * vendor-request and in-band MCU plane as Mt7612u, different PHY, RF and
    * firmware; a separate backend (src/mt76x0u). */
-  Mt76x0u
+  Mt76x0u,
+  /* MediaTek Connac2 (MT7921 / MT7922, 2T2R 802.11ax). Command and descriptor
+   * formats share nothing with the two above (src/mt7921). */
+  Mt7921
 };
 
 inline const char *generation_name(ChipGeneration g) {
@@ -68,6 +71,8 @@ inline const char *generation_name(ChipGeneration g) {
     return "mt7612u";
   case ChipGeneration::Mt76x0u:
     return "mt76x0u";
+  case ChipGeneration::Mt7921:
+    return "mt7921";
   default:
     return "unknown";
   }
@@ -106,10 +111,12 @@ inline uint8_t bw_mask_for_generation(ChipGeneration g) {
   /* MT76x0U: 20/40 only. The silicon does 80 MHz too (mt76x0/phy.c handles
    * NL80211_CHAN_WIDTH_80), but the backend ports 20/40 and refuses 80; like
    * the RTL8733B arm, the mask is what devourer serves, not the datasheet. */
+  /* MT7921/MT7922: 20/40/80. The MT7922 also does 160 MHz; not ported. */
   return g == ChipGeneration::Rtl8733b ? (kBw10 | kBw20 | kBw40)
          : g == ChipGeneration::Jaguar1  ? ac
          : g == ChipGeneration::Mt7612u  ? ac
          : g == ChipGeneration::Mt76x0u  ? (kBw20 | kBw40)
+         : g == ChipGeneration::Mt7921   ? ac
          : g == ChipGeneration::Unknown ? 0
                                         : (ac | kBw5 | kBw10);
 }
@@ -141,7 +148,7 @@ struct AdapterCaps {
   uint8_t chip_id = 0;             /* SYS_CFG2 (0x00FC) dispatch byte */
   ChipGeneration generation = ChipGeneration::Unknown;
   const char *variant = "";        /* per-family variant tag ("C8822B", ICType) */
-  const char *transport = "";      /* "usb" | "pcie" */
+  const char *transport = "";      /* "usb" | "pcie" | "sdio" */
 
   /* --- chains (EFUSE RF-type on Jaguar1; per-variant on Jaguar2/3) --- */
   uint8_t tx_chains = 0;
@@ -259,6 +266,9 @@ struct AdapterCaps {
    * False-as-unmeasured (the
    * vht_2g4_ok reading: unmeasured, not incapable): the 8821C — it shares
    * the recipe but no 8821CU/CE cell has run.
+   * The MT7921 and MT7922 always answer for one address, the factory one until
+   * SetAckResponder: an 8812BU with 7 retries aired 1000 of 1000 frames 8.00 times
+   * without the arm and 1.00 with it (tests/mt7921_ack_onair.sh, one run each).
    * tx_retry_limit_ok: DEVOURER_TX_RETRY_LIMIT drives hardware autonomous
    * retransmission (measured 12/0/12 A/B: 8821AU, 8812BU, 8822CU; the 8733B
    * by airtime dose-response instead, 0/3/12 -> 1.00/4.00/12.32–12.33 airings per
@@ -272,7 +282,10 @@ struct AdapterCaps {
    * attempts with limit 5 and 16 on the initvals (short limit 15; frames
    * over 2032 bytes use the long limit, 31 - the knob sets both), one run
    * each (docs/mt7612u-tx-retry.md); a global register there, not per
-   * frame, programmed from retry_limit at every bring-up). FALSE on the 8814A die (the vendor
+   * frame, programmed from retry_limit at every bring-up; the MT7921 and
+   * MT7922 by the same harness, limit 7: 7.98 and 7.99 copies heard without an ACK,
+   * 1.00 with one, but only for frames with NOACK clear that come from the chip's
+   * own address, see Mt7921Radio.h). FALSE on the 8814A die (the vendor
    * DATA_RETRY_LIMIT=0 carve-out is kept — knob inert) and
    * false-as-unmeasured on the 8821C. */
   bool ack_responder_ok = false;
@@ -397,7 +410,8 @@ struct AdapterCaps {
   /* DeviceConfig::Tx::be_aifs_us and be_cw are applied. TRUE where
    * tx_be_fast_retry_ok is, and on the MT7612U (MT_EDCA_CFG_AC0, in slots).
    * On the MT7612U only the AIFS was measured on air; be_cw there is
-   * written and read back, not measured. */
+   * written and read back, not measured. On the MT7921 / MT7922 both need
+   * tx.data_on_be, and be_cw above 15 did little (docs/mt7921.md). */
   bool tx_be_aifs_ok = false;
   /* DeviceConfig::Tx::response_rates is applied, at a receive-only
    * bring-up too: the RTL8733B, Jaguar3 (RTL8822C, RTL8822E) and the

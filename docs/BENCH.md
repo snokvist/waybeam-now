@@ -3289,3 +3289,18 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - One card of each kind. No real camera, no range, no other camera chip than the RTL8812BU, no `now_link` killed on these cards.
   - CI builds without `NOW_PCIE` and against the vendored devourer, so it never compiles the part of `src/radio.cpp` that opens these cards.
 - **Verdict:** works as a ground at near field. Against an RTL8812BU at the same place the differences are within what single runs can tell. D10: ground only, ruled 2026-12-27.
+
+### 2026-12-28 vendored devourer `bb6fb56`: MT7921 and RTL8812BU as the ground (`now_link`, near field)
+
+- **Why:** the vendored tree now has the MT7921 / MT7922 backend, so that a `NOW_PCIE` build needs no other devourer (#127). A smoke test of the move.
+- **Setup:** as on 2026-12-27: channel 149 (empty before), 40 s each with 28 s of video (800 datagrams of 1300 B a second) and 30 s of 1 kB pings, 50 a second, both ends at -127 qdB. Camera: the bench PC's RTL8812BU. Ground: the MT7921 in the Radxa X2L, then the RTL8812BU there.
+
+  | Ground | Video datagrams | Pings | Ping, mean / max ms | Receipts the camera missed |
+  |---|---|---|---|---|
+  | MT7921 | 22 400 of 22 400 | 1464 of 1465 | 3.0 / 16 | 3 of 1396 |
+  | RTL8812BU there | 22 400 of 22 400 | 1452 of 1452 | 3.4 / 12 | 7 of 1357 |
+
+- **Builds:** `ctest -L now` 32 of 32, with `NOW_PCIE` on and off. The camera's `now_link` (`NOW_CAMERA`) cross-builds: 2.34 MB stripped for the CV610, 2.35 MB for the SSC338Q.
+- **Raw logs:** `bench/logs/2026-12-28-devourer-bb6fb56/`.
+- **Counterpart:** one run each. The counts are the ends' own from the last full report (35 s) and the totals of ping and the receiver, not recounted from the per-second lines. The camera heard the MT7921 at -65 dBm and the RTL8812BU at -53, and retried 4 and 55 frames. Not repeated on the MT7921: scan, jump, a camera that dies, frames over 1300 B, a full channel, more than 40 s (2026-12-27, with devourer's branch before its review). Not run with this tree: the MT7922, the RTL8812CU and RTL8822CE (whose STBC frames are 1 to 12 dB louder now, `third_party/README.md`), the RTL8733BU, the RTL8812EU, the RTL8812AU, the MT7612U, a real camera (the camera's build was not run).
+- **Verdict:** nothing speaks against the move on the two chips run.

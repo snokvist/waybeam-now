@@ -6,6 +6,9 @@ on:
 jobs:
   build-test:
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash # with pipefail: else tee hides a build that failed
     steps:
       - uses: actions/checkout@v4
       - name: deps
@@ -19,3 +22,9 @@ jobs:
           ! grep -E 'warning:' build.log | grep -v '/third_party/'
       - name: test
         run: ctest --test-dir build -L now --output-on-failure
+      - name: build with PCIe adapters
+        # NOW_PCIE is off by default: the part of src/radio.cpp that opens those cards.
+        run: |
+          cmake -S . -B build-pcie -G Ninja -DCMAKE_BUILD_TYPE=Release -DNOW_PCIE=ON
+          cmake --build build-pcie --target now_link now_bench 2>&1 | tee build-pcie.log
+          ! grep -E 'warning:' build-pcie.log | grep -v '/third_party/'
