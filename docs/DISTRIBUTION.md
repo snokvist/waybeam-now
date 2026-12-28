@@ -146,7 +146,7 @@ cmake --build build-cv610 --target now_link
 $WBLINK_CV610_TOOLCHAIN/bin/arm-openipc-linux-musleabi-strip -o now_link.cv610 build-cv610/now_link
 ```
 - **Libraries:** it needs only `libc.so` (musl).
-- **Size:** 2.24 MB stripped with `NOW_CAMERA=ON`, 3.62 MB without (the
+- **Size:** 2.34 MB stripped with `NOW_CAMERA=ON` (2026-12-28; 2.24 MB when the option came), 3.62 MB without then (the
   `NOW_CAMERA` note under SSC338Q above).
 - **Use a fresh build directory:** one reused from another checkout keeps its
   old source path, and the binary comes out stale.
