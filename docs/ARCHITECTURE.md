@@ -190,10 +190,12 @@ ends that differ never hear each other. It is not on the wire: the headers and t
 statement with its own cap. No scan, jump or mode while it runs, and the
 saved mode is left alone. A chip without a 10 MHz channel is refused.
 
-- Made for 720p at 15 fps, set in venc by hand once it runs. `wbn_venc` sets
-  the bitrate, keeps FEC on and sizes the datagram for 12 video datagrams a
-  frame, 15 with parity, 225 a second. An older `wbn_venc` ignores the cap and
-  leaves venc where it was, so both programs go on together.
+- Made for 720p at 15 fps, set in venc by hand once it runs. The CV610 cannot:
+  its lowest sensor mode is 30 fps (`sensor.mode=0`, a set of its own).
+  `wbn_venc` sets the bitrate, keeps FEC on and sizes the datagram for 12 video
+  datagrams a frame at 15 fps, 15 with parity, 225 a second; at 30 fps that is
+  7 a frame, about 300 a second. An older `wbn_venc` ignores the cap and leaves
+  venc where it was, so both programs go on together.
 - Per cap, at parity 25 %. 1500 is the trial's, the others were tried beside
   it. The channel's reading and the longest receipt gap are measured on the
   desk (BENCH 2026-12-30); the frame's time, and from it the airings that fit

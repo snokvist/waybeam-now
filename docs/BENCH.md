@@ -3643,3 +3643,36 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - A control datagram from the ground can wait out a whole video burst, as the camera's shorter AIFS gives it the air first: up to 42 ms at 1500. RC would too. The medians in that row say little: ten datagrams a second against 15 bursts meet the bursts at the same two points for a whole run.
   - Constant datagrams from a script, not venc's. No RC, no tunnel, no camera chip, no weak signal, both ends on one PC.
 - **Verdict:** the trial carries 1250 to 1750 kbit/s near field. What a higher cap costs with a weak signal is not known. The operator chose 1500 for the trial. Next the CV610's RTL8733BU, which has never run this link at 10 MHz.
+
+### 2026-12-30 `--experimental-10mhz` on the CV610 camera: ACKs, then venc's own video
+
+- **Why:** the RTL8733BU had never run this link at 10 MHz, and an ACK that misses the 64 µs would have ended the trial.
+- **Setup:** `774e4ce`, run by hand from the camera's `/tmp`, its services stopped meanwhile. CV610 with its RTL8733BU as the camera, RTL8812CU `7-1` on the PC as the ground, near field, −127 qdB, channel 100.
+- **ACKs** (`now_bench`, 225 a second of 1042 bytes, one run of 9 s each):
+
+  | Sender | Width, rate | ACK timeout | Airings a frame | Given up |
+  |---|---|---|---|---|
+  | camera | 10 MHz MCS0 | 64 µs | 1.000 (1285 reports) | 0 |
+  | camera | 10 MHz MCS0 | 128 µs | 1.002 (1197) | 0 |
+  | ground | 10 MHz MCS0 | 64 µs | 1.001 (2022) | 0 |
+  | ground | 10 MHz MCS0 | 128 µs | 1.002 (2022) | 0 |
+  | camera | 20 MHz MCS1 | 64 µs | 1.000 (1258) | 0 |
+
+  The camera's first 3 s went out blind, before the ground was up, and are not in these counts.
+- **Video:** venc at 720p, 1500 kbit/s with 25 % parity, through `wbn_venc`; a ping through the tunnel five times a second. One run each.
+
+  | | 50 fps (`v1`) | 30 fps (`v2`) |
+  |---|---|---|
+  | Video datagrams at the ground, missing | 18234, 0 | 7284, 0 |
+  | A frame: datagrams, bytes (mean) | 6, 3151 | 7, 5255 |
+  | First to last datagram of a frame, median / 99th percentile | 9 / 15 ms | 24 / 28 ms |
+  | Airings, camera / ground | 1.001 / 1.279 | 1.009 / 1.108 |
+  | Channel busy | 58 % | 56 % |
+  | Ping there and back, median / 95th percentile / longest | 8 / 17 / 22 ms | 6 / 14 / 18 ms |
+- **Raw logs:** `bench/logs/2026-12-30-experimental-10mhz/` (`a1`–`a5`, `v1`, `v2`), with `camack.sh`, `t10.sh`, `t10-restore.sh` and `vsum.py`.
+- **Counterpart:**
+  - Two of 190 pings at 50 fps never reached the camera, after seven retries each.
+  - At 30 fps the camera missed 121 of the ground's receipts: 39 of them in one second near the start, while venc changed its rate, the rest at about 2 of 40 a second for the whole run. In nearly every such second as many video frames went out twice. That looks like both ends starting at the same moment; not shown yet. At 50 fps it missed 8. RC is not retried, so there such a miss is a lost RC frame.
+  - 15 fps, which the trial was made for, is not possible on this camera: venc runs only its sensor's fixed rates, and the lowest is 30.
+  - RSSI −52 to −62 dBm, so no weak signal. No RC. One camera, one ground, a minute or so each.
+- **Verdict:** the camera's radio takes the trial, with today's ACK timeout, near field. Open: the missed receipts, then a weak signal both ways.
