@@ -3555,14 +3555,15 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 ### 2026-12-30 upstream devourer `d1c7080` under `now_link`: RTL8822CE and RTL8812CU as the ground (near field)
 
 - **Why:** the bump that brings #693, the end of the bad starts, into `third_party/devourer`.
-- **Setup:** the CV610 (.142, `c77b48e`) on channel 60 at −127 qdB, a view-only ground, 20 s starts. On the Deck the old and the new tree in turn. Lost: the camera's `tx.lost` over the seconds in link.
+- **Setup:** the CV610 (.142, `c77b48e`) on channel 60 at −127 qdB, a view-only ground. Starts of 20 s, 19 of them in link on the Deck and 14 on the PC. On the Deck the old and the new tree in turn. Lost: the camera's `tx.lost` from the first to the last second in link; blind frames are not in it.
+- **Builds:** `now_link` from this tree with `NOW_PCIE` on; the old one is `now_link_fin`, `001e0f7`.
 
   | Ground | devourer | Starts | Lost | Receipts missed |
   |---|---|---|---|---|
-  | RTL8822CE, the Deck | `001e0f7` | 4 | 0 of 48 984 | 0.7 to 1.5 % |
-  | RTL8822CE, the Deck | `d1c7080` | 4 | 2 of 50 069 | 0.3 to 1.0 % |
-  | RTL8812CU on the PC | `d1c7080` | 2 | 1 of 14 839 | 1.1, 2.8 % |
+  | RTL8822CE, the Deck | `001e0f7` | 4 | 1 of 63 044 | 0.8 to 1.3 % |
+  | RTL8822CE, the Deck | `d1c7080` | 4 | 2 of 63 347 | 0.5 to 0.8 % |
+  | RTL8812CU on the PC | `d1c7080` | 2 | 1 of 22 270 | 1.1, 2.1 % |
 
 - **Raw logs:** `bench/logs/2026-12-30-deck-8822ce-120/` (`ab3.txt`, `deck/dg-ab3-*`, `deck/pc-v693-*`, `cam-ab3.log`, `cam-v693.log`, `pc-ground2.sh`).
-- **Counterpart:** no start was bad with either tree, so this shows no harm, not the cure; the cure's counts are in the entry before. 2 against 0 lost is within chance (p about 0.5). The RTL8812CU has no run of the old tree beside it, and its first start had two FEC blocks that could not be repaired. No camera ran this tree. RTL8812BU, RTL8812EU and RTL8733BU were not run.
+- **Counterpart:** no start was bad with either tree, so this shows no harm, not the cure; the cure's counts are in the entry before. 2 lost against 1 is no difference. The RTL8812CU has no run of the old tree beside it. In the first second of its first start the ground skipped two lost packets (`failed_blocks` 2, not rising after); the camera sent most of that second blind, so the table cannot show it, and the cause is not known. No camera ran this tree. RTL8812BU, RTL8812EU, RTL8733BU, RTL8812AU, MT7612U and MT7922 were not run.
 - **Verdict:** nothing speaks against the bump.
