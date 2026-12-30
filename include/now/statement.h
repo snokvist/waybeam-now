@@ -12,6 +12,8 @@ extern "C" {
 enum { NOW_STATEMENT_LEN_V1 = 16, NOW_STATEMENT_LEN = 17 };
 // The modes' caps (D39, D44): a statement's capacity_kbps.
 enum { NOW_CAP_8_KBPS = 8000, NOW_CAP_12_KBPS = 12000, NOW_CAP_4_KBPS = 4000 };
+// Experimental, no mode and no ruling (ARCHITECTURE §3): --experimental-10mhz's cap.
+enum { NOW_CAP_10MHZ_KBPS = 1250 };
 // D46: the auto mode's index (link.h kModes) and its rungs, lowest first: the
 // video MCS, the cap a statement carries on that rung, and venc's datagram
 // size at venc's default 25 % FEC parity (12 video packets a frame at

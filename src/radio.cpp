@@ -143,10 +143,10 @@ std::string port_path(libusb_device* dev) {
   return s;
 }
 
-SelectedChannel make_channel_20(uint8_t channel) {
+SelectedChannel make_channel(uint8_t channel, bool narrow) {
   SelectedChannel c{};
   c.Channel = channel;
-  c.ChannelWidth = CHANNEL_WIDTH_20;
+  c.ChannelWidth = narrow ? CHANNEL_WIDTH_10 : CHANNEL_WIDTH_20;
   c.ChannelOffset = 0;
   return c;
 }
@@ -455,6 +455,7 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   im.session.adopt_device(std::move(dev));
   const devourer::AdapterCaps caps = im.dev->GetAdapterCaps();
   im.chip = (caps.chip_name && caps.chip_name[0]) ? caps.chip_name : "unknown";
+  if (cfg.narrow && !(caps.bw_mask & devourer::kBw10)) return fail(im.chip + " has no 10 MHz channel");
   im.stbc = cfg.stbc && caps.tx.stbc_ok;
   logger->info("now: {} ({}) opened, STBC {}", im.chip, format_adapter_spec(spec), im.stbc ? "on" : "off");
   // D10/D20: the chip lifetime bounds stale video; devourer reports whether
@@ -607,7 +608,7 @@ bool Adapter::bring_up(std::string* err) {
   }
   try {
     std::lock_guard<std::mutex> lk(im.tx_mu);
-    im.dev->InitWrite(make_channel_20(im.cfg.channel));
+    im.dev->InitWrite(make_channel(im.cfg.channel, im.cfg.narrow));
     if (im.cfg.txpwr_offset_qdb) im.apply_txpwr(*im.cfg.txpwr_offset_qdb);
   } catch (const std::exception& e) {
     if (err) *err = std::string("InitWrite: ") + e.what();
@@ -658,7 +659,7 @@ bool Adapter::retune(uint8_t channel, bool full, std::string* err) {
       watchdog();
       std::this_thread::sleep_for(std::chrono::microseconds(200));
     }
-    if (full) im.dev->SetMonitorChannel(make_channel_20(channel));
+    if (full) im.dev->SetMonitorChannel(make_channel(channel, im.cfg.narrow));
     else im.dev->FastRetune(channel);
     return true;
   } catch (const std::exception& e) {

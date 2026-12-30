@@ -103,6 +103,7 @@ struct Opts {
   bool shared_channel = false; // D47: a camera keeps the chip's own access
   bool stbc = true;        // D26; --no-stbc for a board with a bad second TX chain
   bool fast_ack = false;   // D48
+  bool narrow = false;     // experimental: 10 MHz at MCS0 (link.h k10mhz)
   bool mute = false;       // no ACKs, no receipts, so the peer stays down and sends blind (D23)
   bool view_only() const { return mute && role == 1; }  // a muted ground: nothing at all is sent
   bool mute_usr1 = false;  // bench: SIGUSR1 toggles the receipts at run time (B3)
@@ -201,6 +202,10 @@ void usage() {
                "  --fast-ack           D48: ACKs of frames at MCS3 and up go at 24 Mbit/s, not 6 (16 µs less\n"
                "                       an airing). It gains air only on both ends. Not on the RTL8812AU or\n"
                "                       RTL8812BU\n"
+               "  --experimental-10mhz a trial, not a mode: a 10 MHz channel with everything at MCS0 and a cap\n"
+               "                       of 1250 kbit/s, for range. On both ends or they never hear each other.\n"
+               "                       No scan, jump or mode meanwhile; set venc's size and frame rate by\n"
+               "                       hand (made for 720p at 15 fps)\n"
                "  --no-stbc            no STBC (D26), for a board whose second TX chain sends badly\n"
                "  --tx-report N        a chip TX report on every Nth frame, the health report's airings\n"
                "                       and chip-drop sensor, and a camera's early link-down (D49)\n"
@@ -319,6 +324,7 @@ bool parse(int argc, char** argv, Opts* o) {
     }
     else if (a == "--no-stbc") o->stbc = false;
     else if (a == "--fast-ack") o->fast_ack = true;
+    else if (a == "--experimental-10mhz") o->narrow = true;
     else if (a == "--mute") o->mute = true;
     else if (a == "--mute-usr1") o->mute_usr1 = true;
     else if (a == "--usb-agg" && (v = val())) {
@@ -646,6 +652,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   cfg.access_asked = o.access_asked;
   cfg.stbc = o.stbc;
   cfg.fast_ack = o.fast_ack;
+  cfg.narrow = o.narrow;
   cfg.sends_video = o.role == 0;
   cfg.usb_agg = o.usb_agg;
   cfg.log_level = o.verbose ? Logger::Level::Info : Logger::Level::Warn;
@@ -757,6 +764,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       return {"200 OK", std::to_string(*a) + "\n"};
     }
     const bool mode = t.rfind("/mode?", 0) == 0;
+    if (o.narrow && (mode || t == "/scan" || t.rfind("/jump?", 0) == 0)) return {"409 Conflict", "not with --experimental-10mhz\n"};
     if (o.role == 0) {  // D43: the camera's own mode, from its next frame (mode_tick)
       if (!mode) return {};
       const auto m = parse_cap(arg("kbps="));
@@ -850,19 +858,20 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     logger->warn("health page off: {}", err);  // the link runs without it
   const uint32_t epoch = draw_epoch();
   lines.print("{\"ev\":\"up\",\"chip\":\"%s\",\"adapter\":\"%s\",\"role\":%u,\"link_id\":\"%04x\",\"channel\":%u,"
-              "\"stbc\":%s,\"mute\":%s,\"txpwr_qdb\":%d,\"qlen\":%d,\"state\":\"%s\",\"id_from\":\"%s\","
+              "\"width\":%d,\"stbc\":%s,\"mute\":%s,\"txpwr_qdb\":%d,\"qlen\":%d,\"state\":\"%s\",\"id_from\":\"%s\","
               "\"id_saved\":%s,\"retry\":%u,\"aifs\":%d,\"cw\":%d,\"fast_edca\":%d,\"fast_ack\":%s,\"ear\":\"%s\"%s}\n",
               ad->chip_name(), format_adapter_spec(spec).c_str(), o.role, o.link_id, o.channel,
-              ad->stbc() ? "true" : "false", o.mute ? "true" : "false", o.txpwr_qdb.value_or(0), qlen, o.state.c_str(),
+              o.narrow ? 10 : 20, ad->stbc() ? "true" : "false", o.mute ? "true" : "false", o.txpwr_qdb.value_or(0), qlen, o.state.c_str(),
               id_from, id_saved ? "true" : "false", o.retry, ad->be_access() ? o.aifs_us : -1, ad->be_access() ? o.cw : -1,
               ad->be_access() ? o.fast_edca : -1, o.fast_ack ? "true" : "false", ear ? format_adapter_spec(ear_spec).c_str() : "",
-              o.role == 0 ? (",\"cap\":" + mode_json(o.mode)).c_str() : "");  // D39: a camera's mode
+              o.role == 0 ? (",\"cap\":" + (o.narrow ? std::to_string(k10mhz.cap_kbps) : mode_json(o.mode))).c_str() : "");  // D39: a camera's mode
 
   LinkConfig lc;
   lc.link_id = o.link_id;
   lc.role = o.role;
   lc.epoch = epoch;
   lc.mode = o.mode;
+  lc.narrow = o.narrow;
   lc.psk = psk;
   lc.ctl_nonce = draw_epoch();  // random, never 0 (D29)
   State st(lc);

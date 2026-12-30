@@ -286,5 +286,15 @@ int main() {
     venc_watch k = {0, 100 * s, 0, 0, 1};
     CHECK(!venc_watch_tick(&k, 0, 101 * s, gone) && !venc_watch_tick(&k, 0, 106 * s, gone));
   }
+  {  // --experimental-10mhz: its cap is taken, FEC stays on, the datagram is for 12 a frame at 15 fps,
+     // and no frame rate, sensor mode or parity is held.
+    venc_rule r;
+    venc_rule_init(&r, 1, 10);
+    CHECK(venc_rule_statement(&r, 1, 1250, 2, 1 * s) && r.bitrate_kbps == 1250 && !r.auto_mode && venc_rule_range(&r));
+    CHECK(!venc_rule_statement(&r, 1, 1250, 2, 100 * s) && r.fec == 1);
+    CHECK(venc_rule_payload(&r, 25) == 868 && venc_rule_payload(&r, 33) == 816);
+    CHECK(venc_rule_hold_fps(&r) == 0 && venc_rule_fec_pct(&r) == 0);
+    CHECK(venc_rule_statement(&r, 1, 8000, 0, 101 * s) && r.fec == 0 && venc_rule_payload(&r, 25) == 1400);
+  }
   return check_done("venc");
 }

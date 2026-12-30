@@ -182,6 +182,31 @@ parity. The 12 mode at 2200 bytes costs the camera no more than the 8 mode
 at 1400; at 1400 bytes it costs 40 % more `now_link` CPU, and venc's video
 waits for the link 710 ms of every second against 110.
 
+**A trial, not a mode: `--experimental-10mhz`** (2026-12-30; no ruling, and
+D11 stands). A 10 MHz channel with everything at MCS0 and a cap of
+1250 kbit/s, venc's parity inside it, to find out whether a long-range mode is
+worth having (BENCH 2026-12-30). Set by hand on both ends for the whole run;
+ends that differ never hear each other. It is not on the wire: the headers
+and the statement say the range mode, the statement with its own cap. No
+scan, jump or mode while it runs. A chip without a 10 MHz channel is refused.
+
+- Made for 720p at 15 fps, set in venc by hand; `wbn_venc` sets the bitrate,
+  keeps FEC on and the datagram at 868 bytes (parity 25 %): 12 video
+  datagrams a frame, 15 with parity, 225 a second.
+- Air, calculated from what 10 MHz MCS0 carried saturated (2.7 Mbit/s at
+  1200 bytes, RTL8812BU to RTL8812CU, near field): video about 51 %, and
+  roughly 12 % more for a ground's RC slot at its full pace. The tunnel at
+  its caps (D32) would not fit beside them.
+- The RC slot is at MCS0 like the rest: there is no slower rate, so D32's
+  extra margin for RC is gone.
+- A frame is about 8.3 kB, 10.4 with parity, and takes about 34 ms of its
+  67. venc refreshes in slices, without keyframes (operator), so frames stay
+  near that. D21's 68 ms lifetime stands: room for about two airings of each
+  datagram, against about seven in the range mode. RC can wait behind a
+  frame's 34 ms.
+- The ACK timeout stays D22's 64 µs, about 1 km one way at 20 MHz. What it
+  reaches at 10 MHz is not known.
+
 Counterparts: blind video at MCS3 has about 3 dB less margin than at MCS2;
 a longer frame is more likely to take a bit error at range (BENCH
 2026-11-21, D27's counterpart); and B1 saturated one sender, the 8812CU:

@@ -67,6 +67,7 @@ constexpr int mt7921_aifs_us(int asked) {
 
 struct RadioCfg {
   uint8_t channel = 36;
+  bool narrow = false;             // experimental: a 10 MHz channel; open() refuses a chip without it
   uint16_t link_id = 0;            // addr3 filter in the RX callback (WIRE §1)
   // SetAckResponder(this) after bring-up; nullopt = do not answer. Set, it also
   // makes the chip drop other stations' unicast (rx.own_addr_only, D24), so a
@@ -127,7 +128,7 @@ class Adapter {
   static std::unique_ptr<Adapter> open(const AdapterSpec& spec, const RadioCfg& cfg, Logger_t logger,
                                        std::string* err);
 
-  // InitWrite on a 20 MHz tune, the power offset, StartRxLoop on the internal
+  // InitWrite on a 20 MHz tune (10 with RadioCfg::narrow), the power offset, StartRxLoop on the internal
   // thread, then the ACK responder. false + err on a refused step.
   bool bring_up(std::string* err);
 

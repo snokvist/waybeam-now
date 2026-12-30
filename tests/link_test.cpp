@@ -749,5 +749,39 @@ int main() {
     CHECK(g.on_frame(rf.data(), rf.size(), 12).v.drop == Drop::StaleReceipt);
     CHECK(g.peer_rung(12) == 3 && g.peer_blind(12));
   }
+  // --experimental-10mhz on both ends: everything at MCS0, the RC slot too, blind or up, and its own
+  // cap, whatever mode the camera had; no MODE moves it. On the wire it is the range mode.
+  for (const uint8_t was : {uint8_t(0), uint8_t(NOW_MODE_AUTO60)}) {
+    LinkConfig a = cfg(0, 0xA1, was), b = cfg(1, 0xB1);
+    a.psk = b.psk = Psk{1, 2, 3};
+    a.ctl_nonce = 5, b.ctl_nonce = 6;
+    a.narrow = b.narrow = true;
+    Link cam(a), gnd(b);
+    CHECK(gnd.peer_cap_kbps(1) == 0);
+    int up_video = 0, blind_video = 0, rc = 0, ctl = 0;
+    for (uint64_t t = 1; t < 3000; t++) {
+      if (t % 25 == 0) {
+        const auto ra = cam.receipt_frame(), rb = gnd.receipt_frame();
+        gnd.on_frame(ra.data(), ra.size(), t);
+        if (t > 1000) cam.on_frame(rb.data(), rb.size(), t);
+      }
+      if (t % 5 == 0) cam.push(Stream::Video, dg(t, 0, 200), t), gnd.push(Stream::Rc, dg(t, 0, 40), t), gnd.push(Stream::Control, dg(t, 0, 40), t);
+      Handover h;
+      while (cam.next(t, &h) == Link::Next::Frame) {
+        CHECK(h.mcs == 0);
+        (h.blind ? blind_video : up_video)++;
+        gnd.on_frame(h.mpdu.data(), h.mpdu.size(), t);
+      }
+      while (gnd.next(t, &h) == Link::Next::Frame) {
+        CHECK(h.mcs == 0);
+        (h.stream == Stream::Rc ? rc : ctl)++;
+        if (h.stream == Stream::Rc) CHECK(view_mpdu(h.mpdu.data(), h.mpdu.size())->addr1 == group_addr(0x5742));
+      }
+    }
+    CHECK(up_video > 300 && blind_video > 150 && rc > 500 && ctl > 300);
+    CHECK(!cam.set_mode(0) && cam.mode() == kMode10mhz && gnd.peer_mode() == kMode10mhz);
+    CHECK(cam.cap_kbps() == 1250 && cam.statement(3000).capacity_kbps == 1250 && cam.statement(3000).mode == kMode10mhz);
+    CHECK(gnd.peer_cap_kbps(3000) == 1250 && cam.floor_mcs() == 0 && gnd.floor_mcs() == 0 && cam.video_mcs() == 0);
+  }
   return check_done("link");
 }
