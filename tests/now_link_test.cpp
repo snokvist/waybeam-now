@@ -139,6 +139,22 @@ int main() {
     return now_link_run(int(a.size()), const_cast<char**>(a.data()), stop) == 64;
   };
   const char* k = psk.c_str();
+  // The role has no default: a ground started as a camera would draw a link id
+  // and keep it. A number is a number, whole.
+  CHECK(refused({}));
+  for (const char* r : {"", "2", "-1", "1x", "Ground", "gnd"}) CHECK(refused({"--role", r}));
+  CHECK(access((std::string(dir) + "/link_id").c_str(), F_OK) != 0);
+  CHECK(!refused({"--role", "ground"}));
+  CHECK(refused({"--role", "ground", "--cw", "0"}) && refused({"--role", "camera", "--range-km", "5"}));
+  for (const char* v : {"-12dB", "low", "- 4"}) CHECK(refused({"--role", "1", "--txpwr-qdb", v}));
+  for (const char* v : {"-48", "0", "", "auto"}) CHECK(!refused({"--role", "0", "--txpwr-qdb", v}));
+  for (const char* v : {"x", "-1", "65536", ""}) CHECK(refused({"--role", "1", "--http-port", v}));
+  for (const char* v : {"x", "-1", ""}) CHECK(refused({"--role", "1", "--tx-report", v}));
+  CHECK(refused({"--role", "1", "--channel"}) && refused({"--role", "1", "--chanel", "36"}));
+  for (const char* h : {"--help", "-h"}) {
+    const char* a[] = {"now_link", h};
+    CHECK(now_link_run(2, const_cast<char**>(a), stop) == 0);
+  }
   CHECK(refused({"--role", "0", "--psk", k, "--tun-udp", "14550"}));
   CHECK(refused({"--role", "1", "--tun-udp", "14550"}));
   CHECK(refused({"--role", "1", "--psk", k, "--tun", "--tun-udp", "14550"}));

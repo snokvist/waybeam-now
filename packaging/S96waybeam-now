@@ -46,7 +46,7 @@ start() {
 			"$DAEMON" --capabilities 2> /dev/null | grep -q '"txpwr_auto"' ||  # an older one: no limit, and auto would be 0
 				{ if [ "$q" = auto ] || [ "${q:-0}" -gt "${m:-0}" ]; then q=${m:--48}; echo "now_link is too old for the TX power's limit and auto: at $q" >> "$LOG"; fi; m=; }
 			# shellcheck disable=SC2086 # ARGS is a list of options
-			"$DAEMON" --adapter "$ADAPTER" --role "$ROLE" --txpwr-qdb "${q:-$TXPWR_QDB}" ${m:+--txpwr-max-qdb "$m"} $ARGS > /dev/null 2>> "$LOG"
+			"$DAEMON" --adapter "$ADAPTER" --role "${ROLE:-0}" --txpwr-qdb "${q:-$TXPWR_QDB}" ${m:+--txpwr-max-qdb "$m"} $ARGS > /dev/null 2>> "$LOG"
 			echo "$(date) now_link exited $?" >> "$LOG"
 			# Restart at once after a long run (video is black meanwhile); 2 s after a short one, so it can't spin.
 			d=2; [ $(($(date +%s) - t0)) -ge 10 ] && d=0.2
