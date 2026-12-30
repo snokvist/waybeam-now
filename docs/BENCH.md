@@ -3567,3 +3567,56 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Raw logs:** `bench/logs/2026-12-30-deck-8822ce-120/` (`ab3.txt`, `deck/dg-ab3-*`, `deck/pc-v693-*`, `cam-ab3.log`, `cam-v693.log`, `pc-ground2.sh`).
 - **Counterpart:** no start was bad with either tree, so this shows no harm, not the cure; the cure's counts are in the entry before. 2 lost against 1 is no difference. The RTL8812CU has no run of the old tree beside it. In the first second of its first start the ground skipped two lost packets (`failed_blocks` 2, not rising after); the camera sent most of that second blind, so the table cannot show it, and the cause is not known. No camera ran this tree. RTL8812BU, RTL8812EU, RTL8733BU, RTL8812AU, MT7612U and MT7922 were not run.
 - **Verdict:** nothing speaks against the bump.
+
+### 2026-12-30 hardware ACKs at 5 and 10 MHz: RTL8812BU and RTL8812CU (near field)
+
+- **Why:** the operator asked for a long-range mode, about 1250 kbit/s at 15 fps on a narrow channel. The link stands on hardware ACKs, which had only been used at 20 MHz.
+- **Setup:** a scratch build of `now_bench` (channel width from the environment, MCS0 allowed, the RTL8812CU following the carrier offset) on devourer `fix/cfo-track-usb` (PR #695). RTL8812BU `2-1` as role 0, RTL8812CU `7-1` as role 1, channel 100, −127 qdB on both, RSSI −48 and −56 dBm, 1200-byte payload, retry limit 7. Both ends send 60 frames/s, 40 at 5 MHz MCS1 and 20 at 5 MHz MCS0. 8 s with the link up a run, 6 s in the second round.
+- **Airings per frame** (1.000 = every frame acknowledged at once), from the TX reports of data frames with the link up, without the unbroken row of failures at the end of each RTL8812CU run, when the RTL8812BU had already stopped:
+
+  | Channel, rate | ACK timeout | RTL8812BU sends | RTL8812CU sends |
+  |---|---|---|---|
+  | 20 MHz MCS1 | 64 µs | 1.000 | 1.000 |
+  | 10 MHz MCS1 | 64 µs, two runs | 1.000, 1.000 | 1.000, 1.000 |
+  | 10 MHz MCS1 | 128 µs | 1.096 | 1.000 |
+  | 10 MHz MCS1 | 255 µs | 1.000 | 1.006 |
+  | 10 MHz MCS0 | 64, 128 µs | 1.000, 1.000 | 1.000, 1.000 |
+  | 5 MHz MCS1 | **64 µs, two runs** | 1.136, 1.129 | **6.415, 6.453** |
+  | 5 MHz MCS1 | 128 µs, two runs | 1.019, 1.000 | 1.022, 1.000 |
+  | 5 MHz MCS1 | 255 µs | 1.000 | 1.000 |
+  | 5 MHz MCS0 | 64, 128 µs | 1.000, 1.000 | 1.000, 1.000 |
+
+  At 5 MHz MCS1 and 64 µs not one of the RTL8812CU's 552 frames was ever reported acknowledged, though the peer got nearly all of them.
+  After the peer had stopped the RTL8812CU aired a frame up to 8 times, so the count does see a missing ACK.
+- **Most video one way** (RTL8812BU to RTL8812CU, `--pps sat`, 128 µs, the receiver's count in full seconds): 9.6 Mbit/s at 20 MHz MCS1, 5.1 at 10 MHz MCS1, 2.7 at 10 MHz MCS0, 2.5 at 5 MHz MCS1, 1.3 at 5 MHz MCS0. So 1250 kbit/s takes about 13, 24, 45, 49 and 93 % of the air, before FEC.
+- **Raw logs:** `bench/logs/2026-12-30-deck-8822ce-120/ack/` (`ack1-*`, `ack2-*`), with `ack1.sh`, `ack2.sh`, `acksum.py`, `ackrec.py` (the count from every single report) and the scratch build's changes in `src-bad/nownb-ack.patch`.
+- **Counterpart:**
+  - 4 frames were lost with the link up, 2 each way, all in the first 5 MHz MCS1 run at 64 µs. With 128 µs or more at 5 MHz, and at 10 and 20 MHz, no frame went without an ACK until the peer stopped (the runs for the most video aside).
+  - The source outran the air in the runs for the most video, so most of what it offered expired in the chip. They give the ceiling, not a working point.
+  - At 5 MHz MCS0 that also starved the receipts: the receiver's link was down in 3 of the 6 s it still got video.
+  - Two more runs, MCS0 at 255 µs, never started: that build still refused MCS0.
+  - Short runs, one pair of cards, near field. Nothing here is about range, a weak signal, a camera's chip, or how long a switch of width takes. Why MCS0 at 5 MHz manages with 64 µs and MCS1 does not is not known.
+- **Verdict:** hardware ACKs carry the link at 10 MHz as it is, and at 5 MHz with an ACK timeout of 128 µs. D22 is unchanged; 128 µs at 5 MHz would need the operator's ruling. A range mode is possible; whether to have one is the operator's (D11).
+
+### 2026-12-30 what a narrow channel gains in range: RTL8812CU to the Deck, one weak spot
+
+- **Why:** before a long-range mode is designed, the dB that 10 MHz MCS0, 5 MHz MCS1 and 20 MHz MCS0 gain over today's range mode, 20 MHz MCS1. By calculation 6, 6 and 3.
+- **Setup:** RTL8812CU on the PC sending, crystal code 54; the Deck's RTL8822CE receiving at its factory code, carried. Channel 100, 1200-byte broadcast frames with STBC, no ACK. Both ends change the mode every 4 s by the clock. In each turn the power goes up and down in 21 steps, up to the index the card is calibrated for (+24 qdB). A step is 0.8 to 1.5 dB, measured from the RSSI in the same run, 22 dB in all; the modes agree. Devourer `fix/cfo-track-usb`.
+- **Desk check before** (15 steps, up to 0 qdB): every frame heard in every mode, from the receiver's second turn on.
+- **Gain at the point where half the frames are heard,** against 20 MHz MCS1 in the turns around it. One place, the five cycles of 16 s in which the Deck stood still:
+
+  | Mode | Each cycle, dB | Median | Range |
+  |---|---|---|---|
+  | 10 MHz MCS0 | 4.8, 4.1, 5.4, 5.4, 6.2 | 5.4 | 4.1 to 6.2 |
+  | 5 MHz MCS1 | 1.2, 0.5, 4.3, 5.5, 4.1 | 4.1 | 0.5 to 5.5 |
+  | 20 MHz MCS0 | 2.2, 3.1, −2.0, 2.4, 2.7 | 2.4 | −2.0 to 3.1 |
+
+  10 MHz MCS0 over 20 MHz MCS0 in the same cycle: median 3.0 dB, 1.0 to 7.3. Where 90 % is heard, the gains over 20 MHz MCS1 are 6.0 dB (3.6 to 6.6) for 10 MHz MCS0, 3.4 (−0.7 to 4.3) for 5 MHz MCS1 and 1.9 (−2.8 to 2.9) for 20 MHz MCS0.
+
+  Left out: the cycle before, still walking, whose two 20 MHz MCS1 turns are 7 dB apart (10 MHz MCS0 would gain about 1 dB there), and the one after, walking again, which has no second turn to compare with (about 2 dB against the one it has).
+- **Raw logs:** `bench/logs/2026-12-30-deck-8822ce-120/` (`swp/rg-2.*`, `swp/rg-3.*`, `deck/rg-2`, `deck/rg-3`), with `rngsend.sh`, `rng.sh`, `src-bad/swp.cpp`, `swpfit.py` (`swpfit_check.py`: a true 6 dB comes out as 5.3 to 6.3, without fading inside a turn).
+- **Counterpart:**
+  - One place and five cycles in a row, so the range is just the lowest and the highest, not a confidence interval. The signal faded by several dB within a turn, which probably spreads the 5 MHz and the 20 MHz MCS0 rows; at 5 MHz the carrier offset may add to it.
+  - Read off the receiver's own RSSI at the point of half the frames, 10 MHz MCS0 is only about 2 dB better than 20 MHz MCS1 (−91 against −89 dBm, medians). The two measures do not agree. Why is not known: noise in the reading and counting only heard frames may both play a part. The power steps are taken as the measure because they do not depend on that reading's absolute level.
+  - One way, no ACK, no return path, no camera.
+- **Verdict:** 10 MHz MCS0 gained 4 to 6 dB by the power steps, about 2 by the RSSI, at one place. 5 MHz MCS1 showed no more (less in 4 of 5 cycles), which five cycles cannot settle. Not enough to build on yet: more places, then the return path.
