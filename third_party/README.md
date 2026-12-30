@@ -20,10 +20,11 @@ upstream again.
 - **2026-12-30, evening: plain upstream `d1c7080`,** three commits on, for the bad
   starts of the RTL8822CE. No option `src/radio.cpp` sets changed its name. What
   reaches us:
-  - **RTL8822CE, RTL8812CU: the bad starts are gone (#693, ours).** A bring-up ends
-    with one more RX DC calibration: 0 bad starts of 380 and 0 of 83, against 24 of
-    487 and 3 of 45 without it, next to a strong sender (BENCH.md, 2026-12-30). A
-    start takes 11 to 13 ms longer over USB.
+  - **RTL8822CE, RTL8812CU: against the bad starts (#693, ours).** A bring-up ends
+    with one more RX DC calibration. Next to a strong sender no bad start was seen
+    with it in 380 and 83, against 24 of 487 and 3 of 45 without (BENCH.md,
+    2026-12-30, with the limits: other runs, and none cured under `now_link` that
+    came by itself). By #693 a start takes 11 to 13 ms longer over USB, 2 on PCIe.
   - RTL8812EU: no change. The calibration is the 8822C die's only.
   - RTL8812BU: no change at 20 MHz. At 40 and 80 MHz it now hears narrower frames
     too (#692); we do not use those widths.
