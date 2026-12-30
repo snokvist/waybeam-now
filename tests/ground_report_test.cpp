@@ -143,5 +143,24 @@ int main() {
     // Its link reads up from the other ground's traffic: why now_link overrides it.
     CHECK(viewer.sender().link_up(ms));
   }
+  // §7.8: a count that stands on a forged `highest` goes back with it.
+  {
+    Receiver r(0x5742, 1);
+    HeardCount hc;
+    auto in = [&](uint8_t flags, uint32_t counter) {
+      LinkHeader lh;
+      lh.flags = flags, lh.epoch = 11, lh.counter = counter;
+      const uint8_t body[20] = {};
+      const auto f = build_mpdu(node_addr(0x5742, 1), node_addr(0x5742, 0), link_addr(0x5742), lh, body, sizeof body);
+      hc.on_frame(r.on_frame(f.data(), f.size()), f.data(), f.size(), r);
+    };
+    in(kFlagVideo, 10), in(kFlagVideo, 5000000);
+    in(0, 5000100);  // control for another ground, forged on top of it
+    CHECK(hc.highest(r) == 5000100);
+    for (uint32_t c = 11; c < 11 + Receiver::kDataRun; c++) in(kFlagVideo, c);
+    CHECK(hc.highest(r) == 10 + Receiver::kDataRun);
+    for (uint32_t k = 1; k <= 500; k++) in(0, 40 + k * 2000);  // climbing: never far from the last forged one
+    CHECK(hc.highest(r) <= r.highest() + HeardCount::kAheadMax);
+  }
   return check_done("ground_report");
 }

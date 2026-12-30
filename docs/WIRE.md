@@ -74,6 +74,10 @@ ground's RECEIPT says how strongly it hears the camera, `heard_dbm`, in the
 link header's flags byte (section 5), which earlier builds send as 0 and
 ignore. A camera in auto TX power with an earlier ground stays at its limit.
 
+Same version, 2026-12-30 (operator): the receiver goes back to its peer's
+counters after a forged frame far ahead (section 7, step 8). No byte changed,
+and an end with this rule works with one without it.
+
 ## 1. Addresses
 
 Both ends are configured with the same 16-bit `link_id` and with different
@@ -330,6 +334,26 @@ For each received frame, in order:
    start or a nonce move.
 7. RECEIPT: drop unless its sequence number is above the last one accepted;
    otherwise record that sequence and hand the receipt to the sender side.
+8. Resync. Video and receipts are untagged, so anyone can send one frame that
+   puts `highest`, or the receipt sequence, far ahead; without this step every
+   real frame after it would be dropped until a restart.
+   - A frame follows when its counter is 1 to 64 above the one before it from
+     the same adapter; one equal to it is a resend and changes nothing; any
+     other starts a new run at itself.
+   - DATA (RC aside), at step 6: when 32 frames in a row have followed, each
+     at least 64 below `highest`, set `highest` to one less than
+     the last one's counter, lower `unique` to at most `highest` and `retried`
+     to at most `unique`, and treat that last frame as new.
+   - RECEIPT, at step 7: the same with 8 in a row, each at least 32 below the
+     last sequence accepted; take the last one.
+   - Nearer than that, the peer catches up by itself.
+   - With an ear, each adapter has its own run and either can end the wait,
+     but not while the other one follows (8 frames, or 2 receipts, in a row)
+     within 64 (32) of the top and has been heard within this one's last 1024
+     frames (64 receipts): then the top is real and this adapter lags.
+   - The peer sees `highest` go down in one receipt and rejects that one
+     (section 8). Control and RC have their own counters, which only a
+     verified frame moves, and need no such step.
 
 Every 25 ms (the receipt interval) the receiver sends one RECEIPT with its
 current values, whether or not anything arrived.

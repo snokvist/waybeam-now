@@ -141,6 +141,11 @@ add_executable(sockets_test tests/sockets_test.cpp)
 target_link_libraries(sockets_test PRIVATE now_io)
 add_test(NAME sockets COMMAND sockets_test)
 set_tests_properties(sockets PROPERTIES LABELS now)
+# The radio glue's own rules, without a radio.
+add_executable(radio_test tests/radio_test.cpp)
+target_link_libraries(radio_test PRIVATE now_io)
+add_test(NAME radio COMMAND radio_test)
+set_tests_properties(radio PROPERTIES LABELS now)
 # The event lines' thread: headless, pipes.
 add_executable(line_out_test tests/line_out_test.cpp)
 target_link_libraries(line_out_test PRIVATE Threads::Threads)

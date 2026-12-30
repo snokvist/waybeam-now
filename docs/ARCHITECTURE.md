@@ -372,7 +372,13 @@ camera in auto (D52) steers it by how the ground hears it
   got 11 to 16 whole frames of about 52 (4 Mbit/s mode, 12 to 17 more
   broken), and 14 of 51 in auto on the top rung, up to 0.68 s late.
 - **The process exits** on any of these, and a supervisor restarts it:
-  - a send that has not returned for 2 s;
+  - a send that has not returned for 2 s. The main loop watches for it, so it
+    never just waits for the TX lock: the busy-airtime reading is skipped
+    while a send is under way, and a retune keeps watching;
+  - sends that return but have all failed for 5 s, 50 or more of them, with no
+    pause of a second. A chip
+    that takes no more frames refuses a small one after 20 ms instead of
+    holding it, and receipts and RC are all a ground sends;
   - a frame counter about to wrap;
   - a USB device that has gone.
 
@@ -465,7 +471,7 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
   apart. It is a library of its own: `now_link` does not link it, and the link
   still knows nothing of the codec (D3).
 - **`net.unix.max_dgram_qlen`** bounds a Unix sender's wait. A socket takes
-  the value when it is made, so `now_link` sets 32 for its video socket alone
+  the value when it is made, so `now_link` sets 48 for its video socket alone
   and puts the system value back (D37); the `up` event's `qlen` is the depth
   the video socket got (the system value without one).
 - **Configuration is command-line flags,** plus the state directory:
@@ -668,6 +674,8 @@ vendored commit (`third_party/README.md`).
 | Receipt interval | 25 ms | Cell 4: receive cost on the SSC338Q too high |
 | Link down | 1 s without a receipt saying the peer hears us | Cell 5 |
 | Early link-down, a camera (D49) | 250 ms with neither a receipt nor an ACKed TX report, and 4 reported frames the chip gave up on | A false down on a return path that is lossy but alive (none under a light jam, BENCH 2026-12-18, nor at 25 to 74 % of receipts lost on a walk, BENCH 2026-12-19; at the far end of a fade it goes down for 0.1 to 0.5 s where the old rule holds), or a hole the operator still finds too long |
+| Every send failing: exit | 5 s and 50 sends (`SendFails`) | A restart while the chip would have recovered, such as a ground beside a strong interferer: it costs the video a few seconds each time. Not seen on the bench |
+| Resync after a forged frame (WIRE §7.8) | 32 DATA frames, 64 or more behind; 8 receipts, 32 or more behind; with an ear, unless the other adapter follows near the top; 64 late datagrams in the FEC filter (`kFecLateRun`) | A resync on a link nobody forges on (`highest` going down within one epoch). In a simulation (2026-12-30) it took an ear, an outage and one adapter 32 or more frames behind at that moment, and cost a few datagrams delivered twice; the largest lag measured is about 12 ms |
 | Queues | video 4, control 32; video socket 48 deep | The stall run on .142 (D37) |
 | Full input queue | video holds (D37); control drops the oldest | — |
 | FEC filter backstops | 50 ms stall, 256 datagrams held | A device run where a hold ends on a backstop rather than on order, or a keyframe block larger than the bound |

@@ -7,7 +7,10 @@
 //
 // - Commit (write X to the state directory) once a receipt captured after the
 //   retune says the peer hears this end (heard_ago <= 1) and the link has
-//   stayed up kCommitUs since that receipt.
+//   stayed up kCommitUs since that receipt. A later receipt with a higher
+//   heard_ago changes nothing while the link is up: the two ends judge
+//   opposite directions, so to start over on one would split them wherever
+//   this end is heard badly (the peer commits, this end reverts).
 // - Otherwise revert to the stored channel kRevertUs after the retune.
 //
 // The caller (now_link's main thread) does the radio and the files. Pure; not
@@ -48,8 +51,7 @@ class SyncedJump {
   // A receipt from the peer, captured at `t`.
   void receipt(uint64_t t, uint8_t heard_ago) {
     if (state_ != State::Trial || t < retuned_) return;  // queued before the retune: the old channel's
-    if (heard_ago > 1) good_since_ = 0;
-    else if (!good_since_) good_since_ = t;
+    if (heard_ago <= 1 && !good_since_) good_since_ = t;
   }
   // Once per main-loop pass. Retune: tune to channel() now, then retuned().
   // Commit / Revert: back to Idle; the caller keeps the channel, or tunes to

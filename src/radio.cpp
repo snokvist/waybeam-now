@@ -280,6 +280,7 @@ struct Adapter::Impl {
   std::atomic<bool> stopped{false};
   std::atomic<bool> scan{false};  // D31: pass up every link's frames, not only this one's
   std::atomic<uint64_t> send_started_us{0};  // 0: no send in progress
+  SendFails send_fails;
   std::atomic<uint64_t> usb_frames{0};       // frames send_packets took
 
   void on_packet(const Packet& p);
@@ -652,7 +653,11 @@ void Adapter::set_scan(bool on) { impl_->scan = on; }
 bool Adapter::retune(uint8_t channel, bool full, std::string* err) {
   Impl& im = *impl_;
   try {
-    std::lock_guard<std::mutex> lk(im.tx_mu);
+    std::unique_lock<std::mutex> lk(im.tx_mu, std::defer_lock);
+    while (!lk.try_lock()) {  // the main loop's: behind a send that never returns, it is the watchdog's turn here
+      watchdog();
+      std::this_thread::sleep_for(std::chrono::microseconds(200));
+    }
     if (full) im.dev->SetMonitorChannel(make_channel_20(channel));
     else im.dev->FastRetune(channel);
     return true;
@@ -679,7 +684,8 @@ uint32_t Adapter::arm_busy(uint32_t window_us) {
   try {
     uint32_t w;
     {
-      std::lock_guard<std::mutex> lk(im.tx_mu);
+      std::unique_lock<std::mutex> lk(im.tx_mu, std::try_to_lock);
+      if (!lk) return im.busy_armed = false, 0;
       w = im.dev->ArmChannelBusy(window_us);
     }
     im.busy_armed = w != 0;
@@ -701,10 +707,11 @@ const char* Adapter::busy_src() const { return impl_->busy_src; }
 std::optional<Adapter::Busy> Adapter::read_busy() {
   Impl& im = *impl_;
   if (!im.busy_armed) return std::nullopt;  // unarmed, devourer reads a ~2 ms sample, not the window
-  im.busy_armed = false;
   devourer::ChannelBusy b;
   try {
-    std::lock_guard<std::mutex> lk(im.tx_mu);
+    std::unique_lock<std::mutex> lk(im.tx_mu, std::try_to_lock);
+    if (!lk) return std::nullopt;
+    im.busy_armed = false;
     b = im.dev->GetChannelBusy();
   } catch (const std::exception& e) {
     im.logger->warn("now: busy window not read: {}", e.what());
@@ -752,6 +759,7 @@ size_t Adapter::send_batch(const Tx* f, size_t n) {
   // One frame takes send_packet, the path every chip had before D41.
   const size_t ok = n == 1 ? size_t(im.dev->send_packet(v[0].data, v[0].len)) : im.dev->send_packets(v, n);
   im.usb_frames.fetch_add(ok, std::memory_order_relaxed);
+  im.send_fails.on_send(ok > 0, now_us());
   return ok;
 }
 
@@ -810,6 +818,11 @@ Adapter::Counters Adapter::counters() const {
 bool Adapter::watchdog() const {
   if (const uint64_t stuck = send_stuck_us(); stuck > kSendStuckUs) {
     impl_->logger->error("send stuck for {} ms; exiting (ARCHITECTURE §5.5)", stuck / 1000);
+    std::fflush(nullptr);
+    _exit(4);
+  }
+  if (impl_->send_fails.dead(now_us())) {
+    impl_->logger->error("no frame went out for {} s, every send failed; exiting (ARCHITECTURE §5.5)", SendFails::kForUs / 1000000);
     std::fflush(nullptr);
     _exit(4);
   }

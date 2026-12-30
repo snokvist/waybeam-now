@@ -38,7 +38,7 @@ void FecFilter::push(const uint8_t* d, size_t n, uint64_t now_us, uint32_t count
       last_us_ = now_us;
     }
     resync(get_be16(d + 16), be32(d + 4), now_us);
-    if (earlier(be32(d + 4))) return;  // an earlier frame's parity, late: its frame is released
+    if (earlier(be32(d + 4)) && late(get_be16(d + 16), be32(d + 4))) return;  // an earlier frame's parity, late: its frame is released
     return parity(d, n, now_us, counter);
   }
   if (!have_ssrc_ || ssrc != ssrc_) return pass(d, n, now_us);
@@ -47,14 +47,20 @@ void FecFilter::push(const uint8_t* d, size_t n, uint64_t now_us, uint32_t count
   // Late, from a second receiving adapter (an ear): an earlier frame's
   // datagram never ends this frame, and armed, a source already released
   // (rebuilt or given up on) is never forwarded twice or out of order.
-  if (earlier(be32(d + 4))) return armed() ? void(late_dropped++) : pass(d, n, now_us);
+  const uint16_t seq = get_be16(d + 2);
+  if (earlier(be32(d + 4)) && late(seq, be32(d + 4))) return armed() ? void(late_dropped++) : pass(d, n, now_us);
   new_frame(be32(d + 4));
-  const uint32_t e = ext(get_be16(d + 2));
+  uint32_t e = ext(seq);
   if (!armed()) {
     next_ = std::max(next_, e + 1);
+    late_run_ = 0;
     return pass(d, n, now_us);
   }
-  if (e < next_) return void(late_dropped++);
+  if (e < next_) {
+    if (late(seq, be32(d + 4))) return void(late_dropped++);
+    e = ext(seq);
+  }
+  late_run_ = 0;
   if (!pkts_.try_emplace(e, d, d + n).second) return;  // a duplicate of one held
   held_bytes_ += n;
   if (blk_.k && !blk_.done && e - blk_.base < blk_.k) try_decode();  // late, after its parity (an ear)
@@ -111,12 +117,24 @@ void FecFilter::resync(uint16_t seq, uint32_t ts, uint64_t now_us) {
   // Two adapters stamp on their own threads: an ear's datagram can be a little
   // older than the last one taken. That is no silence, and it never rewinds.
   if (now_us <= last_us_) return;
-  if (now_us - last_us_ > kFecResyncUs) {
-    end_frame();
-    next_ = 1u << 20 | seq;
-    ts_ = ts;  // the timestamp may have moved by any amount too
-  }
+  if (now_us - last_us_ > kFecResyncUs) restart(seq, ts);
   last_us_ = now_us;
+}
+
+void FecFilter::restart(uint16_t seq, uint32_t ts) {
+  end_frame();
+  next_ = 1u << 20 | seq;
+  ts_ = ts;  // the timestamp may have moved by any amount too
+  late_run_ = 0;
+}
+
+// A datagram behind the current frame or seq. False: it ends a run of
+// kFecLateRun, so what they are behind was not the stream's; the filter has
+// started over at this one.
+bool FecFilter::late(uint16_t seq, uint32_t ts) {
+  if (++late_run_ < kFecLateRun) return true;
+  restart(seq, ts);
+  return false;
 }
 
 void FecFilter::new_frame(uint32_t ts) {

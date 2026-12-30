@@ -287,7 +287,8 @@ int main() {
     };
     Receiver rx(kId, 1, k, nonce);
     CHECK(feed(rx, data(0xAAAA, 10)).kind == Verdict::Kind::Deliver);  // video counter 10
-    auto v = feed(rx, rcf(0xAAAA, 500));  // a long-running sender: no "lost" before the first
+    const auto first = rcf(0xAAAA, 500);  // the payload points into it
+    auto v = feed(rx, first);  // a long-running sender: no "lost" before the first
     CHECK(v.kind == Verdict::Kind::Deliver && v.rc && !v.video && v.payload_len == 4 && v.payload[2] == 0x16);
     CHECK(!v.blind);  // the RC slot always goes to the group address: not blind (D23)
     CHECK(rx.rc_delivered() == 1 && rx.rc_lost() == 0);
@@ -436,6 +437,125 @@ int main() {
     v = feed(rx, data(0xAAAA, 2, true, false, 100, false, true));  // a duplicate still says so
     CHECK(v.kind == Verdict::Kind::Drop && v.blind);
     CHECK(feed(rx, data(0xAAAA, 3, false, false, 100, false, true)).blind);  // control too
+  }
+  // §7.8: a forged video frame far ahead. The peer's own frames, a run of them,
+  // take `highest` back, and what the receipts say stays believable (WIRE §8).
+  for (const uint32_t top : {0xFFFFFFFFu, 100000u}) {
+    Receiver rx(kId, 1);
+    uint32_t c = 1;
+    for (; c <= 100; c++) feed(rx, data(0xAAAA, c, true, true));
+    CHECK(feed(rx, data(0xAAAA, top)).kind == Verdict::Kind::Deliver && rx.highest() == top);
+    uint32_t lost = 0;
+    Verdict v;
+    for (;; c++, lost++) {
+      if (lost % 3 == 0) feed(rx, data(0xAAAA, c - 1, true, true));  // resends do not disturb it (the first is of the run)
+      if ((v = feed(rx, data(0xAAAA, c))).kind == Verdict::Kind::Deliver || lost > 1000) break;
+    }
+    CHECK(lost == Receiver::kDataRun - 2 && v.resynced && !v.peer_restarted && rx.highest() == c);
+    CHECK(rx.unique() == 102 && rx.retried() == 100 && rx.acker_top() == c);
+    CHECK(feed(rx, data(0xAAAA, c)).drop == Drop::Duplicate);
+    v = feed(rx, data(0xAAAA, c + 1));
+    CHECK(v.kind == Verdict::Kind::Deliver && !v.resynced);
+  }
+  // Two forged ones, the second just under the first; and many, each new.
+  {
+    Receiver rx(kId, 1);
+    for (uint32_t c = 1; c <= 10; c++) feed(rx, data(0xAAAA, c));
+    feed(rx, data(0xAAAA, 0xFFFFFFFF));
+    feed(rx, data(0xAAAA, 0xFFFFFF00));
+    for (uint32_t c = 11; c < 11 + Receiver::kDataRun; c++) feed(rx, data(0xAAAA, c));
+    CHECK(rx.highest() == 10 + Receiver::kDataRun);
+    for (uint32_t k = 0; k < 500; k++) feed(rx, data(0xAAAA, 1000000 + k, true, true));
+    for (uint32_t c = 100; c < 100 + Receiver::kDataRun; c++) feed(rx, data(0xAAAA, c));
+    CHECK(rx.highest() == 99 + Receiver::kDataRun && rx.unique() <= rx.highest() && rx.retried() <= rx.unique());
+  }
+  // No resync: near below (it catches up by itself), an ear's lag, and old
+  // frames sent again between the peer's own.
+  {
+    Receiver rx(kId, 1);
+    for (uint32_t c = 1; c <= 500; c++) feed(rx, data(0xAAAA, c));
+    for (uint32_t c = 437; c < 500; c++) CHECK(feed(rx, data(0xAAAA, c)).drop == Drop::Duplicate);
+    for (uint32_t c = 1; c < 400; c++) {
+      const auto f = data(0xAAAA, c);
+      CHECK(rx.on_frame(f.data(), f.size(), false).drop == Drop::Duplicate);
+    }
+    for (uint32_t c = 1; c < 400; c++) {
+      CHECK(feed(rx, data(0xAAAA, c)).drop == Drop::Duplicate);
+      if (c % 20 == 0) feed(rx, data(0xAAAA, 500 + c / 20));
+    }
+    CHECK(rx.highest() == 519);
+  }
+  // With an ear (D35). The acker stalls while the ear goes on, and its backlog
+  // comes at once: `highest` is real, nothing is delivered twice.
+  for (const uint32_t stall : {60u, 100u, 200u, 1000u}) {
+    Receiver rx(kId, 1);
+    auto in = [&rx](uint32_t c, bool acker, bool retry = false) {
+      const auto f = data(0xAAAA, c, true, retry);
+      const Verdict v = rx.on_frame(f.data(), f.size(), acker);
+      CHECK(!v.resynced);
+      return v.kind == Verdict::Kind::Deliver;
+    };
+    uint32_t got = 0;
+    for (uint32_t c = 1; c <= 200; c++) got += in(c, true) + in(c, false);
+    for (uint32_t c = 201; c <= 200 + stall; c++) got += in(c, false);
+    for (uint32_t c = 201; c <= 200 + stall; c++) got += in(c, true);
+    CHECK(got == 200 + stall && rx.unique() == got && rx.highest() == got);
+  }
+  // An outage at both, and the ear is the first past it: the acker's last few
+  // from before are old, not a run.
+  {
+    Receiver rx(kId, 1);
+    auto in = [&rx](uint32_t c, bool acker) {
+      const auto f = data(0xAAAA, c);
+      return rx.on_frame(f.data(), f.size(), acker);
+    };
+    for (uint32_t c = 1; c <= 500; c++) in(c, false), in(c, true);
+    in(3000, false);
+    for (uint32_t c = 501; c < 501 + Receiver::kDataRun - 1; c++) CHECK(in(c, true).drop == Drop::Duplicate);
+    CHECK(in(3000, true).drop == Drop::Duplicate && rx.highest() == 3000);
+  }
+  // Only the ear hears the peer, and the forged frame; or both hear a burst of
+  // forged ones and the ear lags a little after: what the receipts say must stay
+  // believable (unique <= highest, retried <= unique).
+  {
+    Receiver rx(kId, 1);
+    uint32_t got = 0;
+    auto in = [&](uint32_t c, bool acker) {
+      const auto f = data(0xAAAA, c, true, true);
+      got += rx.on_frame(f.data(), f.size(), acker).kind == Verdict::Kind::Deliver;
+      CHECK(rx.unique() <= rx.highest() && rx.retried() <= rx.unique());
+    };
+    for (uint32_t c = 1; c <= 100; c++) in(c, false);
+    in(0xFFFFFFFF, false);
+    in(0xFFFFFFFF, true);
+    for (uint32_t c = 101; c <= 1100; c++) in(c, false);
+    CHECK(got == 1101 - (Receiver::kDataRun - 1));
+    for (const uint32_t lag : {1u, 2u, 5u}) {
+      const uint32_t c0 = rx.highest();
+      for (uint32_t k = 0; k < 100; k++) in(5000000 + k, true), in(5000000 + k, false);
+      for (uint32_t c = c0 + 1; c <= c0 + 2000; c++) {
+        in(c, true);
+        if (c - c0 > lag) in(c - lag, false);
+      }
+      CHECK(rx.highest() == c0 + 2000);
+    }
+  }
+  // A forged receipt far ahead: the peer's own are taken again after a few.
+  {
+    Receiver rx(kId, 1);
+    Receipt in;
+    uint32_t q = 1;
+    for (; q <= 50; q++) CHECK(feed(rx, receipt(0xAAAA, q, in)).kind == Verdict::Kind::Receipt);
+    CHECK(feed(rx, receipt(0xAAAA, 0xFFFFFFFF, in)).kind == Verdict::Kind::Receipt);
+    uint32_t lost = 0;
+    while (feed(rx, receipt(0xAAAA, q++, in)).kind != Verdict::Kind::Receipt && lost < 1000) lost++;
+    CHECK(lost == Receiver::kReceiptRun - 1);
+    CHECK(feed(rx, receipt(0xAAAA, q, in)).kind == Verdict::Kind::Receipt);
+    CHECK(feed(rx, receipt(0xAAAA, q, in)).drop == Drop::StaleReceipt);
+    // Just ahead: no resync, the sequence catches up.
+    CHECK(feed(rx, receipt(0xAAAA, q + 20, in)).kind == Verdict::Kind::Receipt);
+    for (uint32_t k = 1; k <= 20; k++) CHECK(feed(rx, receipt(0xAAAA, q + k, in)).drop == Drop::StaleReceipt);
+    CHECK(feed(rx, receipt(0xAAAA, q + 21, in)).kind == Verdict::Kind::Receipt);
   }
   return check_done("receiver");
 }

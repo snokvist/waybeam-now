@@ -36,7 +36,10 @@
 //   and kFecHoldBytes held.
 // - Parity is never forwarded. A new parity SSRC (a venc restart) flushes and
 //   starts over; so does kFecResyncUs of silence, after which the 16-bit seq
-//   can no longer be extended from the last one.
+//   can no longer be extended from the last one. And so does a run of
+//   kFecLateRun datagrams that are all late: video is untagged (D28), and one
+//   forged datagram with a timestamp or a seq far ahead would otherwise make
+//   everything after it late, for hours.
 #pragma once
 
 #include <cstddef>
@@ -55,6 +58,7 @@ inline constexpr uint32_t kFecSsrcXor = 0x52534643;   // parity SSRC = media SSR
 inline constexpr uint64_t kFecStallUs = 50000;
 inline constexpr uint64_t kFecResyncUs = 1000000;
 inline constexpr unsigned kFecArmFrames = 8;  // frames without parity before disarming
+inline constexpr unsigned kFecLateRun = 64;   // an ear's lag gives at most 63 (WIRE §7.6), and none in a row beside the other adapter
 inline constexpr uint8_t kAudioPt = 98;       // venc's Opus, on the video socket (D3)
 // The unarmed hold with an ear. How late one adapter's copy comes after the
 // packet behind it from the other, measured on 2026-12-26 (BENCH) with two RTL8812BU
@@ -99,6 +103,8 @@ class FecFilter {
   void parity(const uint8_t* d, size_t n, uint64_t now_us, uint32_t counter);
   void new_frame(uint32_t ts);
   void resync(uint16_t seq, uint32_t ts, uint64_t now_us);
+  void restart(uint16_t seq, uint32_t ts);
+  bool late(uint16_t seq, uint32_t ts);
   bool earlier(uint32_t ts) const { return int32_t(ts - ts_) < 0; }  // than the current frame
   void end_frame();
   void try_decode();
@@ -115,6 +121,7 @@ class FecFilter {
 
   bool have_ssrc_ = false, frame_parity_ = false, l_wait_ = false;
   unsigned since_parity_ = kFecArmFrames;  // frames ended without parity since the last with
+  unsigned late_run_ = 0;                  // late datagrams in a row
   uint32_t ssrc_ = 0, ts_ = 0, next_ = 0, l_counter_ = 0;  // next_: the next source to forward (extended seq)
   uint8_t pt_ = 96;
   std::map<uint32_t, std::vector<uint8_t>> pkts_;  // the current frame's sources, by extended seq

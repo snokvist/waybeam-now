@@ -757,5 +757,33 @@ int main() {
     r.push(v[5]);
     CHECK(r.out == std::vector<Bytes>({v[0], v[2], v[3], v[5]}) && r.f.due_us(r.t) == UINT64_MAX);
   }
+  // One forged datagram of the stream, a timestamp or a seq far ahead, or a
+  // forged parity: real video is late for kFecLateRun datagrams, then goes on
+  // and is rebuilt as before. Armed (with parity) and not.
+  for (const bool armed : {true, false})
+    for (const int forged : {0, 1, 2}) {
+      Rig r;
+      Stream s;
+      for (int i = 0; i < 3; i++) r.push(s.frame({{10, 2}}), {}, armed);
+      const uint32_t ts = s.ts + (forged == 1 ? 0 : 1u << 30);
+      const uint16_t seq = uint16_t(s.seq + (forged == 0 ? 0 : 30000));
+      if (forged == 2) {
+        Bytes h = {0x7E, 0x21, 10, 0, uint8_t(seq >> 8), uint8_t(seq)};
+        h.resize(200, 1);
+        r.push(rtp(kFecPt, true, 1, ts, s.ssrc ^ kFecSsrcXor, h));
+      } else {
+        r.push(rtp(96, false, seq, ts, s.ssrc, Bytes(100, 1)));
+      }
+      for (int i = 0; i < 20; i++) r.t += 16000, r.push(s.frame({{10, 2}}), {}, armed);
+      const uint64_t rebuilt = r.f.recovered;
+      for (int i = 0; i < 5; i++) {
+        const auto fr = s.frame({{10, 2}});
+        const size_t from = r.out.size();
+        r.t += 16000;
+        r.push(fr, armed ? std::vector<unsigned>{4} : std::vector<unsigned>{}, armed);
+        CHECK(sources_out(r, from, fr));
+      }
+      CHECK(r.f.recovered == rebuilt + (armed ? 5 : 0));
+    }
   return check_done("fec");
 }
