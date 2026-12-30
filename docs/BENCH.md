@@ -3499,10 +3499,10 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 
   - Every change committed. The link was down for about a second in one change of each program. After the first two seconds of a run nothing was missing outside the changes.
   - Whether `c77b48e` loses more is open. By rank over single changes p = 0.02, and 0.03 without the first run, which raised the question. The last three rounds alone (18 and 18, made after a look at the first two) give 0.13. Whole runs give 0.04 to 0.55, depending on the statistic.
-  - The arms were not equal: `c77b48e` always ran first in a pair, `ca2de13` ran from `/tmp` without the init script, and 6 of its 26 changes came below rung 4 against 1 of 28. At rungs 4 and 5 only, the medians are 10 and 5 (p = 0.10).
+  - The arms were not equal: `c77b48e` always ran first in a pair, `ca2de13` ran from `/tmp` without the init script, and 6 of its 26 changes came below rung 4 against 1 of 28. At rungs 4 and 5 only, the medians are 10 (`c77b48e`) and 5 (`ca2de13`), p = 0.10.
   - For what we call, the driver differs on the camera in that one register value, and nothing in its channel change.
 - **Raw logs:** `bench/logs/2026-12-30-cv610-c77b48e/` (`cam.sh`, `mt.sh`, `ab.sh`, `jumps.py`, `before-install.txt`, `after-tests.txt`); the Deck's and the listener's: `bench/logs/2026-12-30-deck-8822ce-120/` (`y0.txt`, `y1.txt`, `sniff-y0.bin`, `sniff-y1.bin`).
 - **Counterpart:**
   - The RTL8812BU heard the camera at −73 dBm in the `j` runs and −64 to −79 in the first (its first antenna; the second is not logged), against −50 that morning, when `ca2de13` lost nothing in two changes. The ground was another build too: `ca2de13` that morning, for the MT7922's 47 as well, `c77b48e` here. So the losses are not pinned on the signal. The drop came before the install (−52 at 11:24, about −70 at 11:45); what moved is not known.
   - Not run: range, RC, a recording, the RTL8812EU or an SSC338Q camera, a crash of a helper.
-- **Verdict:** `c77b48e` stays on this camera. The channel changes are worth another look, with either program; a weak signal is the likely cause, not a shown one.
+- **Verdict:** `c77b48e` stays on this camera. The channel changes are worth another look, with either program; a weak signal is a possible cause, not a shown one.
