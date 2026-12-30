@@ -3377,13 +3377,26 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   | `c-new-jump`, 42 s, jumps to 100 and back | `ca2de13` | RTL8812BU | 23 456 | 0 | 1491 of 1494 |
   | `d-mt-ear-jump`, 46 s, the same jumps | `ca2de13` | MT7922, ear RTL8812BU | 24 729 | 47, at the first jump | 1688 of 1703 |
 
-  50 fps and rung 5 in each. All jumps committed. The camera's `now_link` lost 0, 0, 2 and 64 video frames (`tx.lost`, over its whole life so far: the 64 include the 2).
-- **After a crash** (SIGSEGV by hand): `wbn_rc`, `wbn_venc` and `wbn_set` ran again within 5 s each. The settings page and its CGI answer.
-- **Raw logs:** `bench/logs/2026-12-30-cv610-ca2de13/` (`cam.sh`, `gaps.py`). Packets and gaps are from the capture of `--video-out`.
+  Missing is by RTP sequence, after FEC, which rebuilt 4 packets in `c` and none elsewhere. The link was up in every second. All jumps committed on the ground.
+- **The rate climbs from rung 1 in each run:** rung 5 from second 13, 13, 5 and 18, and held from there. `c` jumped at rung 5; `d` made its first jump at rung 4.
+- **Each jump stops the picture,** which the packet count does not show. 50 fps outside them.
+
+  | Jump | Longest gap between video packets | Frames skipped with no gap in the sequence | Audio packets missing (20 ms each) |
+  |---|---|---|---|
+  | `c`, to 100 | 0.21 s | 6 | 10 |
+  | `c`, back to 60 | 0.28 s | 8 | 11 |
+  | `d`, to 100 | 0.49 s | 14 | 16 |
+  | `d`, back to 60 | 0.25 s | 6 | 9 |
+
+  The skipped frames never got a sequence number; probably venc dropped them while `now_link` held its socket (D37), not proven.
+- **Lost datagrams at the camera** (`tx.lost`, parity included, over the process's life): 0, 0, 2, and 64 of which 62 in `d`.
+- **Lost pings:** in `c` 2 as the ground starts and 1 at the second jump. In `d` 1 at the start, 13 expired in the ground's own queue at the first jump, 1 not placed. The camera counts one refused tag in `c`, which fits a ground that has just restarted (WIRE §7.6).
+- **After a crash** (SIGSEGV by hand): `wbn_rc`, `wbn_venc` and `wbn_set` ran again within 5 s each. The settings page and its CGI answer. Done by hand; the restarts are not logged.
+- **Raw logs:** `bench/logs/2026-12-30-cv610-ca2de13/` (`cam.sh`, `mt.sh`, `gaps.py`, `settings-page.json`). The installer's output was not kept. Packets and gaps are from the capture of `--video-out`.
 - **Counterpart:**
   - One run of each, near field, 46 s at most. No range, no fade, no RC or serial port in use, no recording, no setting changed from the page or from the ground.
-  - `a-old` and `d-mt-ear-jump` miss about 410 packets in their first 20 ms, as the ground comes up amid the running video. Not looked into; the old camera build shows it too, `b-new` and `c-new-jump` do not.
-  - The 47 are the MT7922's slow first visit to a channel (the entry before). Longest ping 279 ms (`c`) and 500 ms (`d`), at a jump.
+  - **A ground start still lets old frames through.** `a-old` and `d` forward a few packets 0.64 s old, then miss 409 and 414 packets and 30 of audio. It is the ground's side (the same build in all four), and looks like the backlog of 2026-11-22, here from the RTL8812BU: the one-time drain at the start took 37 and 35 frames in `b` and `c`, where nothing is missing, but 21 in `a-old`; in `d` 33 frames came from the ear alone in the first second. That the drain runs too early is inferred, not timed. Only at a ground start, and `rx_lost` stays 0. Not fixed.
+  - The 47 fit the MT7922's slow first visit to a channel (the entry before): `c` lost none, though at another rung. Longest ping 279 ms (`c`) and 500 ms (`d`), at a jump.
   - The installer had no room for two copies of `now_link` on this camera and replaced it in place: power lost in those seconds leaves the camera without it.
   - Not run: a radio that stops taking frames, a forged frame, an SSC338Q or a Maruko.
-- **Verdict:** nothing speaks against `ca2de13` on the CV610.
+- **Verdict:** nothing speaks against `ca2de13` as the CV610's build, in one short near-field run of each kind. The ground's start drain is worth a fix of its own.
