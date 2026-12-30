@@ -7,7 +7,7 @@ below in the same commit.
 
 | Tree | Upstream | Vendored commit | Local delta |
 |---|---|---|---|
-| `devourer/` | https://github.com/OpenIPC/devourer | `001e0f7` (2026-12-30) | None. Copied without `reference/` and `.gitmodules`. |
+| `devourer/` | https://github.com/OpenIPC/devourer | `d1c7080` (2026-12-30) | None. Copied without `reference/` and `.gitmodules`. |
 | `lodepng/` | https://github.com/lvandeve/lodepng | `7b2893e` (2026-11-02, version 20261102) | None. `lodepng.cpp` renamed `lodepng.c`, as its header says for C; only `lodepng.c`, `lodepng.h` and `LICENSE` copied. Built decode-only (`LODEPNG_NO_COMPILE_ENCODER`) for wbn_osd's font sheet. zlib licence. |
 
 **The fork is retired (2026-11-24).** The redesign (`docs/ARCHITECTURE.md`
@@ -17,6 +17,18 @@ upstream (OpenIPC/devourer #595, #598, #599, #600, #601), and this row is plain
 upstream again.
 
 **History.**
+- **2026-12-30, evening: plain upstream `d1c7080`,** three commits on, for the bad
+  starts of the RTL8822CE. No option `src/radio.cpp` sets changed its name. What
+  reaches us:
+  - **RTL8822CE, RTL8812CU: the bad starts are gone (#693, ours).** A bring-up ends
+    with one more RX DC calibration: 0 bad starts of 380 and 0 of 83, against 24 of
+    487 and 3 of 45 without it, next to a strong sender (BENCH.md, 2026-12-30). A
+    start takes 11 to 13 ms longer over USB.
+  - RTL8812EU: no change. The calibration is the 8822C die's only.
+  - RTL8812BU: no change at 20 MHz. At 40 and 80 MHz it now hears narrower frames
+    too (#692); we do not use those widths.
+  - RTL8733BU: a comment only (#691).
+  - Not used here: the RTL8821CS over SDIO (#692).
 - **2026-12-30: plain upstream `001e0f7`,** ten commits on, for #120. No option
   `src/radio.cpp` sets changed its name. What reaches us:
   - **RTL8822CE: the steady loss of #120 is gone (#689):** 0 of 73 241 frames in
