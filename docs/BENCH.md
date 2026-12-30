@@ -3417,6 +3417,7 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   | RTL8822CE, old | 14 s, 8 starts | 85 of 69 883, 0.12 % | 3.4 %, one bad start in it |
 
 - **Not the cause:** Bluetooth powered on or off; the driver's change. The losses do not follow the driver's 2 s tick (folded at 2 s, all six 45 s runs as by chance; the camera's counters move once a second, so a finer pattern is not excluded).
+- **Cause found the same day: the next entry.** Its two findings that this entry had open: the losses do follow a rhythm, 102.4 ms, and the start dependence is where that rhythm falls against the camera's own pause.
 - **It depends on the start:** the eight new starts lost 9 to 15 frames each, the old ones 2, 13, 14, 30, 0, 7, 5 and 14. 0 of 8883 where about 11 are due is not chance. What differs between starts is open; the calibration at bring-up is one candidate, not tested.
 - **A bad start, new here:** in 2 of 23 starts, one on each build, the camera missed 34 and 22 % of the receipts from the first second to the last, at the same −51 dBm as in the good ones; the video loss was 2 to 3 times the usual and the rate stayed at rung 1 in the long one. A new start cleared it.
 - **Raw logs:** `bench/logs/2026-12-30-deck-8822ce-120/` (`go.sh`, `on-deck.sh`, `sum.py`, `phase.py`, `series.txt`, `starts.txt`).
@@ -3425,3 +3426,36 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - One Deck, one card, near field. Bluetooth had nothing connected.
   - The rate moved between rungs, so runs are not equal in frame sizes. The link was never down, and the FEC rebuilt most of what was lost.
 - **Verdict:** #120 stands. The bad start weighs more than the 0.13 %: it holds the video at the lowest rate until `now_link` is started again.
+
+### 2026-12-30 issue #120, the cause: the RTL8822CE sends about 5 ms of its own every 102.4 ms; upstream devourer 001e0f7 ends it
+
+- **Why:** the operator asked for the cause of #120 in the driver, or something we control, with the beacon function left on.
+- **Setup:** as in the entry above: CV610 (`ca2de13`, RTL8733BU, auto, live video), channel 60, −127 qdB, near field, starts of 20 s, the arms taken in turn. The Deck ran a scratch copy of the driver that logs every frame with the chip's clock (first table), then ordinary builds (second table). An RTL8812BU on the PC listened, receive only.
+- **What happens:** the driver turns the beacon function on at bring-up with the vendor's 3.2 ms TBTT hold time and leaves the beacon queue enabled (`0x0420` bit 22), though this link never loads a beacon. At each TBTT of the idle 100 TU timer the RTL8822CE then airs something of about 5.2 ms. It hears nothing meanwhile, and the camera defers or burns its airings into it; a frame with all eight in there is lost.
+- **Seen by the third radio:** damaged frames at the Deck's level (58/58, its receipts 59/60, the camera 57/45) in those milliseconds of the grid and nowhere else, 121 in one run of the vendored driver; gone with each cure below. What the card sends was not decoded.
+
+  | Deck's setting, diagnostic copy | Starts | Video frames missing at the Deck |
+  |---|---|---|
+  | as vendored | 18 | 461 of 288 101, 0.16 % |
+  | beacon queue off (`0x0422` bit 6), beacon function on | 6 | 0 of 95 971 |
+  | hold time zero (`0x0540` [19:8]) | 6 | 0 of 95 742 |
+  | station form by registers | 6 | 2 of 95 679, both in a bad start |
+  | `SetStationIdentity` in place of `SetAckResponder` | 6 | 0 of 95 888 |
+
+  | Deck's build, ordinary | Starts | Camera's `tx.lost` |
+  |---|---|---|
+  | vendored `bb6fb56` | 2 | 35 of 26 070, all in one start |
+  | upstream `001e0f7` | 6 | 0 of 78 291 |
+  | upstream `001e0f7`, beacon queue off as well | 6 | 0 of 76 683 |
+
+- **Upstream has it already:** OpenIPC/devourer #689, merged 2026-12-30, sets the hold time to zero while no beacon is armed (Jaguar2 and Jaguar3), for the pause it put into the sender's own queues; it lists the RTL8822CE as unmeasured. #687 does it for the RTL8733B. Turning the beacon queue off on top changed nothing we could measure, so no PR was made.
+- **Why starts differed:** the camera pauses its own sending for 3.2 ms in every 102.4 ms, the same hold time on the RTL8733BU. In the vendored start that lost nothing the two pauses overlapped.
+- **Not a cure:** the beacon function off (`0x0550` bit 3) stops ACKs and unicast reception after 0.2 s, so its "0 lost" was a dead link. Beacon interval `0xffff` only makes the event rare: the first one comes after 67 s, the starts lasted 20 s.
+- **RTL8812CU on the PC (USB), three starts each:** no such bursts, as vendored 5 of 32 609 missing, beacon queue off 0 of 32 510, station form 4 of 32 648. The same register bit is set there; why only the PCIe card sends is open.
+- **Bad starts, a separate fault, still open:** 5 of 124 starts on the Deck today. In the two of them with the chip's counters logged (a third was heard by the PC) the receiver triggered about 1 200 times a second on nothing it could decode (good starts: under 100). The PC missed 39 % of the receipts in the third, as the camera did, and heard five times the damaged frames, many of them the camera's: the Deck sends over the video. No register differed in both logged ones. None in the 12 starts on `001e0f7`, which at 4 % proves nothing.
+- **Raw logs:** `bench/logs/2026-12-30-deck-8822ce-120/` (`run-arms.sh`, `pc-arms.sh`, `sniff.sh`; `verdict.py`, `deaf.py`, `hear.py`, `dips.py`; `c2.txt`, `d1-verdict.txt`, `f1.txt`, `v1.txt`, `v2.txt`, `g1.txt`; the change not submitted: `idle-beacon-queue.patch`).
+- **Counterpart:**
+  - One Deck, one card, near field, 20 s starts. On a quiet channel (48) neighbours' traffic hid whether a burst remains with `001e0f7`.
+  - Three of the six `001e0f7` starts had a few strong damaged frames (5 to 34) that bunch on the 102.4 ms cycle more than chance would, over a wider stretch than the bursts; nothing was lost with them.
+  - The nine RTL8812CU starts each dropped about 650 packets once, at second 6, when the diagnostic copy reads the whole register map over USB: put down to that, not checked with an ordinary build.
+- **Verdict:** #120 is the driver's idle beacon timer, and a devourer bump to `001e0f7` or later cures it on this card. The vendored tree is not bumped yet.
