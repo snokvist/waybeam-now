@@ -3620,3 +3620,16 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - Read off the receiver's own RSSI at the point of half the frames, 10 MHz MCS0 is only about 2 dB better than 20 MHz MCS1 (−91 against −89 dBm, medians). The two measures do not agree. Why is not known: noise in the reading and counting only heard frames may both play a part. The power steps are taken as the measure because they do not depend on that reading's absolute level.
   - One way, no ACK, no return path, no camera.
 - **Verdict:** 10 MHz MCS0 gained 4 to 6 dB by the power steps, about 2 by the RSSI, at one place. 5 MHz MCS1 showed no more (less in 4 of 5 cycles), which five cycles cannot settle. Not enough to build on yet: more places, then the return path.
+
+### 2026-12-30 `--experimental-10mhz`, first run: `now_link` at both ends on the desk
+
+- **Why:** the first run of the 10 MHz trial (ARCHITECTURE §3), before it goes on a camera.
+- **Setup:** `now_link` at `6b204af` on both ends of one PC, near field, −127 qdB, channel 100. RTL8812BU `2-1` as the camera (its defaults: AIFS 25, no backoff), RTL8812CU `7-1` as the ground, ACK timeout 64 µs, STBC. For 31 s the camera end was given 225 datagrams a second of 694 bytes, 15 back to back every 67 ms: the shape of 720p at 15 fps with parity, 1250 kbit/s. A 100-byte control datagram went each way ten times a second. One run.
+- **Video:** 6975 sent, 6975 delivered, in order. Handover to delivery 17 ms median, 33 ms at the 99th percentile, 57 ms the longest. RSSI −48 and −55 dBm.
+- **Airings:** 1.007 a frame from the camera end (6819 reports, none expired, none given up), 1.165 from the ground (310 reports). The ground's channel-busy reading was 44 % while video ran.
+- **Raw logs:** `bench/logs/2026-12-30-experimental-10mhz/` (`n1-*`), with `near.sh`.
+- **Counterpart:**
+  - One of the ground's 310 control datagrams was lost after its seven retries, and the ground sent about one in nine again (36 of 310). Its verdict read `degraded` for that second, the camera's for one other (receipts lost).
+  - The ground's receipts wait behind a video burst: ten a second came late, with gaps of up to 58 ms instead of 25. The camera end missed 15 of about 1700.
+  - Constant datagrams from a script, not venc's. No RC, no tunnel, no camera chip, no weak signal, both ends on one PC.
+- **Verdict:** the trial carries its 1250 kbit/s near field with air to spare. Next the CV610's RTL8733BU, which has never run this link at 10 MHz.
