@@ -3689,3 +3689,23 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Raw logs:** `bench/logs/2026-12-30-experimental-10mhz/` (`w1-*`, `w2-*`), with `near2.sh` and `wsum.py`.
 - **Counterpart:** all 3840 video datagrams arrived in all four runs. The camera end was an RTL8812BU, not the CV610, and at 43 µs it did not show the camera's fault, so this does not say what that is. Two runs a value.
 - **Verdict:** refuted as a cure: 85 µs is worse. It also means that `--range-km` (D47), which sets just that, cannot be taken over to 10 MHz unmeasured.
+
+### 2026-12-30 RC over `--experimental-10mhz` on the CV610: 6 to 11 % lost beside video
+
+- **Why:** the camera missed receipts at 10 MHz, and RC is sent once, with no ACK (D32), so nothing brings a lost one back.
+- **Setup:** `774e4ce` by hand on both ends, as in the CV610 entry above: near field, −127 qdB, channel 100, RTL8812CU `7-1` as the ground (AIFS 43). CRSF RC frames of 26 bytes (102 on the air) at 100 and then 250 a second, with a wrong CRC so that nothing used them, `wbn_rc` stopped. venc's own video. Eleven whole seconds each, one run a row; loss from the gaps in RC's own counter.
+
+  | Link and video | RC a second | Lost | Longest gap, worst / median second | Video frames sent twice |
+  |---|---|---|---|---|
+  | 10 MHz, no video | 100 | 0 of 1100 | 15 / 13 ms | |
+  | | 250 | 6 of 2750 (0.2 %) | 11 / 9 ms | |
+  | range mode, 20 MHz, 4000 kbit/s, 50 fps | 100 | 13 of 1100 (1.2 %) | 25 / 20 ms | 19 |
+  | | 250 | 22 of 2750 (0.8 %) | 21 / 17 ms | 22 |
+  | 10 MHz, 1500 kbit/s, 50 fps | 100 | 117 of 1099 (10.6 %) | 39 / 25 ms | 114 |
+  | | 250 | 160 of 2740 (5.8 %) | 39 / 22 ms | 96 |
+  | 10 MHz, 1500 kbit/s, 30 fps | 100 | 6 of 1097 (0.5 %) | 52 / 21 ms | 7 |
+  | | 250 | 186 of 2748 (6.8 %) | 59 / 21 ms | 113 |
+- **Raw logs:** `bench/logs/2026-12-30-experimental-10mhz/` (`rc-*`), with `t11.sh`, `rcsend.py` and `rcsum.py`.
+- **What it says:** without video nearly nothing is lost, so it is not the signal. The loss comes with the video, and second by second about as many video frames go out twice as RC frames are lost: the two are on the air at once and spoil each other. The video is sent again, the RC is not. Why this happens at 10 MHz so much more than at 20 is not shown; a longer AIFS at the ground did not cure it on another pair (above).
+- **Counterpart:** the range mode loses about 1 % the same way. The 0.5 % at 30 fps and 100 a second is one run that met few bursts, not a better setting. No video was lost in any run. The gaps grow less than the loss: a typical second's longest is 21 to 25 ms against 17 to 20 in the range mode, but the worst is 59 against 25. Near field: a weak signal adds its own losses, and D32's rate step below video does not exist at MCS0.
+- **Verdict:** near field RC gets through, with 6 to 11 % lost where it meets the video. Not fit to fly like that. RC needs an answer before the weak-signal runs.

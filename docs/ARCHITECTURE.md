@@ -213,7 +213,9 @@ saved mode is left alone. A chip without a 10 MHz channel is refused.
 - venc refreshes in slices, without keyframes (operator), so frames stay near
   their mean. But the ground waits behind a whole one, since the camera takes
   the air first (D47): its control datagrams took up to 42 ms at 1500 on the
-  desk. RC would wait as long; not measured with RC.
+  desk. RC beside video on the CV610 lost 6 to 11 % of its frames, against about
+  1 % in the range mode (BENCH 2026-12-30): they meet the video on the air and
+  are not sent again. Open, and in the way of flying it.
 - The RC slot is at MCS0 like the rest: there is no slower rate, so D32's
   extra margin for RC is gone.
 - The ACK timeout stays D22's 64 µs, about 1 km one way at 20 MHz. What it
