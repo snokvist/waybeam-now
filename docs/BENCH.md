@@ -3482,3 +3482,25 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Raw logs:** `bench/logs/2026-12-30-deck-8822ce-120/` (`run-arms.sh`, `pc-ground.sh`, `w1.txt`, `deck/pc-x1-*`).
 - **Counterpart:** near field, 20 s a start, two or three starts each. No camera ran the new driver: that #687 ends the RTL8733BU's own 3.2 ms pause is upstream's measurement, not ours. The MT7922 has no `bb6fb56` start beside it, and its send bookkeeping changed most. One `bb6fb56` start of the RTL8812BU logged a failed firmware start and one retry. The bad starts of the RTL8822CE stay (this is the sixth of 127 today). Not run: the RTL8812CU, RTL8812EU, RTL8812AU and MT7612U, scan, jump, range.
 - **Verdict:** nothing speaks against the move on the three grounds run.
+
+### 2026-12-30 `main` `c77b48e` on a camera (CV610 .142, RTL8733BU): its 3.2 ms pause is gone
+
+- **Why:** #131 (devourer `001e0f7`) had run on no camera.
+- **Setup:** the bundle for `hi3516cv6xx_lean`, installed over `ca2de13`; `now_link` and `wbn_osd` changed, conf, key and state did not. Live venc video, auto, −127 qdB at both ends, near field.
+- **The pause:** the RTL8812BU on the PC, listening on channel 60, saw the camera quiet for 3.0 ms in every 102.4 ms in both starts with `ca2de13`, and in none of four with `c77b48e`. So #687 works here.
+- **To the Deck** (RTL8822CE, view-only, `001e0f7`, 20 s starts): `ca2de13` 0 of 24 578 frames lost in two, `c77b48e` 0 of 46 488 in four. No bad start.
+- **To the MT7922 with an ear, the camera's key,** channel 60 to 100 and back, 46 s: 38 packets missing, at the first change (47 with `ca2de13` that morning). 1682 of 1700 pings back.
+- **Channel changes to the RTL8812BU,** the camera's two programs in turn, the same ground, 60 to 100 and back. Packets missing by RTP sequence within 2.5 s of a change, after FEC:
+
+  | Camera | Runs | Changes | Missing, median | Over 30 | Largest | Longest pause in the video, median |
+  |---|---|---|---|---|---|---|
+  | `ca2de13` | 5 | 26 | 4 | 3 | 238 | 0.31 s |
+  | `c77b48e` | 6 | 28 | 10 | 9 | 256 | 0.32 s |
+
+  - Every change committed. The link was down for about a second in one change of each program. After the first two seconds of a run nothing was missing outside the changes.
+  - Whether `c77b48e` loses more is open. All changes give p = 0.02, but the first of them raised the question. The 18 and 18 made after that give 0.13, whole runs 0.10. For what we call, the driver differs on the camera in that one register value, and nothing in its channel change.
+- **Raw logs:** `bench/logs/2026-12-30-cv610-c77b48e/` (`cam.sh`, `mt.sh`, `ab.sh`, `jumps.py`); the Deck's and the listener's: `bench/logs/2026-12-30-deck-8822ce-120/` (`y0.txt`, `y1.txt`, `sniff-y0.bin`, `sniff-y1.bin`).
+- **Counterpart:**
+  - The RTL8812BU heard the camera at −73 dBm in the channel changes, against −50 that morning, when `ca2de13` lost nothing in two. The drop is in the listener's record before the install, so something moved in the room; what, is not known.
+  - Not run: range, RC, a recording, the RTL8812EU or an SSC338Q camera, a crash of a helper.
+- **Verdict:** `c77b48e` stays on this camera. The channel changes are worth another look where the link is weak, with either program.
