@@ -3594,3 +3594,24 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - The source outran the air in the runs for the most video, so most of what it offered expired in the chip. They give the ceiling, not a working point.
   - Short runs, one pair of cards, near field. Nothing here is about range, a weak signal, a camera's chip, or how long a switch of width takes. Why MCS0 at 5 MHz manages with 64 µs and MCS1 does not is not known.
 - **Verdict:** hardware ACKs carry the link at 10 MHz as it is, and at 5 MHz with an ACK timeout of 128 µs. D22's 64 µs stands for 20 MHz. A range mode is possible; whether to have one is the operator's (D11).
+
+### 2026-12-30 what a narrow channel gains in range: RTL8812CU to the Deck, one weak spot
+
+- **Why:** before a long-range mode is designed, the dB that 10 MHz MCS0, 5 MHz MCS1 and 20 MHz MCS0 gain over today's range mode, 20 MHz MCS1. By calculation 6, 6 and 3.
+- **Setup:** RTL8812CU on the PC sending, crystal code 54; the Deck's RTL8822CE receiving at its factory code, carried. Channel 100, 1200-byte broadcast frames with STBC, no ACK. Both ends change the mode every 4 s by the clock. In each turn the power goes up and down in 21 steps, up to the index the card is calibrated for (+24 qdB). A step is 0.8 to 1.5 dB, measured from the RSSI in the same run, 22 dB in all; the modes agree. Devourer `fix/cfo-track-usb`.
+- **Desk check before** (15 steps, up to 0 qdB): every frame heard in every mode, from the receiver's second turn on.
+- **Gain at the point where half the frames are heard,** against 20 MHz MCS1 in the turns around it. One place, five cycles of 16 s standing still:
+
+  | Mode | Each cycle, dB | Median | 95 % interval |
+  |---|---|---|---|
+  | 10 MHz MCS0 | 4.8, 4.1, 5.4, 5.4, 6.2 | 5.4 | 4.1 to 6.2 |
+  | 5 MHz MCS1 | 1.2, 0.5, 4.3, 5.5, 4.1 | 4.1 | 0.5 to 5.5 |
+  | 20 MHz MCS0 | 2.2, 3.1, −2.0, 2.4, 2.7 | 2.4 | −2.0 to 3.1 |
+
+  10 MHz MCS0 over 20 MHz MCS0 in the same cycle: median 3.0 dB, 1.0 to 7.3. Where 90 % is heard, 10 MHz MCS0 gains 6.0 dB (3.6 to 6.6) over 20 MHz MCS1.
+- **Raw logs:** `bench/logs/2026-12-30-deck-8822ce-120/` (`swp/rg-2.*`, `swp/rg-3.*`, `deck/rg-2`, `deck/rg-3`), with `rngsend.sh`, `rng.sh`, `src-bad/swp.cpp`, `swpfit.py` (`swpfit_check.py`: a true 6 dB comes out as 5.3 to 6.3).
+- **Counterpart:**
+  - One place and five cycles. The signal faded by several dB within a turn, which is what spreads the 5 MHz and the 20 MHz MCS0 rows.
+  - Read off the receiver's own RSSI at the point of half the frames, 10 MHz MCS0 is only about 2 dB better than 20 MHz MCS1 (−93 against −91 dBm, medians). A reading that near the noise contains the noise, and how it scales with the width is not known, so the power steps are taken as the measure; the two do not agree.
+  - One way, no ACK, no return path, no camera.
+- **Verdict:** 10 MHz MCS0 gains what was hoped for at this one place, and 5 MHz MCS1 no more than it. Not enough to build on yet: more places, then the return path.
