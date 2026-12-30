@@ -43,6 +43,7 @@ static std::atomic<uint8_t> g_cam_key{0};   // xored into the camera's key: not 
 static std::atomic<bool> g_camera{false};     // now_link is the camera
 static std::atomic<bool> g_settings{false};  // the camera says a SETTINGS every 100 ms
 static std::atomic<int> g_power{0}, g_power_sets{0}, g_power_skip{0}, g_power_refuse{0};  // after skip writes, refuse: the next so many, as a chip does: 0
+static std::atomic<int> g_tunes{0};
 static std::atomic<bool> g_jump{false};  // the ground announces a jump now
 static std::atomic<bool> g_power_block{false};  // a power write waits
 static std::atomic<bool> g_two{false};  // a ground with an ear: one camera, heard by both adapters
@@ -225,7 +226,7 @@ size_t Adapter::send_batch(const Tx* f, size_t n) {
 }
 void Adapter::set_tx_report_sink(std::function<void(const devourer::TxReport&)>) {}
 void Adapter::set_scan(bool) {}
-bool Adapter::retune(uint8_t, bool, std::string*) { return true; }
+bool Adapter::retune(uint8_t, bool, std::string*) { return g_tunes++, true; }
 void Adapter::occ_reset(uint64_t) {}
 Adapter::Occ Adapter::occ() const { return {}; }
 bool Adapter::rx_sees_all() const { return true; }
@@ -482,6 +483,36 @@ static void camera_run(const char* dir, const std::string& psk) {
   cam.join();
   CHECK(rc == 0);
 
+  {  // --experimental-10mhz on a camera with a saved auto: its cap in the statement, no mode taken, no
+     // jump heard, and the saved mode as it was
+    const std::string cap = std::string(dir) + "/cap";
+    const auto saved = [&] { std::string s; std::getline(std::ifstream(cap), s); return s; };
+    std::ofstream(cap) << "auto\n";
+    const uint16_t p = free_port();
+    std::vector<std::string> b = {"now_link", "--role", "0", "--state", dir, "--psk", psk, "--adapter", "0bda:f72b", "--link-id", "5743", "--txpwr-qdb", "-12",
+                                  "--http-port", std::to_string(p), "--statement-out", "@" + stmt_name, "--experimental-10mhz"};
+    std::vector<char*> bv;
+    for (std::string& s : b) bv.push_back(s.data());
+    stop = false, g_receipts = true;
+    std::thread again([&] { rc = now_link_run(int(bv.size()), bv.data(), stop); });
+    CHECK(wait_for(3000, [&] { return post(p, "/live").find("\"up\":true") != std::string::npos; }));
+    CHECK(g_cfg.narrow && post(p, "/live").find("\"cap\":1500") != std::string::npos);
+    CHECK(post(p, "/mode?kbps=8000").substr(0, 3) == "409");
+    stmts();
+    now_statement s{};
+    uint8_t sb[200];
+    CHECK(wait_for(500, [&] { const ssize_t n = recv(stmt, sb, sizeof sb, MSG_DONTWAIT); return n > 0 && now_statement_decode(sb, size_t(n), &s); }));
+    CHECK(s.capacity_kbps == 1500 && s.mode == kMode10mhz);
+    const int tunes = g_tunes;
+    g_jump = true;
+    ms_sleep(900);
+    CHECK(g_tunes == tunes && saved() == "auto");
+    stop = true;
+    again.join();
+    CHECK(rc == 0 && saved() == "auto");
+    unlink(cap.c_str());
+  }
+
   // D52: auto by the ground's word alone, the health page's port taken: at the limit from the
   // start, down once it is heard well, and at the limit again when the receipts stop.
   const int taken = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -612,7 +643,7 @@ int main(int argc, char**) {
     });
     const Result r = run(dir, {"--adapter", "0bda:b812", "--experimental-10mhz", "--http-port", std::to_string(port)}, 1500);
     app.join();
-    CHECK(r.rc == 0 && g_cfg.narrow && r.has("\"cap\":1250"));
+    CHECK(r.rc == 0 && g_cfg.narrow && r.has("\"cap\":1500"));
     CHECK(got.size() == 3);
     for (const auto& g : got) CHECK(g == "409 not with --experimental-10mhz\n");
   }

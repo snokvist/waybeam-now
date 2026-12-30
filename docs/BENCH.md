@@ -3625,11 +3625,21 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 
 - **Why:** the first run of the 10 MHz trial (ARCHITECTURE §3), before it goes on a camera.
 - **Setup:** `now_link` at `6b204af` on both ends of one PC, near field, −127 qdB, channel 100. RTL8812BU `2-1` as the camera (its defaults: AIFS 25, no backoff), RTL8812CU `7-1` as the ground, ACK timeout 64 µs, STBC. For 31 s the camera end was given 225 datagrams a second of 694 bytes, 15 back to back every 67 ms: the shape of 720p at 15 fps with parity, 1250 kbit/s. A 100-byte control datagram went each way ten times a second. One run.
-- **Video:** 6975 sent, 6975 delivered, in order. Handover to delivery 17 ms median, 33 ms at the 99th percentile, 57 ms the longest. RSSI −48 and −55 dBm.
+- **Video:** 6975 sent, 6975 delivered, in order. Script to script 17 ms median, 33 ms at the 99th percentile, 57 ms the longest. RSSI −48 and −55 dBm.
 - **Airings:** 1.007 a frame from the camera end (6819 reports, none expired, none given up), 1.165 from the ground (310 reports). The ground's channel-busy reading was 44 % while video ran.
-- **Raw logs:** `bench/logs/2026-12-30-experimental-10mhz/` (`n1-*`), with `near.sh`.
+- **1500 and 1750 kbit/s:** the same run with 833 and 972 bytes, one each; the trial's cap was still 1250, which only venc would have felt. All 6975 delivered both times.
+
+  | | 1250 | 1500 | 1750 |
+  |---|---|---|---|
+  | Video, median / 99th percentile / longest | 17 / 33 / 57 ms | 20 / 37 / 63 ms | 23 / 43 / 45 ms |
+  | Channel busy at the ground | 44 % | 52 % | 60 % |
+  | Airings, camera end / ground | 1.007 / 1.165 | 1.003 / 1.035 | 1.001 / 1.013 |
+  | Longest receipt gap | 58 ms | 66 ms | 75 ms |
+  | Control from the ground, median, 99th percentile, longest | 1.2, 34 and 35 ms | 37.5, 38 and 42 ms | 42.7, 43 and 44 ms |
+- **Raw logs:** `bench/logs/2026-12-30-experimental-10mhz/` (`n1-*`, `n2-1500-*`, `n3-1750-*`), with `near.sh`.
 - **Counterpart:**
   - One of the ground's 310 control datagrams was lost after its seven retries, and the ground sent about one in nine again (36 of 310). Its verdict read `degraded` for that second, the camera's for one other (receipts lost).
   - The ground's receipts wait behind a video burst: ten a second came late, with gaps of up to 58 ms instead of 25. The camera end missed 15 of about 1700.
+  - A control datagram from the ground can wait out a whole video burst, as the camera's shorter AIFS gives it the air first: up to 42 ms at 1500. RC would too. The medians in that row say little: ten datagrams a second against 15 bursts meet the bursts at the same two points for a whole run.
   - Constant datagrams from a script, not venc's. No RC, no tunnel, no camera chip, no weak signal, both ends on one PC.
-- **Verdict:** the trial carries its 1250 kbit/s near field with air to spare. Next the CV610's RTL8733BU, which has never run this link at 10 MHz.
+- **Verdict:** the trial carries 1250 to 1750 kbit/s near field. What a higher cap costs with a weak signal is not known. The operator chose 1500 for the trial. Next the CV610's RTL8733BU, which has never run this link at 10 MHz.

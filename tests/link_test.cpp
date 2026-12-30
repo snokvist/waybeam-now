@@ -780,8 +780,8 @@ int main() {
     }
     CHECK(up_video > 300 && blind_video > 150 && rc > 500 && ctl > 300);
     CHECK(!cam.set_mode(0) && cam.mode() == kMode10mhz && gnd.peer_mode() == kMode10mhz);
-    CHECK(cam.cap_kbps() == 1250 && cam.statement(3000).capacity_kbps == 1250 && cam.statement(3000).mode == kMode10mhz);
-    CHECK(gnd.peer_cap_kbps(3000) == 1250 && cam.floor_mcs() == 0 && gnd.floor_mcs() == 0 && cam.video_mcs() == 0);
+    CHECK(cam.cap_kbps() == 1500 && cam.statement(3000).capacity_kbps == 1500 && cam.statement(3000).mode == kMode10mhz);
+    CHECK(gnd.peer_cap_kbps(3000) == 1500 && cam.floor_mcs() == 0 && gnd.floor_mcs() == 0 && cam.video_mcs() == 0);
   }
   return check_done("link");
 }

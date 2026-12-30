@@ -203,7 +203,7 @@ void usage() {
                "                       an airing). It gains air only on both ends. Not on the RTL8812AU or\n"
                "                       RTL8812BU\n"
                "  --experimental-10mhz a trial, not a mode: a 10 MHz channel with everything at MCS0 and a cap\n"
-               "                       of 1250 kbit/s, for range. On both ends or they never hear each other.\n"
+               "                       of 1500 kbit/s, for range. On both ends or they never hear each other.\n"
                "                       No scan, jump or mode meanwhile; set venc's size and frame rate by\n"
                "                       hand (made for 720p at 15 fps)\n"
                "  --no-stbc            no STBC (D26), for a board whose second TX chain sends badly\n"
@@ -1631,7 +1631,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
           // D32: a JUMP from the ground, authentic (the tag verified); the camera arms.
           // A deadline further out than the ground's countdown is not one it sends.
           if (const auto c = decode_jump(v.payload, v.payload_len);
-              c && o.role == 0 && valid_channel(c->ch) && c->ms_left <= SyncedJump::kAnnounceUs / 1000 &&
+              c && o.role == 0 && !o.narrow && valid_channel(c->ch) && c->ms_left <= SyncedJump::kAnnounceUs / 1000 &&
               jump.heard(c->ch, c->ms_left, fr.t_us))
             armed = c->ch;
           // D39: a MODE from the ground (camera): from the next frame on. Its repeats change nothing.

@@ -22,7 +22,7 @@
 //   (venc_fps_held), set live and put back the same way.
 // - The experimental 10 MHz option (cap NOW_CAP_10MHZ_KBPS, ARCHITECTURE §3): FEC as in the range
 //   mode, the datagram for 12 video packets a frame at kVenc10mhzFps. The frame rate and the
-//   picture size are the operator's to set; nothing is held or put back.
+//   picture size are the operator's, set once it runs: what a mode before it held goes back first.
 // - Auto (D46), from a version 2 statement's mode: the bitrate is the rung's
 //   cap and the datagram venc_frame_payload's, as in the range mode; FEC is
 //   always on and the 50 fps hold (a sensor-mode pin, or a live video0.fps

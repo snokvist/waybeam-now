@@ -122,6 +122,12 @@ r=$(post 'action=txpwr&qdb=auto')
 check "auto: told and saved, under a limit too" 'okis "$r" True && grep -qx "TXPWR_QDB=\"auto\"" "$N" && [ "$(get | js "d[\"txpwr_qdb\"]")" = auto ]'
 rm "$R/wget.out"
 r=$(post 'action=txpwr&qdb=-44')
+echo '{"up":true,"cap":1500}' > "$R/wget.out"
+echo auto > "$C"
+: > "$R/wget.log"
+r=$(post 'action=linkmode&kbps=8000')
+check "link mode during a 10 MHz trial: refused, the saved one kept" 'okis "$r" False && [ "$(cat "$C")" = auto ] && ! grep -q "/mode" "$R/wget.log"'
+rm "$R/wget.out"
 touch "$R/wget.old"  # it knows no limit and no auto
 r=$(post 'action=txpwr&qdb=auto')
 check "an older now_link: auto refused, not saved" 'okis "$r" False && grep -qx "TXPWR_QDB=\"-44\"" "$N"'

@@ -273,6 +273,8 @@ txmax)
 linkmode)
 	k=$(field kbps)
 	kbps_ok "$k" || reply false "kbps: 8000, 12000, 4000, auto or auto60"
+	# --experimental-10mhz takes no mode: a mode saved now, and the link's restart, would end the trial.
+	[ "$(local_get http://127.0.0.1:8093/live | num cap)" != 1500 ] || reply false "a 10 MHz trial runs: no link mode until it ends"
 	if ! (mkdir -p "$ETC/state" && echo "$k" > "$ETC/state/cap.new" && mv "$ETC/state/cap.new" "$ETC/state/cap" && sync); then
 		reply false "could not write the mode"
 	fi
