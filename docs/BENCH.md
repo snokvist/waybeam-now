@@ -3510,7 +3510,7 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 ### 2026-12-30 the Deck's bad starts: a bad RX DC calibration; repeating it at low gain ends them (RTL8822CE, RTL8812CU)
 
 - **Why:** the separate fault of the #120 entries: in about 1 start in 20 the RTL8822CE triggers falsely 500 to 2 000 times a second and the camera misses a fifth to two fifths of the receipts, until `now_link` is started again.
-- **Setup:** a program that only brings the card up, listens for 0.6 s and stops, again and again (`badstart`), on upstream devourer `001e0f7` with diagnostic changes. Channel 60, the CV610 (.142) sending near by at −127 qdB. Bad: over 400 false OFDM triggers a second. The arms of one run in random order.
+- **Setup:** a program that only brings the card up, listens for 0.6 s (1 s in the first run, which had one arm) and stops, again and again (`badstart`), on upstream devourer `001e0f7` with diagnostic changes. Channel 60, the CV610 (.142) sending near by at −127 qdB. Bad: over 400 false OFDM triggers a second. The arms of one run in random order; `bs-5`, `bs-6` and `cu-2` had one arm only.
 
   | Bring-up, RTL8822CE | Bad starts |
   |---|---|
@@ -3524,9 +3524,9 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   | the fix, first draft | 1 of 380: over the limit in one reading, normal a second later |
   | the fix, final code | 0 of 380 |
 
-- **The RTL8812CU has it too** (USB, on the PC): 3 of 45 as it is, 0 of 45 with the calibration last, 15 of 45 with the vendor's high-gain form; the final code 0 of 83, in a run of its own.
-- **In a bad start** one receive path is affected, A or B. On the Deck the calibration at low gain ended it live in 24 of 24, nothing done in 0 of 56, the synthesizer's, IQ and DAC calibrations, a baseband reset and a retune in none. `0x1710`, the odd register of the #120 entry, counts frames with checksum errors: a symptom.
-- **Under `now_link`,** made and ended on purpose in a running link, 4 of 4 starts of 20 s: with the fault 131 of 677 receipts missed (19.4 %) and 1 714 frames sent again, before and after it 16 of 2 669 (0.6 %) and 54. Cut by the driver's clock instead: 18.3 and 0.6 %.
+- **The RTL8812CU has it too** (USB, on the PC): 3 of 45 as it is (milder: 545 to 565 a second), 0 of 45 with the calibration last, 15 of 45 with the vendor's high-gain form; the final code 0 of 83, in a run of its own.
+- **In a bad start** one receive path is affected, A or B. On the Deck the calibration at low gain ended it live in 24 of 24, nothing done in 0 of 56, the high-gain form in 13 of 27, two more left with a receiver that heard nothing; the synthesizer's, IQ and DAC calibrations, a baseband reset and a retune in none. `0x1710`, the odd register of the #120 entry, counts frames with checksum errors: a symptom.
+- **Under `now_link`,** made and ended on purpose in a running link, 4 of 4 starts of 20 s: with the fault 131 of 677 receipts missed (19.4 %) and 1 714 frames sent again, before and after it 16 of 2 669 (0.6 %) and 54 (whole seconds only; the second at each edge is left out, 16.3 % with them). Cut by the driver's clock instead: 18.3 and 0.6 %.
 - **Ordinary builds, with the final code and without, in turn, 8 starts each:** the camera's `tx.lost` 0 of 94 478 and 1 of 96 205. No start was bad, so this shows no harm, not the cure.
 - **No harm found,** the fix against the same build without it, RTL8822CE and RTL8812CU:
 
@@ -3539,13 +3539,15 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   | RTL8812CU receiving at 5 MHz, 21 starts each | 46 % on average, 0 to 100 | 59 %, 1.5 to 100 |
 
   - The first round at the edge was uneven (the Deck 9 % less with the fix, the RTL8812CU 15 % more, p 0.05 to 0.31), so a longer second one was made; the table has both.
-  - On channel 36 the RTL8812CU first heard fewer of the Deck's frames with the fix in 5 of 6 modes (499 against 590 of 600 at worst), the fix always second. On the quiet channel, in random order, that was gone.
+  - On channels 36 and 6 the RTL8812CU first heard fewer of the Deck's frames with the fix in 5 of 6 modes (499 against 590 of 600 at worst, 483 against 563 on channel 6), the fix always second. In random order that was gone: channel 100 at 10 to 80 MHz (table), and channel 6, 10 starts per arm and end: no difference by the receiving end's arm (RTL8812CU 582 missing of 11 000 without, 500 with, p 0.14; RTL8822CE 267 and 284). By the sending end's arm the RTL8812CU missed 484 of the Deck's without and 598 with it (p 0.03, one of four comparisons), the Deck 278 and 273.
+  - An earlier, shorter 5 MHz run went the other way: the RTL8812CU heard 70 % without the fix (5 slots) and 40 % with it (8 slots, two of them nothing), p about 0.06. With the RTL8812CU's crystal setting moved to 52, 15 starts each: 100 % in all 30. The spread is the crystal offset between the two cards, not this calibration.
   - 5 MHz is poor without the fix too, and 3 of 16 starts of the RTL8822CE there waited 12 s in the IQ calibration, two of them without it. This link does not use 5 MHz.
-- **The fix:** OpenIPC/devourer #693, open. `third_party/devourer` does not have it yet: the Deck and an RTL8812CU keep their bad starts until the next bump.
-- **Raw logs:** `bench/logs/2026-12-30-deck-8822ce-120/` (`bad.sh`, `arms-sum.py`, `run-arms.sh`, `indphase.py`, `pair.sh`, `pair2.sh`, `pair2n.sh`, `pair2.py`, `five.sh`, `weak.py`; `deck/bs-1` to `bs-6`, `cu-1`, `cu-2`, `md-1`, `txonly-*`, `q-*`, `n5-1`, `wk-*`, `wk2-*`; `ind.txt`, `ab.txt`, `ab2.txt`; sources and patches in `src-bad/`).
+- **The fix:** OpenIPC/devourer #693. After review its error path changed a little, not what a start without errors does; that version ran in `n5-2` and `q-3`, not in the counts of bad starts. `third_party/devourer` does not have it yet: the Deck and an RTL8812CU keep their bad starts until the next bump.
+- **Raw logs:** `bench/logs/2026-12-30-deck-8822ce-120/` (`bad.sh`, `arms-sum.py`, `run-arms.sh`, `indphase.py`, `pair.sh`, `pair2.sh`, `pair2n.sh`, `pair2g.sh`, `pair2.py`, `five.sh`, `fivecap.sh`, `weak.py`; `deck/bs-1` to `bs-6`, `cu-1`, `cu-2`, `md-1`, `txonly-*`, `q-*`, `n5-1`, `n5-2`, `wk-*`, `wk2-*`; `ind.txt`, `ab.txt`, `ab2.txt`; sources and patches in `src-bad/`).
 - **Counterpart:**
   - Why the calibration inside the radio tables sometimes goes wrong is not known. That what is on the air spoils it at high gain fits all runs, but none was made with the air silent.
   - 0 of 45 against 3 of 45 is no proof on the RTL8812CU (p = 0.24); with the 83 others it is 0 of 128, across runs.
   - A bad start that came by itself was not cured under `now_link`, only the one made on purpose.
+  - The rate belongs to the strong sender near by: on channel 36, without the camera's stream, the Deck had 0 bad of 116 starts without the fix (`wk`, `wk2`; p = 0.008 against 24 of 487), the RTL8812CU 1 of 49.
   - One card of each kind, near field but for the weak networks above. The channel changes do not repeat the calibration; whether it holds over one was not measured.
 - **Verdict:** the cause of a bad start is the RX DC calibration, and one more at low gain ends it on both cards.
