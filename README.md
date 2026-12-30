@@ -67,6 +67,8 @@ there is no ready image to download yet. Flashing can go wrong: make a backup fi
   power your country allows. The camera's settings page can limit its power.
 - **The camera transmits as soon as it has power,** and does not make room for others: use a channel nobody else is on, never two cameras on one, and switch
   off the cameras you do not fly. One close by disturbs yours on another channel too.
+- **A new camera sends at about 6 % of its adapter's power,** a level for the bench, so its range is short. Raise it on the camera's settings page, under **TX power**, before
+  you fly. It cannot be raised from the ground once the link is lost.
 - **Do not change the mode in flight.** On an SSC338Q, going from Auto 60 back to Auto 50 once froze the picture until the camera was restarted.
 - **Change the key.** Every camera package starts with the same key, and it is published here. Anyone who has it can change your camera's settings, and send sticks to your
   flight controller if you use that. Connect the camera by network cable, open `http://` and its IP address, and set a long passphrase of your own under **Link key**. Not
@@ -94,7 +96,7 @@ For a camera it is a cross build: [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md#2-
 On the ground, with the video as RTP to a viewer on UDP port 5600:
 
 ```bash
-sudo build/now_link --adapter 0bda:b812 --role 1 --http-local --video-out udp://127.0.0.1:5600
+sudo build/now_link --adapter 0bda:b812 --role ground --http-local --video-out udp://127.0.0.1:5600
 ```
 
 Put your adapter's id from `lsusb` in place of `0bda:b812`. **It transmits as soon as it starts.** Open `http://localhost:8093/`, scan, and pick your camera: now_link saves it

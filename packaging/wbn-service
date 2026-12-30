@@ -19,11 +19,12 @@
 #   while the other program runs on the same UART: one UART carries CRSF RC
 #   or MSP DisplayPort, never both. At boot S97 comes first, so the OSD is
 #   the one refused.
-# - Restarts the program 2 s after it exits, but never after a death by
+# - Restarts the program 2 s after it exits, but never after exit 2 (a usage
+#   error: a bad ARGS would only repeat), and wbn_osd never after a death by
 #   signal (an overlay owner that crashed leaves the SigmaStar MMU faulting,
-#   a burst of read faults, and a respawn would crash the same way again;
-#   wbn_set, which owns nothing, is started again) nor
-#   after exit 2 (a usage error: a bad ARGS would only repeat).
+#   a burst of read faults, and a respawn would crash the same way again). The
+#   others own no overlay: without wbn_rc there is no RC, and without wbn_venc
+#   venc keeps a bitrate the link may no longer carry.
 # - Refuses while the program already runs outside its service (a bench run).
 # - Stop sends SIGTERM and waits up to 10 s for the program and its respawn
 #   loop (an overlay build takes ~4 s); it never escalates, since SIGKILL
@@ -145,7 +146,7 @@ start() {
 			"$DAEMON" "$@" $ARGS $LOCAL > /dev/null 2>> "$LOG"
 			rc=$?
 			echo "$(date) $NAME exited $rc" >> "$LOG"
-			if { [ $rc -gt 128 ] && [ "$NAME" != wbn_set ]; } || [ $rc -eq 2 ]; then
+			if { [ $rc -gt 128 ] && [ "$NAME" = wbn_osd ]; } || [ $rc -eq 2 ]; then
 				echo "$(date) $NAME: not restarting (signal death or usage error)" >> "$LOG"
 				rm -f "$LOOPPID"
 				break

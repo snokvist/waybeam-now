@@ -46,10 +46,21 @@ adapter() { sed -n 's/^ADAPTER=//p' "$R/etc/waybeam-now/now_link.conf"; }
 camera one 1d6b:0002 0bda:f72b
 install_on
 check "one radio (and a hub): ADAPTER filled" "$(adapter)" '"0bda:f72b"'
+check "a new camera: its low power is said" "$(grep -c '^TX power: -12 dB from .*low: short range' "$R.log")" 1
+check "a new camera: its key is the published one" "$(grep -c '^Link key: THE PUBLISHED ONE' "$R.log")" 1
 check "the font installed" "$(same "$R/usr/share/osd/font_btfl_hd.png")" same
 echo mine > "$R/usr/share/osd/font_btfl_hd.png"
+echo 00112233445566778899aabbccddeeff > "$R/etc/waybeam-now/psk"
+sed -i 's/^TXPWR_QDB=.*/TXPWR_QDB="auto"/; s/^TXPWR_MAX_QDB=.*/TXPWR_MAX_QDB="-8"/' "$R/etc/waybeam-now/now_link.conf"
+for q in -08 - --48 "-48 dB" "" 0; do  # a hand's: never the end of the install
+	sed -i "s/^TXPWR_QDB=.*/TXPWR_QDB=\"$q\"/" "$R/etc/waybeam-now/now_link.conf"
+	install_on
+	check "TXPWR_QDB=\"$q\": the install ends as it should" "$(grep -c '^TX power: ' "$R.log") $(tail -n 1 "$R.log" | cut -c1-8)" "1 Both are"
+done
+sed -i 's/^TXPWR_QDB=.*/TXPWR_QDB="auto"/' "$R/etc/waybeam-now/now_link.conf"
 usb 0bda:a81a
 install_on
+check "its own key and automatic power" "$(grep -c -e '^Link key: your own' -e '^TX power: automatic, limit -8 quarter dB' "$R.log")" 2
 check "a set ADAPTER is never touched" "$(adapter)" '"0bda:f72b"'
 check "an operator's font is never replaced" "$(cat "$R/usr/share/osd/font_btfl_hd.png")" mine
 

@@ -72,6 +72,22 @@ expect "wbn_venc, FEC=auto: --fec-auto, then ARGS" 1 "wbn_venc --fec-auto --fec-
 # wbn_set (D51): in every mode, with no conf of its own.
 SVC=S97wbn-set
 expect "wbn_set: started, no option, no conf" 1 "wbn_set |"
+# A death by signal: wbn_osd stays down (its overlay), the others are started again. The scripts' 2 s wait is cut.
+printf 'MODE="wbnow"\nUART=""\n' > "$T/etc/wbn_mode.conf"
+sed -i 's|^ARGS=.*|ARGS=""|' "$T/etc/wbn_venc.conf"
+mkdir "$T/fast"  # the script takes its program from its own name
+for s in S97wbn-rc S98wbn-osd S97wbn-venc S97wbn-set; do
+	n=$(echo "$s" | sed 's/^S9.wbn-/wbn_/')
+	sed 's/sleep 2$/sleep 0.1/' "$T/$s" > "$T/fast/$s"
+	printf '#!/bin/sh\necho x >> %s/runs-%s\n[ "$(wc -l < %s/runs-%s)" -lt 3 ] || exit 2\nkill -KILL $$\n' "$T" "$n" "$T" "$n" > "$T/bin/$n"
+	rm -f "$T"/tmp/*
+	sh "$T/fast/$s" start > /dev/null
+	want=3; [ "$n" = wbn_osd ] && want=1
+	i=0
+	while [ $i -lt 150 ] && ! grep -q "not restarting" "$T/tmp/$n.log" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
+	got=$(wc -l < "$T/runs-$n")
+	if [ "$got" -eq $want ]; then echo "ok   $n killed by a signal: $want run(s)"; else echo "FAIL $n killed by a signal: $got runs, want $want"; fail=1; fi
+done
 # S96waybeam-now: a restart after an exit comes up on the power saved meanwhile, not the one at the start.
 sed -e "s|/tmp/|$T/tmp/|g; s|^CONF=.*|CONF=$T/etc/now_link.conf|; s|^DAEMON=.*|DAEMON=$T/bin/now_link|" -e 's|pidof now_link|false|; s|killall now_link|true|; s|modprobe tun|true|' "$PKG/S96waybeam-now" > "$T/S96"
 printf 'ADAPTER="0bda:f72b"\nROLE=0\nTXPWR_QDB="-48"\nARGS="--tun"\n' > "$T/etc/now_link.conf"

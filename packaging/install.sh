@@ -121,6 +121,31 @@ if [ "$first" = 1 ] && grep -qx 'ADAPTER=""' "$CONF" 2>/dev/null; then
 	esac
 fi
 
+# What a new camera's owner has to know, said where they look: it starts at the
+# bench's low power, and with a key that anyone can read in this repo.
+# (The conf is read as S96waybeam-now reads it.)
+q=$(TXPWR_QDB=; . "$CONF"; echo "$TXPWR_QDB")
+case $q in
+	auto) m=$(TXPWR_MAX_QDB=; . "$CONF"; echo "$TXPWR_MAX_QDB"); echo "TX power: automatic, limit ${m:-none}${m:+ quarter dB}" ;;
+	*)
+		# Only a plain number is counted with: a failed $(( )) ends the shell, with the services stopped.
+		if echo "${q:-0}" | grep -qxE '0|-?[1-9][0-9]{0,3}'; then
+			low=
+			[ "${q:-0}" -le -24 ] && low=" (low: short range until you raise it)"
+			echo "TX power: $((${q:-0} / 4)) dB from the radio's default$low"
+		else
+			echo "TX power: check TXPWR_QDB=\"$q\" in now_link.conf"
+		fi
+		;;
+esac
+psk=/etc/waybeam-now/psk
+if sha_ok "$(files | awk -v p=$psk '$3 == p { print $1 }')" "$ROOT$psk"; then
+	echo "Link key: THE PUBLISHED ONE. Anyone who has it can change this camera's settings: set your own"
+else
+	echo "Link key: your own"
+fi
+echo "Both are on the camera's settings page: http:// and its IP address"
+
 [ -n "$ROOT" ] && exit 0
 # Each service refuses to start while its config is unset (now_link: no
 # ADAPTER, when the step above found no single radio; wbn_rc, wbn_osd:
