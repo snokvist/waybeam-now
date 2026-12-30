@@ -3400,3 +3400,28 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - The installer had no room for two copies of `now_link` on this camera and replaced it in place: power lost in those seconds leaves the camera without it.
   - Not run: a radio that stops taking frames, a forged frame, an SSC338Q or a Maruko.
 - **Verdict:** nothing speaks against `ca2de13` as the CV610's build, in one short near-field run of each kind. The ground's start drain is worth a fix of its own.
+
+### 2026-12-30 issue #120 again: the Deck's RTL8822CE still loses 0.13 % (CV610 .142 RTL8733BU → RTL8822CE, control RTL8812BU)
+
+- **Why:** the operator doubted that #120 still holds. The vendored devourer went from `92cab87` to `bb6fb56` since, with changes to this chip's coex and TX power.
+- **Setup:** the CV610 (`ca2de13`, auto, live video), channel 60, both ends at −127 qdB, near field. The Deck's own card under devourer's runner, view-only, with `main` `ca2de13` ("new") and with the build of 2026-12-24 ("old"). Control: an RTL8812BU on the bench PC. Lost is the camera's `tx.lost` over the frames it asked an ACK report for, link up, first and last second or so left out.
+
+  | Ground | Runs | Video frames lost | Receipts missed |
+  |---|---|---|---|
+  | RTL8822CE, new | 45 s, 1 | 52 of 33 922, 0.15 % | 1.4 % |
+  | RTL8822CE, new, a bad start | 45 s, 1 | 127 of 33 613, 0.38 % | 34 % |
+  | RTL8822CE, new, Bluetooth off | 45 s, 2 | 81 of 68 226, 0.12 % | 0.8, 0.9 % |
+  | RTL8822CE, old | 45 s, 2 | 88 of 68 946, 0.13 % | 1.3, 1.1 % |
+  | RTL8812BU on the PC | 45 s, 2 | 8 of 66 536, 0.01 % | 0.6, 1.8 % |
+  | RTL8822CE, new | 14 s, 8 starts | 99 of 68 316, 0.14 % | 1.0 % |
+  | RTL8822CE, old | 14 s, 8 starts | 85 of 69 883, 0.12 % | 3.4 %, one bad start in it |
+
+- **Not the cause:** Bluetooth powered on or off; the driver's change. The losses do not follow the driver's 2 s tick (folded at 2 s, all six 45 s runs as by chance; the camera's counters move once a second, so a finer pattern is not excluded).
+- **It depends on the start:** the eight new starts lost 9 to 15 frames each, the old ones 2, 13, 14, 30, 0, 7, 5 and 14. 0 of 8883 where about 11 are due is not chance. What differs between starts is open; the calibration at bring-up is one candidate, not tested.
+- **A bad start, new here:** in 2 of 23 starts, one on each build, the camera missed 34 and 22 % of the receipts from the first second to the last, at the same −51 dBm as in the good ones; the video loss was 2 to 3 times the usual and the rate stayed at rung 1 in the long one. A new start cleared it.
+- **Raw logs:** `bench/logs/2026-12-30-deck-8822ce-120/` (`go.sh`, `on-deck.sh`, `sum.py`, `phase.py`, `series.txt`, `starts.txt`).
+- **Counterpart:**
+  - The control stood in another place and heard the camera at −51 dBm, the Deck at −62. December's control was on the Deck itself and showed the same gap.
+  - One Deck, one card, near field. Bluetooth had nothing connected.
+  - The rate moved between rungs, so runs are not equal in frame sizes. The link was never down, and the FEC rebuilt most of what was lost.
+- **Verdict:** #120 stands. The bad start weighs more than the 0.13 %: it holds the video at the lowest rate until `now_link` is started again.
