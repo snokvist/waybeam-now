@@ -3304,3 +3304,27 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Raw logs:** `bench/logs/2026-12-28-devourer-bb6fb56/`.
 - **Counterpart:** one run each. The counts are the ends' own from the last full report (35 s) and the totals of ping and the receiver, not recounted from the per-second lines. The camera heard the MT7921 at -65 dBm and the RTL8812BU at -53, and retried 4 and 55 frames. Not repeated on the MT7921: scan, jump, a camera that dies, frames over 1300 B, a full channel, more than 40 s (2026-12-27, with devourer's branch before its review). Not run with this tree: the MT7922, the RTL8812CU and RTL8822CE (whose STBC frames are 1 to 12 dB louder now, `third_party/README.md`), the RTL8733BU, the RTL8812EU, the RTL8812AU, the MT7612U, a real camera (the camera's build was not run).
 - **Verdict:** nothing speaks against the move on the two chips run.
+
+### 2026-12-30 one forged frame, a jump and a camera restart (`now_link`, RTL8812CU ↔ RTL8812BU, near field)
+
+- **Why:** WIRE §7.8 and the changed TX locking (#129), so far only simulated.
+- **Setup:** both adapters on the bench PC, channel 36, −127 qdB, heard at −50 and −56 dBm, 800 datagrams of 1300 B a second. The camera is a bench build that sends one copy of its last video frame, and later one of its last receipt, with the counter 2³⁰ higher. "Control" is the ground from `main` (`bc0ea76`).
+
+  | Run | Ground | Datagrams | Forged video / receipt at | The ground's link after them |
+  |---|---|---|---|---|
+  | `b-main`, control | RTL8812BU | **11 055 of 20 000** | 14 s / 22 s | no video from 14 s on; down about 2 s after the forged receipt, until the camera stopped |
+  | `a-pr` | RTL8812BU | 19 968 of 20 000 | 14 s / 22 s | up |
+  | `c-pr-swap` | RTL8812CU | 19 969 of 20 000 | 14 s / 22 s | up |
+  | `e-final` | RTL8812BU | 16 768 of 16 800 | 12 s / 18 s | up |
+
+  In the control the camera's chip got its ACKs all along: 20 000 sent, 0 lost, while the ground dropped 8988 as duplicates.
+- **Jump and restart** (`d-jump`): 36 → 44 → 36 by `/jump`, video running, both ends committed both times; the camera killed and started again. 25 600 of 25 600.
+- **Saturated, MCS4, 12 s each** (`now_bench`), goodput received on `main` / with the change: RTL8812CU → RTL8812BU 20.5 / 20.4 Mbit/s, back 20.0 / 20.2.
+- **Raw logs:** `bench/logs/2026-12-30-pr129/` (`run.sh`, `jump.sh`; `forge-radio.cpp` is the forging camera's `src/radio.cpp`). The table's datagrams are the receiver's own count of unique ones.
+- **Counterpart:**
+  - One run of each, one place, no ear, no real camera, no range. `a-pr` and `c-pr-swap` ran before the last review fixes, the rest with them.
+  - Each forged video frame cost 31 or 32 datagrams, and it is delivered itself. A steady attacker still stops the video (ARCHITECTURE §9).
+  - `a-pr` had a latency of 33 ms at the 99th percentile, `e-final` 3.9 and the control 4.0; the PC was compiling for other work during `a-pr`. The likely cause, not proven.
+  - The saturated sender lost 16 to 18 % on both builds: its queue is full, so frames wait out the chip's 68 ms lifetime.
+  - Not run: a jump with a lossy uplink (what the jump fix is for) and a radio that stops taking frames.
+- **Verdict:** the resync works on air at one ground adapter, and nothing speaks against the locking change.

@@ -162,5 +162,21 @@ int main() {
     for (uint32_t k = 1; k <= 500; k++) in(0, 40 + k * 2000);  // climbing: never far from the last forged one
     CHECK(hc.highest(r) <= r.highest() + HeardCount::kAheadMax);
   }
+  // No video for long, control for another ground all the while: none of it is lost when video returns.
+  {
+    Receiver r(0x5742, 1);
+    HeardCount hc;
+    auto in = [&](uint8_t flags, uint32_t counter) {
+      LinkHeader lh;
+      lh.flags = flags, lh.epoch = 11, lh.counter = counter;
+      const uint8_t body[20] = {};
+      const auto f = build_mpdu(node_addr(0x5742, 1), node_addr(0x5742, 0), link_addr(0x5742), lh, body, sizeof body);
+      hc.on_frame(r.on_frame(f.data(), f.size()), f.data(), f.size(), r);
+    };
+    in(kFlagVideo, 1);
+    for (uint32_t c = 2; c <= 10000; c++) in(0, c);
+    in(kFlagVideo, 10001);
+    CHECK(hc.highest(r) == 10001 && hc.unique(r) == 10001);
+  }
   return check_done("ground_report");
 }

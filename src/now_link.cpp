@@ -230,6 +230,7 @@ bool num(const char* v, long lo, long hi, long* out) {
 // False: what is wrong is on stderr, with the option's name.
 bool parse(int argc, char** argv, Opts* o) {
   bool role = false;
+  const char* bad_power = nullptr;
   for (int i = 1; i < argc; i++) {
     const std::string a = argv[i];
     bool no_value = false;
@@ -261,8 +262,9 @@ bool parse(int argc, char** argv, Opts* o) {
     }
     else if (a == "--txpwr-qdb" && (v = val())) {
       o->txpwr_auto = !std::strcmp(v, "auto");
+      bad_power = nullptr;
       if (!o->txpwr_auto) {
-        if (*v && !num(v, -1000, 1000, &n)) return bad("a number of quarter dB, or auto");  // the chip clamps it
+        if (*v && !num(v, -1000, 1000, &n)) bad_power = v;  // (the chip clamps it) what then: the role says, below
         o->txpwr_qdb = int(n);  // an empty one, a conf's TXPWR_QDB="", is 0: a camera must start
       }
     }
@@ -334,6 +336,11 @@ bool parse(int argc, char** argv, Opts* o) {
   if (!role) {  // never a default: a ground started as a camera draws a link id and keeps it (D30)
     std::fprintf(stderr, "now_link: --role is missing: camera (0) or ground (1)\n");
     return false;
+  }
+  if (bad_power) {
+    std::fprintf(stderr, "now_link: --txpwr-qdb \"%s\": need a number of quarter dB, or auto%s\n", bad_power, o->role == 0 ? "; -48 it is" : "");
+    if (o->role == 1) return false;
+    o->txpwr_qdb = -48;  // a camera must start, on a conf's "-48dB" too: low, as S96waybeam-now's default
   }
   if (o->adapter.empty()) {
     std::fprintf(stderr, "now_link: --adapter is missing: VID:PID[@BUS-PORT], see lsusb\n");

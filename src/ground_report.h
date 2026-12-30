@@ -92,12 +92,14 @@ class LiveRates {
 class HeardCount {
  public:
   static constexpr uint32_t kAheadMax = 2000;  // about 2 s of frames
+  static constexpr uint32_t kStep = 64;        // from the last one: control alone, for long, takes it past kAheadMax
   void on_frame(const Verdict& v, const uint8_t* mpdu, size_t len, const Receiver& r) {
     if (v.peer_restarted) top_ = 0, extra_ = 0;
     if (v.resynced) top_ = 0;  // it may stand on the forged counter the receiver just left
     if (v.drop != Drop::BadTag && v.drop != Drop::NoKey) return;
     const auto f = view_mpdu(mpdu, len);
-    if (!f || (f->hdr.flags & kFlagRc) || f->hdr.counter <= highest(r) || f->hdr.counter - r.highest() > kAheadMax) return;  // RC counts apart; a resend; forged
+    if (!f || (f->hdr.flags & kFlagRc) || f->hdr.counter <= highest(r) ||
+        (f->hdr.counter - r.highest() > kAheadMax && f->hdr.counter - highest(r) > kStep)) return;  // RC counts apart; a resend; forged
     top_ = f->hdr.counter;
     extra_++;
   }

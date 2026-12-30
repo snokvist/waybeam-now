@@ -340,19 +340,22 @@ For each received frame, in order:
    - A frame follows when its counter is 1 to 64 above the one before it from
      the same adapter; one equal to it is a resend and changes nothing; any
      other starts a new run at itself.
-   - DATA (RC aside), at step 6: when 32 frames in a row have followed, each
-     at least 64 below `highest`, set `highest` to one less than
-     the last one's counter, lower `unique` to at most `highest` and `retried`
-     to at most `unique`, and treat that last frame as new.
-   - RECEIPT, at step 7: the same with 8 in a row, each at least 32 below the
-     last sequence accepted; take the last one.
+   - DATA (RC aside), at step 6: when the last 32 frames of a run, its first
+     one counted, were each at least 64 below `highest` as they came, set
+     `highest` to one less than the last one's counter, lower `unique` to
+     at most `highest` and `retried` to at most `unique`, and treat that last
+     frame as new.
+   - RECEIPT, at step 7: the same with the last 8 of a run, each at least 32
+     below the last sequence accepted; take the last one.
    - Nearer than that, the peer catches up by itself.
    - With an ear, each adapter has its own run and either can end the wait,
-     but not while the other one follows (8 frames, or 2 receipts, in a row)
+     but not while the other one's run (8 frames, or 2 receipts, or longer) is
      within 64 (32) of the top and has been heard within this one's last 1024
      frames (64 receipts): then the top is real and this adapter lags.
-   - The peer sees `highest` go down in one receipt and rejects that one
-     (section 8). Control and RC have their own counters, which only a
+   - A peer that sees a `highest` it has not reached rejects every receipt
+     until the resync, and the first one after it is its new baseline
+     (section 8). One it had reached: it rejects the one receipt in which
+     `highest` goes down. Control and RC have their own counters, which only a
      verified frame moves, and need no such step.
 
 Every 25 ms (the receipt interval) the receiver sends one RECEIPT with its

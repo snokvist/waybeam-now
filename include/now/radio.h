@@ -274,8 +274,9 @@ class SendFails {
     n_++;
   }
   bool dead(uint64_t now) const {
+    // Against on_send's order: a run that starts in between reads as none, never as one since the old start.
+    const uint64_t last = last_, first = since_;
     const uint32_t n = n_;
-    const uint64_t first = since_, last = last_;
     return n >= kMin && last > first && last - first >= kForUs && now < last + kPauseUs;
   }
 

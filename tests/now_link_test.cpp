@@ -147,7 +147,7 @@ int main() {
   CHECK(!refused({"--role", "ground"}));
   CHECK(refused({"--role", "ground", "--cw", "0"}) && refused({"--role", "camera", "--range-km", "5"}));
   for (const char* v : {"-12dB", "low", "- 4"}) CHECK(refused({"--role", "1", "--txpwr-qdb", v}));
-  for (const char* v : {"-48", "0", "", "auto"}) CHECK(!refused({"--role", "0", "--txpwr-qdb", v}));
+  for (const char* v : {"-48", "0", "", "auto", "-48dB", "-48 ", "low"}) CHECK(!refused({"--role", "0", "--txpwr-qdb", v}));
   for (const char* v : {"x", "-1", "65536", ""}) CHECK(refused({"--role", "1", "--http-port", v}));
   for (const char* v : {"x", "-1", ""}) CHECK(refused({"--role", "1", "--tx-report", v}));
   CHECK(refused({"--role", "1", "--channel"}) && refused({"--role", "1", "--chanel", "36"}));
