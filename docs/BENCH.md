@@ -3364,3 +3364,39 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - The ear heard nearly all that the main adapter did (15 to 18 datagrams by the ear alone, or none), so a lagging or deaf adapter during a forged frame is still only simulated.
   - The card's Wi-Fi is gone during a run and came back within 10 s after it.
 - **Verdict:** the jump fix does on air what it did in the simulation. The resync works with an ear. Nothing speaks against the MT7922 as a ground with the vendored devourer.
+
+### 2026-12-30 `main` `ca2de13` on a camera (CV610 .142, RTL8733BU → RTL8812BU, and → MT7922 with an ear)
+
+- **Why:** #129 had run on no camera.
+- **Setup:** the CV610 with its live venc video (auto, 50 fps, FEC of venc), channel 60, the bundle for `hi3516cv6xx_lean` installed over the one of 2026-12-23; conf, key and state kept. Camera and ground at −127 qdB, near field, heard at −46 to −53 dBm. The ground is the same `ca2de13` build in every run. Pings of 1 kB, 50 a second, through the tunnel.
+
+  | Run | Camera | Ground | Video packets captured | Missing after the start | Pings back |
+  |---|---|---|---|---|---|
+  | `a-old`, 30 s | 2026-12-23 build | RTL8812BU | 16 136 | 0 | 914 of 914 |
+  | `b-new`, 30 s | `ca2de13` | RTL8812BU | 16 167 | 0 | 927 of 927 |
+  | `c-new-jump`, 42 s, jumps to 100 and back | `ca2de13` | RTL8812BU | 23 456 | 0 | 1491 of 1494 |
+  | `d-mt-ear-jump`, 46 s, the same jumps | `ca2de13` | MT7922, ear RTL8812BU | 24 729 | 47, at the first jump | 1688 of 1703 |
+
+  Missing is by RTP sequence, after FEC, which rebuilt 4 packets in `c` and none elsewhere. The link was up in every second. All jumps committed on the ground.
+- **The rate climbs from rung 1 in each run:** rung 5 from second 13, 13, 5 and 18, and held from there. `c` jumped at rung 5; `d` made its first jump at rung 4.
+- **Each jump stops the picture,** which the packet count does not show. 50 fps outside them.
+
+  | Jump | Longest gap between video packets | Frames skipped with no gap in the sequence | Audio packets missing (20 ms each) |
+  |---|---|---|---|
+  | `c`, to 100 | 0.21 s | 6 | 10 |
+  | `c`, back to 60 | 0.28 s | 8 | 11 |
+  | `d`, to 100 | 0.49 s | 14 | 16 |
+  | `d`, back to 60 | 0.25 s | 6 | 9 |
+
+  The skipped frames never got a sequence number; probably venc dropped them while `now_link` held its socket (D37), not proven.
+- **Lost datagrams at the camera** (`tx.lost`, parity included, over the process's life): 0, 0, 2, and 64 of which 62 in `d`.
+- **Lost pings:** in `c` 2 as the ground starts and 1 at the second jump. In `d` 1 at the start, 13 expired in the ground's own queue at the first jump, 1 not placed. The camera counts one refused tag in `c`, which fits a ground that has just restarted (WIRE §7.6).
+- **After a crash** (SIGSEGV by hand): `wbn_rc`, `wbn_venc` and `wbn_set` ran again within 5 s each. The settings page and its CGI answer. Done by hand; the restarts are not logged.
+- **Raw logs:** `bench/logs/2026-12-30-cv610-ca2de13/` (`cam.sh`, `mt.sh`, `gaps.py`, `settings-page.json`). The installer's output was not kept. Packets and gaps are from the capture of `--video-out`.
+- **Counterpart:**
+  - One run of each, near field, 46 s at most. No range, no fade, no RC or serial port in use, no recording, no setting changed from the page or from the ground.
+  - **A ground start still lets old frames through.** `a-old` and `d` forward a few packets 0.64 s old, then miss 409 and 414 packets and 30 of audio. It is the ground's side (the same build in all four), and looks like the backlog of 2026-11-22, here from the RTL8812BU: the one-time drain at the start took 37 and 35 frames in `b` and `c`, where nothing is missing, but 21 in `a-old`; in `d` 33 frames came from the ear alone in the first second. That the drain runs too early is inferred, not timed. Only at a ground start, and `rx_lost` stays 0. Not fixed.
+  - The 47 fit the MT7922's slow first visit to a channel (the entry before): `c` lost none, though at another rung. Longest ping 279 ms (`c`) and 500 ms (`d`), at a jump.
+  - The installer had no room for two copies of `now_link` on this camera and replaced it in place: power lost in those seconds leaves the camera without it.
+  - Not run: a radio that stops taking frames, a forged frame, an SSC338Q or a Maruko.
+- **Verdict:** nothing speaks against `ca2de13` as the CV610's build, in one short near-field run of each kind. The ground's start drain is worth a fix of its own.

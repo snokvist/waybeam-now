@@ -123,8 +123,9 @@ arm-openipc-linux-gnueabihf-strip -o now_link.stripped build-ssc338q/now_link
 - **Measured on the CV610** (OpenIPC `toolchain.hisilicon-hi3516cv6xx`, GCC
   13.3, musl, static libstdc++ and libusb 1.0.27): the stripped now_link drops
   from 3.62 MB to 2.24 MB (−38 %), still needing only `libc.so`. LTO alone
-  gave 2.48 MB, `--gc-sections` a further −168 KB, no PIE about −61 KB. Not
-  yet built with this SSC338Q toolchain, and not yet run on a camera.
+  gave 2.48 MB, `--gc-sections` a further −168 KB, no PIE about −61 KB. It
+  runs on the CV610 (BENCH 2026-12-30). With this SSC338Q toolchain it builds
+  (2.35 MB, BENCH 2026-12-28); no camera run of that is recorded.
 - **Size:** about 3.6 MB stripped (`e91369e`, before `NOW_CAMERA`).
 
 ### now_link, CV610 (musl)
@@ -542,7 +543,9 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
 jffs2, which compresses; pages are unpacked only as they load) plus the
 configs.
 - SSC338Q: about 2.4 MB used of 10 MB.
-- CV610: about 2.2 MB of 5 MB.
+- CV610: about 2.2 MB of 5 MB. Old copies left beside the programs add to it:
+  .142 has 3.2 MB used, and there the installer overwrites `now_link` in place,
+  for lack of room for two (BENCH 2026-12-30). Keep the power on meanwhile.
 
 ## 5. The release
 
