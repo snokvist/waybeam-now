@@ -53,7 +53,7 @@ int main() {
     CHECK(j.tick(2 * s + SyncedJump::kCommitUs, true) == A::Commit && j.state() == S::Idle);
   }
 
-  // The link going down, or the peer losing this end, starts the 2 s again.
+  // The link going down starts the 2 s again.
   {
     SyncedJump j;
     j.heard(44, 0, 0);
@@ -63,8 +63,21 @@ int main() {
     CHECK(j.tick(2 * s, false) == A::None);  // down: the good run is over
     CHECK(j.tick(1 * s + SyncedJump::kCommitUs, true) == A::None);
     j.receipt(3 * s, 0);
-    j.receipt(4 * s, 5);
-    CHECK(j.tick(3 * s + SyncedJump::kCommitUs, true) == A::None);
+    CHECK(j.tick(3 * s + SyncedJump::kCommitUs, true) == A::Commit);
+  }
+
+  // The peer missing this end for a while does not (D32: the link staying up
+  // is the rule): the peer judges the other direction and commits, so to start
+  // over here would leave the two ends on different channels.
+  {
+    SyncedJump j;
+    j.heard(44, 0, 0);
+    j.tick(0, true);
+    j.retuned(true, 0);
+    j.receipt(1 * s, 0);
+    for (int k = 1; k < 20; k++) j.receipt(1 * s + uint64_t(k) * 100 * ms, uint8_t(k % 7));
+    CHECK(j.tick(1 * s + SyncedJump::kCommitUs - 1, true) == A::None);
+    CHECK(j.tick(1 * s + SyncedJump::kCommitUs, true) == A::Commit);
   }
 
   // Revert: no commit within kRevertUs of the retune; a refused retune at once.

@@ -52,7 +52,7 @@ needs to be installed on that side.
 | RTL8733BU, RTL8812EU, RTL8812AU | yes, the installer finds it | yes |
 | RTL8812CU | yes, set `ADAPTER` by hand | yes |
 | MT7612U | no | yes |
-| MT7921, MT7922, PCIe cards on Linux | no | on the bench, and not in the normal builds yet |
+| MT7921, MT7922, PCIe cards on Linux | no | yes, with [some setup](#a-pcie-card-as-the-ground) |
 | RTL8822CE, the Steam Deck LCD's own card | no | with fpvNOW, with a [small steady loss](https://github.com/snokvist/waybeam-now/issues/120) |
 
 **A camera** that runs [OpenIPC](https://openipc.org) with the [waybeam encoder](https://github.com/OpenIPC/waybeam). Tried on the bench: **SSC338Q** (IMX415, IMX335) and
@@ -67,6 +67,8 @@ there is no ready image to download yet. Flashing can go wrong: make a backup fi
   power your country allows. The camera's settings page can limit its power.
 - **The camera transmits as soon as it has power,** and does not make room for others: use a channel nobody else is on, never two cameras on one, and switch
   off the cameras you do not fly. One close by disturbs yours on another channel too.
+- **A new camera sends at about 6 % of its adapter's power,** a level for the bench, so its range is short. Raise it on the camera's settings page, under **TX power**, before
+  you fly. It cannot be raised from the ground once the link is lost.
 - **Do not change the mode in flight.** On an SSC338Q, going from Auto 60 back to Auto 50 once froze the picture until the camera was restarted.
 - **Change the key.** Every camera package starts with the same key, and it is published here. Anyone who has it can change your camera's settings, and send sticks to your
   flight controller if you use that. Connect the camera by network cable, open `http://` and its IP address, and set a long passphrase of your own under **Link key**. Not
@@ -94,11 +96,35 @@ For a camera it is a cross build: [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md#2-
 On the ground, with the video as RTP to a viewer on UDP port 5600:
 
 ```bash
-sudo build/now_link --adapter 0bda:b812 --role 1 --http-local --video-out udp://127.0.0.1:5600
+sudo build/now_link --adapter 0bda:b812 --role ground --http-local --video-out udp://127.0.0.1:5600
 ```
 
 Put your adapter's id from `lsusb` in place of `0bda:b812`. **It transmits as soon as it starts.** Open `http://localhost:8093/`, scan, and pick your camera: now_link saves it
 and ends. Start it again, and the video comes. A command to watch it is in [DISTRIBUTION](docs/DISTRIBUTION.md#4-installing-the-bundle), all options in `build/now_link --help`.
+
+### A PCIe card as the ground
+
+An MT7921 or MT7922, a common Wi-Fi card in laptops and small PCs, works as the ground on a Linux PC with its IOMMU on. **While now_link runs, the PC has no Wi-Fi from
+that card.** Unpack the card's firmware (Ubuntu's is compressed), and find its address:
+
+```bash
+sudo apt install zstd
+mkdir -p ~/mt79-fw && for f in /lib/firmware/mediatek/WIFI_*79[26][12]*.zst; do zstd -dfq "$f" -o ~/mt79-fw/"$(basename "$f" .zst)"; done
+lspci -D | grep -E 'MT792[12]'
+```
+
+This takes the card from its kernel driver, runs now_link, and gives the card back when it ends. Put your card's address in place of `0000:02:00.0`, both times:
+
+```bash
+sudo bash third_party/devourer/tests/mt7921_run.sh 0000:02:00.0 build/now_link --adapter pci:0000:02:00.0 --fw-dir ~/mt79-fw --role ground --http-local --video-out udp://127.0.0.1:5600
+```
+
+If now_link says "this build has no PCIe support", the build folder is an older one: run the first `cmake` line above again with `-DNOW_PCIE=ON`, and build.
+
+A USB adapter can listen beside it: add `--ear` and its id from `lsusb`. The first change to a channel costs about 0.1 to 0.5 s of video, and `--txpwr-qdb` does not lower all
+that an MT7922 sends.
+
+### Control
 
 To use control as well, both ends need the same key, as a file with 32 hex digits. This makes one from a passphrase (8 to 63 plain characters), as fpvNOW and the camera do:
 

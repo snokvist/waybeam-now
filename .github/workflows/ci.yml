@@ -22,9 +22,26 @@ jobs:
           ! grep -E 'warning:' build.log | grep -v '/third_party/'
       - name: test
         run: ctest --test-dir build -L now --output-on-failure
-      - name: build with PCIe adapters
-        # NOW_PCIE is off by default: the part of src/radio.cpp that opens those cards.
+      - name: build without PCIe adapters
+        # NOW_PCIE is on by default here, off for a camera: src/radio.cpp without the part that opens those cards.
         run: |
-          cmake -S . -B build-pcie -G Ninja -DCMAKE_BUILD_TYPE=Release -DNOW_PCIE=ON
-          cmake --build build-pcie --target now_link now_bench 2>&1 | tee build-pcie.log
-          ! grep -E 'warning:' build-pcie.log | grep -v '/third_party/'
+          cmake -S . -B build-nopcie -G Ninja -DCMAKE_BUILD_TYPE=Release -DNOW_PCIE=OFF
+          cmake --build build-nopcie --target now_link now_bench 2>&1 | tee build-nopcie.log
+          ! grep -E 'warning:' build-nopcie.log | grep -v '/third_party/'
+  sanitizers:
+    # The same tests under AddressSanitizer and UndefinedBehaviorSanitizer.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: deps
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config libusb-1.0-0-dev
+      - name: build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
+          cmake --build build
+      - name: test
+        env:
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: ctest --test-dir build -L now --output-on-failure

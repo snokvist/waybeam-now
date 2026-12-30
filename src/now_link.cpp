@@ -147,10 +147,11 @@ std::optional<int> parse_qdb(const std::string& s) {
 }
 
 void usage() {
-  std::fprintf(stderr,
-               "usage: now_link --adapter VID:PID[@BUS-PORT]|fd:N --role 0|1 [options]\n"
+  std::fprintf(stdout,
+               "usage: now_link --adapter VID:PID[@BUS-PORT]|fd:N --role camera|ground [options]\n"
+               "  --role               camera (or 0) sends the video, ground (or 1) receives it\n"
                "       now_link --capabilities   the adapters, channels and modes as JSON, and exit\n"
-               "  pci:DDDD:BB:DD.F     ground: a PCIe card (NOW_PCIE builds), bound to vfio-pci; pci-direct:... without an IOMMU,\n"
+               "  pci:DDDD:BB:DD.F     ground: a PCIe card (a build with NOW_PCIE, as a PC's is), bound to vfio-pci; pci-direct:... without an IOMMU,\n"
                "                       only under devourer's tests/pcie_direct_run.py\n"
                "  --fw-dir DIR         an MT7921 / MT7922's firmware files, decompressed (default /lib/firmware/mediatek)\n"
                "  fd:N                 an open usbfs fd (Android's UsbManager): no discovery, no reset (D38)\n"
@@ -219,24 +220,53 @@ void usage() {
                "  -v                   devourer log at info, and its event lines on stdout\n");
 }
 
+// A whole number, lo..hi, and nothing after it.
+bool num(const char* v, long lo, long hi, long* out) {
+  char* end = nullptr;
+  *out = std::strtol(v, &end, 10);
+  return end != v && !*end && *out >= lo && *out <= hi;
+}
+
+// False: what is wrong is on stderr, with the option's name.
 bool parse(int argc, char** argv, Opts* o) {
+  bool role = false;
+  const char* bad_power = nullptr;
   for (int i = 1; i < argc; i++) {
     const std::string a = argv[i];
-    auto val = [&]() -> const char* { return i + 1 < argc ? argv[++i] : nullptr; };
+    bool no_value = false;
+    auto val = [&]() -> const char* {
+      if (i + 1 < argc) return argv[++i];
+      no_value = true;
+      return nullptr;
+    };
     const char* v = nullptr;
+    auto bad = [&](const char* need) {
+      std::fprintf(stderr, "now_link: %s \"%s\": need %s\n", a.c_str(), v, need);
+      return false;
+    };
+    long n = 0;
     if (a == "--adapter" && (v = val())) o->adapter = v;
     else if (a == "--fw-dir" && (v = val())) o->fw_dir = v;
-    else if (a == "--role" && (v = val())) o->role = uint8_t(std::atoi(v));
+    else if (a == "--role" && (v = val())) {
+      const std::string r = v;
+      if (r != "0" && r != "1" && r != "camera" && r != "ground") return bad("camera (0) or ground (1)");
+      o->role = r == "1" || r == "ground";
+      role = true;
+    }
     else if (a == "--link-id" && (v = val())) {
-      if (!(o->link_id_flag = parse_link_id(v))) return false;  // 4 hex digits, not 0000 (D30)
+      if (!(o->link_id_flag = parse_link_id(v))) return bad("4 hex digits, not 0000");  // D30
     }
     else if (a == "--state" && (v = val())) o->state = v;
     else if (a == "--channel" && (v = val())) {
-      if (!(o->channel_flag = parse_channel(v))) return false;  // 5 GHz, 20 MHz (§3)
+      if (!(o->channel_flag = parse_channel(v))) return bad("a 5 GHz channel, 20 MHz: 36, 40, 44, ...");  // §3
     }
     else if (a == "--txpwr-qdb" && (v = val())) {
       o->txpwr_auto = !std::strcmp(v, "auto");
-      if (!o->txpwr_auto) o->txpwr_qdb = std::atoi(v);
+      bad_power = nullptr;
+      if (!o->txpwr_auto) {
+        if (*v && !num(v, -1000, 1000, &n)) bad_power = v;  // (the chip clamps it) what then: the role says, below
+        o->txpwr_qdb = int(n);  // an empty one, a conf's TXPWR_QDB="", is 0: a camera must start
+      }
     }
     else if (a == "--txpwr-max-qdb" && (v = val())) {  // a bad one is no reason for a camera not to start
       if (!(o->txpwr_max = parse_qdb(v))) std::fprintf(stderr, "now_link: --txpwr-max-qdb %s ignored: need -127..0\n", v);
@@ -247,51 +277,75 @@ bool parse(int argc, char** argv, Opts* o) {
     else if (a == "--live-out" && (v = val())) o->live_out = v;
     else if (a == "--control-out" && (v = val())) o->control_out = v;
     else if (a == "--statement-out" && (v = val())) o->statement_out.push_back(v);
-    else if (a == "--http-port" && (v = val())) o->http_port = uint16_t(std::atoi(v));
-    else if (a == "--http-local") o->http_local = true;
-    else if (a == "--tx-report" && (v = val())) o->tx_report = unsigned(std::atoi(v));
-    else if (a == "--retry" && (v = val())) {
-      char* end = nullptr;
-      o->retry = unsigned(std::strtoul(v, &end, 10));
-      if (end == v || *end || o->retry < 1 || o->retry > 16) return false;  // digits only, 1..16
+    else if (a == "--http-port" && (v = val())) {
+      if (!num(v, 0, 65535, &n)) return bad("a port, or 0 for off");
+      o->http_port = uint16_t(n);
     }
-    else if ((a == "--aifs" || a == "--cw" || a == "--fast-edca") && (v = val())) {  // D47
-      char* end = nullptr;
-      const long n = std::strtol(v, &end, 10);
-      const bool cw = a == "--cw";
-      if (end == v || *end || n < 0 || n > (cw ? 1023 : a == "--aifs" ? 255 : 127) || (cw && (n & (n + 1)))) return false;  // --cw: 2^k - 1
-      (cw ? o->cw : a == "--aifs" ? o->aifs_us : o->fast_edca) = int(n);
+    else if (a == "--http-local") o->http_local = true;
+    else if (a == "--tx-report" && (v = val())) {
+      if (!num(v, 0, 1000000, &n)) return bad("a number of frames, or 0 for off");
+      o->tx_report = unsigned(n);
+    }
+    else if (a == "--retry" && (v = val())) {
+      if (!num(v, 1, 16, &n)) return bad("1 to 16");
+      o->retry = unsigned(n);
+    }
+    else if (a == "--aifs" && (v = val())) {  // D47, and the next two
+      if (!num(v, 0, 255, &n)) return bad("0 to 255 (us)");
+      o->aifs_us = int(n);
+      o->access_asked = true;
+    }
+    else if (a == "--cw" && (v = val())) {
+      if (!num(v, 0, 1023, &n) || (n & (n + 1))) return bad("0, 1, 3, 7, 15 .. 1023");
+      o->cw = int(n);
+      o->access_asked = true;
+    }
+    else if (a == "--fast-edca" && (v = val())) {
+      if (!num(v, 0, 127, &n)) return bad("0 to 127 (frames)");
+      o->fast_edca = int(n);
       o->access_asked = true;
     }
     else if (a == "--range-km" && (v = val())) {
-      char* end = nullptr;
-      const long n = std::strtol(v, &end, 10);
-      if (end == v || *end || n < 0 || n > kRangeKmMax) return false;
+      static_assert(kRangeKmMax == 20);
+      if (!num(v, 0, kRangeKmMax, &n)) return bad("0 to 20 (km)");
       o->range_km = int(n);
     }
     else if (a == "--shared-channel") o->shared_channel = true;
     else if (a == "--psk" && (v = val())) o->psk = v;
     else if (a == "--tun") o->tun = true;
     else if (a == "--tun-udp" && (v = val())) {
-      char* end = nullptr;
-      const long port = std::strtol(v, &end, 10);
-      if (end == v || *end || port < 1 || port > 65535) return false;
-      o->tun_udp = uint16_t(port);
+      if (!num(v, 1, 65535, &n)) return bad("a port");
+      o->tun_udp = uint16_t(n);
     }
     else if (a == "--no-stbc") o->stbc = false;
     else if (a == "--fast-ack") o->fast_ack = true;
     else if (a == "--mute") o->mute = true;
     else if (a == "--mute-usr1") o->mute_usr1 = true;
     else if (a == "--usb-agg" && (v = val())) {
-      if (std::strcmp(v, "on") && std::strcmp(v, "off")) return false;
+      if (std::strcmp(v, "on") && std::strcmp(v, "off")) return bad("on or off");
       o->usb_agg = !std::strcmp(v, "on");
     }
     else if (a == "--ear" && (v = val())) o->ear = v;
     else if (a == "--home" && (v = val())) o->retired_home = true;
     else if (a == "-v") o->verbose = true;
-    else return false;
+    else {
+      std::fprintf(stderr, no_value ? "now_link: %s needs a value\n" : "now_link: unknown option \"%s\"\n", a.c_str());
+      return false;
+    }
   }
-  if (o->adapter.empty() || o->role > 1) return false;
+  if (!role) {  // never a default: a ground started as a camera draws a link id and keeps it (D30)
+    std::fprintf(stderr, "now_link: --role is missing: camera (0) or ground (1)\n");
+    return false;
+  }
+  if (bad_power) {
+    std::fprintf(stderr, "now_link: --txpwr-qdb \"%s\": need a number of quarter dB, or auto%s\n", bad_power, o->role == 0 ? "; -48 it is" : "");
+    if (o->role == 1) return false;
+    o->txpwr_qdb = -48;  // a camera must start, on a conf's "-48dB" too: low, as S96waybeam-now's default
+  }
+  if (o->adapter.empty()) {
+    std::fprintf(stderr, "now_link: --adapter is missing: VID:PID[@BUS-PORT], see lsusb\n");
+    return false;
+  }
   // D40: a camera's statement always goes to wbn_venc's socket, flag or not
   // (as D36's report: nobody listening costs one datagram).
   if (o->role == 0) o->statement_out.push_back(NOW_STATEMENT_SOCKET);  // the last one
@@ -466,9 +520,15 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     std::fflush(stdout);
     return 0;
   }
+  for (int i = 1; i < argc; i++)
+    if (!std::strcmp(argv[i], "--help") || !std::strcmp(argv[i], "-h")) {
+      usage();
+      std::fflush(stdout);
+      return 0;
+    }
   Opts o;
   if (!parse(argc, argv, &o)) {
-    usage();
+    std::fprintf(stderr, "now_link --help lists the options\n");
     return 64;
   }
   AdapterSpec spec, ear_spec;

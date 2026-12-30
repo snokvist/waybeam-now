@@ -43,7 +43,7 @@ fragmentation.
 | D7 | Publish one capacity figure: the cap while the link is up, 0 while it is down; it never follows the radio (2026-11-20, §6). The cap is the mode's (D39). 2026-11-28 (operator): the cap while down too; the link byte says down (D44). |
 | D8 | Adaptors are separate processes; the boundary must be lean (low-power embedded). |
 | D9 | Its own repository, `snokvist/waybeam-now` (2026-11-19). |
-| D10 | Target adapters: RTL8733BU, RTL8812BU, RTL8812CU, RTL8812EU. The protocol works on their lowest common denominator. 2026-11-21 (operator): plus the RTL8812AU, on either end, and the MT7612U, **ground only**. Only the RTL8733B, 8812A, 8822B, 8822C and 8822E backends program the chip lifetime (devourer reports it as `tx_ac_lifetime_ok`, which also needs the 8812A's or 8822B's 3 bulk-OUT endpoints), so `now_link` refuses any other adapter on the end that sends video. The RTL8812AU needed devourer Jaguar1 work (data on BE, lifetime, RX filters, TX-report BMC; upstream since 2026-11-24); it skips BE fast retry, which cost it half its saturated throughput, while the lifetime alone still bounds stale video (`docs/BENCH.md`). The MT7612U has no chip lifetime, so it cannot bound stale video (D20), and `now_link` refuses it on the end that sends video. Its ACK timeout is fixed by the chip (D22), and it has no RX filters (D24) and no TX reports (D25). None of these touch the ground's role: video flows camera → ground, and receipts go to the group address and air once. Its MAC strips the FCS, so every frame counts as `unverified` (§7.1). 2026-12-27 (operator): plus the MT7921 and the MT7922 on PCIe, **ground only**, for the same reasons: no chip lifetime, a fixed ACK timeout, inert RX filters, no FCS. They do have TX reports. They need a `NOW_PCIE` build and a devourer with their ACK support (OpenIPC/devourer#664), which the vendored one does not have yet. |
+| D10 | Target adapters: RTL8733BU, RTL8812BU, RTL8812CU, RTL8812EU. The protocol works on their lowest common denominator. 2026-11-21 (operator): plus the RTL8812AU, on either end, and the MT7612U, **ground only**. Only the RTL8733B, 8812A, 8822B, 8822C and 8822E backends program the chip lifetime (devourer reports it as `tx_ac_lifetime_ok`, which also needs the 8812A's or 8822B's 3 bulk-OUT endpoints), so `now_link` refuses any other adapter on the end that sends video. The RTL8812AU needed devourer Jaguar1 work (data on BE, lifetime, RX filters, TX-report BMC; upstream since 2026-11-24); it skips BE fast retry, which cost it half its saturated throughput, while the lifetime alone still bounds stale video (`docs/BENCH.md`). The MT7612U has no chip lifetime, so it cannot bound stale video (D20), and `now_link` refuses it on the end that sends video. Its ACK timeout is fixed by the chip (D22), and it has no RX filters (D24) and no TX reports (D25). None of these touch the ground's role: video flows camera → ground, and receipts go to the group address and air once. Its MAC strips the FCS, so every frame counts as `unverified` (§7.1). 2026-12-27 (operator): plus the MT7921 and the MT7922 on PCIe, **ground only**, for the same reasons: no chip lifetime, a fixed ACK timeout, inert RX filters, no FCS. They do have TX reports. They need a `NOW_PCIE` build, the default on a Linux PC, and devourer's ACK support for them (OpenIPC/devourer#664), which the vendored one has since 2026-12-28 (#127). |
 | D11 | Not a range link: low to medium range with robustness, low latency and versatility. |
 | D12 | The local interface is Unix datagram sockets. No shared memory in the link. (2026-11-20, for now: an output may also be UDP, `udp://A.B.C.D:PORT`. Inputs stay Unix.) |
 | D13 | Two streams, video and one control stream, strict priority, control first. |
@@ -372,7 +372,13 @@ camera in auto (D52) steers it by how the ground hears it
   got 11 to 16 whole frames of about 52 (4 Mbit/s mode, 12 to 17 more
   broken), and 14 of 51 in auto on the top rung, up to 0.68 s late.
 - **The process exits** on any of these, and a supervisor restarts it:
-  - a send that has not returned for 2 s;
+  - a send that has not returned for 2 s. The main loop watches for it, so it
+    never just waits for the TX lock: the busy-airtime reading is skipped
+    while a send is under way, and a retune keeps watching;
+  - sends that return but have all failed for 5 s, 50 or more of them, with no
+    pause of a second. A chip
+    that takes no more frames refuses a small one after 20 ms instead of
+    holding it, and receipts and RC are all a ground sends;
   - a frame counter about to wrap;
   - a USB device that has gone.
 
@@ -465,7 +471,7 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
   apart. It is a library of its own: `now_link` does not link it, and the link
   still knows nothing of the codec (D3).
 - **`net.unix.max_dgram_qlen`** bounds a Unix sender's wait. A socket takes
-  the value when it is made, so `now_link` sets 32 for its video socket alone
+  the value when it is made, so `now_link` sets 48 for its video socket alone
   and puts the system value back (D37); the `up` event's `qlen` is the depth
   the video socket got (the system value without one).
 - **Configuration is command-line flags,** plus the state directory:
@@ -630,7 +636,7 @@ vendored commit (`third_party/README.md`).
 | 8812EU | 8822E | data on BE; 64.8 ms retry chains; send blocks 30–85 ms on a dead peer | `tx.report`; up 4.75 s after open |
 | 8812AU | 8812A (Jaguar1) | data on BE (LOW endpoint), 68 ms lifetime, no BE fast retry (devourer skips it); deaf peer: delivered age max 69 ms | `tx.report`; host FCS checked |
 | MT7612U | MT7612U | ground only (D10): no chip lifetime; control 300/300, 0 retried | no `tx.report`; FCS stripped; cell 2 MCS2 13.2 Mbit/s as receiver |
-| MT7921, MT7922 (PCIe, `NOW_PCIE` builds) | MT7921, MT7922 | ground only (D10): no chip lifetime | `tx.report`; FCS stripped; the MT7922 opens each acknowledged frame with RTS |
+| MT7921, MT7922 (PCIe; `NOW_PCIE`, on in a PC's build) | MT7921, MT7922 | ground only (D10): no chip lifetime | `tx.report`; FCS stripped; the MT7922 opens each acknowledged frame with RTS |
 
 - **The devourer knobs** (§5.2) make all three measured chips behave alike:
   a 9.2 ms chain on a dead peer, delivered age at the lifetime, and no cost
@@ -668,6 +674,8 @@ vendored commit (`third_party/README.md`).
 | Receipt interval | 25 ms | Cell 4: receive cost on the SSC338Q too high |
 | Link down | 1 s without a receipt saying the peer hears us | Cell 5 |
 | Early link-down, a camera (D49) | 250 ms with neither a receipt nor an ACKed TX report, and 4 reported frames the chip gave up on | A false down on a return path that is lossy but alive (none under a light jam, BENCH 2026-12-18, nor at 25 to 74 % of receipts lost on a walk, BENCH 2026-12-19; at the far end of a fade it goes down for 0.1 to 0.5 s where the old rule holds), or a hole the operator still finds too long |
+| Every send failing: exit | 5 s and 50 sends (`SendFails`) | A restart while the chip would have recovered, such as a ground beside a strong interferer: it costs the video a few seconds each time. Not seen on the bench |
+| Resync after a forged frame (WIRE §7.8) | 32 DATA frames, 64 or more behind; 8 receipts, 32 or more behind; with an ear, unless the other adapter follows near the top; 64 late datagrams in the FEC filter (`kFecLateRun`) | A resync on a link nobody forges on (`highest` going down within one epoch). In a simulation (2026-12-30) it took an ear, an outage and one adapter 32 or more frames behind at that moment, and cost a few datagrams delivered twice; the largest lag measured is about 12 ms. On air, with and without an ear: about 31 datagrams lost for each forged video frame, no false resync seen (BENCH 2026-12-30). No defence against a steady attacker: one forged frame for every 31 real ones still stops the video |
 | Queues | video 4, control 32; video socket 48 deep | The stall run on .142 (D37) |
 | Full input queue | video holds (D37); control drops the oldest | — |
 | FEC filter backstops | 50 ms stall, 256 datagrams held | A device run where a hold ends on a backstop rather than on order, or a keyframe block larger than the bound |

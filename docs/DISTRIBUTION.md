@@ -117,7 +117,8 @@ arm-openipc-linux-gnueabihf-strip -o now_link.stripped build-ssc338q/now_link
   without the RTL8812BU and MT7612U backends, linked with LTO and
   `--gc-sections`, and not as PIE (a fixed load address, so no ASLR). The
   MT7612U cannot be the camera anyway (D10); an RTL8812BU camera needs a build
-  without the option. The ground build (the default) keeps every backend.
+  without the option. The ground build (the default) keeps every backend,
+  and on a Linux PC has the PCIe cards too (`NOW_PCIE`).
   Configure stops if the toolchain has no LTO.
 - **Measured on the CV610** (OpenIPC `toolchain.hisilicon-hi3516cv6xx`, GCC
   13.3, musl, static libstdc++ and libusb 1.0.27): the stripped now_link drops
@@ -298,6 +299,9 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
   (`lsusb`). An existing conf is never touched, `ADAPTER=""` included (a
   camera kept silent on purpose stays silent across upgrades). The service
   refuses to start while it names no adapter.
+- **It ends with what a new camera's owner has to change:** the TX power
+  (`TXPWR_QDB=-48`, -12 dB, is the bench's: short range) and the link key (the
+  bundle's is published). Both are on the settings page.
 - **The default `ARGS`** carry `--psk /etc/waybeam-now/psk --tun`: control
   through the keyed tunnel (camera 10.5.0.1, ground 10.5.0.2).
   A camera takes the air at once by default (D47: no wait, no backoff,
@@ -363,10 +367,10 @@ cat waybeam-now-<ver>-<platform>.tar | ssh root@cam 'mkdir -p /tmp/b && cat > /t
     bench. Both set is refused. Any host that reaches the port draws into
     the video unless `ARGS="--bind 10.5.0.1"` limits it to the tunnel.
     `--canvas-keepalive` needs the UART.
-  - The services restart a program 2 s after it exits, but **never after a
-    death by signal** (an overlay owner that crashed leaves the SigmaStar MMU
-    faulting, and a respawn would crash the same way) nor after a usage
-    error (exit 2). `/tmp/wbn_*.log` says which. A service refuses to start
+  - The services restart a program 2 s after it exits, but never after a
+    usage error (exit 2), and **`wbn_osd` never after a death by signal** (an
+    overlay owner that crashed leaves the SigmaStar MMU faulting, and a
+    respawn would crash the same way). `/tmp/wbn_*.log` says which. A service refuses to start
     while its program runs by hand.
   - Stop sends SIGTERM only and never escalates; it reports a program still
     running after 10 s. `S96waybeam-now` stops the same way.

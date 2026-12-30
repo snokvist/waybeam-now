@@ -19,6 +19,7 @@
 // attenuator sweep (D21); now_link uses the defaults. The ACK responder is armed on the
 // derived node address (docs/WIRE.md §1), never the factory MAC.
 #pragma once
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -175,11 +176,14 @@ class Adapter {
   bool rx_sees_all() const;
 
   // Busy airtime (devourer ArmChannelBusy / GetChannelBusy), under the TX
-  // mutex, from one thread. arm_busy returns the window armed in µs (the
-  // hardware clamps it); 0: none armed (this chip cannot, or the arm failed).
+  // mutex, from one thread. Neither call waits for that mutex: the caller is
+  // the main loop, whose watchdog must see a send that never returns.
+  // arm_busy returns the window armed in µs (the hardware clamps it); 0: none
+  // armed (this chip cannot, the arm failed, or a send was under way).
   // busy_elapsed: an armed window is due for reading. read_busy consumes the
   // armed window: nullopt when none is armed, or no reading (not elapsed,
-  // spoiled by a retune), never a quiet 0.
+  // spoiled by a retune), never a quiet 0. Nullopt too while a send is under
+  // way; the window then stays armed, for the next call.
   struct Busy {
     uint8_t pct = 0;
     uint32_t window_us = 0;
@@ -209,8 +213,9 @@ class Adapter {
   uint64_t send_stuck_us() const;
   static constexpr uint64_t kSendStuckUs = 2000000;  // ARCHITECTURE §5.5
   // The main loop's watchdogs: a send stuck past kSendStuckUs is logged and
-  // ends the process at once (_exit(4), a wedged send cannot be joined); a
-  // failed RX worker (rx_failed) is logged and returns true, for exit code 2.
+  // ends the process at once (_exit(4), a wedged send cannot be joined), as
+  // do sends that all fail (SendFails); a failed RX worker (rx_failed) is
+  // logged and returns true, for exit code 2.
   bool watchdog() const;
   devourer::TxStats tx_stats();
   // Frames devourer took, all streams. D41: Δusb_frames / Δtx_stats().submitted
@@ -247,6 +252,37 @@ class Adapter {
   Adapter();
   struct Impl;
   std::unique_ptr<Impl> impl_;
+};
+
+// Sends that return, and fail, every one of them: a chip that takes no more
+// frames refuses a small one (a receipt, RC) after devourer's timeout, so it is
+// never a stuck send, and a ground sends nothing else. One that goes through
+// starts the count again, as does a pause (a scan sends nothing): time without
+// a send is no failure. Written by the sending thread, read by the main loop.
+class SendFails {
+ public:
+  static constexpr uint64_t kForUs = 5000000;  // ARCHITECTURE §9
+  static constexpr uint32_t kMin = 50;         // a ground's receipts alone are 200 in that time
+  static constexpr uint64_t kPauseUs = 1000000;
+  void on_send(bool ok, uint64_t now) {
+    if (ok) {
+      n_ = 0;
+      return;
+    }
+    if (!n_ || now - last_ > kPauseUs) since_ = now, n_ = 0;
+    last_ = now;
+    n_++;
+  }
+  bool dead(uint64_t now) const {
+    // Against on_send's order: a run that starts in between reads as none, never as one since the old start.
+    const uint64_t last = last_, first = since_;
+    const uint32_t n = n_;
+    return n >= kMin && last > first && last - first >= kForUs && now < last + kPauseUs;
+  }
+
+ private:
+  std::atomic<uint32_t> n_{0};
+  std::atomic<uint64_t> since_{0}, last_{0};
 };
 
 uint64_t now_us();  // CLOCK_MONOTONIC, shared by every timestamp here

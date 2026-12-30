@@ -19,8 +19,14 @@
 // statistics (it is never acknowledged, and its counter is not the frame
 // counter); gaps in that counter are counted as RC lost.
 //
+// Resync (WIRE §7.8): video and receipts are untagged, so one forged frame can
+// put `highest` or the receipt sequence far ahead, and every real frame after
+// it would be a duplicate. A run of the peer's frames, rising but far below,
+// says the high value was never the peer's: this end goes back to them.
+//
 // Not thread-safe: the caller serialises on_frame and make_receipt.
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 
@@ -47,6 +53,7 @@ struct Verdict {
   Kind kind = Kind::Drop;
   Drop drop = Drop::None;
   bool peer_restarted = false;  // §7.4: tell the sender side (Sender::on_peer_restart)
+  bool resynced = false;        // §7.8: DATA: `highest` went back to this frame's counter
   bool retry_bit = false;       // the 802.11 Retry bit of THIS copy (any copy, for cell 1)
   uint8_t mode = 0;             // the peer's throughput mode, link header byte 3 (D39); valid while heard()
   uint8_t rung = 0;             // DATA: the peer's auto rung plus one, flags bits 4-6 (D46); 0: none
@@ -65,8 +72,49 @@ struct Verdict {
   bool heard() const { return drop != Drop::Foreign && drop != Drop::BadMagic && drop != Drop::Malformed; }
 };
 
+// §7.8: when to go back to the peer's own counters. An adapter follows the peer
+// while each of its frames is a little above the one before; a forged frame far
+// ahead is one jump. With an ear (D35) either adapter may lag, and its backlog
+// then looks the same as a real stream under a forged `top`: what tells them
+// apart is the other adapter, which follows the peer near `top` if `top` is real.
+class Resync {
+ public:
+  constexpr Resync(uint32_t far, uint32_t run, uint32_t silent) : far_(far), run_(run), silent_(silent) {}
+  // Each counter heard, `ear` or not. True: `top` was not the peer's, `c` is.
+  bool step(bool ear, uint32_t c, uint32_t top) {
+    Track &me = t_[ear], &other = t_[!ear];
+    me.since = 0, other.since++;
+    if (c == me.last) return false;  // a resend
+    if (c < me.last || c - me.last > kStep) me.n = me.behind = 0;
+    me.n++;
+    me.last = c;
+    if (c > top || top - c < far_) return me.behind = 0, false;  // nearer: it catches up by itself
+    if (++me.behind < run_) return false;  // after an outage the other adapter may only be first past it
+    if (other.n >= run_ / 4 && other.last <= top && top - other.last < far_ && other.since < silent_) return false;
+    clear();
+    return true;
+  }
+  void clear() { t_[0] = t_[1] = {}; }
+
+ private:
+  static constexpr uint32_t kStep = 64;
+  struct Track {
+    uint32_t last = 0, n = 0;  // its last counter; frames in a row that followed
+    uint32_t behind = 0;       // the last ones of those, far below `top`
+    uint32_t since = 0;        // the other adapter's frames since its last
+  } t_[2];
+  uint32_t far_, run_, silent_;
+};
+
 class Receiver {
  public:
+  // §7.8. DATA: 64 is also the ear's window; 32 frames are 30 to 70 ms of video.
+  // Receipts: 32 behind catch up in 0.8 s, 8 are 0.2 s; the link stays up for 1 s.
+  // Silent: so many of one adapter's without one of the other's, and the other is
+  // gone, not ahead: 1 to 2 s, far more than either has been seen to lag (fec.h).
+  static constexpr uint32_t kDataFar = 64, kDataRun = 32, kDataSilent = 1024;
+  static constexpr uint32_t kReceiptFar = 32, kReceiptRun = 8, kReceiptSilent = 64;
+
   // `nonce`: the first control nonce, random and never 0; ignored without a PSK.
   Receiver(uint16_t link_id, uint8_t role, const std::optional<Psk>& psk = std::nullopt, uint32_t nonce = 1)
       : own_(node_addr(link_id, role)), peer_(node_addr(link_id, role ? 0 : 1)),
@@ -109,6 +157,7 @@ class Receiver {
       highest_ = unique_ = retried_ = acker_top_ = 0;
       ear_only_ += only(64), seen_[0] = seen_[1] = 0;
       last_receipt_seq_ = 0;
+      data_sync_.clear(), receipt_sync_.clear();
       v.peer_restarted = true;
     }
     // §7.5
@@ -124,6 +173,7 @@ class Receiver {
         if (d != Drop::None) return drop(v, d);
       }
       if (!rc) {  // RC is on its own counter, outside the receipt statistics
+        if (data_sync_.step(!acker, h.counter, highest_)) resync(h.counter), v.resynced = true;
         if (video && acker) acker_top_ = std::max(acker_top_, h.counter);  // its duplicates too
         const bool fresh = h.counter > highest_;
         if (fresh) {
@@ -145,11 +195,12 @@ class Receiver {
           const uint32_t d = highest_ - h.counter;
           if (d >= 64 || !h.counter) return drop(v, Drop::Duplicate);
           const bool heard = (seen_[0] | seen_[1]) >> d & 1;
-          if (acker && f->retry() && !(seen_[0] >> d & 1)) retried_++;  // the acker's first copy, as without an ear
+          // (The bounds hold by themselves, but not after a resync: it forgets what was heard.)
+          if (acker && f->retry() && !(seen_[0] >> d & 1) && retried_ < unique_) retried_++;  // the acker's first copy, as without an ear
           seen_[!acker] |= uint64_t(1) << d;  // this adapter heard it too (ear_only)
           if (heard || !ear_) return drop(v, Drop::Duplicate);
           late_++;
-          unique_++;
+          if (unique_ < highest_) unique_++;
         }
       }
       v.kind = !video && (h.flags & kFlagCommand) ? Verdict::Kind::Command : Verdict::Kind::Deliver;
@@ -160,8 +211,9 @@ class Receiver {
       v.counter = h.counter;
       return v;
     }
-    // §7.7
-    if (h.counter <= last_receipt_seq_) return drop(v, Drop::StaleReceipt);
+    // §7.7, §7.8
+    if (!receipt_sync_.step(!acker, h.counter, last_receipt_seq_) && h.counter <= last_receipt_seq_)
+      return drop(v, Drop::StaleReceipt);
     last_receipt_seq_ = h.counter;
     v.kind = Verdict::Kind::Receipt;
     v.receipt = *decode_receipt(f->payload, f->payload_len);
@@ -208,6 +260,17 @@ class Receiver {
   uint64_t ear_only() const { return ear_only_; }  // counters only the ear heard, once 64 behind
 
  private:
+  // §7.8: back to just below `counter`, which is then new. `unique` counted the
+  // forged frames too: it stays at most `highest`, and `retried` at most
+  // `unique`, or the peer would reject every receipt from now on (WIRE §8).
+  void resync(uint32_t counter) {
+    highest_ = counter - 1;
+    unique_ = std::min(unique_, highest_);
+    retried_ = std::min(retried_, unique_);
+    acker_top_ = 0;
+    ear_only_ += only(64), seen_[0] = seen_[1] = 0;
+  }
+
   Verdict drop(Verdict& v, Drop d) {
     v.kind = Verdict::Kind::Drop;
     v.drop = d;
@@ -251,6 +314,7 @@ class Receiver {
     return uint64_t(__builtin_popcountll(s >= 64 ? e : e >> (64 - s)));
   }
   uint32_t last_receipt_seq_ = 0;
+  Resync data_sync_{kDataFar, kDataRun, kDataSilent}, receipt_sync_{kReceiptFar, kReceiptRun, kReceiptSilent};  // §7.8
   std::optional<Psk> psk_;
   uint32_t nonce_;
   uint32_t ctl_epoch_ = 0, ctl_highest_ = 0, rc_highest_ = 0;  // the control replay state: verified frames only
