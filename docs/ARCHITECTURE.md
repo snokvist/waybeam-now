@@ -215,7 +215,9 @@ saved mode is left alone. A chip without a 10 MHz channel is refused.
   the air first (D47): its control datagrams took up to 42 ms at 1500 on the
   desk. RC beside video on the CV610 lost 6 to 11 % of its frames, against about
   1 % in the range mode (BENCH 2026-12-30): they meet the video on the air and
-  are not sent again. Open, and in the way of flying it.
+  are not sent again. The longest gap was 59 ms near field, under CRSF's failsafe
+  of about 100 ms (operator), the measure RC's 8 to 12 % of 2026-11-22 was
+  accepted by. Open: RC's gaps on a weak signal, not measured.
 - The RC slot is at MCS0 like the rest: there is no slower rate, so D32's
   extra margin for RC is gone.
 - The ACK timeout stays D22's 64 µs, about 1 km one way at 20 MHz. What it
