@@ -3672,7 +3672,20 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Raw logs:** `bench/logs/2026-12-30-experimental-10mhz/` (`a1`–`a5`, `v1`, `v2`), with `camack.sh`, `t10.sh`, `t10-restore.sh` and `vsum.py`.
 - **Counterpart:**
   - Two of 190 pings at 50 fps never reached the camera, after seven retries each.
-  - At 30 fps the camera missed 121 of the ground's receipts: 39 of them in one second near the start, while venc changed its rate, the rest at about 2 of 40 a second for the whole run. In nearly every such second as many video frames went out twice. That looks like both ends starting at the same moment; not shown yet. At 50 fps it missed 8. RC is not retried, so there such a miss is a lost RC frame.
+  - At 30 fps the camera missed 121 of the ground's receipts: 39 of them in one second near the start, while venc changed its rate, the rest at about 2 of 40 a second for the whole run. In nearly every such second as many video frames went out twice. Why is not known (the next entry tried one cause). At 50 fps it missed 8. RC is not retried, so there such a miss is a lost RC frame.
   - 15 fps, which the trial was made for, is not possible on this camera: venc runs only its sensor's fixed rates, and the lowest is 30.
   - RSSI −52 to −62 dBm, so no weak signal. No RC. One camera, one ground, a minute or so each.
 - **Verdict:** the camera's radio takes the trial, with today's ACK timeout, near field. Open: the missed receipts, then a weak signal both ways.
+
+### 2026-12-30 `--experimental-10mhz`: a longer AIFS at the ground costs receipts
+
+- **Why:** the CV610 missed about 2 of the ground's 40 receipts a second at 30 fps, each with a video frame sent twice. If both ends start together because 10 MHz doubles the preamble, a longer wait at the ground should cure it.
+- **Setup:** `now_link` at `774e4ce` on both ends of the PC, near field, −127 qdB, channel 100. RTL8812BU `1-1` as the camera (AIFS 25, no backoff), RTL8812CU `7-1` as the ground, at its own AIFS (43 µs) and at `--aifs 85`, twice each in turn. 30 bursts a second of 8 datagrams of 781 bytes (1500 kbit/s) and 37 control datagrams a second each way, so that no two rates lock; 15 s counted.
+
+  | Ground's AIFS | Receipts missed at the camera end, of 600 | Airings, camera / ground | Ground's frames lost | Control from the ground, median / 99th percentile |
+  |---|---|---|---|---|
+  | 43 | 0 and 4 | 1.000, 1.001 / 1.000, 1.018 | 0 and 0 | 5 / 20 ms |
+  | 85 | 75 and 44 | 1.039, 1.026 / 1.213, 1.133 | 4 and 3 | 5 / 21 ms |
+- **Raw logs:** `bench/logs/2026-12-30-experimental-10mhz/` (`w1-*`, `w2-*`), with `near2.sh` and `wsum.py`.
+- **Counterpart:** all 3840 video datagrams arrived in all four runs. The camera end was an RTL8812BU, not the CV610, and at 43 µs it did not show the camera's fault, so this does not say what that is. Two runs a value.
+- **Verdict:** refuted as a cure: 85 µs is worse. It also means that `--range-km` (D47), which sets just that, cannot be taken over to 10 MHz unmeasured.
