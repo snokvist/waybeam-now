@@ -3322,9 +3322,45 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Saturated, MCS4, 12 s each** (`now_bench`), goodput received on `main` / with the change: RTL8812CU → RTL8812BU 20.5 / 20.4 Mbit/s, back 20.0 / 20.2.
 - **Raw logs:** `bench/logs/2026-12-30-pr129/` (`run.sh`, `jump.sh`; `forge-radio.cpp` is the forging camera's `src/radio.cpp`). The table's datagrams are the receiver's own count of unique ones.
 - **Counterpart:**
-  - One run of each, one place, no ear, no real camera, no range. `a-pr` and `c-pr-swap` ran before the last review fixes, the rest with them.
+  - One run of each, one place, no real camera, no range; the ear is in the next entry. `a-pr` and `c-pr-swap` ran before the last review fixes, the rest with them.
   - Each forged video frame cost 31 or 32 datagrams, and it is delivered itself. A steady attacker still stops the video (ARCHITECTURE §9).
   - `a-pr` had a latency of 33 ms at the 99th percentile, `e-final` 3.9 and the control 4.0; the PC was compiling for other work during `a-pr`. The likely cause, not proven.
   - The saturated sender lost 16 to 18 % on both builds: its queue is full, so frames wait out the chip's 68 ms lifetime.
-  - Not run: a jump with a lossy uplink (what the jump fix is for) and a radio that stops taking frames.
+  - Not run: a radio that stops taking frames.
 - **Verdict:** the resync works on air at one ground adapter, and nothing speaks against the locking change.
+
+### 2026-12-30 a jump with a lossy uplink, and the MT7922 as the ground with an ear (`now_link`, near field)
+
+- **Why:** the two cases the entry before leaves out: what the jump fix (#129) is for, and WIRE §7.8 with two adapters. Also the MT7922 with the vendored devourer, not run since the move to it.
+- **Setup:** as before: bench PC, channel 36, −127 qdB, 800 datagrams of 1300 B a second.
+- **The jump** (`g-lossy-*`): RTL8812CU camera, RTL8812BU ground, no video, no RC. A bench build of the ground does not send 30 % of its receipts. One jump 36 → 44 a run, `main` (`bc0ea76`) and this branch in turns:
+
+  | Both ends | Jumps | Ground | Camera |
+  |---|---|---|---|
+  | `main` | 4 | reverted, 4 of 4 | committed, 4 of 4: **split each time** |
+  | this branch | 4 | committed, 4 of 4 | committed, 4 of 4 |
+
+- **One forged video frame at 11 s, one forged receipt at 17 s,** the MT7922 (`pci:`) as the ground:
+
+  | Run | Camera | Ear | Datagrams | Sent before the link was up | Lost at the forged frame |
+  |---|---|---|---|---|---|
+  | `h-mt-alone` | RTL8812CU | none | 15 169 of 15 200 | 0 | about 30 |
+  | `i-mt-ear-bu` | RTL8812CU | RTL8812BU | 15 114 of 15 200 | 102 | about 30 |
+  | `j-mt-ear-cu` | RTL8812BU | RTL8812CU | 14 007 of 15 200 | 1184: the video began before the ground was up | about 30 |
+
+  The link stayed up after both. Beside the forged frame itself, no datagram came twice.
+- **Jump 36 → 44 → 36 with video, then a camera restart,** the MT7922 as the ground, RTL8812CU camera:
+
+  | Run | Build | Ear | Lost at the first jump | At the second |
+  |---|---|---|---|---|
+  | `l-mt-ear-jump-main` | `main` | RTL8812BU | 72 | 0 |
+  | `k-mt-ear-jump`, `m-mt-ear-jump` | this branch | RTL8812BU | 70, 70 | 0, 0 |
+  | `n-mt-jump-noear` | this branch | none | 80 | 0 |
+
+  All jumps committed at both ends. The loss is the card's slow first visit to a channel (2026-12-27), here about 0.1 s, the same on `main`; the ear retunes with it and does not cover it. An RTL8812BU ground lost none (`d-jump`).
+- **Raw logs:** `bench/logs/2026-12-30-pr129/` (`lossy.sh`, `ear.sh`, `ear2.sh`). Datagrams are the receiver's unique ones; losses at a jump are the camera's `tx.lost`, at a forged frame the dip in the per-second lines.
+- **Counterpart:**
+  - Few runs, one place, no real camera, no range. The dropped receipts are chosen at random by the program, not lost on the air, where losses come in bursts.
+  - The ear heard nearly all that the main adapter did (15 to 18 datagrams by the ear alone, or none), so a lagging or deaf adapter during a forged frame is still only simulated.
+  - The card's Wi-Fi is gone during a run and came back within 10 s after it.
+- **Verdict:** the jump fix does on air what it did in the simulation. The resync works with an ear. Nothing speaks against the MT7922 as a ground with the vendored devourer.
