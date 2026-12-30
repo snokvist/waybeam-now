@@ -3542,7 +3542,7 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - On channels 36 and 6 the RTL8812CU first heard fewer of the Deck's frames with the fix in 5 of 6 modes (499 against 590 of 600 at worst, 483 against 563 on channel 6), the fix always second. In random order that was gone: channel 100 at 10 to 80 MHz (table), and channel 6, 10 starts per arm and end: no difference by the receiving end's arm (RTL8812CU 582 missing of 11 000 without, 500 with, p 0.14; RTL8822CE 267 and 284). By the sending end's arm the RTL8812CU missed 484 of the Deck's without and 598 with it (p 0.03, one of four comparisons), the Deck 278 and 273.
   - An earlier, shorter 5 MHz run went the other way: the RTL8812CU heard 70 % without the fix (5 slots) and 40 % with it (8 slots, two of them nothing), p about 0.06. With the RTL8812CU's crystal setting moved to 52, 15 starts each: 100 % in all 30. The spread is the crystal offset between the two cards, not this calibration.
   - 5 MHz is poor without the fix too, and 3 of 16 starts of the RTL8822CE there waited 12 s in the IQ calibration, two of them without it. This link does not use 5 MHz.
-- **The fix:** OpenIPC/devourer #693, merged 2026-12-30 as `d1c7080`. After review its error path changed a little, not what a start without errors does; that version ran in `n5-2` and `q-3`, not in the counts of bad starts. `third_party/devourer` does not have it yet: the Deck and an RTL8812CU keep their bad starts until the next bump.
+- **The fix:** OpenIPC/devourer #693, merged 2026-12-30 as `d1c7080`. After review its error path changed a little, not what a start without errors does; that version ran in `n5-2` and `q-3`, not in the counts of bad starts. `third_party/devourer` has it since the bump of the same evening (next entry).
 - **Raw logs:** `bench/logs/2026-12-30-deck-8822ce-120/` (`bad.sh`, `arms-sum.py`, `run-arms.sh`, `indphase.py`, `pair.sh`, `pair2.sh`, `pair2n.sh`, `pair2g.sh`, `pair2.py`, `five.sh`, `fivecap.sh`, `weak.py`; `deck/bs-1` to `bs-6`, `cu-1`, `cu-2`, `md-1`, `txonly-*`, `q-*`, `n5-1`, `n5-2`, `wk-*`, `wk2-*`; `ind.txt`, `ab.txt`, `ab2.txt`; sources and patches in `src-bad/`).
 - **Counterpart:**
   - Why the calibration inside the radio tables sometimes goes wrong is not known. That what is on the air spoils it at high gain fits all runs, but none was made with the air silent.
@@ -3551,3 +3551,19 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - The rate belongs to the strong sender near by: on channel 36, without the camera's stream, the Deck had 0 bad of 116 starts without the fix (`wk`, `wk2`; p = 0.008 against 24 of 487), the RTL8812CU 1 of 49.
   - One card of each kind, near field but for the weak networks above. The channel changes do not repeat the calibration; whether it holds over one was not measured.
 - **Verdict:** the cause of a bad start is the RX DC calibration, and one more at low gain ends it on both cards.
+
+### 2026-12-30 upstream devourer `d1c7080` under `now_link`: RTL8822CE and RTL8812CU as the ground (near field)
+
+- **Why:** the bump that brings #693, the end of the bad starts, into `third_party/devourer`.
+- **Setup:** the CV610 (.142, `c77b48e`) on channel 60 at −127 qdB, a view-only ground. Starts of 20 s, 19 of them in link on the Deck and 14 on the PC. On the Deck the old and the new tree in turn. Lost: the camera's `tx.lost` from the first to the last second in link; blind frames are not in it.
+- **Builds:** `now_link` from this tree with `NOW_PCIE` on; the old one is `now_link_fin`, `001e0f7`.
+
+  | Ground | devourer | Starts | Lost | Receipts missed |
+  |---|---|---|---|---|
+  | RTL8822CE, the Deck | `001e0f7` | 4 | 1 of 63 044 | 0.8 to 1.3 % |
+  | RTL8822CE, the Deck | `d1c7080` | 4 | 2 of 63 347 | 0.5 to 0.8 % |
+  | RTL8812CU on the PC | `d1c7080` | 2 | 1 of 22 270 | 1.1, 2.1 % |
+
+- **Raw logs:** `bench/logs/2026-12-30-deck-8822ce-120/` (`ab3.txt`, `deck/dg-ab3-*`, `deck/pc-v693-*`, `cam-ab3.log`, `cam-v693.log`, `pc-ground2.sh`).
+- **Counterpart:** no start was bad with either tree, so this shows no harm, not the cure; the cure's counts are in the entry before. 2 lost against 1 is no difference. The RTL8812CU has no run of the old tree beside it. In the first second of its first start the ground skipped two lost packets (`failed_blocks` 2, not rising after); the camera sent most of that second blind, so the table cannot show it, and the cause is not known. No camera ran this tree. RTL8812BU, RTL8812EU, RTL8733BU, RTL8812AU, MT7612U and MT7922 were not run.
+- **Verdict:** nothing speaks against the bump.
