@@ -3452,10 +3452,28 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Why starts differed:** the camera pauses its own sending for 3.2 ms in every 102.4 ms, the same hold time on the RTL8733BU. In the vendored start that lost nothing the two pauses overlapped.
 - **Not a cure:** the beacon function off (`0x0550` bit 3) stops ACKs and unicast reception after 0.2 s, so its "0 lost" was a dead link. Beacon interval `0xffff` only makes the event rare: the first one comes after 67 s, the starts lasted 20 s.
 - **RTL8812CU on the PC (USB), three starts each:** no such bursts, as vendored 5 of 32 609 missing, beacon queue off 0 of 32 510, station form 4 of 32 648. The same register bit is set there; why only the PCIe card sends is open.
-- **Bad starts, a separate fault, still open:** 5 of 124 starts on the Deck today. In the two of them with the chip's counters logged (a third was heard by the PC) the receiver triggered about 1 200 times a second on nothing it could decode (good starts: under 100). The PC missed 39 % of the receipts in the third, as the camera did, and heard five times the damaged frames, many of them the camera's: the Deck sends over the video. No register differed in both logged ones. None in the 12 starts on `001e0f7`, which at 4 % proves nothing.
+- **Bad starts, a separate fault, still open:** 5 of 124 starts on the Deck today. In the two of them with the chip's counters logged (a third was heard by the PC) the receiver triggered about 1 200 times a second on nothing it could decode (good starts: under 100). The PC missed 39 % of the receipts in the third, as the camera did, and heard five times the damaged frames, many of them the camera's: the Deck sends over the video. No register differed in both logged ones. `001e0f7` does not end them: none in the 12 starts above, one in the three of the next entry.
 - **Raw logs:** `bench/logs/2026-12-30-deck-8822ce-120/` (`run-arms.sh`, `pc-arms.sh`, `sniff.sh`; `verdict.py`, `deaf.py`, `hear.py`, `dips.py`; `c2.txt`, `d1-verdict.txt`, `f1.txt`, `v1.txt`, `v2.txt`, `g1.txt`; the change not submitted: `idle-beacon-queue.patch`).
 - **Counterpart:**
   - One Deck, one card, near field, 20 s starts. On a quiet channel (48) neighbours' traffic hid whether a burst remains with `001e0f7`.
   - Three of the six `001e0f7` starts had a few strong damaged frames (5 to 34) that bunch on the 102.4 ms cycle more than chance would, over a wider stretch than the bursts; nothing was lost with them.
   - The nine RTL8812CU starts each dropped about 650 packets once, at second 6, when the diagnostic copy reads the whole register map over USB: put down to that, not checked with an ordinary build.
-- **Verdict:** #120 is the driver's idle beacon timer, and a devourer bump to `001e0f7` or later cures it on this card. The vendored tree is not bumped yet.
+- **Verdict:** #120 is the driver's idle beacon timer, and a devourer bump to `001e0f7` or later cures it on this card.
+
+### 2026-12-30 upstream devourer `001e0f7` under `now_link`: RTL8822CE, RTL8812BU and MT7922 as the ground (near field)
+
+- **Why:** the check before the vendored tree moves from `bb6fb56`, for #120 (the entry above).
+- **Setup:** as above: CV610 (`ca2de13`, its own driver unchanged), channel 60, −127 qdB, starts of 20 s, ordinary builds of this repo with `NOW_DEVOURER_DIR` on upstream's tree.
+
+  | Ground | Driver | Starts | Camera's `tx.lost` | Receipts missed |
+  |---|---|---|---|---|
+  | RTL8822CE, the Deck | `001e0f7` | 2 | 0 of 23 946 | 0.7, 1.2 % |
+  | RTL8822CE, a bad start | `001e0f7` | 1 | 7 of 12 529 | 42 % |
+  | RTL8812BU on the PC | `001e0f7` | 2 | 1 of 22 414 | 1.0, 1.2 % |
+  | RTL8812BU on the PC | `bb6fb56` | 2 | 0 of 23 362 | 0.5, 0.4 % |
+  | MT7922 on the PC (`NOW_PCIE`) | `001e0f7` | 2 | 0 of 30 894 | 0.8, 1.1 % |
+
+- **Builds:** `ctest -L now` 33 of 33, with `NOW_PCIE` on and off; no warning outside the driver and the system's headers. The camera's `now_link` and `wbn_venc` (`NOW_CAMERA`) cross-build for the CV610 (`now_link` 2.36 MB stripped) and the SSC338Q.
+- **Raw logs:** `bench/logs/2026-12-30-deck-8822ce-120/` (`run-arms.sh`, `pc-ground.sh`, `w1.txt`, `deck/pc-x1-*`).
+- **Counterpart:** near field, 20 s a start, two or three starts each. No camera ran the new driver: that #687 ends the RTL8733BU's own 3.2 ms pause is upstream's measurement, not ours. The bad starts of the RTL8822CE stay (this is the sixth of 127 today). Not run: the RTL8812CU, RTL8812EU, RTL8812AU and MT7612U, scan, jump, range.
+- **Verdict:** nothing speaks against the move on the three grounds run.
