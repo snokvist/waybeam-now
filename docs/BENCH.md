@@ -3188,7 +3188,7 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Counterpart:**
   - The RTL8822CE was heard mostly 7 to 12 dB weaker than the RTL8812BU from the other room at the same setting, 2 dB in one pair. The next entry has a cause for part of it.
   - One run each at −60, not in the table: 35 % of the receipts missed with the RTL8822CE, 2.8 % with the RTL8812BU.
-  - It loses a little of the video everywhere, near and far; the RTL8812BU mostly does not. Open, issue #120.
+  - It loses a little of the video everywhere, near and far; the RTL8812BU mostly does not. Issue #120, the cause: 2026-12-30.
   - The first of its runs in the other room was down for 5 of 19 s. The Deck and its adapters were replugged and restarted between runs, so places are not exactly equal. Three RTL8812BU runs did not start, for a changed USB port.
 - **Verdict:** works from the next room at normal power, not reliably at the lowest. One Deck, one card.
 
@@ -3400,3 +3400,85 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - The installer had no room for two copies of `now_link` on this camera and replaced it in place: power lost in those seconds leaves the camera without it.
   - Not run: a radio that stops taking frames, a forged frame, an SSC338Q or a Maruko.
 - **Verdict:** nothing speaks against `ca2de13` as the CV610's build, in one short near-field run of each kind. The ground's start drain is worth a fix of its own.
+
+### 2026-12-30 issue #120 again: the Deck's RTL8822CE still loses 0.13 % (CV610 .142 RTL8733BU → RTL8822CE, control RTL8812BU)
+
+- **Why:** the operator doubted that #120 still holds. The vendored devourer went from `92cab87` to `bb6fb56` since, with changes to this chip's coex and TX power.
+- **Setup:** the CV610 (`ca2de13`, auto, live video), channel 60, both ends at −127 qdB, near field. The Deck's own card under devourer's runner, view-only, with `main` `ca2de13` ("new") and with the build of 2026-12-24 ("old"). Control: an RTL8812BU on the bench PC. Lost is the camera's `tx.lost` over the frames it asked an ACK report for, link up, first and last second or so left out.
+
+  | Ground | Runs | Video frames lost | Receipts missed |
+  |---|---|---|---|
+  | RTL8822CE, new | 45 s, 1 | 52 of 33 922, 0.15 % | 1.4 % |
+  | RTL8822CE, new, a bad start | 45 s, 1 | 127 of 33 613, 0.38 % | 34 % |
+  | RTL8822CE, new, Bluetooth off | 45 s, 2 | 81 of 68 226, 0.12 % | 0.8, 0.9 % |
+  | RTL8822CE, old | 45 s, 2 | 88 of 68 946, 0.13 % | 1.3, 1.1 % |
+  | RTL8812BU on the PC | 45 s, 2 | 8 of 66 536, 0.01 % | 0.6, 1.8 % |
+  | RTL8822CE, new | 14 s, 8 starts | 99 of 68 316, 0.14 % | 1.0 % |
+  | RTL8822CE, old | 14 s, 8 starts | 85 of 69 883, 0.12 % | 3.4 %, one bad start in it |
+
+- **Not the cause:** Bluetooth powered on or off; the driver's change. The losses do not follow the driver's 2 s tick (folded at 2 s, all six 45 s runs as by chance; the camera's counters move once a second, so a finer pattern is not excluded).
+- **Cause found the same day: the next entry.** Its two findings that this entry had open: the losses do follow a rhythm, 102.4 ms, and the start dependence is where that rhythm falls against the camera's own pause.
+- **It depends on the start:** the eight new starts lost 9 to 15 frames each, the old ones 2, 13, 14, 30, 0, 7, 5 and 14. 0 of 8883 where about 11 are due is not chance. What differs between starts: answered in the next entry.
+- **A bad start, new here:** in 2 of 23 starts, one on each build, the camera missed 34 and 22 % of the receipts from the first second to the last, at the same −51 dBm as in the good ones; the video loss was 2 to 3 times the usual and the rate stayed at rung 1 in the long one. A new start cleared it.
+- **Raw logs:** `bench/logs/2026-12-30-deck-8822ce-120/` (`go.sh`, `on-deck.sh`, `sum.py`, `phase.py`, `series.txt`, `starts.txt`).
+- **Counterpart:**
+  - The control stood in another place and heard the camera at −51 dBm, the Deck at −62. December's control was on the Deck itself and showed the same gap.
+  - One Deck, one card, near field. Bluetooth had nothing connected.
+  - The rate moved between rungs, so runs are not equal in frame sizes. The link was never down, and the FEC rebuilt most of what was lost.
+- **Verdict:** #120 stands. The bad start weighs more than the 0.13 %: it holds the video at the lowest rate until `now_link` is started again.
+
+### 2026-12-30 issue #120, the cause: the RTL8822CE sends about 5 ms of its own every 102.4 ms; upstream devourer 001e0f7 ends it
+
+- **Why:** the operator asked for the cause of #120 in the driver, or something we control, with the beacon function left on.
+- **Setup:** as in the entry above: CV610 (`ca2de13`, RTL8733BU, auto, live video), channel 60, −127 qdB, near field, starts of 20 s, the arms taken in turn. The Deck ran a scratch copy of the driver that logs every frame with the chip's clock (first table), then ordinary builds (second table). An RTL8812BU on the PC listened, receive only.
+- **What happens:** the driver turns the beacon function on at bring-up with the vendor's 3.2 ms TBTT hold time and leaves the beacon queue enabled (`0x0420` bit 22), though this link never loads a beacon. At nearly every TBTT of the idle 100 TU timer, sometimes a few ms late, the RTL8822CE then airs something of about 5 ms: the gaps in what it heard are 5.5 to 6.3 ms, a frame's time included. It hears nothing meanwhile, and the camera defers or burns its airings into it; a frame with all eight in there is lost.
+- **Seen by the third radio:** strong damaged frames, most of them at the Deck's level (58/58, its receipts 59/60, the camera 57/45) and in those milliseconds of the grid: 47 to 121 in a good start of the vendored driver that lost video, 15 in one that lost none. Gone with the beacon queue off and with `001e0f7`; the other three settings below were judged by the Deck's own frame log only. What the card sends was not decoded.
+
+  | Deck's setting, diagnostic copy | Starts | Video frames missing at the Deck |
+  |---|---|---|
+  | as vendored | 18 | 461 of 288 101, 0.16 %; 112 of them in two bad starts, 0.14 % without |
+  | beacon queue off (`0x0422` bit 6), beacon function on | 6 | 0 of 95 971 |
+  | hold time zero (`0x0540` [19:8]) | 6 | 0 of 95 742 |
+  | station form by registers | 6 | 2 of 95 679, both in a bad start |
+  | `SetStationIdentity` in place of `SetAckResponder` | 6 | 0 of 95 888 |
+
+  | Deck's build, ordinary | Starts | Camera's `tx.lost` |
+  |---|---|---|
+  | vendored `bb6fb56` | 2 | 33 of 24 382, all in one start |
+  | upstream `001e0f7` | 6 | 0 of 73 241 |
+  | upstream `001e0f7`, beacon queue off as well | 6 | 0 of 71 638 |
+
+- **Upstream has it already:** OpenIPC/devourer #689, merged 2026-12-30, sets the hold time to zero while no beacon is armed (Jaguar2 and Jaguar3), for the pause it put into the sender's own queues; it lists the RTL8822CE as unmeasured. #687 does it for the RTL8733B. Turning the beacon queue off on top changed nothing we could measure, so no PR was made.
+- **Why starts differed:** the camera pauses its own sending for 3.2 ms in every 102.4 ms, the same hold time on the RTL8733BU. In the three vendored starts with a frame log or a listener that lost next to nothing (`c1-base-1`, `m1-base-1`, `v1-ven-2`) the two pauses overlapped.
+- **Not a cure:** the beacon function off (`0x0550` bit 3) stops ACKs and unicast reception after 0.2 s, so its "0 lost" was a dead link. Beacon interval `0xffff` only makes the event rare: the first one comes after 67 s, the starts lasted 20 s.
+- **RTL8812CU on the PC (USB), three starts each, 13 s of video in each:** no such bursts. Missing by the ground's frame log: as vendored 5 of 32 609, beacon queue off 0 of 32 510, `SetStationIdentity` 4 of 32 648. The camera's `tx.lost` was 631 to 680 a start (the last counterpart). The same register bit is set there; why only the PCIe card sends is open.
+- **Bad starts, a separate fault, still open:** 5 of 124 starts on the Deck today. Left out of the 124: 11 starts without the camera's log, 4 with the beacon function off, 3 with carrier sense off, 3 on channel 48.
+  - In the three with the chip's counters logged the receiver triggered about 1 200 to 1 800 times a second on nothing it could decode, from start to end (good starts: 5 to 25 where counted again).
+  - The PC heard one of them (`f1-base-1`): it missed 39 % of the receipts, as the camera did, and heard several times the damaged frames, many of them the camera's. So the Deck sends over the video.
+  - Carrier sense switched off gives the same loss of receipts (39 to 45 %) in every start, but few false triggers (30 to 70 a second).
+  - Of 5 456 registers logged one separates the bad starts, `0x1710`, a value that grows: 0x6d to 0x101 against at most 0x18. Not explained; a good RTL8812CU reads as high.
+  - `001e0f7` does not end them: none in the 12 starts above, one in the three of the next entry.
+- **Raw logs:** `bench/logs/2026-12-30-deck-8822ce-120/` (`run-arms.sh`, `pc-arms.sh`, `sniff.sh`; `verdict.py`, `deaf.py`, `hear.py`, `dips.py`; `c2.txt`, `d1-verdict.txt`, `f1.txt`, `v1.txt`, `v2.txt`, `g1.txt`; the change not submitted: `idle-beacon-queue.patch`).
+- **Counterpart:**
+  - One Deck, one card, near field, 20 s starts. On a quiet channel (48) neighbours' traffic hid whether a burst remains with `001e0f7`.
+  - Three of the six `001e0f7` starts had a few strong damaged frames (5 to 34) that bunch on the 102.4 ms cycle more than chance would, over a wider stretch than the bursts; nothing was lost with them.
+  - The nine RTL8812CU starts each dropped about 650 packets once, at second 6, when the diagnostic copy reads the whole register map over USB: put down to that, not checked with an ordinary build.
+- **Verdict:** #120 is the driver's idle beacon timer, and a devourer bump to `001e0f7` or later cures it on this card.
+
+### 2026-12-30 upstream devourer `001e0f7` under `now_link`: RTL8822CE, RTL8812BU and MT7922 as the ground (near field)
+
+- **Why:** the check before the vendored tree moves from `bb6fb56`, for #120 (the entry above).
+- **Setup:** as above: CV610 (`ca2de13`, its own driver unchanged), channel 60, −127 qdB, starts of 20 s, ordinary builds of this repo with `NOW_DEVOURER_DIR` on upstream's tree.
+
+  | Ground | Driver | Starts | Camera's `tx.lost` | Receipts missed |
+  |---|---|---|---|---|
+  | RTL8822CE, the Deck | `001e0f7` | 2 | 0 of 23 946 | 0.7, 1.2 % |
+  | RTL8822CE, a bad start | `001e0f7` | 1 | 7 of 12 529 | 42 % |
+  | RTL8812BU on the PC | `001e0f7` | 2 | 1 of 22 414 | 1.0, 1.2 % |
+  | RTL8812BU on the PC | `bb6fb56` | 2 | 0 of 23 362 | 0.5, 0.4 % |
+  | MT7922 on the PC (`NOW_PCIE`) | `001e0f7` | 2 | 0 of 30 894 | 0.8, 1.1 % |
+
+- **Builds:** `ctest -L now` 33 of 33, with `NOW_PCIE` on (the default on a PC) and off; no warning outside the driver and the system's headers. The camera's `now_link` and `wbn_venc` (`NOW_CAMERA`) cross-build for the CV610 (`now_link` 2.36 MB stripped) and the SSC338Q.
+- **Raw logs:** `bench/logs/2026-12-30-deck-8822ce-120/` (`run-arms.sh`, `pc-ground.sh`, `w1.txt`, `deck/pc-x1-*`).
+- **Counterpart:** near field, 20 s a start, two or three starts each. No camera ran the new driver: that #687 ends the RTL8733BU's own 3.2 ms pause is upstream's measurement, not ours. The MT7922 has no `bb6fb56` start beside it, and its send bookkeeping changed most. One `bb6fb56` start of the RTL8812BU logged a failed firmware start and one retry. The bad starts of the RTL8822CE stay (this is the sixth of 127 today). Not run: the RTL8812CU, RTL8812EU, RTL8812AU and MT7612U, scan, jump, range.
+- **Verdict:** nothing speaks against the move on the three grounds run.
