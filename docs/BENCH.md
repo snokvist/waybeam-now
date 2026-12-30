@@ -3567,3 +3567,30 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Raw logs:** `bench/logs/2026-12-30-deck-8822ce-120/` (`ab3.txt`, `deck/dg-ab3-*`, `deck/pc-v693-*`, `cam-ab3.log`, `cam-v693.log`, `pc-ground2.sh`).
 - **Counterpart:** no start was bad with either tree, so this shows no harm, not the cure; the cure's counts are in the entry before. 2 lost against 1 is no difference. The RTL8812CU has no run of the old tree beside it. In the first second of its first start the ground skipped two lost packets (`failed_blocks` 2, not rising after); the camera sent most of that second blind, so the table cannot show it, and the cause is not known. No camera ran this tree. RTL8812BU, RTL8812EU, RTL8733BU, RTL8812AU, MT7612U and MT7922 were not run.
 - **Verdict:** nothing speaks against the bump.
+
+### 2026-12-30 hardware ACKs at 5 and 10 MHz: RTL8812BU and RTL8812CU (near field)
+
+- **Why:** the operator asked for a long-range mode, about 1250 kbit/s at 15 fps on a narrow channel. The link stands on hardware ACKs, which had only been used at 20 MHz.
+- **Setup:** a scratch build of `now_bench` (channel width from the environment, MCS0 allowed, the RTL8812CU following the carrier offset) on devourer `fix/cfo-track-usb` (PR #695). RTL8812BU `2-1` as role 0, RTL8812CU `7-1` as role 1, channel 100, −127 qdB on both, RSSI −48 and −56 dBm, 1200-byte payload, retry limit 7. Both ends send 60 frames/s, 40 at 5 MHz MCS1 and 20 at 5 MHz MCS0. 8 s with the link up a run, 6 s in the second round.
+- **Airings per frame** (1.000 = every frame acknowledged at once), from the TX reports with the link up:
+
+  | Channel, rate | ACK timeout | RTL8812BU sends | RTL8812CU sends |
+  |---|---|---|---|
+  | 20 MHz MCS1 | 64 µs | 1.000 | 1.044 |
+  | 10 MHz MCS1 | 64 µs, two runs | 1.000, 1.000 | 1.000, 1.000 |
+  | 10 MHz MCS1 | 128 µs | 1.096 | 1.000 |
+  | 10 MHz MCS1 | 255 µs | 1.000 | 1.006 |
+  | 10 MHz MCS0 | 64, 128 µs | 1.000, 1.000 | 1.000, 1.000 |
+  | 5 MHz MCS1 | **64 µs, two runs** | 1.068, 1.065 | **6.415, 6.453** |
+  | 5 MHz MCS1 | 128 µs, two runs | 1.010, 1.000 | 1.022, 1.029 |
+  | 5 MHz MCS1 | 255 µs | 1.000 | 1.088 |
+  | 5 MHz MCS0 | 64, 128 µs | 1.000, 1.000 | 1.000, 1.000 |
+
+  With no peer on the air yet the RTL8812CU aired a frame up to 8 times, so the count does see a missing ACK.
+- **Most video one way** (RTL8812BU to RTL8812CU, `--pps sat`, 128 µs, the receiver's count in full seconds): 9.6 Mbit/s at 20 MHz MCS1, 5.1 at 10 MHz MCS1, 2.7 at 10 MHz MCS0, 2.5 at 5 MHz MCS1, 1.3 at 5 MHz MCS0. So 1250 kbit/s takes about 13, 24, 45, 49 and 93 % of the air, before FEC.
+- **Raw logs:** `bench/logs/2026-12-30-deck-8822ce-120/ack/` (`ack1-*`, `ack2-*`), with `ack1.sh`, `ack2.sh`, `acksum.py`.
+- **Counterpart:**
+  - 4 frames were lost with the link up, 2 each way, all in the first 5 MHz MCS1 run at 64 µs. With 128 µs or more at 5 MHz the RTL8812CU still gave up on 5 frames without an ACK, and on 3 at 20 MHz, though none was lost at the peer.
+  - The source outran the air in the runs for the most video, so most of what it offered expired in the chip. They give the ceiling, not a working point.
+  - Short runs, one pair of cards, near field. Nothing here is about range, a weak signal, a camera's chip, or how long a switch of width takes. Why MCS0 at 5 MHz manages with 64 µs and MCS1 does not is not known.
+- **Verdict:** hardware ACKs carry the link at 10 MHz as it is, and at 5 MHz with an ACK timeout of 128 µs. D22's 64 µs stands for 20 MHz. A range mode is possible; whether to have one is the operator's (D11).
