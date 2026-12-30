@@ -117,7 +117,8 @@ arm-openipc-linux-gnueabihf-strip -o now_link.stripped build-ssc338q/now_link
   without the RTL8812BU and MT7612U backends, linked with LTO and
   `--gc-sections`, and not as PIE (a fixed load address, so no ASLR). The
   MT7612U cannot be the camera anyway (D10); an RTL8812BU camera needs a build
-  without the option. The ground build (the default) keeps every backend.
+  without the option. The ground build (the default) keeps every backend,
+  and on a Linux PC has the PCIe cards too (`NOW_PCIE`).
   Configure stops if the toolchain has no LTO.
 - **Measured on the CV610** (OpenIPC `toolchain.hisilicon-hi3516cv6xx`, GCC
   13.3, musl, static libstdc++ and libusb 1.0.27): the stripped now_link drops

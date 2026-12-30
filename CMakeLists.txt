@@ -29,8 +29,14 @@ set(DEVOURER_KESTREL_8852B  OFF CACHE BOOL "" FORCE)
 set(DEVOURER_KESTREL_8852C  OFF CACHE BOOL "" FORCE)
 set(DEVOURER_MT7612U        ${_now_not_camera} CACHE BOOL "" FORCE)  # ground only (radio.cpp refuses it as the camera)
 # A PCIe card as the adapter (--adapter pci:BDF; the ground only): an RTL8822CE, or
-# an MT7921 / MT7922 where devourer has that backend (DEVOURER_HAVE_MT7921).
-option(NOW_PCIE "PCIe adapters (Linux)" OFF)
+# an MT7921 / MT7922. On for a Linux PC; off for a camera, a cross build and Android.
+# A build folder from before 2026-12-30 keeps its OFF: -DNOW_PCIE=ON there.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING AND NOT NOW_CAMERA)
+  set(_now_pc ON)
+else()
+  set(_now_pc OFF)
+endif()
+option(NOW_PCIE "PCIe adapters (Linux)" ${_now_pc})
 set(DEVOURER_PCIE ${NOW_PCIE} CACHE BOOL "" FORCE)
 set(DEVOURER_MT7921 ${NOW_PCIE} CACHE BOOL "" FORCE)
 set(NOW_DEVOURER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/devourer" CACHE PATH "devourer source tree")

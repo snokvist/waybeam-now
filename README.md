@@ -52,7 +52,7 @@ needs to be installed on that side.
 | RTL8733BU, RTL8812EU, RTL8812AU | yes, the installer finds it | yes |
 | RTL8812CU | yes, set `ADAPTER` by hand | yes |
 | MT7612U | no | yes |
-| MT7921, MT7922, PCIe cards on Linux | no | yes, in [a build of its own](#a-pcie-card-as-the-ground) |
+| MT7921, MT7922, PCIe cards on Linux | no | yes, with [some setup](#a-pcie-card-as-the-ground) |
 | RTL8822CE, the Steam Deck LCD's own card | no | with fpvNOW, with a [small steady loss](https://github.com/snokvist/waybeam-now/issues/120) |
 
 **A camera** that runs [OpenIPC](https://openipc.org) with the [waybeam encoder](https://github.com/OpenIPC/waybeam). Tried on the bench: **SSC338Q** (IMX415, IMX335) and
@@ -105,12 +105,10 @@ and ends. Start it again, and the video comes. A command to watch it is in [DIST
 ### A PCIe card as the ground
 
 An MT7921 or MT7922, a common Wi-Fi card in laptops and small PCs, works as the ground on a Linux PC with its IOMMU on. **While now_link runs, the PC has no Wi-Fi from
-that card.** Build with PCIe, unpack the card's firmware (Ubuntu's is compressed), and find its address:
+that card.** Unpack the card's firmware (Ubuntu's is compressed), and find its address:
 
 ```bash
 sudo apt install zstd
-cmake -S . -B build-pcie -G Ninja -DCMAKE_BUILD_TYPE=Release -DNOW_PCIE=ON
-cmake --build build-pcie --target now_link
 mkdir -p ~/mt79-fw && for f in /lib/firmware/mediatek/WIFI_*79[26][12]*.zst; do zstd -dfq "$f" -o ~/mt79-fw/"$(basename "$f" .zst)"; done
 lspci -D | grep -E 'MT792[12]'
 ```
@@ -118,8 +116,10 @@ lspci -D | grep -E 'MT792[12]'
 This takes the card from its kernel driver, runs now_link, and gives the card back when it ends. Put your card's address in place of `0000:02:00.0`, both times:
 
 ```bash
-sudo bash third_party/devourer/tests/mt7921_run.sh 0000:02:00.0 build-pcie/now_link --adapter pci:0000:02:00.0 --fw-dir ~/mt79-fw --role ground --http-local --video-out udp://127.0.0.1:5600
+sudo bash third_party/devourer/tests/mt7921_run.sh 0000:02:00.0 build/now_link --adapter pci:0000:02:00.0 --fw-dir ~/mt79-fw --role ground --http-local --video-out udp://127.0.0.1:5600
 ```
+
+If now_link says "this build has no PCIe support", the build folder is an older one: run the first `cmake` line above again with `-DNOW_PCIE=ON`, and build.
 
 A USB adapter can listen beside it: add `--ear` and its id from `lsusb`. The first change to a channel costs about 0.1 to 0.5 s of video, and `--txpwr-qdb` does not lower all
 that an MT7922 sends.

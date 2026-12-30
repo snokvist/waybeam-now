@@ -151,7 +151,7 @@ void usage() {
                "usage: now_link --adapter VID:PID[@BUS-PORT]|fd:N --role camera|ground [options]\n"
                "  --role               camera (or 0) sends the video, ground (or 1) receives it\n"
                "       now_link --capabilities   the adapters, channels and modes as JSON, and exit\n"
-               "  pci:DDDD:BB:DD.F     ground: a PCIe card (NOW_PCIE builds), bound to vfio-pci; pci-direct:... without an IOMMU,\n"
+               "  pci:DDDD:BB:DD.F     ground: a PCIe card (a build with NOW_PCIE, as a PC's is), bound to vfio-pci; pci-direct:... without an IOMMU,\n"
                "                       only under devourer's tests/pcie_direct_run.py\n"
                "  --fw-dir DIR         an MT7921 / MT7922's firmware files, decompressed (default /lib/firmware/mediatek)\n"
                "  fd:N                 an open usbfs fd (Android's UsbManager): no discovery, no reset (D38)\n"
