@@ -3364,3 +3364,26 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - The ear heard nearly all that the main adapter did (15 to 18 datagrams by the ear alone, or none), so a lagging or deaf adapter during a forged frame is still only simulated.
   - The card's Wi-Fi is gone during a run and came back within 10 s after it.
 - **Verdict:** the jump fix does on air what it did in the simulation. The resync works with an ear. Nothing speaks against the MT7922 as a ground with the vendored devourer.
+
+### 2026-12-30 `main` `ca2de13` on a camera (CV610 .142, RTL8733BU → RTL8812BU, and → MT7922 with an ear)
+
+- **Why:** #129 had run on no camera.
+- **Setup:** the CV610 with its live venc video (auto, 50 fps, FEC of venc), channel 60, the bundle for `hi3516cv6xx_lean` installed over the one of 2026-12-23; conf, key and state kept. Camera and ground at −127 qdB, near field, heard at −46 to −53 dBm. The ground is the same `ca2de13` build in every run. Pings of 1 kB, 50 a second, through the tunnel.
+
+  | Run | Camera | Ground | Video packets captured | Missing after the start | Pings back |
+  |---|---|---|---|---|---|
+  | `a-old`, 30 s | 2026-12-23 build | RTL8812BU | 16 136 | 0 | 914 of 914 |
+  | `b-new`, 30 s | `ca2de13` | RTL8812BU | 16 167 | 0 | 927 of 927 |
+  | `c-new-jump`, 42 s, jumps to 100 and back | `ca2de13` | RTL8812BU | 23 456 | 0 | 1491 of 1494 |
+  | `d-mt-ear-jump`, 46 s, the same jumps | `ca2de13` | MT7922, ear RTL8812BU | 24 729 | 47, at the first jump | 1688 of 1703 |
+
+  50 fps and rung 5 in each. All jumps committed. The camera's `now_link` lost 0, 0, 2 and 64 video frames (`tx.lost`, over its whole life so far: the 64 include the 2).
+- **After a crash** (SIGSEGV by hand): `wbn_rc`, `wbn_venc` and `wbn_set` ran again within 5 s each. The settings page and its CGI answer.
+- **Raw logs:** `bench/logs/2026-12-30-cv610-ca2de13/` (`cam.sh`, `gaps.py`). Packets and gaps are from the capture of `--video-out`.
+- **Counterpart:**
+  - One run of each, near field, 46 s at most. No range, no fade, no RC or serial port in use, no recording, no setting changed from the page or from the ground.
+  - `a-old` and `d-mt-ear-jump` miss about 410 packets in their first 20 ms, as the ground comes up amid the running video. Not looked into; the old camera build shows it too, `b-new` and `c-new-jump` do not.
+  - The 47 are the MT7922's slow first visit to a channel (the entry before). Longest ping 279 ms (`c`) and 500 ms (`d`), at a jump.
+  - The installer had no room for two copies of `now_link` on this camera and replaced it in place: power lost in those seconds leaves the camera without it.
+  - Not run: a radio that stops taking frames, a forged frame, an SSC338Q or a Maruko.
+- **Verdict:** nothing speaks against `ca2de13` on the CV610.
