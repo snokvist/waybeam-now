@@ -3623,16 +3623,17 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 
 ### 2026-12-30 issue #120, the check: fpvNOW's trial build loses no video on the Deck's RTL8822CE in five minutes
 
-- **Why:** #120 stays open until the build that fpvNOW ships is seen on the Deck.
-- **Setup:** the `now_link` of fpvNOW `0.4.0-chart` (fpvNOW `7e6a398`, waybeam-now `bdc7fa8`; md5 `8948d97f…`), alone, without fpvNOW's own window, on the Deck's own card under devourer's runner. View-only, but not muted: it acknowledges. CV610 .142 (`c77b48e`, auto, live video), channel 60, −127 qdB at both ends, near field. One start, 299 s.
+- **Why:** the fix for #120 had run on the Deck only in builds of this repo, not in one of fpvNOW's.
+- **Setup:** the `now_link` of fpvNOW `0.4.0-chart` (fpvNOW `7e6a398`, waybeam-now `bdc7fa8`; md5 `8948d97f…`), alone, without fpvNOW's own window, on the Deck's own card under devourer's runner. View-only, but not muted: it acknowledges. CV610 .142 (`c77b48e`, auto, live video), channel 60, −127 qdB at both ends, near field. One start, 299 s; the camera's counts are over 295 s of it, without the first and last two seconds.
 
-  | | Now | This morning, `ca2de13` on the Deck |
+  | | Now | This morning, `ca2de13` on the Deck, good starts |
   |---|---|---|
   | Video frames lost, by the camera's `tx.lost` | 0 of 246 812 | 0.12 to 0.15 %, which would be about 300 to 370 |
   | Frames sent again | 157 | not compared |
   | Receipts missed at the camera | 0.6 % | 0.8 to 1.4 % |
 
-- By the ground: up in every second, 0 lost and 0 rebuilt by FEC, longest gap between receipts 60 ms. The camera's chip gave up on none of the 30 844 frames it reported. Rate at rung 5 for 286 of 296 s.
+- By the ground: up in every second, 0 lost and 0 rebuilt by FEC, longest gap between receipts 60 ms. The camera's chip gave up on none of the 30 844 frames it reported in that window; in the last second, as the ground stopped, on 6. Rate at rung 5 for 286 of 296 s.
 - **Raw logs:** `bench/logs/2026-12-30-deck-8822ce-120/` (`ch-1.cam`, `deck/ch-1/`), with `chart.sh` and `sum.py`.
-- **Counterpart:** one start, near field, the Deck hears the camera at −64 dBm. The bad start (6 of 127 with older drivers) is not tested by one start. December's loss in another room was not repeated. The camera changed too since this morning, but a `ca2de13` camera also lost nothing to the Deck with the newer driver (above). fpvNOW 0.3.3, the one installed on the Deck, still has the old driver.
-- **Verdict:** the loss of #120 is gone in this build.
+- **Counterpart:** one start, near field, the Deck hears the camera at −64 dBm. The same driver in a build of this repo lost 2 of 63 347 in four starts (the `d1c7080` entry above), so the loss is about nothing, not proven zero. This morning's bad start with `ca2de13` lost 0.38 % and is not in the table. The bad start (6 of 127 with older drivers) is not tested by one start. December's loss in another room was not repeated. The camera changed too since this morning, but a `ca2de13` camera also lost nothing to the Deck in the good starts with devourer `001e0f7` (above; 7 of 12 529 in a bad one).
+- **Not in a released fpvNOW yet:** the published 0.4.0 and the 0.3.3 installed on the Deck both build on `ca2de13`, with the old driver. The build tested is from fpvNOW's PR #99, open today.
+- **Verdict:** the steady loss of #120 is gone in this build, near field.
