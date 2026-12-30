@@ -283,11 +283,10 @@ struct AdapterCaps {
    * over 2032 bytes use the long limit, 31 - the knob sets both), one run
    * each (docs/mt7612u-tx-retry.md); a global register there, not per
    * frame, programmed from retry_limit at every bring-up; the MT7921 and
-   * MT7922 by the same harness, limit 7: 7.98 and 7.99 copies heard without an ACK,
-   * 1.00 with one, but only for frames with NOACK clear that come from the chip's
-   * own address, see Mt7921Radio.h). FALSE on the 8814A die (the vendor
-   * DATA_RETRY_LIMIT=0 carve-out is kept — knob inert) and
-   * false-as-unmeasured on the 8821C. */
+   * MT7922 by the copies heard (the table in docs/mt7921.md), but only for
+   * frames with NOACK clear that come from the chip's own address, see
+   * Mt7921Radio.h). FALSE on the 8814A die (the vendor DATA_RETRY_LIMIT=0
+   * carve-out is kept — knob inert) and false-as-unmeasured on the 8821C. */
   bool ack_responder_ok = false;
   bool tx_retry_limit_ok = false;
 
@@ -411,7 +410,8 @@ struct AdapterCaps {
    * tx_be_fast_retry_ok is, and on the MT7612U (MT_EDCA_CFG_AC0, in slots).
    * On the MT7612U only the AIFS was measured on air; be_cw there is
    * written and read back, not measured. On the MT7921 / MT7922 both need
-   * tx.data_on_be, and be_cw above 15 did little (docs/mt7921.md). */
+   * tx.data_on_be and were measured on air; on the MT7922 be_cw above 15 did
+   * little (docs/mt7921.md). */
   bool tx_be_aifs_ok = false;
   /* DeviceConfig::Tx::response_rates is applied, at a receive-only
    * bring-up too: the RTL8733B, Jaguar3 (RTL8822C, RTL8822E) and the
@@ -523,8 +523,9 @@ struct AdapterCaps {
    * path and are not separately measured. Kestrel: true over PCIe (RTL8852CE,
    * readback against the FREERUN counter: +30000 µs -> +29998), false over USB
    * (unmeasured). FALSE on the MT7612U (measured: its DW0/DW1 registers
-   * do not load the counter, docs/mt7612u.md), and on the RTL8733B (no TSF
-   * write in the source — not a bench fact).
+   * do not load the counter, docs/mt7612u.md). RTL8733B: true on both buses,
+   * measured on air - the beacon's own timestamp field steps by the write
+   * (src/rtl8733b/CLAUDE.md "Beacon and TSF").
    *
    * tbtt_follows_tsf: an active hardware beacon's TBTT moves with a WriteTsf
    * (the TBTT is hardware-locked to the TSF grid), so disciplining the TSF
@@ -533,7 +534,9 @@ struct AdapterCaps {
    * Jaguar2/3, whose TBTT is deaf to a TSF write (measured — use
    * PinBeaconTbtt there), and left false on Jaguar1: its TBTT is recorded as
    * TSF-locked from the PinBeaconTbtt bench, but not measured through
-   * WriteTsf.
+   * WriteTsf. True on the RTL8733B, USB and SDIO: its WriteTsf is the vendor's
+   * load with the beacon function off around it, and the airing phase at a
+   * witness stepped with the write.
    *
    * hw_injected_mgmt_txtsf: the MAC ALSO overwrites the timestamp field of a
    * management frame the HOST injects through send_packet (a probe response or
@@ -549,8 +552,8 @@ struct AdapterCaps {
    * neither TSF port (both read live during the run) and repeats for ~7
    * frames at a time; its hardware TBTT beacon IS stamped (3.2 µs spread), so
    * on this family the egress pair rides StartBeacon. The 8812AU/8814AU are
-   * unmeasured and inherit false. False on the RTL8733B (no TSF read, no
-   * beacon) and the MT7612U (unmeasured). */
+   * unmeasured and inherit false. False on the RTL8733B and the MT7612U
+   * (both unmeasured). */
   bool hw_rx_timestamp = false;
   bool hw_beacon_txtsf = false;
   bool hw_injected_mgmt_txtsf = false;
@@ -561,7 +564,9 @@ struct AdapterCaps {
    * its TBTT instead of AIFS + 0..CW random slots. Kestrel: the vendor/default
    * beacon queue is ecw_min 2 / ecw_max 3, AIFS 25 us, measured on an
    * RTL8852CE as departures at exactly 22/30/39/48 us after TBTT (~equal
-   * shares); with the backoff off, 568/569 beacons left at 22 us. */
+   * shares); with the backoff off, 568/569 beacons left at 22 us. RTL8733B:
+   * true on both buses, measured on air (src/rtl8733b/CLAUDE.md "Beacon and
+   * TSF"). */
   bool beacon_backoff_ctl = false;
   /* 802.11ax scheduled UL (Kestrel/RTL8852 only). trigger_ul_ok: the adapter
    * can air an HE Trigger frame (UL-OFDMA grant) and program the fw UL-OFDMA

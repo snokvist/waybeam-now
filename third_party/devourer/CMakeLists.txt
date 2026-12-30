@@ -781,7 +781,7 @@ endif()
 # POSIX bench tools (unistd.h / _exit), so not on Windows.
 if(NOT WIN32)
 foreach(m0probe dl_departure_tx txegress_witness beacon_update_probe ue_rx_probe
-        tsf_under_rx)
+        tsf_under_rx beacon_steer_check)
     add_executable(${m0probe}
         tests/${m0probe}.cpp
         examples/common/env_config.cpp
@@ -1930,6 +1930,19 @@ if(DEVOURER_MT7921)
     add_executable(Mt7921RadioSelftest tests/mt7921_radio_selftest.cpp)
     target_link_libraries(Mt7921RadioSelftest PRIVATE devourer)
     add_test(NAME mt7921_radio COMMAND Mt7921RadioSelftest)
+    # PcieBus' rings and Chip's packet parser against a chip that writes nonsense.
+    add_executable(Mt7921RingFuzzSelftest tests/mt7921_ring_fuzz_selftest.cpp)
+    target_link_libraries(Mt7921RingFuzzSelftest PRIVATE devourer)
+    add_test(NAME mt7921_ring_fuzz COMMAND Mt7921RingFuzzSelftest)
+    # The commands' bytes against mt76's own functions, compiled from the submodule.
+    # Skips (77) where that isn't checked out, as in CI.
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME mt7921_payloads_vs_mt76
+            COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/mt7921_payloads_vs_mt76.py
+                    $<TARGET_FILE:Mt7921CoreSelftest>)
+        set_tests_properties(mt7921_payloads_vs_mt76 PROPERTIES SKIP_RETURN_CODE 77)
+    endif()
 endif()
 
 # Headless guard for the adapter-health classifier + EFUSE-stability probe

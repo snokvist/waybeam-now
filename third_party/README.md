@@ -7,7 +7,7 @@ below in the same commit.
 
 | Tree | Upstream | Vendored commit | Local delta |
 |---|---|---|---|
-| `devourer/` | https://github.com/OpenIPC/devourer | `bb6fb56` (2026-12-28) | None. Copied without `reference/` and `.gitmodules`. |
+| `devourer/` | https://github.com/OpenIPC/devourer | `001e0f7` (2026-12-30) | None. Copied without `reference/` and `.gitmodules`. |
 | `lodepng/` | https://github.com/lvandeve/lodepng | `7b2893e` (2026-11-02, version 20261102) | None. `lodepng.cpp` renamed `lodepng.c`, as its header says for C; only `lodepng.c`, `lodepng.h` and `LICENSE` copied. Built decode-only (`LODEPNG_NO_COMPILE_ENCODER`) for wbn_osd's font sheet. zlib licence. |
 
 **The fork is retired (2026-11-24).** The redesign (`docs/ARCHITECTURE.md`
@@ -17,6 +17,25 @@ upstream (OpenIPC/devourer #595, #598, #599, #600, #601), and this row is plain
 upstream again.
 
 **History.**
+- **2026-12-30: plain upstream `001e0f7`,** ten commits on, for #120. No option
+  `src/radio.cpp` sets changed its name. What reaches us:
+  - **RTL8822CE: the steady loss of #120 is gone (#689):** 0 of 73 241 frames in
+    six starts, against 33 of 24 382 in two before. Its bad starts are not
+    (BENCH.md, 2026-12-30).
+  - RTL8812BU, RTL8812CU, RTL8812EU, RTL8822CE: they no longer hold back their own
+    sending for 3.2 ms in every 102.4 ms (#689). Upstream measured 3 % more frames
+    in a flood on the first two; the other two are unmeasured there.
+  - RTL8733BU: the same (#687), so a camera's video no longer waits there.
+    Upstream's measurement, not ours: no camera has run this tree here.
+  - RTL8812AU: never had that pause; no change of behaviour.
+  - RTL8812BU: a calibration whose coex mailbox stays busy waits 5 ms a time, not
+    up to 30 000 reads (#677). It then fails, as it did after the long wait.
+  - MT7921, MT7922: each frame in flight has its own record (#674). It matters with
+    more than eight peers, or if the chip never gives a frame back; we have one
+    peer.
+  - Not used here: the RTL8733B's hardware beacon, TSF write and beacon steers
+    (#681), and the RTL8812BU's fix after 5 and 10 MHz channels (#680). Off: SDIO
+    (#678, #683) and the MT7921AU over USB (#676).
 - **2026-12-28: plain upstream `bb6fb56`,** eight commits on, for the MT7921 and
   MT7922 as the ground (#127): with `NOW_PCIE` this tree has their backend (#660)
   and its ACK and TX reports (#664), so no other devourer is needed. No option
