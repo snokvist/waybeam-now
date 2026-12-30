@@ -3486,11 +3486,11 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 ### 2026-12-30 `main` `c77b48e` on a camera (CV610 .142, RTL8733BU): its 3.2 ms pause is gone
 
 - **Why:** #131 (devourer `001e0f7`) had run on no camera.
-- **Setup:** the bundle for `hi3516cv6xx_lean`, installed over `ca2de13`; `now_link` and `wbn_osd` changed, conf, key and state did not. Live venc video, auto, −127 qdB at both ends, near field.
+- **Setup:** the bundle for `hi3516cv6xx_lean`, installed over `ca2de13`; `now_link` and `wbn_osd` changed; conf, key and state did not, by md5 before the install and after the tests. Live venc video, auto, −127 qdB at both ends, near field. Every ground is a `c77b48e` build or the same source.
 - **The pause:** the RTL8812BU on the PC, listening on channel 60, saw the camera quiet for 3.0 ms in every 102.4 ms in both starts with `ca2de13`, and in none of four with `c77b48e`. So #687 works here.
-- **To the Deck** (RTL8822CE, view-only, `001e0f7`, 20 s starts): `ca2de13` 0 of 24 578 frames lost in two, `c77b48e` 0 of 46 488 in four. No bad start.
+- **To the Deck** (RTL8822CE, view-only, `001e0f7`, 20 s starts): `ca2de13` 0 of 24 578 lost in two, `c77b48e` 0 of 46 488 in four, counted in radio frames whose ACK the camera asked for, first and last seconds left out. Its `lost` counter did not move in the whole logs either. No bad start.
 - **To the MT7922 with an ear, the camera's key,** channel 60 to 100 and back, 46 s: 38 packets missing, at the first change (47 with `ca2de13` that morning). 1682 of 1700 pings back.
-- **Channel changes to the RTL8812BU,** the camera's two programs in turn, the same ground, 60 to 100 and back. Packets missing by RTP sequence within 2.5 s of a change, after FEC:
+- **Channel changes to the RTL8812BU,** the camera's two programs in turn, the same ground, 60 to 100 and back. Packets missing by RTP sequence within 2.5 s of a change, after FEC. Not counted: 104 to 281 packets at the ground's start in 9 of 11 runs, the backlog of the `ca2de13` entry.
 
   | Camera | Runs | Changes | Missing, median | Over 30 | Largest | Longest pause in the video, median |
   |---|---|---|---|---|---|---|
@@ -3498,9 +3498,11 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   | `c77b48e` | 6 | 28 | 10 | 9 | 256 | 0.32 s |
 
   - Every change committed. The link was down for about a second in one change of each program. After the first two seconds of a run nothing was missing outside the changes.
-  - Whether `c77b48e` loses more is open. All changes give p = 0.02, but the first of them raised the question. The 18 and 18 made after that give 0.13, whole runs 0.10. For what we call, the driver differs on the camera in that one register value, and nothing in its channel change.
-- **Raw logs:** `bench/logs/2026-12-30-cv610-c77b48e/` (`cam.sh`, `mt.sh`, `ab.sh`, `jumps.py`); the Deck's and the listener's: `bench/logs/2026-12-30-deck-8822ce-120/` (`y0.txt`, `y1.txt`, `sniff-y0.bin`, `sniff-y1.bin`).
+  - Whether `c77b48e` loses more is open. By rank over single changes p = 0.02, and 0.03 without the first run, which raised the question. The last three rounds alone (18 and 18, made after a look at the first two) give 0.13. Whole runs give 0.04 to 0.55, depending on the statistic.
+  - The arms were not equal: `c77b48e` always ran first in a pair, `ca2de13` ran from `/tmp` without the init script, and 6 of its 26 changes came below rung 4 against 1 of 28. At rungs 4 and 5 only, the medians are 10 and 5 (p = 0.10).
+  - For what we call, the driver differs on the camera in that one register value, and nothing in its channel change.
+- **Raw logs:** `bench/logs/2026-12-30-cv610-c77b48e/` (`cam.sh`, `mt.sh`, `ab.sh`, `jumps.py`, `before-install.txt`, `after-tests.txt`); the Deck's and the listener's: `bench/logs/2026-12-30-deck-8822ce-120/` (`y0.txt`, `y1.txt`, `sniff-y0.bin`, `sniff-y1.bin`).
 - **Counterpart:**
-  - The RTL8812BU heard the camera at −73 dBm in the channel changes, against −50 that morning, when `ca2de13` lost nothing in two. The drop is in the listener's record before the install, so something moved in the room; what, is not known.
+  - The RTL8812BU heard the camera at −73 dBm in the `j` runs and −64 to −79 in the first (its first antenna; the second is not logged), against −50 that morning, when `ca2de13` lost nothing in two changes. The ground was another build too: `ca2de13` that morning, for the MT7922's 47 as well, `c77b48e` here. So the losses are not pinned on the signal. The drop came before the install (−52 at 11:24, about −70 at 11:45); what moved is not known.
   - Not run: range, RC, a recording, the RTL8812EU or an SSC338Q camera, a crash of a helper.
-- **Verdict:** `c77b48e` stays on this camera. The channel changes are worth another look where the link is weak, with either program.
+- **Verdict:** `c77b48e` stays on this camera. The channel changes are worth another look, with either program; a weak signal is the likely cause, not a shown one.
