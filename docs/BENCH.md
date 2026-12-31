@@ -4032,3 +4032,55 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Raw logs:** `bench/logs/2026-12-31-10mhz-mode/fpvnow/`.
 - **Counterpart:** near field, one ground card, one camera, one channel, one evening. No change on a weak signal: that is only modelled (ARCHITECTURE §3), and there the two can still part. **The case the rule was corrected for, one direction dead while the other is heard, was not run on a radio.** In `b1` the ground heard nothing at all, where the old rule goes back too, and the camera's own way back was not seen. The picture stops for each retune (entry above). An ear, the RTL8812AU, the RTL8812CU with this rule and the RTL8822CE were not run.
 - **Verdict:** near field, changes are kept at both ends, and a ground whose camera falls silent goes back. The corrected part of the rule is only modelled and in the unit tests.
+
+### 2026-12-31 LDPC: the RTL8812EU as a ground
+
+- **Setup:** the RTL8812EU at 7-1 on the bench PC (USB 2), the RTL8812BU of a Radxa X2L at the other end (STBC both ways). −127 qdB, channel 100, heard at −62 to −65 dBm (as the camera: −43), build of `f85eaae` (same code as main `ded4623`).
+- **Lengths** (`now_bench --ldpc alt --len`, blind, aired once, the ground muted, 264 to 1500 bytes, to 2300 at MCS4). What arrived, BCC / LDPC: MCS1 3580 / 3581, MCS2 4956 / 4955, MCS3 6056 / 6059, MCS4 7698 / 7699, MCS5 6598 / 6598: 99.8 to 100 % of the frames aired. No length was lost in either, and every LDPC frame was marked as LDPC.
+- **`now_link` at both ends, auto,** 500 made-up datagrams of 1000 bytes a second, 22 s a run, in the order on, off, off, on:
+
+  | Coding | Lost after 8 airings, by run | Sent again, by run | At rung 5 after |
+  |---|---|---|---|
+  | LDPC (the default) | 0 and 1, of 22 011 together | 3 and 11 | 12, 12 s |
+  | `--no-ldpc` | 1 and 3, of 22 008 together | 7 and 5 | 12, 12 s |
+
+- **The same card as the camera again,** the Radxa's RTL8812BU as the ground, channel 100, 18 s, one run each: 0 of 9001 lost in LDPC and 0 of 9006 in BCC, 76 and 25 sent again, rung 5 after 12 s in both. On channel 36 it had stayed at rungs 1 and 2 in LDPC and at 1 in BCC, in runs of 14 s (above): the channel there, most likely, whose bursts of 70 to 80 % busy are in those runs' logs. The ground was another RTL8812BU then, so it is not proven.
+- **Raw logs:** `bench/logs/2026-12-31-ldpc-senders/` (`eug-*` as the ground, `euc-*` as the camera).
+- **Counterpart:**
+  - Near field only, made-up data, one card: no range and no gain.
+  - As the camera it had more sent again in LDPC on this quiet channel, 76 (in 14 of 18 seconds) against 25 (in 6 of 18), and lost receipts do not explain it: none were lost after the first second. One run each; the cause is open.
+  - As the camera it missed 25 and 24 receipts in its first second, in LDPC and in BCC, and none after that; and its reading of the ground's level crept from −7 and −9 to about −57 dBm over the 18 s. Not looked into.
+  - The second BCC run fell back from rung 5 to 4 after 18 s.
+- **Verdict:** the RTL8812EU hears LDPC, near field. With it every supported ground has been tried as a receiver of LDPC, and every camera adapter as a sender. Not all equally: the RTL8812AU as a ground only muted, in length runs (short lengths, and the full sweep at MCS4), and the MT7922 and the RTL8822CE by the fpvNOW session, muted and at MCS1 only.
+
+### 2026-12-31 devourer `1733d80` against `d1c7080`: grounds of the CV610
+
+- **Setup:** near field, −127 qdB at both ends, channel 132, main `ded4623`. The CV610 (RTL8733BU) with `1733d80` from its `/tmp`, venc's own video in auto. The ground started anew for each run of 14 s, the two drivers in turns: the RTL8812BU at `2-1` on USB 3, five starts with each, the RTL8812CU at `7-1` on USB 2, ten with each, and the RTL8812EU there, four with each. Heard at −43 to −50 dBm (8812BU), −47 to −58 dBm (8812CU) and −56 to −57 dBm (8812EU); `rx.rssi` is the mean since the start, not of the second.
+- **Every start linked,** 38 of 38. What the camera counted, and the time from the program's start to its `up` line:
+
+  | Ground, driver | Delivered | Lost | Arrived only as a repeat | `up` after, median |
+  |---|---|---|---|---|
+  | 8812BU, `d1c7080` | 49 520 | 1 | 81 | 1.64 s (1.56 to 1.80) |
+  | 8812BU, `1733d80` | 50 662 | 0 | 59 | 1.33 s (1.23 to 1.58) |
+  | 8812CU, `d1c7080` | 65 227 | 0 | 24 | 5.74 s (5.74 to 5.97) |
+  | 8812CU, `1733d80`, without the run below | 58 570 | 0 | 20 | 5.74 s (5.74 to 5.94) |
+  | 8812EU, `d1c7080` | 27 105 | 0 | 8 | 5.16 s (5.16 to 5.17) |
+  | 8812EU, `1733d80` | 27 180 | 0 | 7 | 5.17 s (5.16 to 5.19) |
+
+  Not in "lost": the frames the chip gave up on, 6 to 12 a run with either driver, nearly all as the ground stopped.
+
+- **One run lost 381 of 6091 frames** (8812CU, `1733d80`, `8812cu-4-new`; `up` after 6.51 s). It was the PC: another session's build ran then (load average up to 24, read on the screen, not in the logs), and `now_link`'s own receive queue overflowed (`queue_full` 400; 0 in the other 37 runs). Only 2 frames arrived as a repeat, so the air was good. All ten starts were then repeated on a quiet PC (`cu2-*`, load under 3 on the screen): none lost.
+- **FEC blocks not repaired,** without that run: 8812BU 3 with `1733d80`, 2 with `d1c7080`; 8812CU 4 and 10; 8812EU 5 and 1; together 12 and 13. All were counted in the first second after a start, probably where the ground joins in the middle of a block.
+- **The crystal code:** with `1733d80` the 8812CU logs `crystal-cap set to 0x27 (default)` at every start, and the 8812EU `0x2b`. Upstream had not run that start on an 8812EU.
+- **The 8812EU against the 8812BU,** both on this PC, no camera: `now_bench`, 800 frames a second at MCS4 for 11 s, the same driver at both ends, two runs of each. As it receives, about 7 to 8 s of them were judged: it starts later than the sender. Judged frames lost, and those that arrived only as a repeat:
+
+  | Direction | `d1c7080` | `1733d80` |
+  |---|---|---|
+  | 8812EU receives, heard at −58 to −62 dBm | 4 of 12 220, 116 | 2 of 11 240, 280 |
+  | 8812EU sends, heard at −34 to −37 dBm | 0 of 17 561, 13 | 0 of 17 544, 12 |
+
+  As it sends, the 8812BU heard 123 and 107 repeats in all, mostly duplicates: the 8812EU had missed the ACK. Only as a repeat as it receives, run by run in time: 5 (old), 125 (new), 155 (new), 111 (old). It changed after the first run and stayed with the old driver too, and the card had been on its own crystal code before the first; so it is not put down to the driver, but two runs each do not rule out a small rise. The cause is unknown.
+- **A run without video:** eight earlier starts of the 8812EU (`8812eu-*`) linked, but the camera's venc had been pointed at another address by a program on the network (seen on the camera; the log shows only that none came in), so they say nothing about video. They were repeated (`eu2-*`), which is what the table has.
+- **Raw logs:** `bench/logs/2026-12-31-devourer-1733d80/`, with `cam.sh`, `gnd.py` and `split.py`.
+- **Counterpart:** near field, one card of each kind, one channel, 14 s a run. The runs look for harm. They do not show what the crystal code changes: it outlives a session, so after the first start with `1733d80` the old driver ran on the same code. Not in these runs: the RTL8822CE, whose start changes as the RTL8812CU's does, and an RTL8812EU as the camera of `now_link`. The fpvNOW session ran the Deck's RTL8822CE as a receiver only, about 25 s with each driver: 1 of 1195 video frames with a loss with `1733d80`, 0 of 1194 with `d1c7080` (its figures, not recounted here). Sending too, 40 s with `1733d80` only: 0 of 1897.
+- **Verdict:** no regression seen.

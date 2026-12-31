@@ -218,8 +218,8 @@ too, and venc's parity inside the cap. Bench: 2026-12-30 and 31.
 - **The ground's crystal** follows the camera (devourer's CFO tracking), for at
   10 MHz a pair's offset can be too large to hear anything. devourer takes that
   setting once, at start, so it is on at 20 MHz too, where it moves one step in 2 s.
-  Over USB it needs a devourer with OpenIPC/devourer#695 or newer, so the mode does
-  not go out before that bump. The camera's crystal stays. Counterparts: the
+  Over USB it needs a devourer with OpenIPC/devourer#695 or newer, as the vendored one
+  is since 2026-12-31. The camera's crystal stays. Counterparts: the
   tracker counts every OFDM frame it hears, a neighbour's too where the chip lets
   it through; and a scan's 150 ms are too short for the tracker's search, so a
   pair too far apart to hear each other at the ground's present code is not found

@@ -586,8 +586,17 @@ void HalJaguar2::table_write_settle() {
 }
 
 void HalJaguar2::rf_write(uint8_t path, uint32_t addr, uint32_t value) {
-  if (addr == 0xfe || addr == 0xffe) {
+  /* The radio tables' delays. 0xfe is only in the 8822B's, around the
+   * synthesizer's AAC (RF 0xCA, 0xC9). The vendor and rtw88 wait 100 us. The
+   * wait between those two writes decides the AAC code (RF 0xC9[7:3], see
+   * do_lck): 4 up to 260 us, 5 from 310 us on (one 8812BU). Both are in the
+   * vendor's range; 5 ms is well clear of the step. */
+  if (addr == 0xffe) {
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    return;
+  }
+  if (addr == 0xfe) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
     return;
   }
   /* Jaguar 3-wire LSSI write: BB reg 0xC90 (path A) / 0xE90 (path B),
@@ -743,6 +752,30 @@ template <typename T> void HalJaguar2::put(uint16_t reg, T value) {
   }
   _logger->warn("Jaguar2: register 0x{:04x} does not hold 0x{:x}", reg,
                 static_cast<uint32_t>(value));
+}
+
+bool HalJaguar2::write_crystal_cap(uint8_t cap) {
+  bool ok = true;
+  for (const uint16_t reg : {uint16_t{0x0027}, uint16_t{0x0028}}) {
+    const uint8_t v = static_cast<uint8_t>((_device.rtw_read8(reg) & ~0x7Eu) |
+                                           ((cap & 0x3Fu) << 1));
+    put(reg, v);
+    ok = _device.rtw_read8(reg) == v && ok;
+  }
+  /* 0x10[6]: the trim follows these fields. Until it is set they do nothing
+   * (phydm_cfo_tracking_init, "Crystal cap. control by WiFi"). */
+  const uint8_t own = _device.rtw_read8(0x0010);
+  if (!(own & 0x40)) {
+    put(uint16_t{0x0010}, static_cast<uint8_t>(own | 0x40));
+    ok = (_device.rtw_read8(0x0010) & 0x40) && ok;
+  }
+  return ok;
+}
+
+int HalJaguar2::take_crystal_cap(uint8_t factory) {
+  if (_device.rtw_read8(0x0010) & 0x40)
+    return read_crystal_cap();
+  return write_crystal_cap(factory) ? factory : -1;
 }
 
 /* A field that is right already is not written, which makes up for part of the
