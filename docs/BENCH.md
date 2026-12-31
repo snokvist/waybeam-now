@@ -3831,7 +3831,7 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 
   | Rung | LDPC, sent again | BCC, sent again |
   |---|---|---|
-  | 1 to 3 | 10 of 13 507 | 57 of 18 508, 55 of them in the bursts |
+  | 1 to 3 | 10 of 13 507 | 57 of 19 008, 55 of them in the bursts |
   | 4 | 20 of 4500 (8, 7, 5 by run) | 7 of 4500 (1, 4, 2) |
   | 5 | 77 of 15 000 | 56 of 9500 |
 
@@ -3849,8 +3849,8 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Point 5, the RTL8812EU's first second: old frames, let through.** The chip keeps the first frames it hears during `InitWrite`, most at a level that means nothing (−97 to −108 dBm, once +127), is deaf for the rest of it, and hands them up in one batch with the first USB reads. `now_link`'s one-time drain of 2026-11-22 relied on those coming first. A debug build shows the batch 1.5 ms after the drain, which had found nothing (`rx.stale` 0).
   - **As a ground this reaches the player:** 3 to 8 video datagrams 1.42 to 1.44 s old, then a jump of 707 to 713. The harm of 2026-11-22, back.
   - **As a camera:** 24 receipts "lost" and a wrong level in the first line, and the link up on old receipts. In one of the two starts 5 more receipts a second went missing after that: not explained.
-  - **Why it came back,** by reading, not timed: since the devourer of 2026-11-24 the RTL8812EU's RX loop reads a register before its first USB read where the end has an ACK address, and waits there for a lock that the driver's coex tick and `SetAckResponder` take too. So the order is open, and the first read can come later than any fixed wait.
-- **Fix:** what an adapter hands up within 30 ms of its first frame is dropped, whenever that frame comes, up to a second after the start; for the link's adapter and for an ear. `ground_run_test` has old frames right at the start, 2 ms and 60 ms after it: without the fix 8 of 8 come out at 2 and at 60 ms, with it none.
+  - **Why it came back,** by reading, not timed: since the devourer of 2026-11-24 the RTL8812EU's RX loop reads a register before its first USB read where the end has an ACK address, and waits there for a lock that the driver's coex tick and `SetAckResponder` take too. So the order is open, and the first read can come later than any fixed wait. A muted ground has no ACK address: there nothing held the drain back, so it probably never worked.
+- **Fix:** what an adapter hands up within 30 ms of its first frame is dropped, whenever that frame comes, up to a second after the start; for the link's adapter and for an ear. `ground_run_test` has old frames right at the start, 2 ms and 60 ms after it, and from an ear: main's code lets 8 of 8 out at 2 and at 60 ms, the final form none. A first frame after more than a second is live and stays.
 - **On air, a first form of the fix** (a fixed wait of 30 ms, then the drain; the review found it too weak). One camera running, the ground started again and again, what its player got, by send time and number in each datagram:
 
   | Ground | Build | Starts with old video / starts | `rx.stale` |
@@ -3862,21 +3862,21 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   | RTL8812BU | first form | 0 / 1 | 23 |
 
   The RTL8812EU as the camera, two starts each: 24 and 30 receipts lost in the first line before, 0 and 0 with it, and the level right at once (−56 dBm).
-- **The fpvNOW session's runs of the same evening** (its figures, not recounted here): grounds beside camera 5743's own video, muted, channel 60, about 800 packets a second.
+- **The final form on air: the fpvNOW session's runs of the same evening** (the RTL8812CU and 8812BU read from its list of starts; the Deck as it told). Grounds beside camera 5743's own video, muted, channel 60, about 800 packets a second; old is more than 100 ms behind the stream's RTP clock, or a jump of more than 50 packets.
 
-  | Ground | Build | Starts with old video / starts |
-  |---|---|---|
-  | RTL8812CU | before, both devourers | 8 / 8: 9 to 13 datagrams, 1.3 s old, then a jump of some 800 |
-  | RTL8812CU | first form | 0 / 4 |
-  | RTL8812BU | before | 1 / 6: 6 datagrams, 0.27 s old |
-  | RTL8812BU | first form | 0 / 6 |
+  | Ground | Before | First form | Final form (`98e11d3`) | Dropped at the start |
+  |---|---|---|---|---|
+  | RTL8812CU | 8 / 8 starts with old video (4 with each devourer): 9 to 14 datagrams, 1.3 s old, then a jump of some 800 | 0 / 4 | 0 / 8 | 26 to 45 |
+  | RTL8812BU | 1 / 6: 6 datagrams, 0.27 s old | 0 / 6 | 0 / 16 | 23 to 44 |
+  | RTL8822CE (Steam Deck) | 0 / 3 | not run | 0 / 3 | 18 to 33 |
 
+  The Deck did not show the fault, so there it is only no harm.
 - **Automatic TX power** (D52) is not misled, by its code: a ground's start follows a silence, after which it holds the limit for 10 s. Not run.
 - **Raw logs:** `bench/logs/2026-12-31-ldpc-senders/` (`r145-*`, `st-*` the debug build, `join*`, `cs-*`).
 - **Counterpart:**
-  - The final form has run in the test without a radio only; its runs on air are still to come.
+  - The final form has not run with the RTL8812EU, nor on a camera board. A batch in two parts more than 30 ms apart, or a first read more than a second late, would still come through: not seen (the batch came within 0.2 ms).
   - 0 of 4 starts still allows a rate of about one in two (95 %).
-  - The cost: up to 30 ms of live frames once per start, and on a camera more blind frames, as no old receipt brings the link up: 17 and 18 against 2 and 9.
+  - The cost: up to 30 ms of live frames once per start, also of a camera switched on within the ground's first second. On a camera the first two receipts go, so the link comes up about 50 ms later, by reading. With the first form it sent 17 and 18 blind frames against 2 and 9; the final form is not measured.
   - Point 2: one pair of cards, one run each way, MCS4, a strong signal. Not a weak one.
   - The start comparison and the channel 100 runs share one PC and one evening.
 - **Verdict:** no video was lost in LDPC, and in busy seconds it did no worse than BCC. In quiet seconds it lost more single airings, and outside BCC's bursts it had more sent again: small, made good by the resends, cause open. #145 point 1 stays open for that. Point 5 was a fault of `now_link`, not of LDPC.

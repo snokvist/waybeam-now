@@ -11,6 +11,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -51,6 +52,7 @@ static std::atomic<bool> g_power_block{false};  // a power write waits
 static std::atomic<bool> g_two{false};  // a ground with an ear: one camera, heard by both adapters
 static std::atomic<bool> g_hears_ldpc{true};  // of the adapter opened last
 static std::atomic<int> g_old_ms{-1};  // the first frames are 1.4 s old, and come so long after the start
+static std::atomic<uint64_t> g_first_us{0};  // when the first of them came
 static int g_two_up = 0;  // adapters brought up while g_two: the second is the ear
 static std::mutex g_text_mu;
 static std::vector<std::vector<uint8_t>> g_texts;  // SETs a camera heard, or SETTINGS a ground heard
@@ -72,6 +74,7 @@ struct Adapter::Impl {
   std::atomic<bool> stop{false};
   std::thread cam;
   void put(std::vector<uint8_t> f) {
+    if (!g_first_us) g_first_us = now_us();
     {
       std::lock_guard<std::mutex> lk(mu);
       RxFrame r;
@@ -126,6 +129,17 @@ struct Adapter::Impl {
     Link camera(c);
     Handover h;
     std::vector<uint8_t> late;
+    if (const int wait = g_old_ms; wait >= 0) {  // the ear's first, as run()'s
+      usleep(useconds_t(wait) * 1000);
+      for (int n = 0; n < 708 && !stop; n++) {
+        const uint64_t ms = now_us() / 1000;
+        std::vector<uint8_t> rtp(200, 9);
+        rtp[0] = 0x80, rtp[1] = 97, rtp[2] = uint8_t((64200 + n) >> 8), rtp[3] = uint8_t(64200 + n);
+        camera.push(Stream::Video, rtp, ms);
+        while (camera.next(ms, &h) == Link::Next::Frame)
+          if (std::lock_guard<std::mutex> lk(two_mu); n < 8 && ear) ear->put(h.mpdu);
+      }
+    }
     for (uint16_t seq = 65000; !stop; seq++, usleep(2000)) {
       const uint64_t ms = now_us() / 1000;
       std::vector<uint8_t> rtp(200, 1);
@@ -602,12 +616,17 @@ int main(int argc, char**) {
     CHECK(r.has("\"up\":true") && r.has("\"view_only_why\":\"other_key\""));
     g_cam_key = 0, g_alone = false;
   }
-  for (const int wait : {0, 2, 60}) {  // frames from the radio's bring-up, whenever they come: none for the player
-    g_old_ms = wait;
+  // Frames from the radio's bring-up, whenever they come: none for the player,
+  // from the ear neither. First ones after a second are a camera's: all of them.
+  for (const auto& [wait, two, ms] : {std::array{0, 0, 700}, {2, 0, 700}, {60, 0, 700}, {1100, 0, 1800}, {2, 1, 700}, {60, 1, 700}}) {
+    g_old_ms = wait, g_two = two, g_two_up = 0;
     const std::string out = "now-ground-run-" + std::to_string(getpid()) + "-out";
     const int vid = bound(out);
     std::atomic<bool> done{false};
     int n = 0, old = 0;
+    uint64_t first_us = 0;
+    g_first_us = 0;
+    const int k = two ? 100 : 0;  // the ear's camera sends RTP
     std::thread app([&] {
       uint8_t b[4096];
       while (!done) {
@@ -615,16 +634,21 @@ int main(int argc, char**) {
           usleep(500);
           continue;
         }
-        old += b[0] == 9, n++;
+        if (!n++) first_us = now_us();
+        old += b[k] == 9;
       }
     });
-    const Result r = run(dir, {"--adapter", "0bda:b812", "--mute", "--video-out", "@" + out}, 700);
+    std::vector<std::string> a = {"--adapter", "0bda:b812", "--mute", "--video-out", "@" + out};
+    if (two) a.insert(a.end(), {"--ear", "0bda:c812"});
+    const Result r = run(dir, a, ms);
     done = true;
     app.join();
     close(vid);
-    if (old || n <= 100) std::printf("old frames after %d ms: %d of %d\n", wait, old, n);
-    CHECK(r.rc == 0 && n > 100 && old == 0);
-    g_old_ms = -1;
+    const int want = wait > 1000 ? 8 : 0;
+    const int after_ms = int(int64_t(first_us - g_first_us) / 1000);  // the 30 ms, and a slow host's delay
+    if (old != want || after_ms > 200) std::printf("old frames after %d ms, ear %d: %d of %d, the first out %d ms after the first in\n", wait, two, old, n, after_ms);
+    CHECK(r.rc == 0 && n > 100 && old == want && after_ms <= 200);
+    g_old_ms = -1, g_two = false;
   }
   {  // an ear (D35), no parity: what only it heard comes late and leaves in its place
     g_two = true, g_two_up = 0;
@@ -640,7 +664,8 @@ int main(int argc, char**) {
           continue;
         }
         const uint16_t seq = uint16_t(b[2] << 8 | b[3]);
-        back += n > 1 && int16_t(uint16_t(seq - last)) <= 0;  // not the first two: the ground may start between a late one and its next
+        // Not where the ground started between a late one and its next: it cannot know that one is missing.
+        back += last >= 0 && int16_t(uint16_t(seq - last)) <= 0 && !(n == 1 && seq % 10 == 5 && uint16_t(last - seq) == 1);
         filled += seq % 10 == 5;
         last = seq, n++;
       }
