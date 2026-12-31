@@ -3730,33 +3730,37 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 ### 2026-12-31 `--experimental-10mhz`, a weak signal: the CV610 carried to where 20 MHz gives out
 
 - **Why:** whether 10 MHz reaches further than the range mode with the camera and both ways, and whether RC's gaps stay under CRSF's failsafe of about 100 ms there (operator's measure).
-- **Setup:** `b98cd1b` on both ends, the camera's installed in flash and on a battery. RTL8733BU with automatic power, then RTL8812CU `7-1` on the PC at 0 qdB. The ground was built with devourer `e54ce95` (#696 and #697 merged locally), so its crystal followed the camera. Channel 100, 720p at 94 fps through `wbn_venc`, 1500 kbit/s at 10 MHz against 4000 at 20 (range mode, MCS1). RC-like frames of 26 bytes, 100 a second, `wbn_rc` stopped. The camera stood still; it changed width by an order over the tunnel. Then the power was lowered at both ends in turns of 28 s.
+- **Setup:** `b98cd1b` on both ends, the camera's installed in flash and on a battery. RTL8733BU with automatic power, then RTL8812CU `7-1` on the PC at 0 qdB. The ground was built with devourer `e54ce95` (#696 and #697 merged locally), so its crystal followed the camera. Channel 100, 720p through `wbn_venc`: 1500 kbit/s at 94 fps at 10 MHz, 4000 at 20 (range mode, MCS1), there at 50 fps by the datagrams counted (`wbn_venc` holds it, D44). At 20 MHz the crystal stayed at its default. RC-like frames of 26 bytes, 100 a second, `wbn_rc` stopped. The camera stood still; it changed width by an order over the tunnel. Then the power was lowered at both ends in turns of 28 s.
 - **Desk before** (60 s each, RTL8812BU as the camera): all 14 400 datagrams with devourer `e54ce95` and with the vendored one. The crystal went from 0x27 to 0x2b in 0.7 s and stayed.
-- **At the limit,** every turn, by the RSSI at the ground. Video is the share of the usual datagrams a second (805 and 410):
+- **At the limit,** every turn, by the RSSI at the ground. Video is the share of the usual datagrams a second (805 and 410). First 5 s after the link came up and last 3 s of a turn left out, the same at both ends:
 
-  | Width | RSSI, ground / camera | Seconds | Video | RC lost | RC's longest gap | Seconds with a gap over 100 ms |
-  |---|---|---|---|---|---|---|
-  | 20 MHz | −88.6 / −89.7 | 97 | 88 % | 35 % | 659 ms | 47 |
-  | 20 MHz | −87.7 / −89.5 | 35 | 81 % | 35 % | 343 ms | 19 |
-  | 20 MHz | −87.6 / −88.8 | 35 | all | 5 % | 100 ms | 0 |
-  | 20 MHz, −8 qdB | −89.6 / −91.4 | 10 | 33 % | 74 % | 441 ms | 9 |
-  | 20 MHz, −16 | −88.1 / −90.2 | 10 | 82 % | 47 % | 259 ms | 7 |
-  | 20 MHz, −8 | −86.0 / −87.9 | 10 | all | 12 % | 95 ms | 0 |
-  | 20 MHz, 0 (twice) | −80.1, −84.1 / −83.9, −86.4 | 20 | all | 6 and 4 % | 27 ms | 0 |
-  | 10 MHz | −87.6 / −89.2 | 66 | all | 12 % | 60 ms | 0 |
-  | 10 MHz | −87.3 / −89.2 | 20 | all | 12 % | 224 ms | 1 |
-  | 10 MHz | −88.2 / −89.6 | 15 | all | 12 % | 42 ms | 0 |
-  | 10 MHz | −89.1 / −90.9 | 21 | all | 13 % | 261 ms | 1 |
-  | 10 MHz, −8 | −88.3 / −89.2 | 10 | all | 15 % | 57 ms | 0 |
-  | 10 MHz, −16 | −91.3 / −92.8 | 10 | 91 % | 39 % | 607 ms | 7 |
-  | 10 MHz, −16 | −87.3 / −89.2 | 10 | all | 13 % | 42 ms | 0 |
-  | 10 MHz, −24 (twice) | −87.1, −89.0 / −89.0, −90.9 | 20 | all | 9 and 13 % | 43 ms | 0 |
-  | 10 MHz, −32 | −90.5 / −93.2 | 10 | all | 20 % | 66 ms | 0 |
-- **Further out,** 10 MHz only: the link up in 59 of 106 s at the ground, about 10 % of the video, RC 98 % lost. The order for 20 MHz did not get through, so there is no comparison there.
+  | Width | RSSI, ground / camera | Seconds | Video | FEC blocks failed | RC lost | RC's longest gap | Seconds with a gap over 100 ms |
+  |---|---|---|---|---|---|---|---|
+  | 20 MHz | −88.5 / −89.7 | 97 | 88 % | 499 | 35 % | 659 ms | 47 |
+  | 20 MHz | −88.0 / −89.5 | 35 | 83 % | 149 | 35 % | 343 ms | 19 |
+  | 20 MHz | −87.5 / −88.8 | 35 | all | 1 | 5 % | 100 ms | 0 |
+  | 20 MHz, −8 qdB | −89.6 / −91.4 | 10 | 35 % | 122 | 74 % | 441 ms | 9 |
+  | 20 MHz, −16 | −87.7 / −90.2 | 10 | 64 % | 33 | 47 % | 259 ms | 7 |
+  | 20 MHz, −8 | −86.6 / −87.9 | 10 | all | 6 | 12 % | 95 ms | 0 |
+  | 20 MHz, 0 (twice) | −80.4, −84.2 / −83.9, −86.4 | 20 | all | 0 | 6 and 4 % | 27 ms | 0 |
+  | 10 MHz | −87.6 / −89.2 | 66 | all | 0 | 12 % | 60 ms | 0 |
+  | 10 MHz | −87.1 / −89.2 | 20 | all | 1 | 12 % | 224 ms | 1 |
+  | 10 MHz | −88.1 / −89.6 | 15 | all | 0 | 12 % | 42 ms | 0 |
+  | 10 MHz | −89.3 / −90.9 | 21 | all | 3 | 13 % | 261 ms | 1 |
+  | 10 MHz, −8 | −87.6 / −89.2 | 10 | all | 0 | 15 % | 57 ms | 0 |
+  | 10 MHz, −16 | −91.4 / −92.8 | 10 | 94 % | 17 | 39 % | 607 ms | 7 |
+  | 10 MHz, −16 | −87.4 / −89.2 | 10 | all | 0 | 13 % | 42 ms | 0 |
+  | 10 MHz, −24 (twice) | −87.1, −89.2 / −89.0, −90.9 | 20 | all | 0 | 9 and 13 % | 43 ms | 0 |
+  | 10 MHz, −32 | −90.6 / −93.2 | 10 | all | 0 | 20 % | 66 ms | 0 |
+
+  At like power, the turns taken alternately (the three at 20 MHz and the four at 10 without a power step): a gap over 100 ms in 66 of 167 s at 20 MHz and 2 of 122 s at 10; the video broken in 2 of 3 turns and 0 of 4.
+- **Further out,** 10 MHz only: the link up in 59 of 106 s at the ground, about 10 % of the video, RC 98 % lost, at −93 dBm over the frames heard. The order for 20 MHz did not get through, so there is no comparison there.
 - **Raw logs:** `bench/logs/2026-12-31-10mhz-tracking/` (`1-trial-*`, `2-vend-*`; `walk/`: `w1`–`w4`, `s1`, `camlog2/`), with `pair.sh`, `wbn-walk`, `gnd.py`, `ab.sh`, `steps.sh`, `camsteps.sh`, `rcturns.py`. `walk/void/` is a round in which the camera had not taken the order.
 - **Counterpart:**
-  - One place, one pair, turns of 10 to 97 s. The path changed by about 8 dB while nobody touched it, so the power steps give no gain in dB; the RSSI does: 20 MHz broke up from about −88 dBm, 10 MHz at −91. About 3 dB, with a reading that is itself uncertain (the entry of 2026-12-30: 2 dB by RSSI, 5 by power).
-  - RC loses more at 10 MHz wherever both widths work: 9 to 20 % against 4 to 12. And two gaps of 224 and 261 ms came in turns whose video was whole, so RC is not proven under 100 ms.
-  - 10 MHz carries 1500 kbit/s against 4000. After a change of width it took up to 4 s until video ran: the ground's tracking looked for the camera first.
+  - **The control is missing.** The trial differs from the range mode in width, in the rate of video and of receipts (MCS0 for MCS1) and in bitrate, all at once. 20 MHz at MCS0 with 1500 kbit/s was not run. One way it gained 2.4 dB of the 5.4 that 10 MHz at MCS0 did (2026-12-30).
+  - In the broken 20 MHz turns the camera missed 54 to 96 % of the ground's receipts, while in the two longer ones the ground still got 83 and 88 % of the video: the range mode gave out on its return path too.
+  - One place, one pair, turns of 10 to 97 s, and the path moved by about 8 dB. By the RSSI 20 MHz broke up from about −88 dBm, and 10 MHz once, at −91.4; it was whole at −90.6. That is 3 to 4 dB, on about 30 s at 10 MHz's edge. The reading is comparable between the widths to about 1 dB (near field, `walk/r1` and `r2`, both ends).
+  - RC loses more at 10 MHz: 9 to 20 % with the video whole against 4 to 12 (5 and 12 at a like signal). The gaps of 224 and 261 ms are short fades on the way to the camera; 1 and 3 FEC blocks failed in those turns. The range mode's longest with its video whole were 100 and 95 ms. RC is proven under 100 ms at neither width here, and at 30 fps, the camera's lowest, not tested.
+  - 10 MHz carries 1500 kbit/s against 4000 and filled 57 % of the air against 38. The up to 4 s until video ran again were mostly the camera's own restart; a change of width inside a running link was not measured.
   - The ground's devourer is not the vendored one.
-- **Verdict:** 10 MHz holds on about 3 dB longer than the range mode, for video and for RC. Whether that is worth a mode at 1500 kbit/s is the operator's.
+- **Verdict:** at this place the trial held on 3 to 4 dB longer than the range mode, for video and for RC's share lost. How much of that is the width is not known until 20 MHz at MCS0 is run beside it. (Reviewed 2026-12-31; the counts are the reviewer's and mine.)

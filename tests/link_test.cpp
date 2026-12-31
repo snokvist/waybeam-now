@@ -755,7 +755,7 @@ int main() {
     LinkConfig a = cfg(0, 0xA1, was), b = cfg(1, 0xB1);
     a.psk = b.psk = Psk{1, 2, 3};
     a.ctl_nonce = 5, b.ctl_nonce = 6;
-    a.narrow = b.narrow = true;
+    a.mcs0 = b.mcs0 = true;
     Link cam(a), gnd(b);
     CHECK(gnd.peer_cap_kbps(1) == 0);
     int up_video = 0, blind_video = 0, rc = 0, ctl = 0;

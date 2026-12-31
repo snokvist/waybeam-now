@@ -240,7 +240,7 @@ int main(int argc, char** argv) {
   lc.link_id = o.link_id;
   lc.role = o.role;
   lc.epoch = draw_epoch();
-  lc.narrow = o.narrow;
+  lc.mcs0 = o.narrow;
   State st(lc);
   std::atomic<int> exit_code{0};
 

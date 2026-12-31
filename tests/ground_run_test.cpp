@@ -633,19 +633,19 @@ int main(int argc, char**) {
   run(dir, {"--adapter", "0bda:b812"}, 50);
   CHECK(g_cfg.fw_dir.empty());
 
-  {  // --experimental-10mhz reaches the radio; no scan, jump or mode with it
-    CHECK(!g_cfg.narrow);
+  for (const std::string x : {"--experimental-10mhz", "--experimental-mcs0"}) {  // the first reaches the radio; no scan, jump or mode with either
+    g_cfg = {};
     const uint16_t port = free_port();
     std::vector<std::string> got;
     std::thread app([&] {
       wait_for(1500, [&] { return post(port, "/live").substr(0, 3) == "200"; });
       for (const char* t : {"/scan", "/jump?channel=44", "/mode?kbps=8000"}) got.push_back(post(port, t));
     });
-    const Result r = run(dir, {"--adapter", "0bda:b812", "--experimental-10mhz", "--http-port", std::to_string(port)}, 1500);
+    const Result r = run(dir, {"--adapter", "0bda:b812", x.c_str(), "--http-port", std::to_string(port)}, 1500);
     app.join();
-    CHECK(r.rc == 0 && g_cfg.narrow && r.has("\"cap\":1500"));
+    CHECK(r.rc == 0 && g_cfg.narrow == (x == "--experimental-10mhz") && g_cfg.track_crystal == g_cfg.narrow && r.has("\"cap\":1500"));
     CHECK(got.size() == 3);
-    for (const auto& g : got) CHECK(g == "409 not with --experimental-10mhz\n");
+    for (const auto& g : got) CHECK(g == "409 not with " + x + "\n");
   }
 
   {  // D51, a ground: /set goes out as a SET, and the camera's SETTINGS come in /live

@@ -103,7 +103,8 @@ struct Opts {
   bool shared_channel = false; // D47: a camera keeps the chip's own access
   bool stbc = true;        // D26; --no-stbc for a board with a bad second TX chain
   bool fast_ack = false;   // D48
-  bool narrow = false;     // experimental: 10 MHz at MCS0 (link.h k10mhz)
+  bool mcs0 = false;       // experimental: everything at MCS0, 1500 kbit/s (link.h k10mhz)
+  bool narrow = false;     // and on a 10 MHz channel
   bool mute = false;       // no ACKs, no receipts, so the peer stays down and sends blind (D23)
   bool view_only() const { return mute && role == 1; }  // a muted ground: nothing at all is sent
   bool mute_usr1 = false;  // bench: SIGUSR1 toggles the receipts at run time (B3)
@@ -204,6 +205,8 @@ void usage() {
                "                       RTL8812BU\n"
                "  --experimental-10mhz a trial, not a mode: a 10 MHz channel with everything at MCS0 and a cap\n"
                "                       of 1500 kbit/s, for range. On both ends or they never hear each other.\n"
+               "  --experimental-mcs0  the same rates and cap on a 20 MHz channel, to tell what the width gains.\n"
+               "                       On both ends\n"
                "                       No scan, jump or mode meanwhile; set venc's size and frame rate by\n"
                "                       hand (made for 720p at 15 fps)\n"
                "  --no-stbc            no STBC (D26), for a board whose second TX chain sends badly\n"
@@ -324,7 +327,8 @@ bool parse(int argc, char** argv, Opts* o) {
     }
     else if (a == "--no-stbc") o->stbc = false;
     else if (a == "--fast-ack") o->fast_ack = true;
-    else if (a == "--experimental-10mhz") o->narrow = true;
+    else if (a == "--experimental-10mhz") o->mcs0 = o->narrow = true;
+    else if (a == "--experimental-mcs0") o->mcs0 = true;
     else if (a == "--mute") o->mute = true;
     else if (a == "--mute-usr1") o->mute_usr1 = true;
     else if (a == "--usb-agg" && (v = val())) {
@@ -765,7 +769,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       return {"200 OK", std::to_string(*a) + "\n"};
     }
     const bool mode = t.rfind("/mode?", 0) == 0;
-    if (o.narrow && (mode || t == "/scan" || t.rfind("/jump?", 0) == 0)) return {"409 Conflict", "not with --experimental-10mhz\n"};
+    if (o.mcs0 && (mode || t == "/scan" || t.rfind("/jump?", 0) == 0)) return {"409 Conflict", std::string("not with ") + (o.narrow ? "--experimental-10mhz\n" : "--experimental-mcs0\n")};
     if (o.role == 0) {  // D43: the camera's own mode, from its next frame (mode_tick)
       if (!mode) return {};
       const auto m = parse_cap(arg("kbps="));
@@ -865,14 +869,14 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
               o.narrow ? 10 : 20, ad->stbc() ? "true" : "false", o.mute ? "true" : "false", o.txpwr_qdb.value_or(0), qlen, o.state.c_str(),
               id_from, id_saved ? "true" : "false", o.retry, ad->be_access() ? o.aifs_us : -1, ad->be_access() ? o.cw : -1,
               ad->be_access() ? o.fast_edca : -1, o.fast_ack ? "true" : "false", ear ? format_adapter_spec(ear_spec).c_str() : "",
-              o.role == 0 ? (",\"cap\":" + (o.narrow ? std::to_string(k10mhz.cap_kbps) : mode_json(o.mode))).c_str() : "");  // D39: a camera's mode
+              o.role == 0 ? (",\"cap\":" + (o.mcs0 ? std::to_string(k10mhz.cap_kbps) : mode_json(o.mode))).c_str() : "");  // D39: a camera's mode
 
   LinkConfig lc;
   lc.link_id = o.link_id;
   lc.role = o.role;
   lc.epoch = epoch;
   lc.mode = o.mode;
-  lc.narrow = o.narrow;
+  lc.mcs0 = o.mcs0;
   lc.psk = psk;
   lc.ctl_nonce = draw_epoch();  // random, never 0 (D29)
   State st(lc);
@@ -1632,7 +1636,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
           // D32: a JUMP from the ground, authentic (the tag verified); the camera arms.
           // A deadline further out than the ground's countdown is not one it sends.
           if (const auto c = decode_jump(v.payload, v.payload_len);
-              c && o.role == 0 && !o.narrow && valid_channel(c->ch) && c->ms_left <= SyncedJump::kAnnounceUs / 1000 &&
+              c && o.role == 0 && !o.mcs0 && valid_channel(c->ch) && c->ms_left <= SyncedJump::kAnnounceUs / 1000 &&
               jump.heard(c->ch, c->ms_left, fr.t_us))
             armed = c->ch;
           // D39: a MODE from the ground (camera): from the next frame on. Its repeats change nothing.

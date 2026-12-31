@@ -217,13 +217,16 @@ saved mode is left alone. A chip without a 10 MHz channel is refused.
   1 % in the range mode (BENCH 2026-12-30): they meet the video on the air and
   are not sent again. The longest gap was 59 ms near field, under CRSF's failsafe
   of about 100 ms (operator), the measure RC's 8 to 12 % of 2026-11-22 was
-  accepted by. On a weak signal (BENCH 2026-12-31) 10 MHz held about 3 dB
-  longer than the range mode; RC lost 9 to 20 % while the video was whole, and
-  two of its gaps there were 224 and 261 ms.
+  accepted by. On a weak signal (BENCH 2026-12-31, one place) the trial held 3 to
+  4 dB longer than the range mode; how much of that is the width and how much
+  MCS0 is not measured. RC lost 9 to 20 % while the video was whole, and two of
+  its gaps there were 224 and 261 ms.
 - The RC slot is at MCS0 like the rest: there is no slower rate, so D32's
   extra margin for RC is gone.
 - The ACK timeout stays D22's 64 µs, about 1 km one way at 20 MHz. What it
   reaches at 10 MHz is not known.
+- `--experimental-mcs0` is the control: the same rates, cap and datagram on a
+  20 MHz channel, by hand on both ends too. It tells what the width gains.
 - The range gain it rests on was measured with a crystal code set by hand. Here
   the ground's crystal follows the camera (devourer's CFO tracking); the
   camera's stays. Over USB that needs a devourer with OpenIPC/devourer#695,

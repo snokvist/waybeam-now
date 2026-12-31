@@ -62,7 +62,7 @@ inline constexpr Mode kModes[] = {{NOW_CAP_8_KBPS, 2, 2, 4},
                                   {0, 1, 1, 1},
                                   {0, 1, 1, 1}};  // the caps also in packaging/www (settings, dashboard.html) and in ground apps' mode lists
 inline constexpr uint8_t kNumModes = std::size(kModes);
-// Experimental (--experimental-10mhz, ARCHITECTURE §3): everything at MCS0, the RC slot too, for
+// Experimental (--experimental-10mhz, and --experimental-mcs0 at 20 MHz, ARCHITECTURE §3): everything at MCS0, the RC slot too, for
 // there is nothing below it. Set on both ends by hand and not on the wire: the headers say
 // kMode10mhz, the range mode, whose rules for venc are the nearest.
 inline constexpr Mode k10mhz = {NOW_CAP_10MHZ_KBPS, 0, 0, 0};
@@ -83,7 +83,7 @@ struct LinkConfig {
   uint8_t role = 0;
   uint32_t epoch = 1;  // WIRE §3: random, never 0
   uint8_t mode = 0;    // D39: the camera's mode at start, an index into kModes
-  bool narrow = false; // k10mhz instead of any mode, for the whole run
+  bool mcs0 = false;   // k10mhz instead of any mode, for the whole run
   std::optional<Psk> psk;  // D29: none = no control either way
   uint32_t ctl_nonce = 1;  // D29: this end's first control nonce, random, never 0
 };
@@ -97,7 +97,7 @@ class Link {
   explicit Link(const LinkConfig& c)
       : c_(c), own_(node_addr(c.link_id, c.role)), peer_(node_addr(c.link_id, c.role ? 0 : 1)),
         group_(group_addr(c.link_id)), link_(link_addr(c.link_id)), rx_(c.link_id, c.role, c.psk, c.ctl_nonce), tx_(c.epoch),
-        mode_(c.narrow && c.role == 0 ? kMode10mhz : c.mode < kNumModes ? c.mode : 0) {}
+        mode_(c.mcs0 && c.role == 0 ? kMode10mhz : c.mode < kNumModes ? c.mode : 0) {}
 
   // The RECEIPT for the interval that ends now, with the next sequence
   // number: group-addressed, at the floor rate (D16). `heard_dbm`: WIRE §5.
@@ -139,7 +139,7 @@ class Link {
   // D39 (camera): the mode, from the next frame on. False: not a mode.
   // Auto starts on its lowest rung.
   bool set_mode(uint8_t mode) {
-    if (mode >= kNumModes || c_.narrow) return false;
+    if (mode >= kNumModes || c_.mcs0) return false;
     if (mode != mode_) rung_ = 0, probe_ = false;
     mode_ = mode;
     return true;
@@ -162,7 +162,7 @@ class Link {
   // only until the camera's next frame.
   // In auto, its rung's while one is known (peer_rung).
   uint32_t peer_cap_kbps(uint64_t now_ms) const {
-    if (c_.narrow) return peer_mode_ == 0xFF ? 0 : k10mhz.cap_kbps;
+    if (c_.mcs0) return peer_mode_ == 0xFF ? 0 : k10mhz.cap_kbps;
     if (const uint8_t r = peer_rung(now_ms)) return now_rungs[r - 1].cap_kbps;
     return peer_mode_ < kNumModes ? kModes[peer_mode_].cap_kbps : 0;
   }
@@ -271,7 +271,7 @@ class Link {
   }
 
   // D14, D39; in auto its rung's (D46).
-  uint32_t cap_kbps() const { return c_.narrow ? k10mhz.cap_kbps : now_mode_auto(mode_) ? now_rungs[rung_].cap_kbps : kModes[mode_].cap_kbps; }
+  uint32_t cap_kbps() const { return c_.mcs0 ? k10mhz.cap_kbps : now_mode_auto(mode_) ? now_rungs[rung_].cap_kbps : kModes[mode_].cap_kbps; }
   // The video rate while up: the mode's (D45); a camera's in auto, its rung's (D46).
   uint8_t video_mcs() const { return c_.role == 0 && now_mode_auto(mode_) ? now_rungs[rung_ + probe_].mcs : rates().video; }
   // Receipts, control and commands (D16, D44); the RC slot one below (D32).
@@ -302,7 +302,7 @@ class Link {
   }
 
   // The mode the rates follow: a camera's own, a ground's camera's (D44).
-  const Mode& rates() const { return c_.narrow ? k10mhz : kModes[c_.role == 0 ? mode_ : peer_mode_ < kNumModes ? peer_mode_ : 0]; }
+  const Mode& rates() const { return c_.mcs0 ? k10mhz : kModes[c_.role == 0 ? mode_ : peer_mode_ < kNumModes ? peer_mode_ : 0]; }
 
   LinkConfig c_;
   Mac own_, peer_, group_, link_;
