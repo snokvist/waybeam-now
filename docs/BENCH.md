@@ -3948,6 +3948,29 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - **The RTL8812EU was not tried:** none is at hand. It counts as supported by the operator's word, to be confirmed with a card. As grounds the MT7922, MT7921, RTL8822CE and MT7612U were not tried with LDPC either.
 - **Verdict:** the default stands for the four chips tried as senders; the RTL8812EU is to be confirmed.
 
+### 2026-12-31 LDPC: the RTL8812EU as a camera, the MT7612U as a ground
+
+- **Setup:** near field, −127 qdB, this PC, both adapters in turn at 7-1 on USB 2, build of `f85eaae` (main `8df26f8`). Lengths: `now_bench --ldpc alt --len`, blind, each frame aired once, the ground muted, channel 36, 264 to 1500 bytes of payload (to 2300 at MCS4). What arrived, BCC / LDPC:
+
+  | Sender → ground | MCS1 | MCS2 | MCS3 | MCS4 | MCS5 | Heard at |
+  |---|---|---|---|---|---|---|
+  | 8812EU → 8812BU | 2846 / 2843 | 3950 / 3954 | 4572 / 4538 | 6611 / 6587 | 4621 / 4603 | −43 dBm |
+  | 8812BU → MT7612U | 3362 / 3356 | 4623 / 4625 | 5428 / 5450 | 6806 / 6809 | 6040 / 6046 | −52 dBm |
+
+  No length was lost in either coding, and both grounds marked every LDPC frame as LDPC.
+- **`now_link` at both ends, no coding flag, auto,** 500 made-up datagrams of 1000 bytes a second. The camera's `up` says `"ldpc":true`, `"stbc":true` in both:
+  - 8812EU → 8812BU, 14 s: 1 of 7006 lost after 8 airings, 110 sent again. With `--no-ldpc`: 0 of 7006, 114 sent again.
+  - 8812BU → MT7612U, 18 s: 3 of 9001 lost, 177 sent again. No BCC run beside it.
+- **The bench camera's own video** (RTL8733BU, blind at MCS1, channel 60, nothing changed on it) heard by the muted MT7612U, 25 s at −66 dBm: 20 640 video packets, 19 242 of them LDPC (the rest are the short ones), 12 repaired by FEC, no block failed.
+- **From the fpvNOW session, not recounted here:** the MT7922 and the Deck's RTL8822CE hear the same camera's LDPC video, near field, muted: 0 of 2138 and 2 of 1818 frames with a loss.
+- **Raw logs:** `bench/logs/2026-12-31-ldpc-senders/` (`eu-*`, `mt-*`).
+- **Counterpart:**
+  - Near field only: LDPC is sent and received, no gain is shown and no range.
+  - The 8812EU sat on a PC and sent made-up data: no camera board and no real video.
+  - The `now_link` runs were short and slow to climb: the 8812EU stayed at rungs 1 and 2 (in BCC at 1), the MT7612U run reached 3. MCS4 and 5 are covered by the length runs alone.
+  - The MT7921 has not been tried with LDPC.
+- **Verdict:** the RTL8812EU is confirmed as an LDPC sender and the MT7612U as a ground for it, near field. The default (D53) stands.
+
 ### 2026-12-31 The 10 MHz mode: changed live between the CV610 and a ground, and the scan at both widths (near field)
 
 - **Setup:** the CV610 (RTL8733BU) with this branch from its `/tmp`, −127 qdB at both ends, channel 100, venc's own video; grounds RTL8812CU `5-1` (USB 2) and RTL8812BU `2-1`; both ends with devourer `1ca2330`, newer than the vendored one. Run `a1` and `b1` before the review's fixes, `c1` to `c3` with them and with LDPC (D53).
