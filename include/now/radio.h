@@ -65,6 +65,13 @@ constexpr int mt7921_aifs_us(int asked) {
   return (asked < 0 ? 43 : asked > kMt7921AifsMaxUs ? kMt7921AifsMaxUs : asked) + 18;
 }
 
+// LDPC frames from an RTL8733B do not arrive at certain short lengths: three to six payload lengths at each
+// of MCS0 to MCS5, all under 190 bytes, 0 to 2 arrived of 36 to 75 tries each (to an RTL8812CU and, mostly the
+// same ones, an RTL8812AU: BENCH 2026-12-31).
+// Over that, up to each rate's largest video datagram, the RTL8812CU lost none so at MCS1 to MCS5. So a
+// shorter frame goes BCC. This is the MPDU without its FCS, 36 bytes more than the payload.
+constexpr size_t kLdpcMinMpdu = 300;
+
 struct RadioCfg {
   uint8_t channel = 36;
   bool narrow = false;             // a 10 MHz channel at start; a chip without it starts at 20 (Adapter::narrow)
@@ -116,6 +123,7 @@ struct RxFrame {
   uint64_t t_us = 0;       // host monotonic µs at the callback
   int8_t rssi_dbm = -127;  // RxAtrib.rssi[0] - 110
   uint16_t rate = 0;       // RxAtrib.data_rate: the chip's rate code for this airing
+  bool ldpc = false;       // the chip says this airing was LDPC-coded (false where it cannot say)
   std::vector<uint8_t> mpdu;
 };
 
@@ -206,6 +214,10 @@ class Adapter {
 
   const char* chip_name() const;
   bool stbc() const;  // RadioCfg::stbc and the chip can (TxCaps::stbc_ok)
+  // LDPC, per chip and per direction: the RTL8733B sends it and cannot receive it. A frame is
+  // sent LDPC-coded when its TxMode says so; nothing here checks that the peer can decode it.
+  bool ldpc_tx() const;
+  bool ldpc_rx() const;
   bool be_access() const;  // RadioCfg's aifs_us, cw and fast_edca are in effect (D47)
   // D43: the TX power offset (D19) now, in qdB vs the chip default: the
   // applied qdB (devourer quantizes and clamps; 0 where unsupported or
@@ -235,6 +247,7 @@ class Adapter {
     uint64_t rx_fcs_host = 0;   // chip said clean, FCS wrong: corrupted on the host side, dropped
     uint64_t rx_unverified = 0; // this link's frames passed up without an FCS to check
     uint64_t rx_stbc = 0;       // this link's frames the chip received STBC-coded (D26)
+    uint64_t rx_ldpc = 0;       // this link's frames the chip received LDPC-coded
     uint64_t rx_foreign = 0;    // not this link's addr3, or too short
     uint64_t rx_dropped_q = 0;  // queue full
     // TX reports (RadioCfg::tx_report), valid and unicast only (a blind

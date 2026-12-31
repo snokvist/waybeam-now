@@ -43,7 +43,7 @@ fragmentation.
 | D7 | Publish one capacity figure: the cap while the link is up, 0 while it is down; it never follows the radio (2026-11-20, §6). The cap is the mode's (D39). 2026-11-28 (operator): the cap while down too; the link byte says down (D44). |
 | D8 | Adaptors are separate processes; the boundary must be lean (low-power embedded). |
 | D9 | Its own repository, `snokvist/waybeam-now` (2026-11-19). |
-| D10 | Target adapters: RTL8733BU, RTL8812BU, RTL8812CU, RTL8812EU. The protocol works on their lowest common denominator. 2026-11-21 (operator): plus the RTL8812AU, on either end, and the MT7612U, **ground only**. Only the RTL8733B, 8812A, 8822B, 8822C and 8822E backends program the chip lifetime (devourer reports it as `tx_ac_lifetime_ok`, which also needs the 8812A's or 8822B's 3 bulk-OUT endpoints), so `now_link` refuses any other adapter on the end that sends video. The RTL8812AU needed devourer Jaguar1 work (data on BE, lifetime, RX filters, TX-report BMC; upstream since 2026-11-24); it skips BE fast retry, which cost it half its saturated throughput, while the lifetime alone still bounds stale video (`docs/BENCH.md`). The MT7612U has no chip lifetime, so it cannot bound stale video (D20), and `now_link` refuses it on the end that sends video. Its ACK timeout is fixed by the chip (D22), and it has no RX filters (D24) and no TX reports (D25). None of these touch the ground's role: video flows camera → ground, and receipts go to the group address and air once. Its MAC strips the FCS, so every frame counts as `unverified` (§7.1). 2026-12-27 (operator): plus the MT7921 and the MT7922 on PCIe, **ground only**, for the same reasons: no chip lifetime, a fixed ACK timeout, inert RX filters, no FCS. They do have TX reports. They need a `NOW_PCIE` build, the default on a Linux PC, and devourer's ACK support for them (OpenIPC/devourer#664), which the vendored one has since 2026-12-28 (#127). |
+| D10 | Target adapters: RTL8733BU, RTL8812BU, RTL8812CU, RTL8812EU. The protocol works on their lowest common denominator. 2026-11-21 (operator): plus the RTL8812AU, on either end, and the MT7612U, **ground only**. Only the RTL8733B, 8812A, 8822B, 8822C and 8822E backends program the chip lifetime (devourer reports it as `tx_ac_lifetime_ok`, which also needs the 8812A's or 8822B's 3 bulk-OUT endpoints), so `now_link` refuses any other adapter on the end that sends video. The RTL8812AU needed devourer Jaguar1 work (data on BE, lifetime, RX filters, TX-report BMC; upstream since 2026-11-24); it skips BE fast retry, which cost it half its saturated throughput, while the lifetime alone still bounds stale video (`docs/BENCH.md`). The MT7612U has no chip lifetime, so it cannot bound stale video (D20), and `now_link` refuses it on the end that sends video. Its ACK timeout is fixed by the chip (D22), and it has no RX filters (D24) and no TX reports (D25). None of these touch the ground's role: video flows camera → ground, and receipts go to the group address and air once. Its MAC strips the FCS, so every frame counts as `unverified` (§7.1). 2026-12-27 (operator): plus the MT7921 and the MT7922 on PCIe, **ground only**, for the same reasons: no chip lifetime, a fixed ACK timeout, inert RX filters, no FCS. They do have TX reports. They need a `NOW_PCIE` build, the default on a Linux PC, and devourer's ACK support for them (OpenIPC/devourer#664), which the vendored one has since 2026-12-28 (#127). 2026-12-31 (operator): the RTL8733BU is **camera only**. It sends LDPC and cannot receive it, and a camera's video is LDPC-coded (D53), so `now_link` refuses it, and any adapter whose driver says it receives no LDPC, as a ground (`--role 1`) or as its ear (D35). |
 | D11 | Not a range link: low to medium range with robustness, low latency and versatility. |
 | D12 | The local interface is Unix datagram sockets. No shared memory in the link. (2026-11-20, for now: an output may also be UDP, `udp://A.B.C.D:PORT`. Inputs stay Unix.) |
 | D13 | Two streams, video and one control stream, strict priority, control first. |
@@ -86,13 +86,15 @@ fragmentation.
 | D50 | 2026-12-23 (operator): **a ground may be view only: `now_link --role 1 --mute` is a supported mode, no longer bench only.** It sends no frame: no ACK to the link's address, no receipt, control, tunnel packet, jump or mode, whatever is fed to it or posted. Its link is never up, since a camera's receipts do not say which ground they hear, and before this a muted ground beside a linked one took the link for its own and obeyed a posted jump on air (BENCH 2026-12-23). Its verdict is what it hears (§7). It is set at start; a change is a restart. On a camera `--mute` stays a bench flag. |
 | D51 | 2026-12-23 (operator): **camera settings from the ground, over the link.** Asked for by the operator for a ground app without the tunnel: the camera's TX power, recording and FEC. Two more link commands (WIRE §4): SET, from the ground, one `name=value`, and SETTINGS, from the camera, what is set and what became of the last request. `now_link` carries both as text and knows no name in it (D3); a helper on the camera, `wbn_set`, applies them through the settings page's own CGI, so each check and each store exists once. **A TX power from the ground is a trial:** `now_link` takes it back after 20 s unless the ground keeps it with a second SET, and a lower one at once when the link goes down, except in a jump. The ground app keeps it when its picture has been good for about 10 s: the link being up is no proof, since receipts pass where video does not. Only a kept power is saved. **Limits:** `/set` needs the ground's link up, so a low power kept near home cannot be raised from the ground once the link is lost to it; and any program on the ground's network may use `/set`, as `/mode`, without holding the key. Amends D19 (the power may be set from the ground), D32 ("no other commands") and D39 ("two commands"). |
 | D52 | 2026-12-23 (operator, by the OK to merge PR #113; the wording was drafted for them): **a camera's TX power is manual or auto, under a limit.** The operator asked for an automatic TX power like the analog auto gain, at the highest allowed while no receipts come and adjusted from the link while they do, under a limit set on the camera that also caps a manual power from the ground; and, after a first version with holding times and states, for the simple form. **Manual:** the power as set, whatever the link does. **Auto** (`TXPWR_QDB="auto"`): every receipt says how strongly the ground hears the camera (WIRE §5, a byte sent as 0 before). No word, or frames lost: the limit at once; often retried: within a second. Heard weakly: up at once by what is missing. Heard strongly: slowly down (the numbers: §9). It steers by that reading alone, so what a step really does on a chip does not matter. **The limit** (`TXPWR_MAX_QDB`, from the camera's own page only): no power over it from anywhere; without one auto's is the chip's default. Manual stays the default. With an older ground, which says nothing, auto stays at the limit. A manual power too low to reach the ground still cannot be raised from there once the link is lost (D51). Receipts are not authenticated (D29): a forged one can turn the power down to the floor while the real ground's frames still arrive. Amends D19 ("one level") and is a second exception, after D46, to §10's no throttling on feedback. |
+| D53 | 2026-12-31 (operator: "LDPC on by default", "for all cameras"; the wording was drafted for them): **a camera's video is LDPC-coded, on every camera adapter that can send it**, by devourer all of them; the RTL8733BU, 8812CU, 8812BU and 8812AU tried, the RTL8812EU on the operator's word until one is at hand. Blind video too. Video under 300 bytes of MPDU stays BCC, since some short lengths do not arrive in LDPC (BENCH), as do control, RC and receipts: the camera's RTL8733BU could not hear them. A chip that cannot send it goes on in BCC. `--no-ldpc` turns it off, for tests; the apps get no switch. All installations are replaced together, so nothing is done for older grounds. On a weak signal, with the RTL8733BU sending, it gained mostly 1 to 2 dB for the picture (two of ten figures were 2.5 and 2.9, all rough), and nothing for RC, which gave out first on the walk (BENCH 2026-12-31). Every ground must hear LDPC: see D10. |
 
 ## 3. Radio mode and rates
 
 **One stream, HT rates, 20 MHz, BCC, long GI, on 5 GHz; STBC from a sender
-with two TX chains (D26).** Nothing is
+with two TX chains (D26), LDPC for the camera's video (D53).** Nothing is
 negotiated. That is the lowest common denominator of the four chips: the
-8733BU has one stream, no LDPC and no short GI, and no 40 MHz, VHT, LDPC,
+8733BU has one stream, cannot receive LDPC (it can send it: BENCH 2026-12-31)
+and has no short GI, and no 40 MHz, VHT, LDPC both ways,
 SGI or A-MPDU works on all four (§8). 5 GHz only: the one RTL8812EU board
 characterised could not be decoded when transmitting on 2.4 GHz.
 
@@ -191,20 +193,28 @@ too, and venc's parity inside the cap. Bench: 2026-12-30 and 31.
   camera takes the MODE command at once. To or from this one both ends must
   retune, so it goes as a jump does (`src/jump.h`, D32): the command counts down
   500 ms, both change width and mode, and each keeps it only once it has heard
-  that the other hears it and the link has stayed up for 2 s; else both are back
-  after 10 s. The camera keeps the mode (`cap`), the ground the width (`width`).
+  that the other hears it and has gone on hearing it for 2 s; else it goes back
+  after 10 s (up to 12 if such a run has begun). The camera keeps the mode
+  (`cap`), the ground the width (`width`). An end that loses its power between the
+  two decisions, some hundredths of a second apart, or a link that dies one way in
+  them, can leave the two on different widths: then a scan finds the camera.
   A retune is the whole channel set.
 - **Without a ground** the camera's own settings page may change the width at
   once; with one linked it is refused there, for the ground would stay behind.
 - **It is kept over a restart,** as every mode: a camera that restarts in the air
-  comes back where its ground waits. The ground finds it with the scan, which goes
+  comes back where its ground waits. A view-only ground (`--mute`) takes no part in a
+  change and must scan and pick again. A ground finds the camera with the scan, which goes
   through all channels at 20 MHz and then again at 10 (operator, 2026-12-31): 50
   dwells. Occupancy is read in the first pass only.
 - **The ground's crystal** follows the camera (devourer's CFO tracking), for at
   10 MHz a pair's offset can be too large to hear anything. devourer takes that
   setting once, at start, so it is on at 20 MHz too, where it moves one step in 2 s.
-  Over USB it needs a devourer with OpenIPC/devourer#695 or newer. The camera's
-  crystal stays.
+  Over USB it needs a devourer with OpenIPC/devourer#695 or newer, so the mode does
+  not go out before that bump. The camera's crystal stays. Counterparts: the
+  tracker counts every OFDM frame it hears, a neighbour's too where the chip lets
+  it through; and a scan's 150 ms are too short for the tracker's search, so a
+  pair too far apart to hear each other at the ground's present code is not found
+  at 10 MHz. No such pair is known among the bench's cards (BENCH 2026-12-31).
 - **An adapter without 10 MHz** (MT7612U, MT7921 / MT7922, RTL8821AU) refuses the
   mode, scans one pass and starts at 20 MHz whatever was saved (`/live`'s `widths`).
 - **venc:** `wbn_venc` holds 30 fps, the CV610's lowest (a sensor mode, as AUTO 60),
@@ -460,7 +470,7 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
 | Field | Meaning |
 |---|---|
 | link | up or down |
-| capacity_kbps | the mode's cap (8000, 12000 or 4000, D39, D44), in auto the rung's (4000 to 18000, D46), up or down (D7 before D44: 0 while down) |
+| capacity_kbps | the mode's cap (8000, 12000, 4000 or 1500, D39, D44), in auto the rung's (4000 to 18000, D46), up or down (D7 before D44: 0 while down) |
 | queue_ms | age of the oldest datagram in the video queue |
 | expired | cumulative video datagrams dropped at the deadline |
 | mode | the camera's mode (version 2, D46): what tells `wbn_venc` auto's rungs from the fixed modes with the same cap |
@@ -521,9 +531,10 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
     (default `/etc/waybeam-now/state`), each written atomically. The flags
     `--link-id` and `--channel` are only the defaults while a file is
     absent. A camera writes its drawn id (D30); a ground's files come from a
-    pick (D31);
+    pick (D31). A ground's `width`, 20 or 10, is there too, with `--width` as its
+    default (§3): from a pick and from a change of width that held;
   - a camera's throughput mode (D39, D44, D46): the file `cap` there, its cap in
-    kbit/s (`8000`, `12000` or `4000`) or `auto` / `auto60`; absent or not a
+    kbit/s (`8000`, `12000`, `4000` or `1500`) or `auto` / `auto60`; absent or not a
     mode: `auto` (AUTO 50, D46 2026-12-15). The camera writes it when the
     ground's MODE command changes the mode.
 - **What an app may offer** is `now_link --capabilities` (in-process:
@@ -532,8 +543,9 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
   has, so an app need not guess from a missing key. `channels` and `modes` are
   `/scan`'s `chs` and `caps`; `rungs_kbps` is auto's rungs (D46), lowest
   first; `adapters` lists the USB ids a picker shows, each with its model,
-  its longest `--aifs` and range (0: it refuses both, D47), `fast_ack` (D48), `widths` (20, and 10 where it has the 10 MHz mode)
-  and `ground_only` (D10). The list is no gate: `now_link` opens any
+  its longest `--aifs` and range (0: it refuses both, D47), `fast_ack` (D48),
+  `widths` (20, and 10 where it has the 10 MHz mode) and `ground_only` and
+  `camera_only` (D10). The list is no gate: `now_link` opens any
   `VID:PID` and refuses a flag by what devourer says of the chip, which is
   not always the one the id suggests (an RTL8812EU may carry `0bda:8812`). Keys are
   only added. A `now_link` without the flag exits 64.

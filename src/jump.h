@@ -6,12 +6,16 @@
 // the same rule on both ends:
 //
 // - Commit (write X to the state directory) once a receipt captured after the
-//   retune says the peer hears this end (heard_ago <= 1) and the link has
-//   stayed up kCommitUs since that receipt. A later receipt with a higher
-//   heard_ago changes nothing while the link is up: the two ends judge
+//   retune says the peer hears this end (heard_ago <= 1) and receipts have
+//   come since, none more than kAliveUs after the one before, for kCommitUs. A
+//   later receipt with a higher heard_ago changes nothing: the two ends judge
 //   opposite directions, so to start over on one would split them wherever
-//   this end is heard badly (the peer commits, this end reverts).
-// - Otherwise revert to the stored channel kRevertUs after the retune.
+//   this end is heard badly (the peer commits, this end reverts). Nor does a
+//   camera's early link-down (sender.h), which its ground does not have.
+// - Otherwise revert to the stored channel kRevertUs after the retune, but not
+//   in the middle of such a run: the peer's may have begun a moment sooner.
+// Neither rule helps an end that loses its power between the two commits, or
+// one direction alone that dies in those moments: then the scan finds the camera.
 //
 // A mode of the other channel width (MODE, WIRE §4) goes the same way: the
 // channel stays, the width and the mode change together, and what is kept is
@@ -31,6 +35,7 @@ class SyncedJump {
   static constexpr uint64_t kAnnounceUs = 500000;  // the ground's countdown
   static constexpr uint64_t kCommitUs = 2000000;
   static constexpr uint64_t kRevertUs = 10000000;
+  static constexpr uint64_t kAliveUs = 1000000;  // as a ground's link-down
   enum class State : uint8_t { Idle, Armed, Trial };
   enum class Act : uint8_t { None, Retune, Commit, Revert };
 
@@ -57,17 +62,19 @@ class SyncedJump {
   // A receipt from the peer, captured at `t`.
   void receipt(uint64_t t, uint8_t heard_ago) {
     if (state_ != State::Trial || t < retuned_) return;  // queued before the retune: the old channel's
+    if (good_since_ && t > last_ + kAliveUs) good_since_ = 0;
+    last_ = t;
     if (heard_ago <= 1 && !good_since_) good_since_ = t;
   }
   // Once per main-loop pass. Retune: tune to channel() now, then retuned().
   // Commit / Revert: back to Idle; the caller keeps the channel, or tunes to
   // the stored one.
-  Act tick(uint64_t now, bool link_up) {
+  Act tick(uint64_t now) {
     if (state_ == State::Armed) return now >= deadline_ ? Act::Retune : Act::None;
     if (state_ != State::Trial) return Act::None;
-    if (!link_up) good_since_ = 0;
+    if (good_since_ && now > last_ + kAliveUs) good_since_ = 0;
     if (good_since_ && now >= good_since_ + kCommitUs) return end(Act::Commit);
-    if (now >= retuned_ + kRevertUs) return end(Act::Revert);
+    if (!good_since_ && now >= retuned_ + kRevertUs) return end(Act::Revert);
     return Act::None;
   }
   // The retune to channel() returned at `now`; a refused one ends the jump
@@ -97,7 +104,7 @@ class SyncedJump {
   State state_ = State::Idle;
   uint8_t ch_ = 0;
   std::optional<uint8_t> mode_;
-  uint64_t deadline_ = 0, retuned_ = 0, good_since_ = 0;
+  uint64_t deadline_ = 0, retuned_ = 0, good_since_ = 0, last_ = 0;
 };
 
 }  // namespace now

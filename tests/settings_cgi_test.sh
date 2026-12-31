@@ -85,6 +85,7 @@ cat > "$FW" << EOF
 #!/bin/sh
 echo "\$*" >> "$R/wget.log"
 [ -f "$R/wget.fail" ] && exit 1
+case "\$*" in *mode\?kbps=*) [ -f "$R/wget.nomode" ] && exit 1 ;; esac
 case "\$*" in *txpwr\?max=* | *qdb=auto*) [ -f "$R/wget.old" ] && exit 1 ;; *8093/live) cat "$R/wget.out" 2> /dev/null; exit 0 ;; esac
 case "\$*" in
 */api/v1/record/* | */api/v1/live/set*) echo '{"ok":true,"data":{}}' ;;
@@ -94,8 +95,10 @@ EOF
 chmod +x "$FW"
 check "no wget before WGET is given" '[ ! -e "$R/wget.log" ]'
 export WGET="$FW"
+echo '{"up":true,"jp":"idle","cap":8000,"width":20,"widths":[20,10]}' > "$R/wget.out"
 r=$(post 'action=linkmode&kbps=12000')
-check "link mode live: now_link told on 127.0.0.1, saved, no restart" 'okis "$r" True && [ "$(printf %s "$r" | js "d.get(\"live\")")" = True ] && grep -q "http://127.0.0.1:8093/mode?kbps=12000" "$R/wget.log" && [ "$(cat "$C")" = 12000 ]'
+check "link mode live: now_link told on 127.0.0.1, which keeps it itself, no restart" 'okis "$r" True && [ "$(printf %s "$r" | js "d.get(\"live\")")" = True ] && grep -q "http://127.0.0.1:8093/mode?kbps=12000" "$R/wget.log" && [ "$(cat "$C")" = 8000 ]'
+rm "$R/wget.out"
 r=$(post 'action=txpwr&qdb=-40')
 check "TX power live: the applied offset in the reply, saved" 'okis "$r" True && [ "$(printf %s "$r" | js "d.get(\"live\")")" = True ] && printf %s "$r" | grep -q "offset -40 qdB" && grep -qx "TXPWR_QDB=\"-40\"" "$N"'
 : > "$R/wget.fail"
@@ -122,20 +125,15 @@ r=$(post 'action=txpwr&qdb=auto')
 check "auto: told and saved, under a limit too" 'okis "$r" True && grep -qx "TXPWR_QDB=\"auto\"" "$N" && [ "$(get | js "d[\"txpwr_qdb\"]")" = auto ]'
 rm "$R/wget.out"
 r=$(post 'action=txpwr&qdb=-44')
-echo '{"up":true,"jp":"idle","cap":1500,"width":10,"widths":[20,10]}' > "$R/wget.out"
 echo 1500 > "$C"
-: > "$R/wget.log"
-r=$(post 'action=linkmode&kbps=8000')
-check "to the other width with a ground linked: refused, the saved mode kept" 'okis "$r" False && [ "$(cat "$C")" = 1500 ] && ! grep -q "/mode" "$R/wget.log"'
-echo '{"up":false,"jp":"trial","cap":1500,"width":10}' > "$R/wget.out"
-r=$(post 'action=linkmode&kbps=8000')
-check "and while both ends change" 'okis "$r" False && [ "$(cat "$C")" = 1500 ]'
-echo '{"up":false,"jp":"idle","cap":1500,"width":10}' > "$R/wget.out"
-r=$(post 'action=linkmode&kbps=8000')
-check "with no ground: saved and told" 'okis "$r" True && [ "$(cat "$C")" = 8000 ] && grep -q "/mode?kbps=8000" "$R/wget.log"'
-echo '{"up":false,"jp":"idle","cap":8000,"width":20}' > "$R/wget.out"
+touch "$R/wget.nomode"  # the running link refuses: nothing is written or restarted, and the page says why
+no() { W=$4; echo "$1" > "$R/wget.out"; r=$(post "action=linkmode&kbps=$2"); check "$3: refused, the saved mode kept" 'okis "$r" False && printf %s "$r" | grep -q "$W" && [ "$(cat "$C")" = 1500 ]'; }
+no '{"up":true,"jp":"idle","cap":1500,"width":10,"widths":[20,10]}' 8000 "to the other width with a ground linked" "a ground is linked"
+no '{"up":false,"jp":"trial","cap":1500,"width":10,"widths":[20,10]}' 1500 "a mode while both ends change" "not now"
+no '{"up":false,"jp":"idle","auto":true,"cap":4000,"width":20,"widths":[20]}' 1500 "1500 on an adapter without 10 MHz" "no 10 MHz"
+rm "$R/wget.nomode"
 r=$(post 'action=linkmode&kbps=1500')
-check "to 10 MHz with no ground: saved and told" 'okis "$r" True && [ "$(cat "$C")" = 1500 ] && grep -q "/mode?kbps=1500" "$R/wget.log"'
+check "to 10 MHz with no ground: the link takes and keeps it" 'okis "$r" True && [ "$(printf %s "$r" | js "d.get(\"live\")")" = True ] && grep -q "/mode?kbps=1500" "$R/wget.log"'
 rm "$R/wget.out"
 touch "$R/wget.old"  # it knows no limit and no auto
 r=$(post 'action=txpwr&qdb=auto')

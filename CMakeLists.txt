@@ -6,7 +6,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 # devourer is the radio library: the vendored copy (third_party/README.md) or a
 # checkout via -DNOW_DEVOURER_DIR=<path>. Chip set = the target adapters
-# (D10): RTL8733BU (8733B), RTL8812BU (Jaguar2 8822B), RTL8812CU (Jaguar3
+# (D10): RTL8733BU (8733B, as the camera only), RTL8812BU (Jaguar2 8822B), RTL8812CU (Jaguar3
 # 8822C), RTL8812EU (Jaguar3 8822E), RTL8812AU (Jaguar1); MT7612U as the
 # ground only. Everything else off.
 # NOW_CAMERA (the camera builds, docs/DISTRIBUTION.md §2) drops the 8812BU and
