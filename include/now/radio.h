@@ -66,7 +66,8 @@ constexpr int mt7921_aifs_us(int asked) {
 }
 
 // LDPC frames from an RTL8733B do not arrive at certain short lengths: three to six payload lengths at each
-// of MCS0 to MCS5, all under 190 bytes, 0 to 2 of 36 to 74 tries each (to an RTL8812CU, BENCH 2026-12-31).
+// of MCS0 to MCS5, all under 190 bytes, 0 to 2 of 36 to 74 tries each (to an RTL8812CU and, mostly the
+// same ones, an RTL8812AU: BENCH 2026-12-31).
 // No length from here up to 3790 did that, so a shorter frame goes BCC. The MPDU without its FCS.
 constexpr size_t kLdpcMinMpdu = 300;
 

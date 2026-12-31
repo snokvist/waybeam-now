@@ -3641,7 +3641,7 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 ### 2026-12-31 LDPC on the camera's video: the CV610's RTL8733BU sending, near field
 
 - **Why:** mabur, another FPV link, sends LDPC; this link sends BCC. The 8733BU was taken to have no LDPC at all, but devourer says it can send it. Only video would use it, camera to ground. The gain, about 3 dB on other Realtek chips by devourer's notes, is not known on this one.
-- **Setup:** CV610 .142 sending, channel 36, −127 qdB at both ends, heard at −48 to −51 dBm; grounds RTL8812CU 5-1 (USB 2) and RTL8812BU 2-1. `now_bench --ldpc alt` codes every other frame LDPC, so both codings meet the same channel; receipts stay BCC. Shares are first airings (no Retry bit), from `tools/ldpc_ab.py`.
+- **Setup:** CV610 .142 sending, channel 36, −127 qdB at both ends, heard at −48 to −51 dBm; grounds RTL8812CU 5-1 (USB 2), RTL8812BU 2-1 and, for the lengths, RTL8812AU 8-1. `now_bench --ldpc alt` codes every other frame LDPC, so both codings meet the same channel; receipts stay BCC. Shares are first airings (no Retry bit), from `tools/ldpc_ab.py`.
 - **It works, and near by there is nothing to gain:** to the 8812CU at MCS1, 4 and 7 both codings lose nothing countable, to the 8812BU at MCS1, 4 and 7 at 98.9 % or better, the difference inside the noise. The ground's chip marks every LDPC frame as LDPC and no BCC frame.
 - **An RTL8733BU hears none of it:** RTL8812CU to the camera, LDPC 0 of about 800 at MCS2 and 0 of about 800 at MCS4, at −42 dBm; BCC between them 99.5 and 97.9 %. So a ground on that chip would get no video.
 - **Short frames of certain lengths do not arrive in LDPC.** `now_bench --len 14-330`, every length in turn, each sent once, to the 8812CU:
@@ -3654,6 +3654,7 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   | MCS5 | 121, 135, 162 | 71 to 74 | all arrive |
 
   Longer ones, up to each rate's largest video datagram (960 bytes at MCS1 to 3790 at MCS5; mostly 8 to 39 tries): none. MCS0 was not swept over 330. All but the 16 lie where 802.11n codes a frame as two short blocks; its formulas alone do not say why these. Every other length under 331 arrived 90 % or better.
+  The RTL8812AU, a chip two generations older, loses the same ones at MCS1, 2 and 5, and at MCS5 also 14 and 53. So the sender is the likely cause, not the ground; no other sender was tried, to be sure.
 - **`now_link --ldpc`** (a trial, camera only, off by default): video from 300 bytes of MPDU up goes LDPC, blind too; shorter video and all else stays BCC. With venc's video, 17 s a run, auto rungs, USB packing on, FEC on:
 
   | Run | Video sent | Lost, LDPC | Lost, BCC |
@@ -3668,5 +3669,5 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Counterpart:**
   - **No gain is shown.** Everything here is near field, where BCC loses nothing either. `now_bench --mcs 0,1,2,3,4 --ldpc alt` with `tools/ldpc_walk.py` is ready for a walk.
   - Run 3 is one pair of 17 s; 2 against 2 does not prove the two equal.
-  - One camera, one unit of each ground. The MT7612U, MT7921 and RTL8812AU were not tried as grounds.
+  - One camera, one unit of each ground. The MT7612U and MT7921 were not tried as grounds, the RTL8812AU only for the short lengths.
 - **Verdict:** possible, not yet worth anything. A walk decides. If it gains, the camera must know that its ground can hear LDPC (an 8733BU cannot), which is the operator's to rule on (D10, WIRE).
