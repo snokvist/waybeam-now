@@ -3790,20 +3790,20 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 
 ### 2026-12-31 LDPC: the RTL8812EU as a ground
 
-- **Setup:** the RTL8812EU at 7-1 on the bench PC (USB 2), the RTL8812BU of a Radxa X2L at the other end (STBC both ways). −127 qdB, channel 100, heard at −62 to −65 dBm, build of `f85eaae` (same code as main `ded4623`).
+- **Setup:** the RTL8812EU at 7-1 on the bench PC (USB 2), the RTL8812BU of a Radxa X2L at the other end (STBC both ways). −127 qdB, channel 100, heard at −62 to −65 dBm (as the camera: −43), build of `f85eaae` (same code as main `ded4623`).
 - **Lengths** (`now_bench --ldpc alt --len`, blind, aired once, the ground muted, 264 to 1500 bytes, to 2300 at MCS4). What arrived, BCC / LDPC: MCS1 3580 / 3581, MCS2 4956 / 4955, MCS3 6056 / 6059, MCS4 7698 / 7699, MCS5 6598 / 6598: 99.8 to 100 % of the frames aired. No length was lost in either, and every LDPC frame was marked as LDPC.
 - **`now_link` at both ends, auto,** 500 made-up datagrams of 1000 bytes a second, 22 s a run, in the order on, off, off, on:
 
   | Coding | Lost after 8 airings, by run | Sent again, by run | At rung 5 after |
   |---|---|---|---|
-  | LDPC (the default) | 0 and 1 of 22 011 | 3 and 11 | 12, 12 s |
-  | `--no-ldpc` | 1 and 3 of 22 008 | 7 and 5 | 12, 12 s |
+  | LDPC (the default) | 0 and 1, of 22 011 together | 3 and 11 | 12, 12 s |
+  | `--no-ldpc` | 1 and 3, of 22 008 together | 7 and 5 | 12, 12 s |
 
-- **The same card as the camera again,** the Radxa's RTL8812BU as the ground, channel 100, 18 s, one run each: 0 of 9001 lost in LDPC and 0 of 9006 in BCC, 76 and 25 sent again, rung 5 after 12 s in both. On channel 36 it had stayed at rungs 1 and 2, in both codings (above): the channel there, most likely.
+- **The same card as the camera again,** the Radxa's RTL8812BU as the ground, channel 100, 18 s, one run each: 0 of 9001 lost in LDPC and 0 of 9006 in BCC, 76 and 25 sent again, rung 5 after 12 s in both. On channel 36 it had stayed at rungs 1 and 2 in LDPC and at 1 in BCC, in runs of 14 s (above): the channel there, most likely, whose bursts of 70 to 80 % busy are in those runs' logs. The ground was another RTL8812BU then, so it is not proven.
 - **Raw logs:** `bench/logs/2026-12-31-ldpc-senders/` (`eug-*` as the ground, `euc-*` as the camera).
 - **Counterpart:**
   - Near field only, made-up data, one card: no range and no gain.
-  - As the camera it had more sent again in LDPC, 76 against 25, by one run each.
-  - As the camera it missed 25 and 24 receipts in its first second, in LDPC and in BCC, and none after that. Not looked into.
+  - As the camera it had more sent again in LDPC on this quiet channel, 76 (in 14 of 18 seconds) against 25 (in 6 of 18), and lost receipts do not explain it: none were lost after the first second. One run each; the cause is open.
+  - As the camera it missed 25 and 24 receipts in its first second, in LDPC and in BCC, and none after that; and its reading of the ground's level crept from −7 and −9 to about −57 dBm over the 18 s. Not looked into.
   - The second BCC run fell back from rung 5 to 4 after 18 s.
-- **Verdict:** the RTL8812EU hears LDPC, near field. With it every supported ground has been tried as a receiver of LDPC, and every camera adapter as a sender; the MT7922 and the RTL8822CE by the fpvNOW session, muted and at MCS1 only.
+- **Verdict:** the RTL8812EU hears LDPC, near field. With it every supported ground has been tried as a receiver of LDPC, and every camera adapter as a sender. Not all equally: the RTL8812AU as a ground only muted, in length runs (short lengths, and the full sweep at MCS4), and the MT7922 and the RTL8822CE by the fpvNOW session, muted and at MCS1 only.
