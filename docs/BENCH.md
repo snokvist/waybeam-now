@@ -4226,4 +4226,27 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **At a start with an ear** the ground's own receive queue overflows while the ear comes up (`queue_full` about 4700 with the RTL8812CU as the ear, 855 to 935 and once 1464 with the RTL8812BU), with main `f538600` as well. None after that.
 - **Raw logs:** `~/.cache/fpvnow-tmp/repin-live/logs/` (`ear-*`, `ab*`, `ac*`, `pkg-*`; `ab1` and `ab4` are void, the viewer passed an option main does not know); `bench/logs/2026-12-31-m10-final/` (`cmpfull.py`, `full-bu-*`). `void-overload/` there is a first try that sent 14.6 Mbit/s from the start: the link never left rung 1, with either build, and it shows nothing.
 - **Counterpart:** near field, one pair of cards. The RTL8812BU keeps its code while it has power, so all of main's runs in the table stood on the code #140 had worked out in the first. The tracker had come to rest before the full rate began, so these runs compare two builds at rest on nearly one code. The RTL8812BU with camera 5743 on channel 60, where most bursts were seen, was not compared in turns. In the ten runs with the RTL8812CU the bursts were mostly absent, with either build.
-- **Verdict:** an ear works through a change of width. The bursts are not explained. They also come without crystal tracking (`ac2`, `pkg-bu-d`), so it is not needed for them; whether it adds to them is not shown: one burst with each build in five runs, and none in the RTL8812BU's.
+- **Verdict:** an ear works through a change of width. The bursts are not explained. They also come without crystal tracking (`ac2`, `pkg-bu-d`), so it is not needed for them; whether it adds to them is not shown: one burst with each build in five runs, and none in the RTL8812BU's. (Tracking on against off was run afterwards: next entry.)
+
+### 2026-12-31 The short loss bursts at 20 MHz: crystal tracking on against off, a silent listener, channel 60 against 132 (near field)
+
+- **Setup:** camera 5743 (RTL8733BU, #140 at `ed6e9a6`, auto, up to the 18 000 mode, about 820 datagrams a second), the RTL8812BU as the ground, −127 qdB at both ends, 60 s a run, 58 s of it at the full rate. Tracking off is a bench-only build of `49f6366` with one switch, not in main. "Lost" is the camera's own count over the whole link; a burst is 5 or more lost within half a second. The runs with a listener had the RTL8812CU beside them, sending nothing (devourer's `rxdemo`, every frame, broken ones too).
+- **Results:**
+
+  | Runs, in turns | Time | Runs | Delivered | Lost | Bursts |
+  |---|---|---|---|---|---|
+  | channel 60, tracking on | 22:40 to 22:54 | 6 | 287 530 | 37 | 3 |
+  | channel 60, tracking off | the same | 6 | 288 110 | 59 | 5 |
+  | channel 60, tracking on | 22:56 to 23:11 | 6 | 287 189 | 11 | 1 |
+  | channel 132, tracking on | the same | 6 | 287 905 | 0 | 0 |
+  | channel 60, the Wi-Fi of the PC and the Deck on | 23:12 to 23:19 | 3 | 144 225 | 1 | 0 |
+  | channel 60, both off | the same | 3 | 143 924 | 1 | 0 |
+
+  Two more runs with tracking on, not in the table: a trial of 20 s with one burst (11 lost), and one of 68 s with 1 lost.
+- **In a burst** 8 to 14 datagrams go within about 0.2 s. The camera's airings go up and its chip gives frames up; its host drops none, and its queue stays short. Part of them is more than the FEC repairs: 63 datagrams were missing behind it in the 12 on/off runs, all in the bursts.
+- **One burst was heard by the listener** (`c-01-60`, 22:57:31), in two stretches of 54 and 23 ms with about 9 ms of clean air between. The camera never stops: it repeats each frame up to its limit, at an unchanged level, but its SNR at the listener falls from 65 to between 8 and 46. The ground's own ACKs are damaged too: the 3 inside the stretches and the one at the edge of the second have an SNR of −6 to 13, against a normal 30. Of 931 261 others in 20 listener files one has less than 20. The camera's transmitter cannot damage the ground's ACKs, so something else was on the channel. It was not decodable as Wi-Fi, and the camera did not wait for it.
+- **Why the camera does not wait** (read in the code, not measured): devourer leaves the RTL8733B's energy detection at a level that never triggers (`0x84c` = `0xffff5555` in its BB table), where the maker's driver sets a live one. A live level may do harm: upstream measured an RTL8812AU that delivered 6 to 16 % with it and 95 % without (devourer #428). All 8 tries of a frame are over in about 5 ms, so a longer disturbance takes them all.
+- **Also seen, apart from the bursts:** 9 of about 680 000 frames stayed without an ACK through all their tries, each of them clean at the listener: three of 163 bytes in BCC, six of 1053 to 3738 bytes in LDPC. Cause unknown.
+- **Raw logs:** `bench/logs/2026-12-31-bursts/` (`pilot-*`, `r-*`, `l1-*`; `count.py`, `stretch.py`, `acks.py`), `~/.cache/fpvnow-tmp/bursts/` (`c-*`, `w-*`; `w-07` was broken off).
+- **Counterpart:** one burst heard, so the cause rests on one event, and the sender is unknown. A source in or at the PC that reaches both cards is not ruled out. After 22:57 the bursts all but ceased: at the first hour's rate 11 clean runs in a row on channel 60 are not chance, so the channel comparison (1 against 0) and the Wi-Fi comparison (0 against 0) show nothing. At −127 qdB the link has no margin against ordinary traffic in the room; these rates say nothing about flight.
+- **Verdict:** the bursts do not need crystal tracking, and nothing suggests that it adds to them (3 with, 5 without; a split like that comes by chance about 7 times in 10). A foreign signal on channel 60 is the best supported cause, not proven. No change to the link or the driver was made for it.
