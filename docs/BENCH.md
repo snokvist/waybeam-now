@@ -4201,5 +4201,29 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **RTL8812CU, changes:** 8 of 8 kept at both ends, 2.0 to 2.1 s after the retune; then a start straight at 10 MHz and a scan that found the camera there. **53 datagrams lost, 5 to 8 at each change,** all in the second of a retune: the RTL8812BU camera is over in 6 to 31 ms and sends before the ground hears it. None lost outside those seconds (about 16 300 delivered in all, 10 369 at 10 MHz). With the RTL8812EU as the camera (entry above), which needs 72 to 170 ms, none were lost at a change.
 - **The Deck's RTL8822CE,** on its module's own crystal code (no tracking): 4 of 4 changes kept at both ends; at 10 MHz 30 fps, 1.2 Mbit/s, 0.00 % lost in every settled 5 s; 10 of 2684 frames with a loss in the run with its four changes, at the changes. The picture stopped in one 5 s step at each way back, the link was down for about a second there. Started with the camera already at 10 MHz: linked both ways, 0 of 717 frames with a loss. The fpvNOW session's figures, read again from its viewer's 5 s lines, not from the link's own.
 - **Raw logs:** `bench/logs/2026-12-31-m10-final/` (`starts10.py`, `st-cu-*`, `chg-cu-*`, `c20-cu-*`); the Deck: `~/.cache/fpvnow-tmp/live/dk10-*.txt`, `dk-drv10-m1.txt`, `-m2.txt`.
-- **Counterpart:** near field, one card of each kind. A pair whose crystals lie further apart than the Deck's and this camera's has not been tried without tracking, and the Deck did not scan at 10 MHz nor run with Bluetooth in use. Another build ran on the PC in part of the runs (load to 18); no receive queue overflowed.
+- **Counterpart:** near field, one card of each kind, and 4 Mbit/s at 20 MHz (the full rate: next entry). A pair whose crystals lie further apart than the Deck's and this camera's has not been tried without tracking, and the Deck did not scan at 10 MHz nor run with Bluetooth in use. Another build ran on the PC in part of the runs (load to 18); no receive queue overflowed.
 - **Verdict:** no regression at 20 MHz with the RTL8812CU; the mode works with both cards near field.
+
+### 2026-12-31 The 10 MHz mode's last build: an ear through a change, and 20 MHz at the full rate against main (near field)
+
+- **An ear through a change** (fpvNOW session; #140 at `ed6e9a6` at both ends, camera 5743, channel 60, −127 qdB, fpvNOW #107 as the viewer): the RTL8812BU as the ground with the RTL8812CU as the ear, and the other way round. 8 of 8 changes kept, the ear on through all of them, 27 and 23 packets that only it heard. 13 of 2315 and 10 of 2305 frames with a loss in the runs with their four changes, at the changes but for one second with 3 lost. The link was down for about a second at both ways back in the first run.
+- **The doubt.** Two such runs without a change lost 9 and 26 datagrams at 20 MHz, nearly all in four single seconds. So did other runs of earlier #140 builds at the full rate, mostly with the RTL8812BU, while older runs without crystal tracking had almost none. The comparisons above ran at 4 Mbit/s only. So both were run in turns at the full rate.
+- **RTL8812CU as the ground, RTL8812BU as the ear, camera 5743** in auto (up to the 18 000 mode, about 820 datagrams a second), 60 linked seconds a run, the camera on `f538600` for six runs and on `ed6e9a6` for four:
+
+  | Ground's build | Runs | Video | Lost | Where | FEC blocks not repaired |
+  |---|---|---|---|---|---|
+  | #140 | 5 | 245 440 | 9 | in one second | 1 |
+  | main `f538600` | 5 | 245 939 | 8 | in one second | 2 |
+
+- **RTL8812BU as the ground, RTL8812CU as a made-up camera,** channel 132, in the order #140, main, main, #140, #140, main. The rate goes to 13.4 Mbit/s once the link stands at rung 5; counted in those seconds, about 31 a run:
+
+  | Ground's build | Runs | Delivered | Lost | Arrived only as a repeat |
+  |---|---|---|---|---|
+  | #140 | 3 | 131 583 | 1 | 581 |
+  | main `f538600` | 3 | 130 198 | 2 | 559 |
+
+  In #140's first run the tracker moved the crystal nine codes, 0x25 to 0x1c, while the link ran.
+- **At a start with an ear** the ground's own receive queue overflows while the ear comes up (`queue_full` about 4700 with the RTL8812CU as the ear, 900 with the RTL8812BU), with main's older build as well. None after that.
+- **Raw logs:** `~/.cache/fpvnow-tmp/repin-live/logs/` (`ear-*`, `ab*`, `ac*`; `ab1` and `ab4` are void, the viewer passed an option main does not know); `bench/logs/2026-12-31-m10-final/` (`cmpfull.py`, `full-bu-*`). `void-overload/` there is a first try that sent 14.6 Mbit/s from the start: the link never left rung 1, with either build, and it shows nothing.
+- **Counterpart:** near field, one pair of cards. The RTL8812BU keeps its code while it has power, so all of main's runs here stood on the code #140 had worked out in the first: what is compared is the tracker at work, not the two codes. The earlier bursts are not explained; one in five runs with either build looks like the air on channel 60, which is not shown.
+- **Verdict:** the bursts are not the crystal tracking's; an ear works through a change of width.
