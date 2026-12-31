@@ -102,6 +102,7 @@ struct Opts {
   bool access_asked = false;   // one of the three given: refused on a chip that does not apply them
   bool shared_channel = false; // D47: a camera keeps the chip's own access
   bool stbc = true;        // D26; --no-stbc for a board with a bad second TX chain
+  bool ldpc = false;       // a trial: a camera's video LDPC-coded, blind too, from kLdpcMinMpdu up; the rest stays BCC
   bool fast_ack = false;   // D48
   bool mute = false;       // no ACKs, no receipts, so the peer stays down and sends blind (D23)
   bool view_only() const { return mute && role == 1; }  // a muted ground: nothing at all is sent
@@ -201,6 +202,8 @@ void usage() {
                "  --fast-ack           D48: ACKs of frames at MCS3 and up go at 24 Mbit/s, not 6 (16 µs less\n"
                "                       an airing). It gains air only on both ends. Not on the RTL8812AU or\n"
                "                       RTL8812BU\n"
+               "  --ldpc               trial, camera only: video LDPC-coded. A ground on an RTL8733B hears none\n"
+               "                       of it: that chip cannot receive LDPC\n"
                "  --no-stbc            no STBC (D26), for a board whose second TX chain sends badly\n"
                "  --tx-report N        a chip TX report on every Nth frame, the health report's airings\n"
                "                       and chip-drop sensor, and a camera's early link-down (D49)\n"
@@ -318,6 +321,7 @@ bool parse(int argc, char** argv, Opts* o) {
       o->tun_udp = uint16_t(n);
     }
     else if (a == "--no-stbc") o->stbc = false;
+    else if (a == "--ldpc") o->ldpc = true;
     else if (a == "--fast-ack") o->fast_ack = true;
     else if (a == "--mute") o->mute = true;
     else if (a == "--mute-usr1") o->mute_usr1 = true;
@@ -349,6 +353,10 @@ bool parse(int argc, char** argv, Opts* o) {
   // D40: a camera's statement always goes to wbn_venc's socket, flag or not
   // (as D36's report: nobody listening costs one datagram).
   if (o->role == 0) o->statement_out.push_back(NOW_STATEMENT_SOCKET);  // the last one
+  if (o->ldpc && o->role != 0) {
+    std::fprintf(stderr, "now_link: --ldpc is a camera's (--role 0): it codes the video it sends\n");
+    return false;
+  }
   if (o->role == 1 && (o->cw >= 0 || o->fast_edca >= 0)) {
     std::fprintf(stderr, "--cw/--fast-edca are the camera's (--role 0): a ground set alike collides with it (D47)\n");
     return false;
@@ -655,6 +663,10 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     std::fprintf(stderr, "open: %s\n", err.c_str());
     return 2;
   }
+  if (o.ldpc && !ad->ldpc_tx()) {
+    std::fprintf(stderr, "now_link: --ldpc: %s cannot send LDPC\n", ad->chip_name());
+    return 2;
+  }
   if (!ad->bring_up(&err)) {
     std::fprintf(stderr, "bring_up: %s\n", err.c_str());
     return 2;
@@ -850,10 +862,10 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     logger->warn("health page off: {}", err);  // the link runs without it
   const uint32_t epoch = draw_epoch();
   lines.print("{\"ev\":\"up\",\"chip\":\"%s\",\"adapter\":\"%s\",\"role\":%u,\"link_id\":\"%04x\",\"channel\":%u,"
-              "\"stbc\":%s,\"mute\":%s,\"txpwr_qdb\":%d,\"qlen\":%d,\"state\":\"%s\",\"id_from\":\"%s\","
+              "\"stbc\":%s,\"ldpc\":%s,\"mute\":%s,\"txpwr_qdb\":%d,\"qlen\":%d,\"state\":\"%s\",\"id_from\":\"%s\","
               "\"id_saved\":%s,\"retry\":%u,\"aifs\":%d,\"cw\":%d,\"fast_edca\":%d,\"fast_ack\":%s,\"ear\":\"%s\"%s}\n",
               ad->chip_name(), format_adapter_spec(spec).c_str(), o.role, o.link_id, o.channel,
-              ad->stbc() ? "true" : "false", o.mute ? "true" : "false", o.txpwr_qdb.value_or(0), qlen, o.state.c_str(),
+              ad->stbc() ? "true" : "false", o.ldpc ? "true" : "false", o.mute ? "true" : "false", o.txpwr_qdb.value_or(0), qlen, o.state.c_str(),
               id_from, id_saved ? "true" : "false", o.retry, ad->be_access() ? o.aifs_us : -1, ad->be_access() ? o.cw : -1,
               ad->be_access() ? o.fast_edca : -1, o.fast_ack ? "true" : "false", ear ? format_adapter_spec(ear_spec).c_str() : "",
               o.role == 0 ? (",\"cap\":" + mode_json(o.mode)).c_str() : "");  // D39: a camera's mode
@@ -1118,7 +1130,10 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       }
       {
         Adapter::Tx f[kUsbAggMax];
-        for (size_t i = 0; i < k; i++) f[i] = {ht(h[i].mcs), h[i].mpdu.data(), h[i].mpdu.size()};
+        for (size_t i = 0; i < k; i++) {
+          f[i] = {ht(h[i].mcs), h[i].mpdu.data(), h[i].mpdu.size()};
+          f[i].mode.ldpc = o.ldpc && h[i].stream == Stream::Video && h[i].mpdu.size() >= kLdpcMinMpdu;
+        }
         const uint64_t t_send = now_us();
         const size_t ok = ad->send_batch(f, k);
         const uint64_t send_us = now_us() - t_send;  // the batch's: each of its frames waited all of it
@@ -1862,7 +1877,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         ",\"delivered\":%" PRIu64 ",\"lost\":%" PRIu64 ",\"retried\":%" PRIu64 ",\"wait_max_ms\":%" PRIu64 ",\"send_max_us\":%" PRIu64
         ",\"usb_frames\":%" PRIu64 ",\"usb_urbs\":%" PRIu64 "},"
         "\"rx\":{\"video\":%" PRIu64 ",\"control\":%" PRIu64 ",\"dup\":%" PRIu64 ",\"heard\":%" PRIu64
-        ",\"rssi\":%.1f,\"fcs_host\":%" PRIu64 ",\"unverified\":%" PRIu64 ",\"stbc\":%" PRIu64
+        ",\"rssi\":%.1f,\"fcs_host\":%" PRIu64 ",\"unverified\":%" PRIu64 ",\"stbc\":%" PRIu64 ",\"ldpc\":%" PRIu64
         ",\"stale\":%" PRIu64 ",\"queue_full\":%" PRIu64 "},"
         "\"rcpt\":{\"send_fail\":%" PRIu64 ",\"heard\":%" PRIu64 ",\"lost\":%" PRIu64 ",\"late\":%" PRIu64
         ",\"rejected\":%" PRIu64 ",\"gap_max_ms\":%.1f,\"tx_gap_max_ms\":%.1f},"
@@ -1883,7 +1898,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         st.sent[1], st.sent[0], st.blind, st.send_fail, st.judged_delivered, st.judged_lost, st.judged_retried, st.sec_video_wait_max_ms, st.sec_video_send_max_us,
         ad->usb_frames(), ad->tx_stats().submitted,  // D41
         st.rx_delivered[1], st.rx_delivered[0], st.rx_dup, st.heard,
-        st.rssi_n ? double(st.rssi_sum) / double(st.rssi_n) : 0.0, rc.rx_fcs_host, rc.rx_unverified, rc.rx_stbc, rx_stale, rc.rx_dropped_q, st.rcpt_send_fail,
+        st.rssi_n ? double(st.rssi_sum) / double(st.rssi_n) : 0.0, rc.rx_fcs_host, rc.rx_unverified, rc.rx_stbc, rc.rx_ldpc, rx_stale, rc.rx_dropped_q, st.rcpt_send_fail,
         st.rcpt_heard, st.rcpt_lost, st.rcpt_late, st.rcpt_rejected, double(st.sec_rcpt_gap_max_us) / 1000.0,
         double(st.sec_rcpt_tx_gap_max_us) / 1000.0,
         out[1].sent, out[0].sent,

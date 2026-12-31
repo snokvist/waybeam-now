@@ -70,7 +70,8 @@ Design history before this repo: waybeam-p2p PR #23.
   stand-in application for `now_link`'s sockets. `tools/rtpcap.py` reduces a
   pcap of `--video-out`; `tools/bench_mode_swap.py`, `bench_size_arm.py` and
   `bench_fec_mute.py` drive BENCH cells B2 and B3 against a camera;
-  `bench_usb_agg.sh` and `bench_usb_agg_reduce.py` cell B4.
+  `bench_usb_agg.sh` and `bench_usb_agg_reduce.py` cell B4;
+  `ldpc_ab.py` and `ldpc_walk.py` compare BCC and LDPC (`now_bench --ldpc alt`).
 - `third_party/devourer` is vendored. **Never edit it.** Provenance is in
   `third_party/README.md`.
 

@@ -222,6 +222,7 @@ struct Adapter::Impl {
   devourer::DeviceSession session;  // device, lock, handle, context — dies in that order
   IRadio* dev = nullptr;
   bool stbc = false;  // D26: set on every frame sent
+  bool ldpc_tx = false, ldpc_rx = false;
   bool be_access = false;  // D47: the chip applies RadioCfg's access values
   bool usb_agg = false;  // D41: devourer packs send_batch's frames
   RadioCfg cfg;
@@ -244,7 +245,7 @@ struct Adapter::Impl {
   std::condition_variable q_cv;
   std::deque<RxFrame> q;
   int evfd = -1;
-  std::atomic<uint64_t> c_frames{0}, c_crc{0}, c_foreign{0}, c_dropped{0}, c_fcs_host{0}, c_unverified{0}, c_stbc{0};
+  std::atomic<uint64_t> c_frames{0}, c_crc{0}, c_foreign{0}, c_dropped{0}, c_fcs_host{0}, c_unverified{0}, c_stbc{0}, c_ldpc{0};
   std::atomic<uint64_t> c_txr_n{0}, c_txr_airings{0}, c_txr_acked{0}, c_txr_retry_drops{0}, c_txr_expired{0};
   std::function<void(const devourer::TxReport&)> txr_sink;  // set before bring_up
 
@@ -456,6 +457,8 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   const devourer::AdapterCaps caps = im.dev->GetAdapterCaps();
   im.chip = (caps.chip_name && caps.chip_name[0]) ? caps.chip_name : "unknown";
   im.stbc = cfg.stbc && caps.tx.stbc_ok;
+  im.ldpc_tx = caps.tx.ldpc_ok;
+  im.ldpc_rx = caps.ldpc_rx_ht;
   logger->info("now: {} ({}) opened, STBC {}", im.chip, format_adapter_spec(spec), im.stbc ? "on" : "off");
   // D10/D20: the chip lifetime bounds stale video; devourer reports whether
   // this adapter programs it (an 8812A or 8822B needs its 3 bulk-OUT
@@ -540,7 +543,9 @@ void Adapter::Impl::on_packet(const Packet& p) {
   f.t_us = now_us();
   f.rssi_dbm = rssi_dbm(at);
   f.rate = at.data_rate;
+  f.ldpc = at.ldpc != 0;
   if (at.stbc) c_stbc.fetch_add(1, std::memory_order_relaxed);
+  if (at.ldpc) c_ldpc.fetch_add(1, std::memory_order_relaxed);
   // §7.1: the chip's CRC bit covers the air, not the USB path after it, so
   // where the chip passes the FCS up it is checked again, on the copy kept:
   // the source buffer can read differently twice (bench 2026-11-20).
@@ -772,6 +777,8 @@ void Adapter::set_tx_report_sink(std::function<void(const devourer::TxReport&)> 
 
 const char* Adapter::chip_name() const { return impl_->chip.c_str(); }
 bool Adapter::stbc() const { return impl_->stbc; }
+bool Adapter::ldpc_tx() const { return impl_->ldpc_tx; }
+bool Adapter::ldpc_rx() const { return impl_->ldpc_rx; }
 bool Adapter::be_access() const { return impl_->be_access; }
 
 std::optional<int> Adapter::set_txpwr_qdb(int qdb) {
@@ -805,6 +812,7 @@ Adapter::Counters Adapter::counters() const {
   c.rx_fcs_host = im.c_fcs_host.load(std::memory_order_relaxed);
   c.rx_unverified = im.c_unverified.load(std::memory_order_relaxed);
   c.rx_stbc = im.c_stbc.load(std::memory_order_relaxed);
+  c.rx_ldpc = im.c_ldpc.load(std::memory_order_relaxed);
   c.rx_foreign = im.c_foreign.load(std::memory_order_relaxed);
   c.rx_dropped_q = im.c_dropped.load(std::memory_order_relaxed);
   c.txr_n = im.c_txr_n.load(std::memory_order_relaxed);

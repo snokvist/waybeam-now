@@ -237,6 +237,8 @@ std::optional<Adapter::Busy> Adapter::read_busy() { return std::nullopt; }
 const char* Adapter::busy_src() const { return nullptr; }
 const char* Adapter::chip_name() const { return "FAKE"; }
 bool Adapter::stbc() const { return false; }
+bool Adapter::ldpc_tx() const { return false; }
+bool Adapter::ldpc_rx() const { return false; }
 bool Adapter::be_access() const { return true; }
 std::optional<int> Adapter::set_txpwr_qdb(int qdb) {
   g_power_sets++;

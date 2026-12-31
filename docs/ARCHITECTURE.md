@@ -92,7 +92,8 @@ fragmentation.
 **One stream, HT rates, 20 MHz, BCC, long GI, on 5 GHz; STBC from a sender
 with two TX chains (D26).** Nothing is
 negotiated. That is the lowest common denominator of the four chips: the
-8733BU has one stream, no LDPC and no short GI, and no 40 MHz, VHT, LDPC,
+8733BU has one stream, cannot receive LDPC (it can send it: BENCH 2026-12-31)
+and has no short GI, and no 40 MHz, VHT, LDPC,
 SGI or A-MPDU works on all four (§8). 5 GHz only: the one RTL8812EU board
 characterised could not be decoded when transmitting on 2.4 GHz.
 
