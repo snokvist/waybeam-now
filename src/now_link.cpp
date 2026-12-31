@@ -1651,10 +1651,32 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   // What the radio queued before this loop is stale: the RTL8812EU hands up
   // frames it buffered during InitWrite, about 1.2 s older than the live
   // stream behind them (BENCH 2026-11-22). Dropped once and counted, as the
-  // inputs' stale drain (D5).
+  // inputs' stale drain (D5). They come in one batch with the first USB reads,
+  // which can be later than this (BENCH 2026-12-31): so what an adapter hands
+  // up within 30 ms of its first frame goes too. Not where that first frame
+  // comes a second after the start: that is a camera switched on since.
   uint64_t rx_stale = 0;
-  while (rx_stale < 4096 && ad->pop_rx(&fr, 0)) rx_stale++;
-  while (ear && rx_stale < 8192 && ear->pop_rx(&fr, 0)) rx_stale++;
+  struct Start {
+    uint64_t at, until = 0;
+    bool stale(uint64_t t_us) {
+      if (!until) until = t_us < at + 1000000 ? t_us + 30000 : t_us;
+      return t_us < until;
+    }
+  } starts[2] = {{now_us()}, {now_us()}};  // the link's adapter, the ear
+  auto drain_rx = [&](Adapter& a, int i) {
+    starts[i] = {now_us()};
+    RxFrame old;
+    for (int n = 0; n < 4096 && a.pop_rx(&old, 0); n++) starts[i].stale(old.t_us), rx_stale++;
+  };
+  auto take_rx = [&](Adapter& a, int i, RxFrame* f, int wait_ms) {
+    while (a.pop_rx(f, wait_ms)) {
+      if (!starts[i].stale(f->t_us)) return true;
+      rx_stale++;
+    }
+    return false;
+  };
+  drain_rx(*ad, 0);
+  if (ear) drain_rx(*ear, 1);
   // With an ear, the two queues merge by arrival time (each one's head held
   // here), so only the USB skew between them reorders (Receiver::late).
   RxFrame held[2];
@@ -1662,10 +1684,10 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   auto pop = [&](int wait_ms) {
     from_ear = false;
     if (!ear && has[0]) return fr = std::move(held[0]), has[0] = false, true;  // held when the ear went
-    if (!ear) return ad->pop_rx(&fr, wait_ms);
+    if (!ear) return take_rx(*ad, 0, &fr, wait_ms);
     Adapter* const a[2] = {ad.get(), ear.get()};
     for (int pass = 0; pass < 3; pass++) {
-      for (int i = 0; i < 2; i++) has[i] = has[i] || a[i]->pop_rx(&held[i], 0);
+      for (int i = 0; i < 2; i++) has[i] = has[i] || take_rx(*a[i], i, &held[i], 0);
       if (has[0] || has[1]) {
         const int i = has[0] && (!has[1] || held[0].t_us <= held[1].t_us) ? 0 : 1;
         fr = std::move(held[i]);
@@ -1838,8 +1860,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     if (ear_work.valid() && ear_work.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
       const bool opened = (ear = ear_work.get()) != nullptr;
       if (opened) {
-        RxFrame old;  // stale, as at the start
-        for (int i = 0; i < 4096 && ear->pop_rx(&old, 0); i++) rx_stale++;
+        drain_rx(*ear, 1);  // stale, as at the start
         ear_tune(jump.state() == SyncedJump::State::Trial ? jump.channel() : o.channel, narrow_now);  // the link moved meanwhile
         fec.hold_l = true;
         ear_log("on");
