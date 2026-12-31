@@ -6,16 +6,20 @@
 // the same rule on both ends:
 //
 // - Commit (write X to the state directory) once a receipt captured after the
-//   retune says the peer hears this end (heard_ago <= 1) and receipts have
-//   come since, none more than kAliveUs after the one before, for kCommitUs. A
-//   later receipt with a higher heard_ago changes nothing: the two ends judge
-//   opposite directions, so to start over on one would split them wherever
-//   this end is heard badly (the peer commits, this end reverts). Nor does a
-//   camera's early link-down (sender.h), which its ground does not have.
+//   retune says the peer hears this end (heard_ago <= 1) and the link has held
+//   since, for kCommitUs: receipts no more than kAliveUs apart, and none that
+//   says the peer has not heard this end for that long (a link-down's rule,
+//   sender.h). That last part keeps the ends together when one direction is dead:
+//   the first receipts here may speak of what was heard before the retune. A
+//   heard_ago in between changes nothing: the two ends judge opposite
+//   directions, so to start over on a short gap would split them wherever this
+//   end is heard badly. Nor does a camera's early link-down, which its ground
+//   does not have.
 // - Otherwise revert to the stored channel kRevertUs after the retune, but not
 //   in the middle of such a run: the peer's may have begun a moment sooner.
 // Neither rule helps an end that loses its power between the two commits, or
-// one direction alone that dies in those moments: then the scan finds the camera.
+// a link that is barely there or fades one way in the trial: one end may keep
+// what the other gives up. Then the scan finds the camera.
 //
 // A mode of the other channel width (MODE, WIRE §4) goes the same way: the
 // channel stays, the width and the mode change together, and what is kept is
@@ -27,6 +31,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <optional>
+
+#include "now/sender.h"
 
 namespace now {
 
@@ -64,6 +70,7 @@ class SyncedJump {
     if (state_ != State::Trial || t < retuned_) return;  // queued before the retune: the old channel's
     if (good_since_ && t > last_ + kAliveUs) good_since_ = 0;
     last_ = t;
+    if (heard_ago > Sender::kHeardAgoMax) good_since_ = 0;
     if (heard_ago <= 1 && !good_since_) good_since_ = t;
   }
   // Once per main-loop pass. Retune: tune to channel() now, then retuned().

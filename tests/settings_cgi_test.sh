@@ -129,6 +129,7 @@ echo 1500 > "$C"
 touch "$R/wget.nomode"  # the running link refuses: nothing is written or restarted, and the page says why
 no() { W=$4; echo "$1" > "$R/wget.out"; r=$(post "action=linkmode&kbps=$2"); check "$3: refused, the saved mode kept" 'okis "$r" False && printf %s "$r" | grep -q "$W" && [ "$(cat "$C")" = 1500 ]'; }
 no '{"up":true,"jp":"idle","cap":1500,"width":10,"widths":[20,10]}' 8000 "to the other width with a ground linked" "a ground is linked"
+no '{"up":false,"jp":"idle","cap":1500,"width":10,"widths":[20,10]}' 8000 "the same in a short fade" "was a moment ago"
 no '{"up":false,"jp":"trial","cap":1500,"width":10,"widths":[20,10]}' 1500 "a mode while both ends change" "not now"
 no '{"up":false,"jp":"idle","auto":true,"cap":4000,"width":20,"widths":[20]}' 1500 "1500 on an adapter without 10 MHz" "no 10 MHz"
 rm "$R/wget.nomode"

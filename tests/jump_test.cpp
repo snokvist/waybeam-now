@@ -116,6 +116,24 @@ int main() {
     CHECK(j.tick(1 * s + SyncedJump::kCommitUs) == A::Commit);
   }
 
+  // One direction dead: the peer's first receipts still speak of what it heard before the
+  // retune (0, 1), then count up. It goes back, so this end must too. A gap under a second does not.
+  for (const int most : {40, 255}) {
+    SyncedJump j;
+    j.heard(44, 0, 0);
+    j.tick(0);
+    j.retuned(true, 0);
+    A a = A::None;
+    uint64_t t = 0;
+    for (int k = 0; a == A::None && t < 11 * s; k++) {
+      t = uint64_t(k + 1) * 25 * ms;
+      j.receipt(t, uint8_t(k % (most + 1)));
+      if (most == 255 && k > 255) j.receipt(t, 255);
+      a = j.tick(t);
+    }
+    CHECK(most == 40 ? a == A::Commit && t == 25 * ms + SyncedJump::kCommitUs : a == A::Revert && t == SyncedJump::kRevertUs);
+  }
+
   // Revert: no commit within kRevertUs of the retune; a refused retune at once.
   {
     SyncedJump j;

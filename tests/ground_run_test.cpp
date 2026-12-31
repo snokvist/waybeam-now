@@ -565,7 +565,10 @@ static void camera_run(const char* dir, const std::string& psk) {
     CHECK(wait_for(12000, [] { return bool(g_narrow); }) && saved() == "1500");
     CHECK(wait_for(3000, [&] { return live("\"up\":true"); }) && live("\"cap\":1500"));
     g_receipts = false;
-    CHECK(wait_for(6000, [&] { return post(p, "/mode?kbps=8000").substr(0, 3) == "202"; }));  // nobody is linked
+    CHECK(wait_for(3000, [&] { return live("\"up\":false"); }));
+    ms_sleep(500);
+    CHECK(post(p, "/mode?kbps=8000").substr(0, 3) == "409" && g_narrow);  // a fade: its ground may still be there
+    CHECK(wait_for(9000, [&] { return post(p, "/mode?kbps=8000").substr(0, 3) == "202"; }));  // nobody is linked
     CHECK(wait_for(1000, [&] { return !g_narrow && saved() == "8000" && live("\"width\":20"); }));
     stop = true;
     again.join();

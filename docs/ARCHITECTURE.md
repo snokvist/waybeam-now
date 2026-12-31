@@ -192,14 +192,21 @@ too, and venc's parity inside the cap. Bench: 2026-12-30 and 31.
   camera takes the MODE command at once. To or from this one both ends must
   retune, so it goes as a jump does (`src/jump.h`, D32): the command counts down
   500 ms, both change width and mode, and each keeps it only once it has heard
-  that the other hears it and has gone on hearing it for 2 s; else it goes back
+  that the other hears it and the link has then held for 2 s (receipts no more than
+  a second apart, none saying it has not been heard for a second); else it goes back
   after 10 s (up to 12 if such a run has begun). The camera keeps the mode
-  (`cap`), the ground the width (`width`). An end that loses its power between the
-  two decisions, some hundredths of a second apart, or a link that dies one way in
-  them, can leave the two on different widths: then a scan finds the camera.
+  (`cap`), the ground the width (`width`). The two can still end on different
+  widths: an end loses its power between the two decisions, or the link is barely
+  there. In a model (2026-12-31, 500 runs a row, no radio, the camera's early
+  link-down not in it) that is 0 % with the way to the camera dead, 0.4 % with 90 %
+  of the frames lost both ways and 43 % with 95 %; 14 % with 98 % lost on the way to
+  the camera alone, 45 % on the way to the ground alone. Then a scan finds the camera. A
+  camera that heard none of the ten commands stays, and the ground comes back to it
+  after 10 s; the same where a camera's adapter has no 10 MHz, for it does not answer.
   A retune is the whole channel set.
 - **Without a ground** the camera's own settings page may change the width at
-  once; with one linked it is refused there, for the ground would stay behind.
+  once; with one linked, or lost less than 5 s ago (a fade), it is refused there,
+  for the ground would stay behind.
 - **It is kept over a restart,** as every mode: a camera that restarts in the air
   comes back where its ground waits. A view-only ground (`--mute`) takes no part in a
   change and must scan and pick again. A ground finds the camera with the scan, which goes
@@ -627,6 +634,7 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
   reverted) is found by a scan. A JUMP the camera never received stays
   fresh under the replay rule until the next control frame; replayed, it
   moves the camera alone, which reverts in 10 s: the same cost as jamming.
+  Receipts carry no tag (D29), so who forges them too can make it stay there: then a scan finds it.
   A camera ignores a JUMP with more than 500 ms left.
 - **An ear while the link runs** (D35) is `POST /ear?adapter=VID:PID@BUS-PORT`
   on the ground, from this computer only and with the header `X-Waybeam: 1`:

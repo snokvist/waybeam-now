@@ -767,6 +767,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   uint64_t power_retry_us = 0;            // a power the chip refused: again then
   std::atomic<int> power_max{1}, power_trial{1};  // for /live, from on_tick alone: the limit, the power on trial; 1: none
   std::atomic<bool> link_lost{false};     // the link is down, and no jump has it so: published with can_cmd
+  std::atomic<bool> alone{false};         // and has been for kAloneUs: no ground to leave behind by a change of width here
   std::atomic<bool> can_cmd{false};  // link up, the key on both ends (a jump, a mode): published four times a second
   LineOut lines;  // before http and the sender: they print too
   HealthHttp http;
@@ -823,7 +824,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       if (!m) return {"400 Bad Request", "need kbps=N, a mode's cap, or kbps=auto or auto60\n"};
       if (mode_narrow(*m) && !ad->has_narrow()) return {"409 Conflict", "this adapter has no 10 MHz channel\n"};
       if (changing) return {"409 Conflict", "both ends are changing the channel or its width\n"};
-      if (mode_narrow(*m) != narrow_now && !link_lost) return {"409 Conflict", "a ground is linked: change to or from 10 MHz there, so that both ends change\n"};
+      if (mode_narrow(*m) != narrow_now && !alone) return {"409 Conflict", "a ground is linked, or was a moment ago: change to or from 10 MHz there, so that both ends change\n"};
       mode_to = *m;
       owner = kModeReq;
       return {"202 Accepted", "from the next frame\n"};
@@ -1626,6 +1627,8 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   uint64_t settings_next_us = 0;  // a camera's next SETTINGS
   uint64_t set_from = 0;          // the last SET taken: the ground's epoch and the request number
   uint64_t jumped_us = 0;         // a jump was last under way (link_lost)
+  constexpr uint64_t kAloneUs = 5000000;  // a fade is over by then, and a restarted camera linked again
+  uint64_t linked_us = now_us();  // the link was last up, or a jump under way (alone)
   auto settings_tick = [&](uint64_t now) {
     uint8_t b[kSettingsTextMax + 1];
     for (long n; set_in.fd() >= 0 && (n = set_in.recv(b, sizeof b)) >= 0;) {
@@ -1919,6 +1922,8 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       if (power_max <= 0) cam += ",\"txm\":" + std::to_string(power_max);  // D52
       if (jump.state() != SyncedJump::State::Idle) jumped_us = now;
       link_lost = !s.link_up && now >= jumped_us + 2000000;  // back home, the link needs a moment
+      if (s.link_up || jumped_us == now) linked_us = now;
+      alone = now >= linked_us + kAloneUs;
       static const char* const kJumpName[] = {"idle", "armed", "trial"};
       char live[4096];
       const int live_n = std::snprintf(live, sizeof live,
