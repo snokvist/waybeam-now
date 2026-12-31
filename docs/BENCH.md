@@ -3880,3 +3880,35 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - Point 2: one pair of cards, one run each way, MCS4, a strong signal. Not a weak one.
   - The start comparison and the channel 100 runs share one PC and one evening.
 - **Verdict:** no video was lost in LDPC, and in busy seconds it did no worse than BCC. In quiet seconds it lost more single airings, and outside BCC's bursts it had more sent again: small, made good by the resends, cause open. #145 point 1 stays open for that. Point 5 was a fault of `now_link`, not of LDPC.
+
+### 2026-12-31 devourer `1733d80` against `d1c7080`: grounds of the CV610
+
+- **Setup:** near field, −127 qdB at both ends, channel 132, main `ded4623`. The CV610 (RTL8733BU) with `1733d80` from its `/tmp`, venc's own video in auto. The ground started anew for each run of 14 s, the two drivers in turns: the RTL8812BU at `2-1` on USB 3, five starts with each, the RTL8812CU at `7-1` on USB 2, ten with each, and the RTL8812EU there, four with each. Heard at −43 to −50 dBm (8812BU), −47 to −58 dBm (8812CU) and −56 to −57 dBm (8812EU); `rx.rssi` is the mean since the start, not of the second.
+- **Every start linked,** 38 of 38. What the camera counted, and the time from the program's start to its `up` line:
+
+  | Ground, driver | Delivered | Lost | Arrived only as a repeat | `up` after, median |
+  |---|---|---|---|---|
+  | 8812BU, `d1c7080` | 49 520 | 1 | 81 | 1.64 s (1.56 to 1.80) |
+  | 8812BU, `1733d80` | 50 662 | 0 | 59 | 1.33 s (1.23 to 1.58) |
+  | 8812CU, `d1c7080` | 65 227 | 0 | 24 | 5.74 s (5.74 to 5.97) |
+  | 8812CU, `1733d80`, without the run below | 58 570 | 0 | 20 | 5.74 s (5.74 to 5.94) |
+  | 8812EU, `d1c7080` | 27 105 | 0 | 8 | 5.16 s (5.16 to 5.17) |
+  | 8812EU, `1733d80` | 27 180 | 0 | 7 | 5.17 s (5.16 to 5.19) |
+
+  Not in "lost": the frames the chip gave up on, 6 to 12 a run with either driver, nearly all as the ground stopped.
+
+- **One run lost 381 of 6091 frames** (8812CU, `1733d80`, `8812cu-4-new`; `up` after 6.51 s). It was the PC: another session's build ran then (load average up to 24, read on the screen, not in the logs), and `now_link`'s own receive queue overflowed (`queue_full` 400; 0 in the other 37 runs). Only 2 frames arrived as a repeat, so the air was good. All ten starts were then repeated on a quiet PC (`cu2-*`, load under 3 on the screen): none lost.
+- **FEC blocks not repaired,** without that run: 8812BU 3 with `1733d80`, 2 with `d1c7080`; 8812CU 4 and 10; 8812EU 5 and 1; together 12 and 13. All were counted in the first second after a start, probably where the ground joins in the middle of a block.
+- **The crystal code:** with `1733d80` the 8812CU logs `crystal-cap set to 0x27 (default)` at every start, and the 8812EU `0x2b`. Upstream had not run that start on an 8812EU.
+- **The 8812EU against the 8812BU,** both on this PC, no camera: `now_bench`, 800 frames a second at MCS4 for 11 s, the same driver at both ends, two runs of each. As it receives, about 7 to 8 s of them were judged: it starts later than the sender. Judged frames lost, and those that arrived only as a repeat:
+
+  | Direction | `d1c7080` | `1733d80` |
+  |---|---|---|
+  | 8812EU receives, heard at −58 to −62 dBm | 4 of 12 220, 116 | 2 of 11 240, 280 |
+  | 8812EU sends, heard at −34 to −37 dBm | 0 of 17 561, 13 | 0 of 17 544, 12 |
+
+  As it sends, the 8812BU heard 123 and 107 repeats in all, mostly duplicates: the 8812EU had missed the ACK. Only as a repeat as it receives, run by run in time: 5 (old), 125 (new), 155 (new), 111 (old). It changed after the first run and stayed with the old driver too, and the card had been on its own crystal code before the first; so it is not put down to the driver, but two runs each do not rule out a small rise. The cause is unknown.
+- **A run without video:** eight earlier starts of the 8812EU (`8812eu-*`) linked, but the camera's venc had been pointed at another address by a program on the network (seen on the camera; the log shows only that none came in), so they say nothing about video. They were repeated (`eu2-*`), which is what the table has.
+- **Raw logs:** `bench/logs/2026-12-31-devourer-1733d80/`, with `cam.sh`, `gnd.py` and `split.py`.
+- **Counterpart:** near field, one card of each kind, one channel, 14 s a run. The runs look for harm. They do not show what the crystal code changes: it outlives a session, so after the first start with `1733d80` the old driver ran on the same code. Not in these runs: the RTL8822CE, whose start changes as the RTL8812CU's does, and an RTL8812EU as the camera of `now_link`. The fpvNOW session ran the Deck's RTL8822CE as a receiver only, about 25 s with each driver: 1 of 1195 video frames with a loss with `1733d80`, 0 of 1194 with `d1c7080` (its figures, not recounted here). Sending too, 40 s with `1733d80` only: 0 of 1897.
+- **Verdict:** no regression seen.
