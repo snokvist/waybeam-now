@@ -4,8 +4,16 @@
 # mode (wbn_mode.conf) starts, and MODE=manual / no file as before the modes.
 set -u
 PKG=$(cd "$(dirname "$0")/.." && pwd)/packaging
-T=$(mktemp -d)
-trap 'rm -rf "$T"' EXIT
+T=$(mktemp -d) || exit 1  # without it the rm below would be in the real /tmp
+# S96's restart loop looks for its stop flag in here, after a sleep of up to 2 s: gone before that, it would run on for ever.
+cleanup() {
+	touch "$T/tmp/now_link.stop"
+	lp=$(cat "$T/tmp/now_link.loop.pid" 2>/dev/null)
+	i=0
+	while [ -n "$lp" ] && kill -0 "$lp" 2>/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+	rm -rf "$T"
+}
+trap cleanup EXIT
 mkdir -p "$T/etc" "$T/bin" "$T/tmp"
 cp "$PKG/wbn_osd.conf" "$PKG/wbn_rc.conf" "$T/etc/"
 : > "$T/font.png"
