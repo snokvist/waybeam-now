@@ -219,7 +219,10 @@ too, and venc's parity inside the cap. Bench: 2026-12-30 and 31.
   10 MHz a pair's offset can be too large to hear anything. devourer takes that
   setting once, at start, so it is on at 20 MHz too, where it moves one step in 2 s.
   Over USB it needs a devourer with OpenIPC/devourer#695 or newer, as the vendored one
-  is since 2026-12-31. The camera's crystal stays. Counterparts: the
+  is since 2026-12-31. The camera's crystal stays; an RTL8812BU that was a ground
+  before keeps that code until it loses power. A built-in card (PCIe: the Deck's
+  RTL8822CE) does not track, for its Bluetooth runs on the same crystal: at 10 MHz
+  it stays on the module's own code. Counterparts: the
   tracker counts every OFDM frame it hears, a neighbour's too where the chip lets
   it through; and a scan's 150 ms are too short for the tracker's search, so a
   pair too far apart to hear each other at the ground's present code is not found

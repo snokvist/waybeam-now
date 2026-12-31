@@ -677,7 +677,9 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   cfg.stbc = o.stbc;
   cfg.fast_ack = o.fast_ack;
   cfg.narrow = o.narrow;
-  cfg.track_crystal = o.role == 1;  // for 10 MHz, and set for the whole run. The ground alone: with both, each would correct the whole offset
+  // For 10 MHz, and set for the whole run. The ground alone: with both, each would correct the whole offset. Not a
+  // built-in card: its Bluetooth runs on the same crystal.
+  cfg.track_crystal = o.role == 1 && spec.pci.empty();
   cfg.crystal = o.crystal;
   cfg.sends_video = o.role == 0;
   cfg.usb_agg = o.usb_agg;
@@ -716,6 +718,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     RadioCfg ec = cfg;
     ec.channel = o.channel;  // the home channel now: a jump may have moved it
     ec.narrow = o.narrow;
+    ec.track_crystal = ear_spec.pci.empty();
     ec.ack_addr.reset();
     ec.lifetime_us = 0;
     ec.tx_report = 0;

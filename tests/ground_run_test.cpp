@@ -788,7 +788,14 @@ int main(int argc, char**) {
   run(dir, {"--adapter", "0bda:b812", "--fw-dir", "/fw"}, 50);
   CHECK(g_cfg.fw_dir == "/fw");
   run(dir, {"--adapter", "0bda:b812"}, 50);
-  CHECK(g_cfg.fw_dir.empty());
+  CHECK(g_cfg.fw_dir.empty() && g_cfg.track_crystal);
+  // A built-in card's crystal is its Bluetooth's too: left alone, also where it is the ear or has a USB one.
+  run(dir, {"--adapter", "pci:0000:02:00.0"}, 50);
+  CHECK(!g_cfg.track_crystal);
+  run(dir, {"--adapter", "0bda:b812", "--ear", "pci:0000:02:00.0"}, 50);
+  CHECK(!g_cfg.track_crystal);
+  run(dir, {"--adapter", "pci:0000:02:00.0", "--ear", "0bda:b812@1-2"}, 50);
+  CHECK(g_cfg.track_crystal);
 
   {  // The 10 MHz mode, a ground alone with its camera: kept once both are there, back when the camera does not come,
      // and the state directory's width wins over --width.
