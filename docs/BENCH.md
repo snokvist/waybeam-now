@@ -3752,3 +3752,24 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - The `now_link` runs were short and slow to climb: the 8812EU stayed at rungs 1 and 2 (in BCC at 1), the MT7612U run reached 3. MCS4 and 5 are covered by the length runs alone.
   - The MT7921 has not been tried with LDPC.
 - **Verdict:** the RTL8812EU is confirmed as an LDPC sender and the MT7612U as a ground for it, near field. The default (D53) stands.
+
+### 2026-12-31 LDPC: the MT7921 (PCIe) as a ground
+
+- **Setup:** the MT7921 of a Radxa X2L, `--adapter pci:` through `mt7921_run.sh`, headless; the sender an RTL8812BU on the bench PC (STBC). −127 qdB, heard at −61 to −67 dBm, build of `f85eaae` (main `8df26f8`).
+- **Lengths** (`now_bench --ldpc alt --len`, blind, aired once, the ground muted, channel 36, 264 to 1500 bytes, to 2300 at MCS4). What arrived, BCC / LDPC: MCS1 3407 / 3398, MCS2 4657 / 4663, MCS3 4629 / 4604, MCS4 7199 / 7200, MCS5 6433 / 6414. No length was lost in either, and every LDPC frame was marked as LDPC.
+- **The bench camera's own video** (RTL8733BU, blind at MCS1, channel 60), the MT7921 muted, 24 s at −63 dBm: 19 459 video packets, 18 108 of them LDPC, 1 repaired by FEC, no block failed.
+- **`now_link` at both ends, auto, channel 100,** 500 made-up datagrams of 1000 bytes a second, 23 to 24 s a run, in the order on, off, off, on, on, off:
+
+  | Coding | Lost after 8 airings | Sent again, by run | At rung 5 after |
+  |---|---|---|---|
+  | LDPC (the default) | 0 of 35 518 | 30, 0, 0 | 12, 11, 12 s |
+  | `--no-ldpc` | 0 of 36 009 | 0, 3, 0 | 12, 12, 12 s |
+
+- **Raw logs:** `bench/logs/2026-12-31-ldpc-senders/` (`a-*` channel 36 and the camera, `c100-*` channel 100).
+- **Counterpart:**
+  - **The same runs on channel 36 looked bad for LDPC at first.** In order: on 2 of 9505 lost and 241 sent again, at rungs 1 and 2; off 2 of 10 003 and 108, rung 4; on 7 of 13 503 and 183, rung 5; off 6 of 14 009 and 168, rung 5; off 1 of 14 000 and 192, rungs 1 to 4; on 10 of 14 002 and 565, rungs 1 and 2. Together 19 of 37 010 lost in LDPC and 9 of 38 012 in BCC. Receipts, which are BCC, were lost most in the same runs (48 and 113 in the two worst, 24 to 41 in the others), and channel 36 was up to 90 % busy with other traffic that evening, where 100 to 161 read 0 %. So the channel, by the look of it: on channel 100 no difference is left. That LDPC suffers more under other traffic is not ruled out.
+  - The 30 frames sent again in the first run on channel 100 go with 30 lost receipts; the later LDPC runs had none.
+  - The slow climbs of the RTL8812EU and the MT7612U in the entry above were on channel 36 too. The MT7612U was repeated on channel 100, one run each: LDPC lost 1 of 11 510 with 22 sent again, BCC 0 of 12 002 with 3, at rung 5 after 12 and 11 s (`c100-mt-*`). The RTL8812EU was not repeated.
+  - On channel 100 what little was sent again was mostly in LDPC: 30 to 3 with the MT7921, 22 to 3 with the MT7612U, each time in one run.
+  - Near field, one sender, no range and no gain. The MT7922's and RTL8822CE's figures are the fpvNOW session's.
+- **Verdict:** the MT7921 hears LDPC, and the default costs it nothing on a quiet channel. Of the supported grounds only the RTL8812EU has not been tried as a receiver of LDPC (it has sent it: above).
