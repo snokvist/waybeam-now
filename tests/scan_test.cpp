@@ -107,6 +107,31 @@ int main() {
     }
   }
 
+  // Both widths: all channels at 20 MHz, then all at 10, then home at its own
+  // width. A camera is listed with the width it was heard at, the first pass's
+  // are kept, occupancy is the first pass's, and a channel refused twice is named once.
+  {
+    Scan s;
+    Scan::Tune tu = s.start(0, 100, true, true);
+    CHECK(s.dwells() == 2 * kNumChannels && !tu.narrow);
+    size_t dwells = 0, narrow = 0;
+    uint64_t t = 0;
+    for (; s.running() && dwells < 200; dwells++) {
+      CHECK(tu.narrow == s.narrow() && tu.ch == s.channel() && s.index() == dwells);
+      narrow += tu.narrow;
+      s.tuned(tu.ch != 36, t, 1);
+      if (tu.ch == 40 && !tu.narrow) s.take(t + Scan::kSettleUs, cam.data(), cam.size(), -40);
+      if (tu.ch == 44 && tu.narrow) s.take(t + Scan::kSettleUs, other.data(), other.size(), -50);
+      t += Scan::kDwellUs;
+      s.occupancy(1, -60, std::nullopt, 0);
+      tu = *s.next(t);
+    }
+    CHECK(dwells == 2 * kNumChannels && narrow == kNumChannels && tu.full && tu.narrow && tu.ch == 100);
+    const auto r = s.rows();
+    CHECK(r.size() == 2 && r[0].best.ch == 40 && !r[0].best.narrow && r[1].best.ch == 44 && r[1].best.narrow);
+    CHECK(s.occ().size() == kNumChannels - 1 && s.refused().size() == 1);
+  }
+
   // Occupancy: one entry per tuned dwell, handed in once it is over and
   // before next(); a refused channel gets none, and a new scan starts empty.
   {

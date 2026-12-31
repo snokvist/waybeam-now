@@ -11,13 +11,13 @@ extern "C" {
 
 enum { NOW_STATEMENT_LEN_V1 = 16, NOW_STATEMENT_LEN = 17 };
 // The modes' caps (D39, D44): a statement's capacity_kbps.
-enum { NOW_CAP_8_KBPS = 8000, NOW_CAP_12_KBPS = 12000, NOW_CAP_4_KBPS = 4000 };
+enum { NOW_CAP_8_KBPS = 8000, NOW_CAP_12_KBPS = 12000, NOW_CAP_4_KBPS = 4000, NOW_CAP_10MHZ_KBPS = 1500 };
 // D46: the auto mode's index (link.h kModes) and its rungs, lowest first: the
 // video MCS, the cap a statement carries on that rung, and venc's datagram
 // size at venc's default 25 % FEC parity (12 video packets a frame at
 // 50 fps; wbn_venc works the size out from venc's actual parity,
 // venc_frame_payload in src/venc/venc_rule.h). Shared by the link and wbn_venc.
-enum { NOW_MODE_AUTO = 3, NOW_MODE_AUTO60 = 4, NOW_MODE_UNKNOWN = 0xFF, NOW_RUNGS = 5 };
+enum { NOW_MODE_AUTO = 3, NOW_MODE_AUTO60 = 4, NOW_MODE_10MHZ = 5, NOW_MODE_UNKNOWN = 0xFF, NOW_RUNGS = 5 };
 // D46 (2026-12-15): the two autos, AUTO 50 (mode 3) and AUTO 60 (mode 4),
 // share the rungs and the rule, from the first (MCS1, 4000 kbit/s), where
 // blind video goes too.

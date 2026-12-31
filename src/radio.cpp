@@ -143,10 +143,10 @@ std::string port_path(libusb_device* dev) {
   return s;
 }
 
-SelectedChannel make_channel_20(uint8_t channel) {
+SelectedChannel make_channel(uint8_t channel, bool narrow) {
   SelectedChannel c{};
   c.Channel = channel;
-  c.ChannelWidth = CHANNEL_WIDTH_20;
+  c.ChannelWidth = narrow ? CHANNEL_WIDTH_10 : CHANNEL_WIDTH_20;
   c.ChannelOffset = 0;
   return c;
 }
@@ -229,6 +229,8 @@ struct Adapter::Impl {
   AdapterSpec spec;
   Mac link{};
   std::string chip;
+  bool has_narrow = false;             // 10 MHz channels
+  std::atomic<bool> narrow{false};     // tuned to one
   bool rx_all = true;  // false: the chip drops other stations' unicast (D24)
   const char* busy_src = nullptr;  // "clm", "chtime", or none
   bool busy_armed = false;         // a window armed and not yet read (main thread only)
@@ -413,6 +415,8 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   // too, and is set to this link's, so both ends expect the same ACK.
   if (cfg.fast_ack) dc.tx.response_rates = 0x111;
   else if (mt7612u::is_usb_id(ud.idVendor, ud.idProduct)) dc.tx.response_rates = 0x011;
+  dc.tuning.cfo_track = cfg.track_crystal;
+  dc.tuning.xtal_cap = cfg.crystal;
   dc.rx.enable_with_tx = true;
   // devourer's zero-copy RX (usbfs DMA memory) handed up stale 64-byte lines
   // behind a clean CRC bit on the SSC338Q: 275 of 160 000 frames failed a
@@ -456,6 +460,9 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   im.session.adopt_device(std::move(dev));
   const devourer::AdapterCaps caps = im.dev->GetAdapterCaps();
   im.chip = (caps.chip_name && caps.chip_name[0]) ? caps.chip_name : "unknown";
+  im.has_narrow = caps.bw_mask & devourer::kBw10;
+  im.narrow = cfg.narrow && im.has_narrow;
+  if (cfg.narrow && !im.has_narrow) logger->warn("now: {} has no 10 MHz channel; 20 MHz it is", im.chip);
   im.stbc = cfg.stbc && caps.tx.stbc_ok;
   im.ldpc_tx = caps.tx.ldpc_ok;
   im.ldpc_rx = caps.ldpc_rx_ht;
@@ -612,7 +619,7 @@ bool Adapter::bring_up(std::string* err) {
   }
   try {
     std::lock_guard<std::mutex> lk(im.tx_mu);
-    im.dev->InitWrite(make_channel_20(im.cfg.channel));
+    im.dev->InitWrite(make_channel(im.cfg.channel, im.narrow));
     if (im.cfg.txpwr_offset_qdb) im.apply_txpwr(*im.cfg.txpwr_offset_qdb);
   } catch (const std::exception& e) {
     if (err) *err = std::string("InitWrite: ") + e.what();
@@ -655,16 +662,24 @@ int Adapter::rx_fd() const { return impl_->evfd; }
 
 void Adapter::set_scan(bool on) { impl_->scan = on; }
 
-bool Adapter::retune(uint8_t channel, bool full, std::string* err) {
+bool Adapter::narrow() const { return impl_->narrow; }
+bool Adapter::has_narrow() const { return impl_->has_narrow; }
+
+bool Adapter::retune(uint8_t channel, bool narrow, bool full, std::string* err) {
   Impl& im = *impl_;
+  if (narrow && !im.has_narrow) {
+    if (err) *err = im.chip + " has no 10 MHz channel";
+    return false;
+  }
   try {
     std::unique_lock<std::mutex> lk(im.tx_mu, std::defer_lock);
     while (!lk.try_lock()) {  // the main loop's: behind a send that never returns, it is the watchdog's turn here
       watchdog();
       std::this_thread::sleep_for(std::chrono::microseconds(200));
     }
-    if (full) im.dev->SetMonitorChannel(make_channel_20(channel));
+    if (full || narrow != im.narrow) im.dev->SetMonitorChannel(make_channel(channel, narrow));
     else im.dev->FastRetune(channel);
+    im.narrow = narrow;
     return true;
   } catch (const std::exception& e) {
     if (err) *err = e.what();

@@ -65,7 +65,7 @@ fragmentation.
 | D29 | 2026-11-22 (operator): **control needs the PSK at both ends.** Each end may hold one 128-bit pre-shared key (`--psk FILE`). Every control DATA frame ends in an 8-byte SipHash-2-4 tag keyed to the receiver's control nonce, which each end announces in its receipts (WIRE §4, §5). A receiver delivers control only when the tag verifies and the control replay state passes; only verified frames change that state, and a verified frame from a new sender epoch moves the receiver to a new nonce instead of being delivered, so nothing recorded earlier verifies again (WIRE §7, step 6). An end without a PSK neither sends nor accepts control. No encryption. |
 | D30 | 2026-11-22 (operator): **the camera's link id is its own.** On its first start a camera draws a random 16-bit link id (never 0) and keeps it in its state directory (`--state DIR`, default `/etc/waybeam-now/state`, file `link_id`); from then on it is stable, and it differs between cameras. `--link-id` only seeds a camera without the file. On a 1-in-65,536 collision the user changes one camera's id. Random, not from the factory MAC: devourer reads the MAC only after bring-up, and cheap boards may share one. |
 | D31 | 2026-11-22 (operator): **scanning is a user action on the ground, from the health page.** The scan button makes the running ground mute its TX and listen about 150 ms on each 5 GHz 20 MHz channel (36–48, 52–64, 100–144, 149–165: 25, DFS included), then return to its own. It lists every camera whose receipts it heard: channel, link id, RSSI, whether a ground is linked (the receipt's `heard_ago`) and whether it has a key. The user picks one; the ground writes that channel and link id to its state directory and exits, and the service's restart loop starts it on the pick. The ground never scans or changes channel by itself. This amends §1 "not in scope: channel switching" for these user actions only. |
-| D32 | 2026-11-22 (operator): **control is an IP tunnel inside `now_link`; one link command, the synced jump.** With a PSK and `--tun`, `now_link` opens a TUN interface (camera 10.5.0.1, ground 10.5.0.2, MTU 1400, IPv6 off) and every IP packet is one control datagram, capped at 500 kbit/s with a 4 KiB burst; UDP to port 14550 has its own 200 kbit/s cap. RC and telemetry are plain UDP over it to the hub's CRSF/telemetry port, 14550. The ground's CRSF RC frames take a newest-wins RC slot, aired once to the group address at one MCS below the floor (amends D16 for that slot). `now_link` carries exactly one command of its own, the synced jump: no claim, no CSA negotiation, no other commands. (Amends D8 for the tunnel: it is in-process, not an adaptor.) The jump (2026-11-22, as proposed): the ground announces JUMP every 50 ms for 500 ms (WIRE §4); both ends retune with `SetMonitorChannel` at the deadline; each keeps the new channel in its state directory only after a receipt captured after the retune says the peer hears it (`heard_ago` ≤ 1) and the link has then stayed up 2 s, else it goes back to the stored channel 10 s after the retune. A scan, a pick or a jump starts only while nothing else runs; the jump needs the link up with the key on both ends. 2026-11-26: a second command, MODE (D39). |
+| D32 | 2026-11-22 (operator): **control is an IP tunnel inside `now_link`; one link command, the synced jump.** With a PSK and `--tun`, `now_link` opens a TUN interface (camera 10.5.0.1, ground 10.5.0.2, MTU 1400, IPv6 off) and every IP packet is one control datagram, capped at 500 kbit/s with a 4 KiB burst; UDP to port 14550 has its own 200 kbit/s cap. RC and telemetry are plain UDP over it to the hub's CRSF/telemetry port, 14550. The ground's CRSF RC frames take a newest-wins RC slot, aired once to the group address at one MCS below the floor (amends D16 for that slot). `now_link` carries exactly one command of its own, the synced jump: no claim, no CSA negotiation, no other commands. (Amends D8 for the tunnel: it is in-process, not an adaptor.) The jump (2026-11-22, as proposed): the ground announces JUMP every 50 ms for 500 ms (WIRE §4); both ends retune with `SetMonitorChannel` at the deadline; each keeps the new channel in its state directory only after a receipt captured after the retune says the peer hears it (`heard_ago` ≤ 1) and the link has then stayed up 2 s, else it goes back to the stored channel 10 s after the retune (2026-12-31, operator: up to 12 s if the other end has just been heard). A scan, a pick or a jump starts only while nothing else runs; the jump needs the link up with the key on both ends. 2026-11-26: a second command, MODE (D39). |
 | D33 | 2026-11-22 (operator): **the retry limit A/B with FEC.** D21's retry limit 16 is re-tested at 5–7 against 16, both ends, on each adapter, with venc FEC on, judged on FEC failed blocks, control and tunnel loss, and RC delay; the operator rules on the numbers. `--retry N` (1–16) runs it; arms in `BENCH.md` 2026-11-22 "D33". **Ruled 2026-11-22 (operator): 7.** With FEC on, 6 against 16 cost frames only on the lossiest pairing (ch 100, RTL8812CU ground: 38 lost, 34 rebuilt by FEC); RC, ping and the tunnel did not move. 7 itself was not run. |
 | D34 | 2026-11-22 (operator): **a receipt says whose key its sender holds.** Its last 3 bytes carry a key check, the low 24 bits of SipHash-2-4 under the PSK over the sender's control nonce (WIRE §5). A ground holding a key can tell from a scan, or while it listens without transmitting, whether a camera holds the same key (`km` on `/scan` hits and `/live`: `ours`, `other`, `none`, `unknown`), so an application can prefer control when the keys match and stay video-only when they do not. Control, RC and a jump are not aired to a peer whose check says another key (it would only drop them); they expire in the queue, as with a peer without a key. A build that sends no check is taken on trust. 24 bits over a nonce reveal nothing usable about a key drawn at random (README: 16 bytes from `/dev/urandom`); a guessable key could be tested against it offline, as against any tag. |
 | D35 | 2026-11-23 (operator): **a ground may run one more adapter as an ear** (`now_link --ear`). It is on the link's channel and only receives: it never transmits or ACKs (no ACK responder, so D24's `own_addr_only` does not apply to it). Its frames pass the same receiver rules (WIRE §7), so the frame counter removes copies; `highest`, `unique` and `retried` count either adapter, while `heard` (so `heard_ago`, and link up) counts only the adapter that ACKs. The first copy wins and nothing waits for the other adapter, with one exception: FEC closes a frame at its L only once the ACKing adapter has reached L's counter, whose retries may still fill a gap. With an ear, a video counter below `highest` that neither adapter heard is delivered at once (WIRE §7.6), so the FEC gap fills without waiting for parity. The ear follows every retune. Ground only. One per-ear statistic, `ear_only` (counters only the ear heard), is kept as the proof the ear contributes. (Amended 2026-12-26, operator: a second exception. Without parity, video behind a gap waits up to 5 ms for the other adapter's copy, so that it goes out in order: §7, `kEarHoldUs`. What D3 passes untouched keeps its bytes then, not always its order.) |
@@ -87,6 +87,7 @@ fragmentation.
 | D51 | 2026-12-23 (operator): **camera settings from the ground, over the link.** Asked for by the operator for a ground app without the tunnel: the camera's TX power, recording and FEC. Two more link commands (WIRE §4): SET, from the ground, one `name=value`, and SETTINGS, from the camera, what is set and what became of the last request. `now_link` carries both as text and knows no name in it (D3); a helper on the camera, `wbn_set`, applies them through the settings page's own CGI, so each check and each store exists once. **A TX power from the ground is a trial:** `now_link` takes it back after 20 s unless the ground keeps it with a second SET, and a lower one at once when the link goes down, except in a jump. The ground app keeps it when its picture has been good for about 10 s: the link being up is no proof, since receipts pass where video does not. Only a kept power is saved. **Limits:** `/set` needs the ground's link up, so a low power kept near home cannot be raised from the ground once the link is lost to it; and any program on the ground's network may use `/set`, as `/mode`, without holding the key. Amends D19 (the power may be set from the ground), D32 ("no other commands") and D39 ("two commands"). |
 | D52 | 2026-12-23 (operator, by the OK to merge PR #113; the wording was drafted for them): **a camera's TX power is manual or auto, under a limit.** The operator asked for an automatic TX power like the analog auto gain, at the highest allowed while no receipts come and adjusted from the link while they do, under a limit set on the camera that also caps a manual power from the ground; and, after a first version with holding times and states, for the simple form. **Manual:** the power as set, whatever the link does. **Auto** (`TXPWR_QDB="auto"`): every receipt says how strongly the ground hears the camera (WIRE §5, a byte sent as 0 before). No word, or frames lost: the limit at once; often retried: within a second. Heard weakly: up at once by what is missing. Heard strongly: slowly down (the numbers: §9). It steers by that reading alone, so what a step really does on a chip does not matter. **The limit** (`TXPWR_MAX_QDB`, from the camera's own page only): no power over it from anywhere; without one auto's is the chip's default. Manual stays the default. With an older ground, which says nothing, auto stays at the limit. A manual power too low to reach the ground still cannot be raised from there once the link is lost (D51). Receipts are not authenticated (D29): a forged one can turn the power down to the floor while the real ground's frames still arrive. Amends D19 ("one level") and is a second exception, after D46, to §10's no throttling on feedback. |
 | D53 | 2026-12-31 (operator: "LDPC on by default", "for all cameras"; the wording was drafted for them): **a camera's video is LDPC-coded, on every camera adapter that can send it**, by devourer all of them; the RTL8733BU tried near field and on a weak signal, the 8812CU, 8812BU, 8812AU and 8812EU near field only (BENCH 2026-12-31). Blind video too. Video under 300 bytes of MPDU stays BCC, since some short lengths do not arrive in LDPC (BENCH), as do control, RC and receipts: the camera's RTL8733BU could not hear them. A chip that cannot send it goes on in BCC. `--no-ldpc` turns it off, for tests; the apps get no switch. All installations are replaced together, so nothing is done for older grounds. On a weak signal, with the RTL8733BU sending, it gained mostly 1 to 2 dB for the picture (two of ten figures were 2.5 and 2.9, all rough), and nothing for RC, which gave out first on the walk (BENCH 2026-12-31). Every ground must hear LDPC: see D10. |
+| D54 | 2026-12-31 (operator): **a sixth mode, 1500 kbit/s on a 10 MHz channel, for range.** Everything goes at MCS0 and venc runs at 30 fps. To and from it both ends change the channel's width together, as in a synced jump, and each keeps it only once the other hears it. The camera keeps it over a restart, and the ground's scan covers all channels at 20 MHz and then at 10. An adapter without 10 MHz does not offer it. RC over the link is not dependable at its edge; the operator steers over a separate radio. D11 stands. How it works: §3; the command: WIRE §4. |
 
 ## 3. Radio mode and rates
 
@@ -183,6 +184,66 @@ because venc splits each of its 6 slices a frame evenly and adds FEC
 parity. The 12 mode at 2200 bytes costs the camera no more than the 8 mode
 at 1400; at 1400 bytes it costs 40 % more `now_link` CPU, and venc's video
 waits for the link 710 ms of every second against 110.
+
+**The 10 MHz mode, 1500 kbit/s** (D54). A sixth mode, 5 on the wire: a 10 MHz channel with everything at MCS0, the RC slot
+too, and venc's parity inside the cap. Bench: 2026-12-30 and 31.
+
+- **The change of width.** Between two modes of one width nothing changes: the
+  camera takes the MODE command at once. To or from this one both ends must retune,
+  so it goes as a jump does (`src/jump.h`, D32): the command counts down 500 ms,
+  both change width and mode, and each keeps it only once it has heard that the
+  other hears it and the link has then held for 2 s (receipts no more than a second
+  apart, none saying it has not been heard for a second); else it goes back after 10
+  s (up to 12 if such a run has begun). The camera keeps the mode (`cap`), the
+  ground the width (`width`). The two can still end on different widths, also on a
+  good link: an end stops, restarts or loses its power in the last second before the
+  other's decision, or cannot write its state (then on every try). And on a link
+  that fades or is barely there. In a model (2026-12-31, 500 runs a row, no radio,
+  the camera's early link-down not in it) that is 0 % with the way to the camera
+  dead, 0.4 % with 90 % of the frames lost both ways and 43 % with 95 %; 14 % with
+  98 % lost on the way to the camera alone, 45 % on the way to the ground alone (10
+  % the other way in both); 4 % with 30 % lost and fades of 1.5 s about every 2 s,
+  one way at a time. Then a scan finds the camera. A camera that heard none of the
+  ten commands stays, and the ground comes back to it after 10 s; the same where a
+  camera's adapter has no 10 MHz, for it does not answer. A retune is the whole
+  channel set.
+- **Without a ground** the camera's own settings page may change the width at
+  once; with one linked, or lost less than 5 s ago (a fade), it is refused there,
+  for the ground would stay behind.
+- **It is kept over a restart,** as every mode: a camera that restarts in the air
+  comes back where its ground waits. A view-only ground (`--mute`) takes no part in a
+  change and must scan and pick again. A ground finds the camera with the scan, which goes
+  through all channels at 20 MHz and then again at 10 (operator, 2026-12-31): 50
+  dwells. Occupancy is read in the first pass only.
+- **The ground's crystal** follows the camera (devourer's CFO tracking), for at
+  10 MHz a pair's offset can be too large to hear anything. devourer takes that
+  setting once, at start, so it is on at 20 MHz too, where it moves one step in 2 s.
+  Over USB it needs a devourer with OpenIPC/devourer#695 or newer, as the vendored one
+  is since 2026-12-31. The camera's crystal stays; an RTL8812BU that was a ground
+  before keeps that code until it loses power. A built-in card (PCIe: the Deck's
+  RTL8822CE) does not track, for its Bluetooth runs on the same crystal: at 10 MHz
+  it stays on the module's own code. Counterparts: the
+  tracker counts every OFDM frame it hears, a neighbour's too where the chip lets
+  it through; and a scan's 150 ms are too short for the tracker's search, so a
+  pair too far apart to hear each other at the ground's present code is not found
+  at 10 MHz. No such pair is known among the bench's cards (BENCH 2026-12-31).
+- **An adapter without 10 MHz** (MT7612U, MT7921 / MT7922, RTL8821AU) refuses the
+  mode, scans one pass and starts at 20 MHz whatever was saved (`/live`'s `widths`).
+- **venc:** `wbn_venc` holds 30 fps, the CV610's lowest (a sensor mode, as AUTO 60),
+  keeps FEC on and sizes the datagram for one a slice, 1042 bytes at 25 % parity,
+  about 320 a second. The picture size is the operator's.
+- **What it gains and costs.** At one place at about −88 dBm it carried 88 % of the
+  video where the range mode carried 17 %; 20 MHz at MCS0 carried 85 %, and with
+  less power 10 MHz lasted about one step, roughly 2 dB, longer. Clean it was in
+  none. **RC over this link is not dependable at that edge:** 18 of 100 frames a
+  second came through, most likely because the camera's repeats leave no air
+  (BENCH, the second walk). Near field RC loses about 10 %, its longest gap 58 ms.
+  The operator steers over a separate radio.
+- A frame takes about 38 ms of air, so about two airings fit D21's 68 ms when a
+  whole picture waits; the ground's control waits up to 42 ms behind one (D47).
+  The tunnel at its caps (D32) does not fit beside it.
+- The ACK timeout stays D22's 64 µs, about 1 km one way at 20 MHz. What it
+  reaches at 10 MHz is not known.
 
 Counterparts: blind video at MCS3 has about 3 dB less margin than at MCS2;
 a longer frame is more likely to take a bit error at range (BENCH
@@ -421,7 +482,7 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
 | Field | Meaning |
 |---|---|
 | link | up or down |
-| capacity_kbps | the mode's cap (8000, 12000 or 4000, D39, D44), in auto the rung's (4000 to 18000, D46), up or down (D7 before D44: 0 while down) |
+| capacity_kbps | the mode's cap (8000, 12000, 4000 or 1500, D39, D44), in auto the rung's (4000 to 18000, D46), up or down (D7 before D44: 0 while down) |
 | queue_ms | age of the oldest datagram in the video queue |
 | expired | cumulative video datagrams dropped at the deadline |
 | mode | the camera's mode (version 2, D46): what tells `wbn_venc` auto's rungs from the fixed modes with the same cap |
@@ -482,9 +543,10 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
     (default `/etc/waybeam-now/state`), each written atomically. The flags
     `--link-id` and `--channel` are only the defaults while a file is
     absent. A camera writes its drawn id (D30); a ground's files come from a
-    pick (D31);
+    pick (D31). A ground's `width`, 20 or 10, is there too, with `--width` as its
+    default (§3): from a pick and from a change of width that held;
   - a camera's throughput mode (D39, D44, D46): the file `cap` there, its cap in
-    kbit/s (`8000`, `12000` or `4000`) or `auto` / `auto60`; absent or not a
+    kbit/s (`8000`, `12000`, `4000` or `1500`) or `auto` / `auto60`; absent or not a
     mode: `auto` (AUTO 50, D46 2026-12-15). The camera writes it when the
     ground's MODE command changes the mode.
 - **What an app may offer** is `now_link --capabilities` (in-process:
@@ -493,8 +555,9 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
   has, so an app need not guess from a missing key. `channels` and `modes` are
   `/scan`'s `chs` and `caps`; `rungs_kbps` is auto's rungs (D46), lowest
   first; `adapters` lists the USB ids a picker shows, each with its model,
-  its longest `--aifs` and range (0: it refuses both, D47), `fast_ack` (D48)
-  and `ground_only` and `camera_only` (D10). The list is no gate: `now_link` opens any
+  its longest `--aifs` and range (0: it refuses both, D47), `fast_ack` (D48),
+  `widths` (20, and 10 where it has the 10 MHz mode) and `ground_only` and
+  `camera_only` (D10). The list is no gate: `now_link` opens any
   `VID:PID` and refuses a flag by what devourer says of the chip, which is
   not always the one the id suggests (an RTL8812EU may carry `0bda:8812`). Keys are
   only added. A `now_link` without the flag exits 64.
@@ -507,11 +570,15 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
   adapter given as `fd:N` the id is not known, and devourer holds the
   MT7612U at 151 itself (the `up` line then shows the value asked for, as it
   does for a `pci:` card).
-- **The mode** (D39, D44, D46; the command is WIRE §4) is `POST /mode?kbps=8000|12000|4000|auto|auto60`
+- **The mode** (D39, D44, D46; the command is WIRE §4) is `POST /mode?kbps=8000|12000|4000|1500|auto|auto60`
   on the ground's health page (the Cameras panel's "Set the camera's video
   cap"). Like a jump it needs the link up with the key on both ends, and is
   refused while a scan or a jump runs. `/scan` lists the caps (`caps`) the
-  page offers. `/live` shows `cap`: a camera's own, and on a ground the one
+  page offers. To or from 1500 the channel's width changes too (§3): `/live`
+  shows `width`, 20 or 10, in use, `widths`, those this end's adapter has, and on
+  a ground after the first such change `width_change`: `n` counts the attempts,
+  `cap` is the mode asked for, `state` is `asked`, `trial`, `kept`, `reverted`
+  (back at the old width) or `refused` (the link was gone). `/live` shows `cap`: a camera's own, and on a ground the one
   its camera's link headers say (no key before the first of them), which is
   the confirmation. In auto (D46) it is the rung's cap, with `auto` true (and
   `auto60` true in AUTO 60) and
@@ -573,6 +640,7 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
   reverted) is found by a scan. A JUMP the camera never received stays
   fresh under the replay rule until the next control frame; replayed, it
   moves the camera alone, which reverts in 10 s: the same cost as jamming.
+  Receipts carry no tag (D29), so who forges them too can make it stay there: then a scan finds it.
   A camera ignores a JUMP with more than 500 ms left.
 - **An ear while the link runs** (D35) is `POST /ear?adapter=VID:PID@BUS-PORT`
   on the ground, from this computer only and with the header `X-Waybeam: 1`:
@@ -581,9 +649,12 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
   itself: who runs it knows what is plugged in and at which USB speed. `/live`'s
   `ea` says whether one runs, `now_link`'s lines `{"ev":"ear","what":...}` what
   became of it (`lost`, `on`). `409` while there is one, one is being opened or
-  closed, for the link's own adapter, and with adapters given as `fd:N`.
+  closed, for the link's own adapter, with adapters given as `fd:N`, and at
+  10 MHz for one that the adapter table (`--capabilities`) has without that width. One
+  the table does not know gets `202`, is not brought up, and the log says why. An ear
+  without it that runs when the link changes to 10 MHz is lost, and does not come back by itself.
 - **The ground's scan and pick** (D31) are `POST /scan` and
-  `POST /pick?channel=N&link_id=HHHH` on the health page, ground only; the
+  `POST /pick?channel=N&link_id=HHHH&width=10` (without `width`: 20) on the health page, ground only; the
   list is `GET /scan`. While the scan runs the ground transmits nothing:
   its sender idles and the radio refuses a send already waiting (a frame
   already in the chip's FIFO may still air on the first scanned channel).

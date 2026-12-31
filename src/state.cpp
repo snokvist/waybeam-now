@@ -121,6 +121,13 @@ std::optional<uint8_t> parse_channel(const std::string& text) {
   return uint8_t(*v);
 }
 
+std::optional<bool> parse_width(const std::string& text) {
+  const auto t = value_of(text);
+  if (t && *t == "10") return true;
+  if (t && *t == "20") return false;
+  return std::nullopt;
+}
+
 std::optional<uint8_t> parse_cap(const std::string& text) {
   const auto t = value_of(text);
   if (t && *t == "auto") return NOW_MODE_AUTO;  // D46
@@ -145,6 +152,9 @@ std::optional<uint16_t> read_link_id(const std::string& dir, bool* bad) {
 std::optional<uint8_t> read_channel(const std::string& dir, bool* bad) {
   return read_value<uint8_t>(dir, "channel", parse_channel, bad);
 }
+std::optional<bool> read_width(const std::string& dir, bool* bad) {
+  return read_value<bool>(dir, "width", parse_width, bad);
+}
 
 std::optional<uint8_t> read_mode(const std::string& dir, bool* bad) {
   return read_value<uint8_t>(dir, "cap", parse_cap, bad);
@@ -158,22 +168,30 @@ bool write_channel(const std::string& dir, uint8_t ch, std::string* err) {
   return write_file(dir, "channel", std::to_string(ch) + "\n", err);
 }
 
+bool write_width(const std::string& dir, bool narrow, std::string* err) {
+  return write_file(dir, "width", narrow ? "10\n" : "20\n", err);
+}
+
 bool write_mode(const std::string& dir, uint8_t mode, std::string* err) {
   return write_file(dir, "cap", mode_text(mode) + "\n", err);
 }
 
-bool write_pick(const std::string& dir, uint8_t ch, uint16_t id, std::string* err) {
+bool write_pick(const std::string& dir, uint8_t ch, uint16_t id, bool narrow, std::string* err) {
   const auto old_id = read_link_id(dir, nullptr);
+  const auto old_width = read_width(dir, nullptr);
   if (!write_link_id(dir, id, err)) return false;
-  if (write_channel(dir, ch, err)) return true;
-  // The id first, the channel last: undo the id, so the two never mix.
+  const bool width = write_width(dir, narrow, err);
+  if (width && write_channel(dir, ch, err)) return true;
+  // The id first, the channel last: undo the others, so they never mix.
   std::string e2;
-  const bool back = old_id ? write_link_id(dir, *old_id, &e2) : ::unlink((dir + "/link_id").c_str()) == 0;
+  bool back = old_id ? write_link_id(dir, *old_id, &e2) : ::unlink((dir + "/link_id").c_str()) == 0;
+  if (width) back = (old_width ? write_width(dir, *old_width, &e2) : ::unlink((dir + "/width").c_str()) == 0) && back;
   if (err) *err += back ? "; nothing changed" : "; the link id may be the new one";
   return false;
 }
 
-uint16_t draw_link_id() {  std::random_device rd;  // the kernel's generator, as draw_epoch
+uint16_t draw_link_id() {
+  std::random_device rd;  // the kernel's generator, as draw_epoch
   uint16_t v = 0;
   while (v == 0) v = uint16_t(rd());
   return v;

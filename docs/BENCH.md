@@ -3624,6 +3624,95 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - One way, no ACK, no return path, no camera.
 - **Verdict:** 10 MHz MCS0 gained 4 to 6 dB by the power steps, about 2 by the RSSI, at one place. 5 MHz MCS1 showed no more (less in 4 of 5 cycles), which five cycles cannot settle. Not enough to build on yet: more places, then the return path.
 
+### 2026-12-30 `--experimental-10mhz`, first run: `now_link` at both ends on the desk
+
+- **Why:** the first run of the 10 MHz trial (ARCHITECTURE §3), before it goes on a camera.
+- **Setup:** `now_link` at `6b204af` on both ends of one PC, near field, −127 qdB, channel 100. RTL8812BU `2-1` as the camera (its defaults: AIFS 25, no backoff), RTL8812CU `7-1` as the ground, ACK timeout 64 µs, STBC. For 31 s the camera end was given 225 datagrams a second of 694 bytes, 15 back to back every 67 ms: the shape of 720p at 15 fps with parity, 1250 kbit/s. A 100-byte control datagram went each way ten times a second. One run.
+- **Video:** 6975 sent, 6975 delivered, in order. Script to script 17 ms median, 33 ms at the 99th percentile, 57 ms the longest. RSSI −48 and −55 dBm.
+- **Airings:** 1.007 a frame from the camera end (6819 reports, none expired, none given up), 1.165 from the ground (310 reports). The ground's channel-busy reading was 44 % while video ran.
+- **1500 and 1750 kbit/s:** the same run with 833 and 972 bytes, one each; the trial's cap was still 1250, which only venc would have felt. All 6975 delivered both times.
+
+  | | 1250 | 1500 | 1750 |
+  |---|---|---|---|
+  | Video, median / 99th percentile / longest | 17 / 33 / 57 ms | 20 / 37 / 63 ms | 23 / 43 / 45 ms |
+  | Channel busy at the ground | 44 % | 52 % | 60 % |
+  | Airings, camera end / ground | 1.007 / 1.165 | 1.003 / 1.035 | 1.001 / 1.013 |
+  | Longest receipt gap | 58 ms | 66 ms | 75 ms |
+  | Control from the ground, median, 99th percentile, longest | 1.2, 34 and 35 ms | 37.5, 38 and 42 ms | 42.7, 43 and 44 ms |
+- **Raw logs:** `bench/logs/2026-12-30-experimental-10mhz/` (`n1-*`, `n2-1500-*`, `n3-1750-*`), with `near.sh`.
+- **Counterpart:**
+  - One of the ground's 310 control datagrams was lost after its seven retries, and the ground sent about one in nine again (36 of 310). Its verdict read `degraded` for that second, the camera's for one other (receipts lost).
+  - The ground's receipts wait behind a video burst: ten a second came late, with gaps of up to 58 ms instead of 25. The camera end missed 15 of about 1700.
+  - A control datagram from the ground can wait out a whole video burst, as the camera's shorter AIFS gives it the air first: up to 42 ms at 1500. RC would too. The medians in that row say little: ten datagrams a second against 15 bursts meet the bursts at the same two points for a whole run.
+  - Constant datagrams from a script, not venc's. No RC, no tunnel, no camera chip, no weak signal, both ends on one PC.
+- **Verdict:** the trial carries 1250 to 1750 kbit/s near field. What a higher cap costs with a weak signal is not known. The operator chose 1500 for the trial. Next the CV610's RTL8733BU, which has never run this link at 10 MHz.
+
+### 2026-12-30 `--experimental-10mhz` on the CV610 camera: ACKs, then venc's own video
+
+- **Why:** the RTL8733BU had never run this link at 10 MHz, and an ACK that misses the 64 µs would have ended the trial.
+- **Setup:** `774e4ce`, run by hand from the camera's `/tmp`, its services stopped meanwhile. CV610 with its RTL8733BU as the camera, RTL8812CU `7-1` on the PC as the ground, near field, −127 qdB, channel 100.
+- **ACKs** (`now_bench`, 225 a second of 1042 bytes, one run of 9 s each):
+
+  | Sender | Width, rate | ACK timeout | Airings a frame | Given up |
+  |---|---|---|---|---|
+  | camera | 10 MHz MCS0 | 64 µs | 1.000 (1285 reports) | 0 |
+  | camera | 10 MHz MCS0 | 128 µs | 1.002 (1197) | 0 |
+  | ground | 10 MHz MCS0 | 64 µs | 1.001 (2022) | 0 |
+  | ground | 10 MHz MCS0 | 128 µs | 1.002 (2022) | 0 |
+  | camera | 20 MHz MCS1 | 64 µs | 1.000 (1258) | 0 |
+
+  The camera's first 3 s went out blind, before the ground was up, and are not in these counts.
+- **Video:** venc at 720p, 1500 kbit/s with 25 % parity, through `wbn_venc`; a ping through the tunnel five times a second. One run each.
+
+  | | 50 fps (`v1`) | 30 fps (`v2`) |
+  |---|---|---|
+  | Video datagrams at the ground, missing | 18234, 0 | 7284, 0 |
+  | A frame: datagrams, bytes (mean) | 6, 3151 | 7, 5255 |
+  | First to last datagram of a frame, median / 99th percentile | 9 / 15 ms | 24 / 28 ms |
+  | Airings, camera / ground | 1.001 / 1.279 | 1.009 / 1.108 |
+  | Channel busy | 58 % | 56 % |
+  | Ping there and back, median / 95th percentile / longest | 8 / 17 / 22 ms | 6 / 14 / 18 ms |
+- **Raw logs:** `bench/logs/2026-12-30-experimental-10mhz/` (`a1`–`a5`, `v1`, `v2`), with `camack.sh`, `t10.sh`, `t10-restore.sh` and `vsum.py`.
+- **Counterpart:**
+  - Two of 190 pings at 50 fps never reached the camera, after seven retries each.
+  - At 30 fps the camera missed 121 of the ground's receipts: 39 of them in one second near the start, while venc changed its rate, the rest at about 2 of 40 a second for the whole run. In nearly every such second as many video frames went out twice. Why is not known (the next entry tried one cause). At 50 fps it missed 8. RC is not retried, so there such a miss is a lost RC frame.
+  - 15 fps, which the trial was made for, is not possible on this camera: venc runs only its sensor's fixed rates, and the lowest is 30.
+  - RSSI −52 to −62 dBm, so no weak signal. No RC. One camera, one ground, a minute or so each.
+- **Verdict:** the camera's radio takes the trial, with today's ACK timeout, near field. Open: the missed receipts, then a weak signal both ways.
+
+### 2026-12-30 `--experimental-10mhz`: a longer AIFS at the ground costs receipts
+
+- **Why:** the CV610 missed about 2 of the ground's 40 receipts a second at 30 fps, each with a video frame sent twice. If both ends start together because 10 MHz doubles the preamble, a longer wait at the ground should cure it.
+- **Setup:** `now_link` at `774e4ce` on both ends of the PC, near field, −127 qdB, channel 100. RTL8812BU `1-1` as the camera (AIFS 25, no backoff), RTL8812CU `7-1` as the ground, at its own AIFS (43 µs) and at `--aifs 85`, twice each in turn. 30 bursts a second of 8 datagrams of 781 bytes (1500 kbit/s) and 37 control datagrams a second each way, so that no two rates lock; 15 s counted.
+
+  | Ground's AIFS | Receipts missed at the camera end, of 600 | Airings, camera / ground | Ground's frames lost | Control from the ground, median / 99th percentile |
+  |---|---|---|---|---|
+  | 43 | 0 and 4 | 1.000, 1.001 / 1.000, 1.018 | 0 and 0 | 5 / 20 ms |
+  | 85 | 75 and 44 | 1.039, 1.026 / 1.213, 1.133 | 4 and 3 | 5 / 21 ms |
+- **Raw logs:** `bench/logs/2026-12-30-experimental-10mhz/` (`w1-*`, `w2-*`), with `near2.sh` and `wsum.py`.
+- **Counterpart:** all 3840 video datagrams arrived in all four runs. The camera end was an RTL8812BU, not the CV610, and at 43 µs it did not show the camera's fault, so this does not say what that is. Two runs a value.
+- **Verdict:** refuted as a cure: 85 µs is worse. It also means that `--range-km` (D47), which sets just that, cannot be taken over to 10 MHz unmeasured.
+
+### 2026-12-30 RC over `--experimental-10mhz` on the CV610: 6 to 11 % lost beside video
+
+- **Why:** the camera missed receipts at 10 MHz, and RC is sent once, with no ACK (D32), so nothing brings a lost one back.
+- **Setup:** `774e4ce` by hand on both ends, as in the CV610 entry above: near field, −127 qdB, channel 100, RTL8812CU `7-1` as the ground (AIFS 43). CRSF RC frames of 26 bytes (102 on the air) at 100 and then 250 a second, with a wrong CRC so that nothing used them, `wbn_rc` stopped. venc's own video. Eleven whole seconds each, one run a row; loss from the gaps in RC's own counter.
+
+  | Link and video | RC a second | Lost | Longest gap, worst / median second | Video frames sent twice |
+  |---|---|---|---|---|
+  | 10 MHz, no video | 100 | 0 of 1100 | 15 / 13 ms | |
+  | | 250 | 6 of 2750 (0.2 %) | 11 / 9 ms | |
+  | range mode, 20 MHz, 4000 kbit/s, 50 fps | 100 | 13 of 1100 (1.2 %) | 25 / 20 ms | 19 |
+  | | 250 | 22 of 2750 (0.8 %) | 21 / 17 ms | 22 |
+  | 10 MHz, 1500 kbit/s, 50 fps | 100 | 117 of 1099 (10.6 %) | 39 / 25 ms | 114 |
+  | | 250 | 160 of 2740 (5.8 %) | 39 / 22 ms | 96 |
+  | 10 MHz, 1500 kbit/s, 30 fps | 100 | 6 of 1097 (0.5 %) | 52 / 21 ms | 7 |
+  | | 250 | 186 of 2748 (6.8 %) | 59 / 21 ms | 113 |
+- **Raw logs:** `bench/logs/2026-12-30-experimental-10mhz/` (`rc-*`), with `t11.sh`, `rcsend.py` and `rcsum.py`.
+- **What it says:** without video nearly nothing is lost, so it is not the signal. The loss comes with the video, and second by second about as many video frames go out twice as RC frames are lost: the two are on the air at once and spoil each other. The video is sent again, the RC is not. Why this happens at 10 MHz so much more than at 20 is not shown; a longer AIFS at the ground did not cure it on another pair (above).
+- **Counterpart:** the range mode loses about 1 % the same way. The 0.5 % at 30 fps and 100 a second is one run that met few bursts, not a better setting. No video was lost in any run. The gaps grow less than the loss: a typical second's longest is 21 to 25 ms against 17 to 20 in the range mode, but the worst is 59 against 25. Near field: a weak signal adds its own losses, and D32's rate step below video does not exist at MCS0.
+- **Verdict:** near field RC gets through, with 6 to 11 % lost where it meets the video, and its longest gap, 59 ms, stays under CRSF's failsafe of about 100 ms (operator). By that measure RC's 8 to 12 % of 2026-11-22 was accepted (D32 entry: 150 a second, another camera, longest gap 39 ms). It is weaker proof here: 11 s a case against runs of 45 to 90 s, and a longer gap. This verdict first said "not fit to fly", which was stricter than that measure. Whether the gaps stay under 100 ms on a weak signal is not known, and is the next thing to measure. RC stays as it is (operator).
+
 ### 2026-12-30 issue #120, the check: fpvNOW's trial build loses no video on the Deck's RTL8822CE in five minutes
 
 - **Why:** the fix for #120 had run on the Deck only in builds of this repo, not in one of fpvNOW's.
@@ -3640,6 +3729,135 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Counterpart:** one start, near field, the Deck hears the camera at −64 dBm. The same driver in a build of this repo lost 2 of 63 347 in four starts (the `d1c7080` entry above), so the loss is about nothing, not proven zero. This morning's bad start with `ca2de13` lost 0.38 % and is not in the table. The bad start (6 of 127 with older drivers) is not tested by one start. December's loss in another room was not repeated. The camera changed too since this morning, but a `ca2de13` camera also lost nothing to the Deck in the good starts with devourer `001e0f7` (above; 7 of 12 529 in a bad one).
 - **Not in a released fpvNOW yet:** the published 0.4.0 and the 0.3.3 installed on the Deck both build on `ca2de13`, with the old driver. The build tested is from fpvNOW's PR #99, open today.
 - **Verdict:** the steady loss of #120 is gone in this build, near field.
+
+### 2026-12-31 `--experimental-10mhz`, a weak signal: the CV610 carried to where 20 MHz gives out
+
+- **Why:** whether 10 MHz reaches further than the range mode with the camera and both ways, and whether RC's gaps stay under CRSF's failsafe of about 100 ms there (operator's measure).
+- **Setup:** `b98cd1b` on both ends, the camera's installed in flash and on a battery. RTL8733BU with automatic power, then RTL8812CU `7-1` on the PC at 0 qdB. The ground was built with devourer `e54ce95` (#696 and #697 merged locally), so its crystal followed the camera. Channel 100, 720p through `wbn_venc`: 1500 kbit/s at 94 fps at 10 MHz, 4000 at 20 (range mode, MCS1), there at 50 fps by the datagrams counted (`wbn_venc` holds it, D44). At 20 MHz the crystal stayed at its default. RC-like frames of 26 bytes, 100 a second, `wbn_rc` stopped. The camera stood still; it changed width by an order over the tunnel. Then the power was lowered at both ends in turns of 28 s.
+- **Desk before** (60 s each, RTL8812BU as the camera): all 14 400 datagrams with devourer `e54ce95` and with the vendored one. The crystal went from 0x27 to 0x2b in 0.7 s and stayed.
+- **At the limit,** by the RSSI at the ground. Video is the share of the usual datagrams a second (805 and 410). First 5 s after the link came up and last 3 s of a turn left out, the same at both ends:
+
+  | Width | RSSI, ground / camera | Seconds | Video | FEC blocks failed | RC lost | RC's longest gap | Seconds with a gap over 100 ms |
+  |---|---|---|---|---|---|---|---|
+  | 20 MHz | −88.5 / −89.7 | 97 | 88 % | 499 | 35 % | 659 ms | 47 |
+  | 20 MHz | −88.0 / −89.5 | 35 | 83 % | 149 | 35 % | 343 ms | 19 |
+  | 20 MHz | −87.5 / −88.8 | 35 | all | 1 | 5 % | 100 ms | 0 |
+  | 20 MHz, −8 qdB | −89.6 / −91.4 | 10 | 35 % | 122 | 74 % | 441 ms | 9 |
+  | 20 MHz, −16 | −87.7 / −90.2 | 10 | 64 % | 33 | 47 % | 259 ms | 7 |
+  | 20 MHz, −8 | −86.6 / −87.9 | 10 | all | 6 | 12 % | 95 ms | 0 |
+  | 20 MHz, 0 (twice) | −80.4, −84.2 / −83.9, −86.4 | 20 | all | 0 | 6 and 4 % | 27 ms | 0 |
+  | 10 MHz | −87.6 / −89.2 | 66 | all | 0 | 12 % | 60 ms | 0 |
+  | 10 MHz | −87.1 / −89.2 | 20 | all | 1 | 12 % | 224 ms | 1 |
+  | 10 MHz | −88.1 / −89.6 | 15 | all | 0 | 12 % | 42 ms | 0 |
+  | 10 MHz | −89.3 / −90.9 | 21 | all | 3 | 13 % | 261 ms | 1 |
+  | 10 MHz, −8 | −87.6 / −89.2 | 10 | all | 0 | 15 % | 57 ms | 0 |
+  | 10 MHz, −16 | −91.4 / −92.8 | 10 | 94 % | 17 | 39 % | 607 ms | 7 |
+  | 10 MHz, −16 | −87.4 / −89.2 | 10 | all | 0 | 13 % | 42 ms | 0 |
+  | 10 MHz, −24 (twice) | −87.1, −89.2 / −89.0, −90.9 | 20 | all | 0 | 9 and 13 % | 43 ms | 0 |
+  | 10 MHz, −32 | −90.6 / −93.2 | 10 | all | 0 | 20 % | 66 ms | 0 |
+  | 10 MHz, before the steps | −86.8 / −88.2 | 14 | all | 0 | 10 % | 60 ms | 0 |
+  | 10 MHz, after them | −82.7 / −85.6 | 15 | all | 0 | 13 % | 44 ms | 0 |
+
+  At like power, the turns taken alternately (the three at 20 MHz and the four at 10 without a power step): a gap over 100 ms in 66 of 167 s at 20 MHz and 2 of 122 s at 10; the video broken in 2 of 3 turns and 0 of 4.
+- **Further out,** 10 MHz only: the link up in 59 of 106 s at the ground, about 10 % of the video, RC 98 % lost, at −93 dBm over the frames heard. The order for 20 MHz did not get through, so there is no comparison there.
+- **Raw logs:** `bench/logs/2026-12-31-10mhz-tracking/` (`1-trial-*`, `2-vend-*`; `walk/`: `w1`–`w4`, `s1`, `camlog2/`), with `pair.sh`, `wbn-walk`, `gnd.py`, `ab.sh`, `steps.sh`, `camsteps.sh`, `rcturns.py`. `walk/void/` is a round in which the camera had not taken the order.
+- **Counterpart:**
+  - **The control is missing.** The trial differs from the range mode in width, in the rate of video and of receipts (MCS0 for MCS1), in bitrate, in frame rate and in the ground's crystal, which followed the camera at 10 MHz only (from 0x27 to 0x33 to 0x36), all at once. 20 MHz at MCS0 with 1500 kbit/s was not run. One way it gained 2.4 dB of the 5.4 that 10 MHz at MCS0 did (2026-12-30).
+  - In the broken 20 MHz turns the camera missed 54 to 96 % of the ground's receipts, while in the two longer ones the ground still got 83 and 88 % of the video: the range mode gave out on its return path too.
+  - One place, one pair, turns of 10 to 97 s, and the path moved by about 8 dB. By the RSSI 20 MHz broke up from about −88 dBm, and 10 MHz once, at −91.4; it was whole at −90.6. That is 3 to 4 dB, on about 30 s at 10 MHz's edge. The reading is comparable between the widths to about 1 dB (near field, `walk/r1` and `r2`, both ends).
+  - RC loses more at 10 MHz: 9 to 20 % with the video whole against 4 to 12 (5 and 12 at a like signal), and not only at the edge: 13 % at −82.7 dBm. The gaps of 224 and 261 ms are short fades on the way to the camera; 1 and 3 FEC blocks failed in those turns. The range mode's longest with its video whole were 100 and 95 ms. RC is proven under 100 ms at neither width here, and at 30 fps, the camera's lowest, not tested.
+  - 10 MHz carries 1500 kbit/s against 4000 and filled 57 % of the air against 38. The up to 4 s until video ran again were mostly the camera's own restart; a change of width inside a running link was not measured.
+  - The ground's devourer is not the vendored one.
+- **Verdict:** at this place the trial held on 3 to 4 dB longer than the range mode, for video and for RC's share lost. How much of that is the width, and how much the rate or the crystal, is not known until 20 MHz at MCS0 is run beside it with the same crystal. (Reviewed 2026-12-31; the counts are the reviewer's and mine.)
+
+### 2026-12-31 The RTL8812AU at 10 MHz, desk
+
+- **Why:** the driver allows 10 MHz on this chip and this link had never run on it there.
+- **Setup:** `--experimental-10mhz` and the range mode, RTL8812AU `8-1` and RTL8812BU `2-1`, −127 qdB, 60 s a run: 240 video datagrams of 781 B a second, control 37 a second each way. Trial build with devourer `e54ce95`; the three channels with `b2b05e6` (that and the RTL8812AU's crystal tracking, `34ac62a`, not merged).
+- **Results,** the RTL8812AU as the ground unless noted:
+
+  | Channel | Width | Video lost, of 14 400 | Longest receipt gap at the camera | Airings a frame, camera / ground |
+  |---|---|---|---|---|
+  | 64 | 10 MHz | 0 | 67 ms | 1.02 / 1.29 |
+  | 64 | 20 MHz | 0 | 52 ms | 1.00 / 1.01 |
+  | 149 | 10 MHz | 0 | 39 ms | 1.01 / 1.18 |
+  | 149 | 20 MHz | 0 | 53 ms | 1.00 / 1.01 |
+  | 100 | 10 MHz | 0 | 37 ms | 1.02 / 1.27 |
+  | 100 | 20 MHz | 0 | 50 ms | 1.00 / 1.01 |
+  | 100, first round | 10 MHz | 10 | 351 ms | 1.18 / 1.53 |
+  | 100, first round | 20 MHz | 1 | 50 ms | 1.05 / 1.05 |
+  | 100, second round | 10 MHz | 0 | 66 ms | 1.01 / 1.36 |
+  | 100, second round | 20 MHz | 0 | 26 ms | 1.00 / 1.00 |
+  | 100, vendored devourer, no tracking | 10 MHz | 0 | 64 ms | 1.01 / 1.30 |
+  | 100, the RTL8812AU as the camera | 10 MHz | 0 | 99 ms | 1.10 / 1.21 |
+- **Control lost,** of 2220 each way: in the first round at 10 MHz 75 from the ground and 9 from the camera, at 20 MHz 0 and 3; with the RTL8812AU as the camera 5 from the ground. None in the other nine runs.
+- **The crystal** came to its end stop on channels 100 and 149 (code 0x00) with a tail of −9 and −7 left, so this pair is at the edge of what tracking can take out.
+- **The ground's extra airings** are not the ACK timeout: alone on channel 64, 100-byte frames, 1.06, 1.07 and 1.05 airings a frame at 64, 96 and 128 µs (1125 frames each), 1.00 at 20 MHz and 1.00 for the RTL8812BU at 10. They grow beside video, so the frames probably meet it on the air. The RTL8812CU had 1.02 in the same place this morning.
+- **Raw logs:** `bench/logs/2026-12-31-10mhz-tracking/` (`3-` to `8-`, `ch*`; `pair2.sh`, `reduce2.py`) and `bench/logs/2026-12-31-8812au-crystal/` (`au-*`, `bu-*`; `ack.sh`).
+- **Counterpart:** near field, one card, one run a case. The first round's losses came in stretches at both widths and did not come back in six more runs; their cause is not known. No weak signal.
+- **Verdict:** the RTL8812AU carries the trial at 10 MHz near field, on either end. RC beside video: the next entry.
+
+### 2026-12-31 RC beside video at MCS0, 10 against 20 MHz (near field, the rehearsal of a second walk)
+
+- **Setup:** the CV610 with `--experimental-10mhz`, `--experimental-mcs0` (9b43d6b) and the range mode in turns of 24 s, venc at 720p, 30 fps in the two trials and 50 in the range mode. Grounds RTL8812CU `5-1` (USB 2) and RTL8812AU `8-1` at −127 qdB, the camera's power automatic. RC-like frames of 26 bytes, 100 a second. Channel 100. The grounds are trial builds with devourer `1fdf56e` (#696, #697 and the RTL8812AU's tracking `8e92e27`, not merged). The crystal followed the camera at 20 MHz too, but slowly: the RTL8812CU's went from 0x27 to 0x2e in a turn, the RTL8812AU's started at the code of its last 10 MHz turn.
+
+  | | RC lost, 8812CU / 8812AU | RC's longest gap | Channel busy |
+  |---|---|---|---|
+  | range mode, 20 MHz, MCS1, 4000 kbit/s | 0.4 / 0.7 % | 27 / 21 ms | 38 % |
+  | 10 MHz, MCS0, 1500 kbit/s | 5.4 / 9.7 % | 48 / 33 ms | 57 % |
+  | 20 MHz, MCS0, 1500 kbit/s | 0.1 / 0.1 % | 19 / 18 ms | 28 % |
+  | the same, camera at −100 qdB | 0.9 / 0.6 % | 25 / 19 ms | 28 % |
+- **The whole plan once,** 14:21 to 14:40, RTL8812CU, the same power; 28 s of each 45 s turn and 13 s of each 30 s turn counted, 8 turns an arm (4 for the range mode). No video lost in any turn.
+
+  | | Seconds | RC lost (per turn) | RC's longest gap | Seconds with a gap over 100 ms |
+  |---|---|---|---|---|
+  | range mode | 112 | 0.5 % (0.4 to 0.6) | 70 ms | 0 |
+  | 10 MHz | 164 | 10.4 % (6.7 to 13.8) | 58 ms | 0 |
+  | 20 MHz, MCS0 | 164 | 0.4 % (0.2 to 0.8) | 125 ms | 1 |
+
+  The one gap over 100 ms was at 20 MHz, MCS0, with the video whole; its cause is not known. This PC was compiling and running simulations during part of the run.
+- **Raw logs:** `bench/logs/2026-12-31-10mhz-tracking/walk/w2/` (`r1-*`, `r2au-*`, `full-*`, `r1-cam/`, `r2au-cam/`, `full-cam/`), with `walk.py`, `gnd.py`, `cam.py` and the camera's `wbn-walk`.
+- **Counterpart:** near field; the table by card rests on 7 s a turn and one run a card. It says nothing about range. No video was lost in any turn.
+- **Verdict:** at the same rate and bitrate the 20 MHz channel loses almost no RC and takes half the air, but its one gap of 125 ms is over the failsafe of about 100 and 10 MHz had none. What it gives away in range is the second walk's question.
+
+### 2026-12-31 The second walk: 10 against 20 MHz at MCS0, and the range mode, on a weak signal
+
+- **Setup:** the CV610 (9b43d6b) on its battery, lying still at the place of the first walk, channel 100; the ground RTL8812CU `5-1` (USB 2), driver and arms as in the entry before. Video at the ground about −88 dBm, RC at the camera about −90, both ends at full power. Two runs, 15:31 to 15:44 and 15:49 to 16:00: turns of 45, 36 and 30 s, the arms in turn, the middle of each counted. In the lowered turns both ends were given the same number; by ARCHITECTURE §8, 8 qdB are about 1.8 dB on the camera and 2.6 on the ground.
+- **Video,** received at the ground of what the camera sent, before the FEC:
+
+  | Power | Range mode | 10 MHz | 20 MHz, MCS0 |
+  |---|---|---|---|
+  | full | 17 % (6 to 36), 4 turns, 108 s | 88 % (71 to 96), 7 turns, 162 s | 85 % (75 to 95), 7 turns, 162 s |
+  | −8 qdB | | 56 % (54 to 58), 4 turns, 66 s | 31 % (21 to 39), 4 turns, 66 s |
+  | −16 qdB | | 33 % (19 to 39), 4 turns, 66 s | 2 % (0 to 7), 4 turns, 66 s |
+  | −24 qdB | | 10 %, 1 turn, 12 s | 0 %, 1 turn, 12 s |
+  | −32 qdB | | 1 %, 1 turn, 12 s | 0 %, 1 turn, 12 s |
+
+  Whole it was in no arm: at full power the FEC failed on 5.6 blocks a second at 10 MHz and 7.0 at 20 MHz, MCS0. A frame took about 1.7 airings at 10 MHz and 2.8 at 20 MHz, so an airing arrives more often at 10 MHz, but it lasts twice as long.
+- **RC,** at the camera, full power (100 frames a second sent, once each):
+
+  | | Range mode | 10 MHz | 20 MHz, MCS0 |
+  |---|---|---|---|
+  | delivered a second (per turn) | 15 (11 to 21) | 18 (6 to 40) | 28 (8 to 49) |
+  | a second's longest gap, median | 287 ms | 549 ms | 189 ms |
+  | longest gap | 599 ms | 2377 ms | 707 ms |
+  | seconds with the link up and no gap over 100 ms | 0 of 108 | 6 of 162 | 19 of 162 |
+
+  Turned down, about 7 a second or fewer in both trials, and no second without such a gap.
+- **Why RC fails: most likely for want of air, not of signal.** The camera's repeats of its video fill the channel.
+  - The ground's ACKs came through: of the video it received, 0.4 % (10 MHz) and 0.9 % (20 MHz, MCS0) came a second time, which is what a lost ACK causes. An ACK is shorter than an RC frame and sent at 6 Mbit/s; by the bits alone a loss like that would cost RC a few percent, not 72 to 82.
+  - Receipts, also sent once, were lost like RC: 18 and 27 % heard.
+  - RC follows the camera's airings a frame, turn by turn: at 20 MHz from 49 a second at 2.3 airings to 8 at 3.2, at 10 MHz from 40 at 1.5 to 6 at 1.9 (correlation 0.97 and 0.87 over seven turns each).
+  - At the same place around 16:01, 10 MHz at 1.3 airings brought 64 RC frames a second over 39 s; 24 of those seconds still had a gap over 100 ms.
+  - Not shown: whether the ground sends RC into the camera's frames or its chip drops it unsent. RC with the camera's video off, the test that would settle it, was not run.
+- **Raw logs:** `bench/logs/2026-12-31-10mhz-tracking/walk/w2/` (`w1-*`, `w3-*`, `w4-wait-*`, the camera's in `w1-cam/`), counted by `count.py` and `air.py`.
+- **Counterpart:**
+  - One place, one evening, one card at the ground.
+  - 10 MHz's lead in video is none at full power and about one power step where a third of it arrives, roughly 2 dB; at −16 qdB the 20 MHz trial had lost its return path too.
+  - The 10 MHz turns were still settling (85 % in the first half of the counted seconds, 92 % in the second; 20 MHz 85 and 86), so a link that does not restart every 45 s may do better than the table.
+  - Equal video at full power belongs to 1500 kbit/s: with more bitrate there is less room for repeats.
+  - The range mode is not a clean comparison: more bitrate, the ground's crystal not tracked, 45 % of its video sent blind.
+- **Verdict:** at 1500 kbit/s and full power 20 MHz at MCS0 carries as much video as 10 MHz; turned down, 10 MHz lasts about one step longer. RC failed in all three before the video did, most likely because the repeats left it no air, least at 10 MHz. The walk does not say which width flies further. A slow mode at this bitrate and retry limit has no dependable RC at the video's edge.
 
 ### 2026-12-31 LDPC on the camera's video: the CV610's RTL8733BU sending, near field
 
@@ -3791,6 +4009,33 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - Near field, one sender, no range and no gain. The MT7922's and RTL8822CE's figures are the fpvNOW session's.
 - **Verdict:** the MT7921 hears LDPC, and on a quiet channel the default lost no frame and climbed no slower. Of the supported grounds only the RTL8812EU has not been tried as a receiver of LDPC (it has sent it: above).
 
+### 2026-12-31 The 10 MHz mode: changed live between the CV610 and a ground, and the scan at both widths (near field)
+
+- **Setup:** the CV610 (RTL8733BU) with this branch from its `/tmp`, −127 qdB at both ends, channel 100, venc's own video; grounds RTL8812CU `5-1` (USB 2) and RTL8812BU `2-1`; both ends with devourer `1ca2330`, newer than the vendored one. Run `a1` and `b1` before the review's fixes, `c1` to `c3` with them and with LDPC (D53).
+- **The change:** 8 of 8 with both ends running were kept (4 each way, in `a1`, `b1` and `c1`), each about 2 s after the retune. The ground's retune took about 40 ms; the camera's about 0.3 s to 10 MHz and 1.4 s back to 20 (321, 278 and 1428 ms in the log). So the picture stops for about half a second to 10 MHz and 1.4 s back, and once more for about 1.4 s when venc changes its frame rate.
+- **The way back:** the ground killed as it retuned: the camera went to 10 MHz alone, was back at 20 on its own, and a ground started again at 20 had it within 10 s. Nothing had been saved.
+- **At 10 MHz** the ground missed no video datagram in 45 s (13 913 received, seconds with a change left out), channel 54 to 56 % busy. With LDPC the camera's count over 14 s: 2 of 3907 lost, 1.006 airings a frame, 27 of 574 receipts missed, the longest gap 486 ms.
+- **The scan** (RTL8812BU): 7.6 s for 50 dwells; the camera found on channel 100 at 10 MHz with 6 receipts, and after the change back at 20 with 4. At 10 MHz it was also heard on 104, 35 dB weaker.
+- **Raw logs:** `bench/logs/2026-12-31-10mhz-mode/` (`a1-*`, `b1-*`, `c1-*` to `c3-*`, `c-cam.ndjson`), with `cam-m10.sh`, `gnd-m10.sh` and `drive.py`.
+- **Counterpart:**
+  - Near field, two ground cards, one camera, one channel, 7 to 26 s at 10 MHz a run. No weak signal: a change where the link flickers is only modelled in the tests.
+  - The RTL8812AU, the RTL8822CE and an ear were not run in this mode. RC and the tunnel were not on.
+  - Why the RTL8733BU needs 1.4 s for the way back is not known.
+  - A ground from cold, whose crystal is too far off to hear the camera, was not met and so not tried.
+- **Verdict:** the change, its way back and the scan work near field.
+
+### 2026-12-31 The 10 MHz mode with the corrected rule for keeping a change, driven by fpvNOW (near field)
+
+- **Setup:** run by the fpvNOW session, recounted here. The CV610 (RTL8733BU) and an RTL8812BU at `2-1` as the ground, both `b0a536a` (the rule of `7e277fb`) with devourer `1ca2330`, channel 60, −127 qdB at both ends, about −55 dBm.
+- **The change:** 10 of 10 kept at both ends (5 to 1500, 5 back to auto or AUTO 60; `a1`, `f1` and `camera-live.txt`), 2 to 4 s after the retune. No split.
+- **A camera that takes no part:** its `now_link` was stopped once the change was announced. The ground went to 10 MHz alone and back after 10 s (`b1`); the two linked again at 20 MHz when the camera's was started.
+- **The camera alone at 10 MHz** by its own page's request, with no ground: a ground at 20 MHz found it with the scan (7.6 s) and linked (`c1`). Both ends started again at 10 MHz: linked there (`d1`).
+- **MT7612U as the ground:** it stayed at 20 MHz with a warning, heard nothing of the camera at 10 MHz for about 19 s, and linked once the camera's own page had set it back to 20 (`e1`).
+- **Video at 10 MHz,** in the 57 s with no change or scan in the 5 s before and without the first second of a link: 17 460 packets received; the FEC repaired 2 and could not repair 2 blocks, all in `a1`. Over all 104 linked seconds at 10 MHz 9 blocks failed: 6 at the five changes to it, 1 after the scan, and those 2.
+- **Raw logs:** `bench/logs/2026-12-31-10mhz-mode/fpvnow/`.
+- **Counterpart:** near field, one ground card, one camera, one channel, one evening. No change on a weak signal: that is only modelled (ARCHITECTURE §3), and there the two can still part. **The case the rule was corrected for, one direction dead while the other is heard, was not run on a radio.** In `b1` the ground heard nothing at all, where the old rule goes back too, and the camera's own way back was not seen. The picture stops for each retune (entry above). An ear, the RTL8812AU, the RTL8812CU with this rule and the RTL8822CE were not run.
+- **Verdict:** near field, changes are kept at both ends, and a ground whose camera falls silent goes back. The corrected part of the rule is only modelled and in the unit tests.
+
 ### 2026-12-31 LDPC: the RTL8812EU as a ground
 
 - **Setup:** the RTL8812EU at 7-1 on the bench PC (USB 2), the RTL8812BU of a Radxa X2L at the other end (STBC both ways). −127 qdB, channel 100, heard at −62 to −65 dBm (as the camera: −43), build of `f85eaae` (same code as main `ded4623`).
@@ -3929,3 +4174,56 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Raw logs:** `bench/logs/2026-12-31-devourer-1733d80/`, with `cam.sh`, `gnd.py` and `split.py`.
 - **Counterpart:** near field, one card of each kind, one channel, 14 s a run. The runs look for harm. They do not show what the crystal code changes: it outlives a session, so after the first start with `1733d80` the old driver ran on the same code. Not in these runs: the RTL8822CE, whose start changes as the RTL8812CU's does, and an RTL8812EU as the camera of `now_link`. The fpvNOW session ran the Deck's RTL8822CE as a receiver only, about 25 s with each driver: 1 of 1195 video frames with a loss with `1733d80`, 0 of 1194 with `d1c7080` (its figures, not recounted here). Sending too, 40 s with `1733d80` only: 0 of 1897.
 - **Verdict:** no regression seen.
+
+### 2026-12-31 The 10 MHz mode's last build: 20 MHz against main, and changes with an RTL8812EU as the camera (near field)
+
+- **Setup:** #140's build (source of `083b5f6`, with #147 and devourer `1733d80`) and main `f538600`. The RTL8812EU at `7-1` as the camera, 1000-byte made-up datagrams, the RTL8812BU at `2-1` as the ground, −127 qdB, channel 132, both on the bench PC.
+- **At 20 MHz the ground's crystal tracking costs nothing that shows.** Auto, 500 datagrams a second, one camera of main's build running on, the ground 70 s a run, in this order, heard at −61 to −62 dBm:
+
+  | Ground's build | Delivered | Lost | Arrived only as a repeat | At rung 5 after |
+  |---|---|---|---|---|
+  | main | 34 361 | 1 | 351 | 11 s |
+  | #140 | 34 212 | 1 | 326 | 8 s |
+  | #140 | 34 176 | 0 | 281 | 5 s |
+  | main | 34 363 | 0 | 285 | 5 s |
+
+  The tracker moved the crystal six codes in all, 0x25 to 0x2b, and rested.
+- **Changes:** 8 of 8 kept at both ends (four to 10 MHz, four back), 2 to 2.1 s after the retune. The ground then started again straight at 10 MHz from its saved width, and a scan found the camera at 10 MHz on 132 (and camera 5743 at 20 MHz on 60). At 10 MHz 11 072 datagrams delivered in 86 linked seconds, 0 lost; at 20 MHz 6491, 0 lost.
+- **Raw logs:** `bench/logs/2026-12-31-m10-final/` (`cmp20.py`, `chg.sh`; `c20-*`, `chg-*`).
+- **Counterpart:** near field, one pair, 130 made-up datagrams a second in the changes and no picture. An RTL8812BU keeps its code while it has power, so main's last run stood on the code #140 had worked out; its first ran on whatever was there. Other builds ran on the PC in the later runs (load to 18); the ground's receive queue never overflowed. No change on a weak signal, none with one direction dead on a radio.
+- **Verdict:** no regression at 20 MHz with this card; the mode works with the RTL8812EU as the camera.
+
+### 2026-12-31 The 10 MHz mode's last build: the RTL8812CU and the Deck's RTL8822CE as grounds (near field)
+
+- **Setup:** #140 at `ed6e9a6`, −127 qdB at both ends. The RTL8812CU at `7-1` (USB 2) with the RTL8812BU at `2-1` as the camera, channel 132, made-up datagrams, both on the bench PC. The Deck with camera 5743 (CV610, the same commit), channel 60, run by the fpvNOW session with fpvNOW #107 as the viewer.
+- **RTL8812CU, starts beside a running camera:** no old video in 8 of 8 linked and 8 of 8 view-only starts, with crystal tracking on. (Without #147's rule this card had it at every start.)
+- **RTL8812CU at 20 MHz against main `f538600`,** auto, 500 datagrams a second, 70 s a run, in the order main, #140, #140, main, heard at −48 dBm: 0 of 64 076 lost with #140 and 0 of 63 900 with main; arrived only as a repeat 12 and 11; at rung 5 after 9 and 8 s against 12 and 14 s. The tracker moved the crystal from the module's 0x27 to 0x31.
+- **RTL8812CU, changes:** 8 of 8 kept at both ends, 2.0 to 2.1 s after the retune; then a start straight at 10 MHz and a scan that found the camera there. **53 datagrams lost, 5 to 8 at each change,** all in the second of a retune: the RTL8812BU camera is over in 6 to 31 ms and sends before the ground hears it. None lost outside those seconds (about 16 300 delivered in all, 10 369 at 10 MHz). With the RTL8812EU as the camera (entry above), which needs 72 to 170 ms, none were lost at a change.
+- **The Deck's RTL8822CE,** on its module's own crystal code (no tracking): 4 of 4 changes kept at both ends; at 10 MHz 30 fps, 1.2 Mbit/s, 0.00 % lost in every settled 5 s; 10 of 2684 frames with a loss in the run with its four changes, at the changes. The picture stopped in one 5 s step at each way back, the link was down for about a second there. Started with the camera already at 10 MHz: linked both ways, 0 of 717 frames with a loss. The fpvNOW session's figures, read again from its viewer's lines. By the link's own count 28 packets were lost in the run with four changes: 8, 1, 15 and 3 at the changes and 1 before the first; none in the start at 10 MHz.
+- **Raw logs:** `bench/logs/2026-12-31-m10-final/` (`starts10.py`, `st-cu-*`, `chg-cu-*`, `c20-cu-*`); the Deck: `~/.cache/fpvnow-tmp/live/dk10-*.txt`, `dk-drv10-m1.txt`, `-m2.txt`, `drv10-m1-out.ndjson`, `-m2-out.ndjson`.
+- **Counterpart:** near field, one card of each kind, and 4 Mbit/s at 20 MHz (the full rate: next entry). A pair whose crystals lie further apart than the Deck's and this camera's has not been tried without tracking, and the Deck did not scan at 10 MHz nor run with Bluetooth in use. Another build ran on the PC in part of the runs (load to 18); no receive queue overflowed.
+- **Verdict:** no regression at 20 MHz with the RTL8812CU; the mode works with both cards near field.
+
+### 2026-12-31 The 10 MHz mode's last build: an ear through a change, and 20 MHz at the full rate against main (near field)
+
+- **An ear through a change** (fpvNOW session; #140 at `ed6e9a6` at both ends, camera 5743, channel 60, −127 qdB, fpvNOW #107 as the viewer): the RTL8812BU as the ground with the RTL8812CU as the ear, and the other way round. 8 of 8 changes kept, the ear on through all of them, 27 and 23 packets that only it heard. 13 of 2315 and 10 of 2305 frames with a loss in the runs with their four changes, at the changes but for one second with 3 lost. By the link's own count 226 packets were missing in the first run, 219 of them in the second after a change to 10 MHz, and 1 in the other. The link was down for about a second at both ways back in the first run.
+- **The doubt.** Two such runs without a change lost 9 and 26 datagrams at 20 MHz, all in four single seconds (4, 5, 14 and 12). So did other runs of earlier #140 builds at the full rate, mostly with the RTL8812BU, while runs without crystal tracking had almost none, but one of them 16 in one second (`pkg-bu-d`, the RTL8812BU). The comparisons above ran at 4 Mbit/s only. So both were run in turns at the full rate.
+- **RTL8812CU as the ground, RTL8812BU as the ear, camera 5743** in auto (up to the 18 000 mode, about 820 datagrams a second), 60 linked seconds a run, the camera on `f538600` for six runs and on `ed6e9a6` for four:
+
+  | Ground's build | Runs | Video | Lost | Where | FEC blocks not repaired |
+  |---|---|---|---|---|---|
+  | #140 | 5 | 245 440 | 9 | in one second | 1 |
+  | main `f538600` | 5 | 245 939 | 8 | in one second | 2 |
+
+- **RTL8812BU as the ground, RTL8812CU as a made-up camera,** channel 132, in the order #140, main, main, #140, #140, main. The rate goes to 13.4 Mbit/s once the link stands at rung 5; counted in those seconds, about 31 a run:
+
+  | Ground's build | Runs | Delivered | Lost | Arrived only as a repeat |
+  |---|---|---|---|---|
+  | #140 | 3 | 131 583 | 1 | 581 |
+  | main `f538600` | 3 | 130 198 | 2 | 559 |
+
+  In #140's first run the tracker moved the crystal nine codes, 0x25 to 0x1c, before the full rate began. A first run with main (`pilot-*`), on the code from before, lost 6 of 43 400 in six single seconds; it is not in the table.
+- **At a start with an ear** the ground's own receive queue overflows while the ear comes up (`queue_full` about 4700 with the RTL8812CU as the ear, 855 to 935 and once 1464 with the RTL8812BU), with main `f538600` as well. None after that.
+- **Raw logs:** `~/.cache/fpvnow-tmp/repin-live/logs/` (`ear-*`, `ab*`, `ac*`, `pkg-*`; `ab1` and `ab4` are void, the viewer passed an option main does not know); `bench/logs/2026-12-31-m10-final/` (`cmpfull.py`, `full-bu-*`). `void-overload/` there is a first try that sent 14.6 Mbit/s from the start: the link never left rung 1, with either build, and it shows nothing.
+- **Counterpart:** near field, one pair of cards. The RTL8812BU keeps its code while it has power, so all of main's runs in the table stood on the code #140 had worked out in the first. The tracker had come to rest before the full rate began, so these runs compare two builds at rest on nearly one code. The RTL8812BU with camera 5743 on channel 60, where most bursts were seen, was not compared in turns. In the ten runs with the RTL8812CU the bursts were mostly absent, with either build.
+- **Verdict:** an ear works through a change of width. The bursts are not explained. They also come without crystal tracking (`ac2`, `pkg-bu-d`), so it is not needed for them; whether it adds to them is not shown: one burst with each build in five runs, and none in the RTL8812BU's.

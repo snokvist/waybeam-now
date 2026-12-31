@@ -47,7 +47,11 @@ static std::atomic<uint8_t> g_cam_key{0};   // xored into the camera's key: not 
 static std::atomic<bool> g_camera{false};     // now_link is the camera
 static std::atomic<bool> g_settings{false};  // the camera says a SETTINGS every 100 ms
 static std::atomic<int> g_power{0}, g_power_sets{0}, g_power_skip{0}, g_power_refuse{0};  // after skip writes, refuse: the next so many, as a chip does: 0
+static std::atomic<int> g_tunes{0};
 static std::atomic<bool> g_jump{false};  // the ground announces a jump now
+static std::atomic<int> g_mode_cmd{-1};  // the ground announces this mode now, and goes to its width with now_link
+static std::atomic<bool> g_narrow{false}, g_has_narrow{true};       // now_link's adapter: at 10 MHz, and whether it can
+static std::atomic<bool> g_peer_narrow{false}, g_peer_deaf{false};  // the other end's width, and one that takes no command
 static std::atomic<bool> g_power_block{false};  // a power write waits
 static std::atomic<bool> g_two{false};  // a ground with an ear: one camera, heard by both adapters
 static std::atomic<bool> g_hears_ldpc{true};  // of the adapter opened last
@@ -74,6 +78,7 @@ struct Adapter::Impl {
   std::atomic<bool> stop{false};
   std::thread cam;
   void put(std::vector<uint8_t> f) {
+    if (g_narrow != g_peer_narrow) return;  // on two widths nobody hears the other
     if (!g_first_us) g_first_us = now_us();
     {
       std::lock_guard<std::mutex> lk(mu);
@@ -97,6 +102,8 @@ struct Adapter::Impl {
     c.link_id = g_cfg.link_id, c.psk = test_psk(), c.role = 1, c.epoch = 33, c.ctl_nonce = 7;
     Link ground(c);
     Handover h;
+    int move_to = 0;
+    uint64_t move_ms = 0;
     for (int n = 0; !stop; n++, usleep(2000)) {
       const uint64_t ms = now_us() / 1000;
       std::deque<std::vector<uint8_t>> heard;
@@ -115,6 +122,11 @@ struct Adapter::Impl {
         if (!g_ask.empty()) ground.announce_text(g_ask, ms + 500), g_ask.clear();
       }
       if (g_jump.exchange(false)) ground.announce_jump(44, ms + 500);
+      if (const int m = g_mode_cmd.exchange(-1); m >= 0) ground.announce_mode(uint8_t(m), ms + 500), move_to = m, move_ms = ms + 500;
+      if (move_ms && ms >= move_ms) {
+        move_ms = 0;
+        if (!g_peer_deaf) g_peer_narrow = mode_narrow(uint8_t(move_to)), ground.expect_mode(uint8_t(move_to));  // deaf: it stays where it is
+      }
       while (ground.next(ms, &h) == Link::Next::Frame) put(h.mpdu);
     }
   }
@@ -187,6 +199,8 @@ struct Adapter::Impl {
     c.role = 1, c.epoch = 22, c.ctl_nonce = 6;
     Link other(c);
     Handover h;
+    int move_to = 0;
+    uint64_t move_ms = 0;
     if (const int wait = g_old_ms; wait >= 0) {  // as an RTL8812EU: 8 from its bring-up, then deaf for 700
       usleep(useconds_t(wait) * 1000);
       for (int n = 0; n < 708 && !stop; n++) {
@@ -198,6 +212,7 @@ struct Adapter::Impl {
     }
     for (int n = 0; !stop; n++) {
       const uint64_t ms = now_us() / 1000;
+      if (move_ms && ms >= move_ms) move_ms = 0, g_peer_narrow = mode_narrow(uint8_t(move_to)), camera.set_mode(uint8_t(move_to));
       if (n % 13 == 0) {
         std::deque<std::vector<uint8_t>> heard;
         if (g_alone) {
@@ -206,7 +221,12 @@ struct Adapter::Impl {
         } else {
           heard.push_back(other.receipt_frame());
         }
-        for (const auto& g : heard) note(camera.on_frame(g.data(), g.size(), ms).v);
+        for (const auto& g : heard) {
+          const Verdict v = camera.on_frame(g.data(), g.size(), ms).v;
+          note(v);
+          if (v.kind != Verdict::Kind::Command || g_peer_deaf) continue;
+          if (const auto m = decode_mode_cmd(v.payload, v.payload_len); m && m->mode != camera.mode() && !move_ms) move_to = m->mode, move_ms = ms + m->ms_left;
+        }
         if (g_settings && n % 52 == 0) camera.announce_text({kCmdSettings, 'a', '=', '1', ' ', 'b', '=', '-', '2'}, ms + 10);
         const auto r = camera.receipt_frame();
         if (g_receipts) put(r);
@@ -225,6 +245,7 @@ Adapter::~Adapter() {
 }
 std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& cfg, Logger_t, std::string*) {
   g_cfg = cfg;
+  g_narrow = cfg.narrow && g_has_narrow;
   g_hears_ldpc = spec.pid != 0xf72b;  // as an RTL8733B
   g_power = g_power_refuse > 0 ? g_power_refuse--, 0 : cfg.txpwr_offset_qdb.value_or(0);
   return std::unique_ptr<Adapter>(new Adapter);
@@ -250,7 +271,7 @@ int Adapter::rx_fd() const { return impl_->ev; }
 bool Adapter::send(const devourer::TxMode& m, const uint8_t* mpdu, size_t len) {
   g_ldpc += m.ldpc, g_long += len >= kLdpcMinMpdu, g_short_ldpc += m.ldpc && len < kLdpcMinMpdu;
   std::lock_guard<std::mutex> lk(impl_->mu);
-  impl_->sent.emplace_back(mpdu, mpdu + len);
+  if (g_narrow == g_peer_narrow) impl_->sent.emplace_back(mpdu, mpdu + len);
   return g_sent++, true;
 }
 size_t Adapter::send_batch(const Tx* f, size_t n) {
@@ -259,7 +280,9 @@ size_t Adapter::send_batch(const Tx* f, size_t n) {
 }
 void Adapter::set_tx_report_sink(std::function<void(const devourer::TxReport&)>) {}
 void Adapter::set_scan(bool) {}
-bool Adapter::retune(uint8_t, bool, std::string*) { return true; }
+bool Adapter::retune(uint8_t, bool narrow, bool, std::string*) { return g_tunes++, g_narrow = narrow, true; }
+bool Adapter::narrow() const { return g_narrow; }
+bool Adapter::has_narrow() const { return g_has_narrow; }
 void Adapter::occ_reset(uint64_t) {}
 Adapter::Occ Adapter::occ() const { return {}; }
 bool Adapter::rx_sees_all() const { return true; }
@@ -539,6 +562,60 @@ static void camera_run(const char* dir, const std::string& psk) {
   cam.join();
   CHECK(rc == 0);
 
+  {  // The 10 MHz mode, a camera: with its ground it changes at the command's deadline and keeps the mode once the
+     // link has held there; with none it goes back and keeps the old one; its own page changes it only while no ground is linked.
+    const std::string cap = std::string(dir) + "/cap";
+    const auto saved = [&] { std::string s; std::getline(std::ifstream(cap), s); return s; };
+    std::ofstream(cap) << "auto\n";
+    const uint16_t p = free_port();
+    std::vector<std::string> b = {"now_link", "--role", "0", "--state", dir, "--psk", psk, "--adapter", "0bda:f72b", "--link-id", "5743", "--txpwr-qdb", "-12",
+                                  "--http-port", std::to_string(p), "--statement-out", "@" + stmt_name};
+    std::vector<char*> bv;
+    for (std::string& s : b) bv.push_back(s.data());
+    stop = false, g_receipts = true;
+    std::thread again([&] { rc = now_link_run(int(bv.size()), bv.data(), stop); });
+    const auto live = [&](const char* s) { return post(p, "/live").find(s) != std::string::npos; };
+    CHECK(wait_for(3000, [&] { return live("\"up\":true"); }));
+    CHECK(!g_cfg.narrow && !g_cfg.track_crystal && live("\"width\":20,\"widths\":[20,10]"));
+    CHECK(post(p, "/mode?kbps=1500").substr(0, 3) == "409" && !g_narrow);  // the ground would stay behind
+    g_mode_cmd = NOW_MODE_10MHZ;
+    ms_sleep(300);
+    CHECK(!g_narrow && live("\"jp\":\"armed\""));
+    CHECK(wait_for(1000, [] { return bool(g_narrow); }) && saved() == "auto");
+    CHECK(wait_for(1000, [&] { return live("\"cap\":1500"); }) && live("\"width\":10") && post(p, "/mode?kbps=1500").substr(0, 3) != "200");
+    stmts();
+    now_statement s{};
+    uint8_t sb[200];
+    CHECK(wait_for(500, [&] { const ssize_t n = recv(stmt, sb, sizeof sb, MSG_DONTWAIT); return n > 0 && now_statement_decode(sb, size_t(n), &s); }));
+    CHECK(s.capacity_kbps == 1500 && s.mode == NOW_MODE_10MHZ);
+    CHECK(wait_for(4000, [&] { return saved() == "1500"; }) && g_narrow && live("\"up\":true"));
+    g_peer_deaf = true;  // the way to 20: the ground stays where it is, and is there when the camera comes back
+    g_mode_cmd = NOW_MODE_AUTO;
+    CHECK(wait_for(1500, [] { return !g_narrow; }) && saved() == "1500" && g_peer_narrow);
+    CHECK(wait_for(12000, [] { return bool(g_narrow); }) && saved() == "1500");
+    CHECK(wait_for(3000, [&] { return live("\"up\":true"); }) && live("\"cap\":1500"));
+    g_receipts = false;
+    CHECK(wait_for(3000, [&] { return live("\"up\":false"); }));
+    ms_sleep(500);
+    CHECK(post(p, "/mode?kbps=8000").substr(0, 3) == "409" && g_narrow);  // a fade: its ground may still be there
+    CHECK(wait_for(9000, [&] { return post(p, "/mode?kbps=8000").substr(0, 3) == "202"; }));  // nobody is linked
+    CHECK(wait_for(1000, [&] { return !g_narrow && saved() == "8000" && live("\"width\":20"); }));
+    stop = true;
+    again.join();
+    CHECK(rc == 0);
+    g_peer_narrow = g_peer_deaf = false;
+    g_has_narrow = false;  // a saved 1500 on a chip without the width: 20 MHz and the default mode, the file as it was
+    std::ofstream(cap) << "1500\n";
+    stop = false;
+    std::thread third([&] { rc = now_link_run(int(bv.size()), bv.data(), stop); });
+    CHECK(wait_for(3000, [&] { return live("\"width\":20,\"widths\":[20]") && live("\"auto\":true"); }) && saved() == "1500");
+    stop = true;
+    third.join();
+    CHECK(rc == 0);
+    g_has_narrow = true;
+    unlink(cap.c_str());
+  }
+
   // D52: auto by the ground's word alone, the health page's port taken: at the limit from the
   // start, down once it is heard well, and at the limit again when the receipts stop.
   const int taken = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -715,7 +792,74 @@ int main(int argc, char**) {
   run(dir, {"--adapter", "0bda:b812", "--fw-dir", "/fw"}, 50);
   CHECK(g_cfg.fw_dir == "/fw");
   run(dir, {"--adapter", "0bda:b812"}, 50);
-  CHECK(g_cfg.fw_dir.empty());
+  CHECK(g_cfg.fw_dir.empty() && g_cfg.track_crystal);
+  // A built-in card's crystal is its Bluetooth's too: left alone, also where it is the ear or has a USB one.
+  run(dir, {"--adapter", "pci:0000:02:00.0"}, 50);
+  CHECK(!g_cfg.track_crystal);
+  run(dir, {"--adapter", "0bda:b812", "--ear", "pci:0000:02:00.0"}, 50);
+  CHECK(!g_cfg.track_crystal);
+  run(dir, {"--adapter", "pci:0000:02:00.0", "--ear", "0bda:b812@1-2"}, 50);
+  CHECK(g_cfg.track_crystal);
+
+  {  // The 10 MHz mode, a ground alone with its camera: kept once both are there, back when the camera does not come,
+     // and the state directory's width wins over --width.
+    g_alone = true;
+    const auto width = [&] { std::string s; std::getline(std::ifstream(std::string(dir) + "/width"), s); return s; };
+    const uint16_t port = free_port();
+    const auto live = [&](const char* s) { return post(port, "/live").find(s) != std::string::npos; };
+    std::thread app([&] {
+      CHECK(wait_for(2500, [&] { return post(port, "/mode?kbps=1500").substr(0, 3) == "202"; }));
+      CHECK(wait_for(300, [&] { return live("\"width_change\":{\"n\":1,\"state\":\"asked\",\"cap\":1500}"); }) && live("\"width\":20"));
+      CHECK(post(port, "/scan").substr(0, 3) == "409");
+      CHECK(wait_for(5000, [&] { return live("\"state\":\"kept\""); }) && g_narrow && g_peer_narrow && width() == "10");
+      CHECK(live("\"width\":10") && live("\"cap\":1500") && live("\"up\":true"));
+      g_peer_deaf = true;
+      CHECK(wait_for(1000, [&] { return post(port, "/mode?kbps=8000").substr(0, 3) == "202"; }));
+      CHECK(wait_for(1500, [&] { return live("\"n\":2,\"state\":\"trial\""); }) && !g_narrow && width() == "10");
+      CHECK(wait_for(12000, [&] { return live("\"n\":2,\"state\":\"reverted\""); }) && g_narrow && width() == "10");
+      CHECK(wait_for(3000, [&] { return live("\"up\":true"); }));
+    });
+    const Result r = run(dir, {"--adapter", "0bda:b812", "--http-port", std::to_string(port)}, 21000);
+    app.join();
+    CHECK(r.rc == 0 && g_cfg.track_crystal && !g_cfg.narrow);
+    run(dir, {"--adapter", "0bda:b812", "--width", "20", "--crystal", "51"}, 50);
+    CHECK(g_cfg.narrow && g_cfg.crystal == 51);
+    g_has_narrow = false, g_peer_narrow = false;
+    unlink((std::string(dir) + "/width").c_str());
+    const uint16_t p2 = free_port();
+    std::string no;
+    std::thread ask([&] { wait_for(2500, [&] { return (no = post(p2, "/mode?kbps=1500")).find("no 10 MHz") != std::string::npos; }); });
+    const Result w = run(dir, {"--adapter", "0e8d:7612", "--width", "10", "--http-port", std::to_string(p2)}, 2600);
+    ask.join();
+    CHECK(w.rc == 0 && g_cfg.narrow && w.has("\"width\":20,\"widths\":[20]") && no.substr(0, 3) == "409");
+    g_has_narrow = true, g_peer_deaf = false, g_alone = false;
+  }
+  {  // An ear for a link at 10 MHz: one known not to have it is refused at once, any other once open; one that has it runs.
+    g_two = true, g_two_up = 0;
+    const uint16_t port = free_port();
+    std::string known, other, able;
+    int refused = -1;
+    std::thread ask([&] {
+      CHECK(wait_for(2000, [&] { return post(port, "/live").find("\"width\":10") != std::string::npos; }));
+      known = post(port, "/ear?adapter=0e8d:7612@7-1");
+      g_has_narrow = false;
+      other = post(port, "/ear?adapter=0bda:1234@1-1");
+      ms_sleep(400);
+      refused = g_two_up;
+      g_has_narrow = true;
+      able = post(port, "/ear?adapter=0bda:c812@1-2");
+    });
+    const Result r = run(dir, {"--adapter", "0bda:b812@2-1", "--mute", "--width", "10", "--http-port", std::to_string(port)}, 1800);
+    ask.join();
+    CHECK(known.substr(0, 3) == "409" && known.find("no 10 MHz") != std::string::npos);
+    CHECK(other.substr(0, 3) == "202" && able.substr(0, 3) == "202" && refused == 1 && r.rc == 0 && g_two_up == 2);
+    g_two = false;
+    const uint16_t p2 = free_port();  // at 20 it is asked for as ever
+    std::thread ask2([&] { wait_for(1500, [&] { return (known = post(p2, "/ear?adapter=0e8d:7612@7-1")).substr(0, 3) == "202"; }); });
+    run(dir, {"--adapter", "0bda:b812@2-1", "--mute", "--http-port", std::to_string(p2)}, 900);
+    ask2.join();
+    CHECK(known.substr(0, 3) == "202");
+  }
 
   {  // D51, a ground: /set goes out as a SET, and the camera's SETTINGS come in /live
     g_alone = true, g_settings = true;

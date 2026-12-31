@@ -26,11 +26,11 @@ int main() {
   const std::string j = capabilities_json();
   auto has = [&](const char* s) { return j.find(s) != std::string::npos; };
   CHECK(has("{\"features\":[\"range_km\"") && has("],\"channels\":[36,40,") && has(",161,165],"));  // 165 is the last
-  CHECK(has("\"modes\":[8000,12000,4000,\"auto\",\"auto60\"],"));
+  CHECK(has("\"modes\":[8000,12000,4000,\"auto\",\"auto60\",1500],"));
   CHECK(has("\"rungs_kbps\":[4000,6000,8000,12000,18000],\"range_km_max\":20,"));
   CHECK(has("{\"vidpid\":\"2357:0138\",\"model\":\"RTL8812BU\",\"chip\":\"RTL8822B\",\"name\":\"TP-Link Archer T3U Plus\","
-            "\"aifs_max_us\":220,\"range_km_max\":20,\"fast_ack\":false,\"ground_only\":false,\"camera_only\":false},"));
-  CHECK(j.ends_with("\"aifs_max_us\":151,\"range_km_max\":15,\"fast_ack\":true,\"ground_only\":true,\"camera_only\":false}]}"));
+            "\"aifs_max_us\":220,\"range_km_max\":20,\"fast_ack\":false,\"ground_only\":false,\"camera_only\":false,\"widths\":[20,10]},"));
+  CHECK(j.ends_with("\"aifs_max_us\":151,\"range_km_max\":15,\"fast_ack\":true,\"ground_only\":true,\"camera_only\":false,\"widths\":[20]}]}"));
   CHECK(has("\"per_s\"") && has("\"view_only_why\"") && has("\"mute\"") && has("0bda:b812"));
   return check_done("capabilities");
 }

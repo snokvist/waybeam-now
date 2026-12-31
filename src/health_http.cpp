@@ -82,7 +82,7 @@ font-size:11px;max-height:45vh;color:var(--fg)}
  <div class="k"><b id="k4">&ndash;</b><span>parity %</span></div>
 </div>
 <div id="scan" class="ch" style="display:none"><div class="hd"><span class="t">Cameras</span><span class="lg" id="scst"></span></div>
- <div class="row"><button class="btn" id="scbtn">Scan channels</button><span class="meta">no video while it runs: about 4 s (10 s on an MT7922, 25 s on an MT7612U)</span></div>
+ <div class="row"><button class="btn" id="scbtn">Scan channels</button><span class="meta">no video while it runs: about 8 s, both widths (20 MHz only: 10 s on an MT7922, 25 s on an MT7612U)</span></div>
  <table id="sctab"></table>
  <div class="row" id="mv" style="display:none;margin-top:6px"><span class="meta">Move the link (both ends) to</span>
   <select id="mvch"></select><button class="btn" id="mvbtn">Move</button><span class="meta" id="mvst"></span></div>
@@ -195,7 +195,7 @@ function head(s){
   document.getElementById("md").style.display="";document.getElementById("mdbtn").disabled=!s.cj;   // D39
   document.getElementById("mdst").textContent=Date.now()<mdUntil?mdMsg:s.auto?`camera in ${s.auto60?"Auto 60":"Auto 50"}${s.cap?`, at ${s.cap/1000} Mbit/s`:""}`:s.cap?`camera at ${s.cap/1000} Mbit/s`:"the camera does not say";}
  const sp=document.getElementById("scan");if(s.ro===1&&sp.style.display){sp.style.display="";scanShow();}
- cur={ch:s.ch,id:s.id};
+ cur={ch:s.ch,id:s.id,width:s.width};
 }
 async function poll(){
  const started=Date.now();
@@ -234,16 +234,16 @@ async function scanShow(){
  b.disabled=r.state==="scanning";scanLoop=r.state==="scanning";
  st.textContent=r.state==="scanning"?`listening on ${r.ch} (${r.i+1}/${r.n})`:r.state==="done"?`${r.hits.length} heard`+(r.fail.length?`, ${r.fail.length} channels refused`:""):"";
  const g=h=>h.ago===255?"none":h.ago*25<1000?"linked":`${Math.round(h.ago*25/1000)} s ago`;
- document.getElementById("sctab").innerHTML=r.hits.length?"<tr><th>Channel</th><th>Link id</th><th>RSSI</th><th>Ground</th><th>Key</th><th>Also heard on</th><th></th></tr>"+
-  r.hits.map(h=>`<tr><td>${esc(h.ch)}</td><td>${esc(h.id)}</td><td>${esc(h.rssi)}</td><td>${g(h)}</td><td>${h.key?"yes":"no"}</td><td>${(h.also||[]).map(esc).join(", ")}</td><td>`+
-   (h.ch===cur.ch&&h.id===cur.id?"current":`<button class="btn" data-ch="${esc(h.ch)}" data-id="${esc(h.id)}">Pick</button>`)+"</td></tr>").join(""):"";
+ document.getElementById("sctab").innerHTML=r.hits.length?"<tr><th>Channel</th><th>Width</th><th>Link id</th><th>RSSI</th><th>Ground</th><th>Key</th><th>Also heard on</th><th></th></tr>"+
+  r.hits.map(h=>`<tr><td>${esc(h.ch)}</td><td>${esc(h.width)} MHz</td><td>${esc(h.id)}</td><td>${esc(h.rssi)}</td><td>${g(h)}</td><td>${h.key?"yes":"no"}</td><td>${(h.also||[]).map(esc).join(", ")}</td><td>`+
+   (h.ch===cur.ch&&h.width===cur.width&&h.id===cur.id?"current":`<button class="btn" data-ch="${esc(h.ch)}" data-id="${esc(h.id)}" data-w="${esc(h.width)}">Pick</button>`)+"</td></tr>").join(""):"";
  if(r.state==="scanning")setTimeout(scanShow,300);
 }
 document.getElementById("scbtn").onclick=async()=>{try{await fetch("/scan",{method:"POST"});}catch(e){}setTimeout(scanShow,200);};
 document.getElementById("sctab").onclick=async e=>{const b=e.target.closest("button");if(!b)return;
  if(b.textContent==="Pick"){b.textContent="Restart on it?";return;}   // a second tap confirms
  b.disabled=true;
- try{const r=await fetch(`/pick?channel=${b.dataset.ch}&link_id=${b.dataset.id}`,{method:"POST"});
+ try{const r=await fetch(`/pick?channel=${b.dataset.ch}&link_id=${b.dataset.id}&width=${b.dataset.w}`,{method:"POST"});
   b.textContent=r.ok?"restarting…":await r.text();}catch(x){b.textContent="no reply";}};
 document.getElementById("mvbtn").onclick=async e=>{const b=e.target,ch=document.getElementById("mvch").value;
  if(b.textContent==="Move"){b.textContent=`Move to ${ch}?`;return;}   // a second tap confirms
