@@ -160,7 +160,7 @@ struct Duo {
       if (const auto j = decode_jump(r.v.payload, r.v.payload_len)) jumps[to].push_back({t, *j});
       if (const auto m = decode_mode_cmd(r.v.payload, r.v.payload_len)) {
         modes[to].push_back(t);
-        if (to == 0) e[0]->set_mode(*m);
+        if (to == 0) e[0]->set_mode(m->mode);
       }
       return;
     }
@@ -514,7 +514,7 @@ int main() {
     // D46: auto, the fourth, everything but video at MCS1; its cap and video rate are its rung's.
     CHECK(NOW_MODE_AUTO == 3 && kModes[3].floor == 1 && kModes[3].video_floor == 1);
     // D46 (2026-12-15): AUTO 60, the fifth: control at MCS1, blind video at MCS1, its lowest rung's.
-    CHECK(kNumModes == 5 && NOW_MODE_AUTO60 == 4 && kModes[4].floor == 1 && kModes[4].video_floor == 1);
+    CHECK(kNumModes == 6 && NOW_MODE_AUTO60 == 4 && kModes[4].floor == 1 && kModes[4].video_floor == 1);
     CHECK(now_mode_auto(3) && now_mode_auto(4) && !now_mode_auto(2) && !now_mode_auto(NOW_MODE_UNKNOWN));
     for (const uint8_t am : {uint8_t(NOW_MODE_AUTO), uint8_t(NOW_MODE_AUTO60)})
       CHECK(kModes[am].video_floor == now_rungs[0].mcs);
@@ -748,6 +748,41 @@ int main() {
     CHECK(g.on_frame(rf.data(), rf.size(), 11).v.kind == Verdict::Kind::Receipt);
     CHECK(g.on_frame(rf.data(), rf.size(), 12).v.drop == Drop::StaleReceipt);
     CHECK(g.peer_rung(12) == 3 && g.peer_blind(12));
+  }
+  // The 10 MHz mode: everything at MCS0, the RC slot too, blind or up, and from a ground that expects it before it has
+  // heard the camera; its own cap.
+  {
+    LinkConfig a = cfg(0, 0xA1, NOW_MODE_10MHZ), b = cfg(1, 0xB1, NOW_MODE_10MHZ);
+    a.psk = b.psk = Psk{1, 2, 3};
+    a.ctl_nonce = 5, b.ctl_nonce = 6;
+    Link cam(a), gnd(b);
+    CHECK(gnd.peer_cap_kbps(1) == 0 && gnd.floor_mcs() == 0 && gnd.mode() == 0);
+    int up_video = 0, blind_video = 0, rc = 0, ctl = 0;
+    for (uint64_t t = 1; t < 3000; t++) {
+      if (t % 25 == 0) {
+        const auto ra = cam.receipt_frame(), rb = gnd.receipt_frame();
+        gnd.on_frame(ra.data(), ra.size(), t);
+        if (t > 1000) cam.on_frame(rb.data(), rb.size(), t);
+      }
+      if (t % 5 == 0) cam.push(Stream::Video, dg(t, 0, 200), t), gnd.push(Stream::Rc, dg(t, 0, 40), t), gnd.push(Stream::Control, dg(t, 0, 40), t);
+      Handover h;
+      while (cam.next(t, &h) == Link::Next::Frame) {
+        CHECK(h.mcs == 0);
+        (h.blind ? blind_video : up_video)++;
+        gnd.on_frame(h.mpdu.data(), h.mpdu.size(), t);
+      }
+      while (gnd.next(t, &h) == Link::Next::Frame) {
+        CHECK(h.mcs == 0);
+        (h.stream == Stream::Rc ? rc : ctl)++;
+        if (h.stream == Stream::Rc) CHECK(view_mpdu(h.mpdu.data(), h.mpdu.size())->addr1 == group_addr(0x5742));
+      }
+    }
+    CHECK(up_video > 300 && blind_video > 150 && rc > 500 && ctl > 300);
+    CHECK(cam.mode() == NOW_MODE_10MHZ && gnd.peer_mode() == NOW_MODE_10MHZ);
+    CHECK(cam.cap_kbps() == 1500 && cam.statement(3000).capacity_kbps == 1500 && cam.statement(3000).mode == NOW_MODE_10MHZ);
+    CHECK(gnd.peer_cap_kbps(3000) == 1500 && cam.floor_mcs() == 0 && gnd.floor_mcs() == 0 && cam.video_mcs() == 0);
+    gnd.expect_mode(0);  // back at 20 MHz: the old mode's rates before the camera is heard
+    CHECK(gnd.floor_mcs() == 2 && gnd.peer_cap_kbps(3000) == 0 && cam.set_mode(0) && cam.floor_mcs() == 2);
   }
   return check_done("link");
 }

@@ -52,6 +52,7 @@ struct Opts {
   uint8_t retry = RadioCfg{}.retry_limit;               // D33, for the attenuator sweep
   unsigned lifetime_us = RadioCfg{}.lifetime_us;        // D21; 0: stock queue and EDCA
   unsigned ack_timeout_us = RadioCfg{}.ack_timeout_us;  // D22
+  bool narrow = false;  // a 10 MHz channel, receipts at MCS0 (link.h NOW_MODE_10MHZ)
   bool ack = true;      // arm the ACK responder on our node address
   bool mute = false;    // no ACKs and no receipts: the peer's return path fails (D23)
   bool tx_report = false;
@@ -77,6 +78,7 @@ void usage() {
                "  --retry N          retry limit (default 7, D33)\n"
                "  --lifetime-us N    chip AC lifetime (default 68000, D21); 0 = stock queue and EDCA\n"
                "  --ack-timeout-us N ACK wait before a retry, 64..255 (default 64, D22)\n"
+               "  --width-10            a 10 MHz channel, receipts at MCS0; --mcs takes 0 too. On both ends\n"
                "  --no-ack           do not arm the ACK responder (forces the peer's retries)\n"
                "  --mute             no ACKs and no receipts: the peer's return path fails (D23)\n"
                "  --tx-report        per-frame CCX reports\n"
@@ -131,6 +133,7 @@ bool parse(int argc, char** argv, Opts* o) {
     else if (a == "--retry" && (v = val())) o->retry = uint8_t(std::atoi(v));
     else if (a == "--lifetime-us" && (v = val())) o->lifetime_us = unsigned(std::strtoul(v, nullptr, 10));
     else if (a == "--ack-timeout-us" && (v = val())) o->ack_timeout_us = unsigned(std::strtoul(v, nullptr, 10));
+    else if (a == "--width-10") o->narrow = true;
     else if (a == "--no-ack") o->ack = false;
     else if (a == "--mute") o->mute = true, o->ack = false;
     else if (a == "--tx-report") o->tx_report = true;
@@ -258,6 +261,7 @@ int main(int argc, char** argv) {
   cfg.lifetime_us = o.lifetime_us;
   cfg.sends_video = o.sat || o.pps > 0;
   cfg.ack_timeout_us = o.ack_timeout_us;
+  cfg.narrow = o.narrow;
   cfg.log_level = o.verbose ? Logger::Level::Info : Logger::Level::Warn;
 
   std::string err;
@@ -286,11 +290,11 @@ int main(int argc, char** argv) {
   }
   std::string list;
   for (uint8_t m : o.mcs_list) list += (list.empty() ? "" : ",") + std::to_string(m);
-  std::printf("{\"ev\":\"up\",\"chip\":\"%s\",\"adapter\":\"%s\",\"role\":%u,\"link_id\":\"%04x\",\"channel\":%u,"
+  std::printf("{\"ev\":\"up\",\"chip\":\"%s\",\"adapter\":\"%s\",\"role\":%u,\"link_id\":\"%04x\",\"channel\":%u,\"width\":%d,"
               "\"mcs\":%u,\"node\":\"%02x:%02x:%02x:%02x:%02x:%02x\",\"ack\":%s,\"txpwr_qdb\":%d,\"pps\":%s,"
               "\"len\":%zu,\"retry\":%u,\"lifetime_us\":%u,\"ack_timeout_us\":%u,\"tx_report\":%s,\"stbc\":%s,"
               "\"ldpc\":\"%s\",\"ldpc_tx\":%s,\"ldpc_rx\":%s,\"mcs_list\":[%s],\"len_hi\":%zu}\n",
-              ad->chip_name(), format_adapter_spec(spec).c_str(), o.role, o.link_id, o.channel, o.mcs, own[0], own[1],
+              ad->chip_name(), format_adapter_spec(spec).c_str(), o.role, o.link_id, o.channel, o.narrow ? 10 : 20, o.mcs, own[0], own[1],
               own[2], own[3], own[4], own[5], o.ack ? "true" : "false", o.txpwr_qdb.value_or(0),
               o.sat ? "\"sat\"" : std::to_string(o.pps).c_str(), o.len, o.retry, o.lifetime_us,
               o.ack_timeout_us, o.tx_report ? "true" : "false", ad->stbc() ? "true" : "false",
@@ -309,6 +313,7 @@ int main(int argc, char** argv) {
   lc.link_id = o.link_id;
   lc.role = o.role;
   lc.epoch = draw_epoch();
+  lc.mode = o.narrow ? NOW_MODE_10MHZ : 0;
   State st(lc);
   std::atomic<int> exit_code{0};
 

@@ -334,12 +334,14 @@ int main() {
   }
   // D39: the MODE payload, and the sender's mode in the link header's byte 3.
   {
-    uint8_t b[kJumpLen];
-    encode_mode_cmd(1, b);
-    CHECK(b[0] == kCmdMode && b[1] == 1 && decode_mode_cmd(b, kModeCmdLen) == uint8_t(1));
-    CHECK(!decode_mode_cmd(b, 1) && !decode_mode_cmd(b, 3) && !decode_jump(b, kModeCmdLen));
+    uint8_t b[kModeCmdLen + 1] = {};
+    encode_mode_cmd(ModeCmd{5, 0x01F4}, b);
+    CHECK(b[0] == kCmdMode && b[1] == 5 && b[2] == 0xF4 && b[3] == 0x01);
+    const auto m = decode_mode_cmd(b, kModeCmdLen);
+    CHECK(m && m->mode == 5 && m->ms_left == 500);
+    CHECK(!decode_mode_cmd(b, 2) && !decode_mode_cmd(b, 5) && !decode_jump(b, kModeCmdLen));
     encode_jump(JumpCmd{36, 1}, b);
-    CHECK(!decode_mode_cmd(b, kModeCmdLen) && !decode_mode_cmd(b, sizeof b));
+    CHECK(!decode_mode_cmd(b, kModeCmdLen));
     LinkHeader h;
     h.epoch = 7;
     h.mode = 1;

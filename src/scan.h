@@ -4,6 +4,8 @@
 // caller (now_link's main thread) does the tuning and hands every received
 // frame here first. Pure; not thread-safe.
 //
+// - It goes through kChannels at 20 MHz and then, on an adapter that has it,
+//   through all of them again at 10: a camera is heard only at its own width.
 // - A dwell listens kDwellUs on one of kChannels. Frames stamped within
 //   kSettleUs after any tune (the way home included) may be from the channel
 //   before and are dropped.
@@ -15,7 +17,7 @@
 //   2026-11-22, two ground chips). heard() keeps every channel's own figures.
 // - occ(): each dwelt channel's occupancy, which the caller measures (frames
 //   from no link and their strongest RSSI, the busy airtime) and hands in at
-//   the dwell's end, before next().
+//   the dwell's end, before next(). From the 20 MHz pass only.
 #pragma once
 #include <algorithm>
 #include <cstdint>
@@ -34,6 +36,7 @@ class Scan {
 
   struct Heard {
     uint8_t ch = 0;
+    bool narrow = false;  // heard at 10 MHz
     ScanHit h;  // the latest receipt's
     int64_t rssi_sum = 0;
     uint32_t n = 0;
@@ -45,6 +48,7 @@ class Scan {
   };
   struct Tune {
     uint8_t ch;
+    bool narrow;
     bool full;  // the way home: the whole channel set
   };
   struct Occ {
@@ -58,12 +62,17 @@ class Scan {
 
   bool running() const { return running_; }
   // While running: the channel being listened to, and its index.
-  uint8_t channel() const { return kChannels[i_]; }
+  uint8_t channel() const { return kChannels[i_ % kNumChannels]; }
+  bool narrow() const { return i_ >= kNumChannels; }  // the second pass
   size_t index() const { return i_; }
+  size_t dwells() const { return n_; }  // in both passes
 
-  // Starts a scan at `now`, to end on `home`: the first tune.
-  Tune start(uint64_t now, uint8_t home) {
+  // Starts a scan at `now`, to end on `home` (at 10 MHz with home_narrow):
+  // the first tune. `both`: with the 10 MHz pass.
+  Tune start(uint64_t now, uint8_t home, bool home_narrow = false, bool both = false) {
     home_ = home;
+    home_narrow_ = home_narrow;
+    n_ = both ? 2 * kNumChannels : kNumChannels;
     heard_.clear();
     refused_.clear();
     occ_.clear();
@@ -72,14 +81,14 @@ class Scan {
     retune_max_us_ = 0;
     t0_ = now;
     running_ = true;
-    return {kChannels[0], false};
+    return {kChannels[0], false, false};
   }
   // The last tune returned at `now`, after `took_us`; ok false: refused.
   void tuned(bool ok, uint64_t now, uint64_t took_us) {
     settle_until_ = now + kSettleUs;
     if (!running_) return;
     retune_max_us_ = std::max(retune_max_us_, took_us);
-    if (!ok) refused_.push_back(channel());
+    if (!ok && std::find(refused_.begin(), refused_.end(), channel()) == refused_.end()) refused_.push_back(channel());
     dwelt_ = ok;
     dwell_end_ = ok ? now + kDwellUs : now;
   }
@@ -88,16 +97,16 @@ class Scan {
   bool dwell_over(uint64_t now) const { return running_ && dwelt_ && now >= dwell_end_; }
   void occupancy(uint32_t frames, int rssi_max, std::optional<uint8_t> busy, uint32_t busy_us) {
     if (!running_ || !dwelt_) return;
-    occ_.push_back({channel(), frames, rssi_max, busy, busy_us});
+    if (!narrow()) occ_.push_back({channel(), frames, rssi_max, busy, busy_us});
     dwelt_ = false;  // once per dwell
   }
   // The next tune once the dwell is over; after the last channel, home, and
   // the scan has ended.
   std::optional<Tune> next(uint64_t now) {
     if (!running_ || now < dwell_end_) return std::nullopt;
-    if (i_ + 1 < kNumChannels) return Tune{kChannels[++i_], false};
+    if (i_ + 1 < n_) return i_++, Tune{channel(), narrow(), false};
     running_ = false;
-    return Tune{home_, true};
+    return Tune{home_, home_narrow_, true};
   }
   // How long the caller may wait for a frame before next() is due.
   uint64_t wait_us(uint64_t now, uint64_t cap) const {
@@ -111,8 +120,8 @@ class Scan {
     if (!running_) return false;
     if (const auto h = scan_hit(mpdu, len)) {
       auto e = std::find_if(heard_.begin(), heard_.end(),
-                            [&](const Heard& x) { return x.ch == channel() && x.h.link_id == h->link_id; });
-      if (e == heard_.end()) e = heard_.insert(heard_.end(), Heard{channel(), *h, 0, 0});
+                            [&](const Heard& x) { return x.ch == channel() && x.narrow == narrow() && x.h.link_id == h->link_id; });
+      if (e == heard_.end()) e = heard_.insert(heard_.end(), Heard{channel(), narrow(), *h, 0, 0});
       e->h = *h;
       e->rssi_sum += rssi;
       e->n++;
@@ -144,8 +153,9 @@ class Scan {
 
  private:
   uint8_t home_ = 0;
+  bool home_narrow_ = false;
   bool running_ = false, dwelt_ = false;
-  size_t i_ = 0;
+  size_t i_ = 0, n_ = kNumChannels;
   uint32_t seq_ = 0;
   uint64_t dwell_end_ = 0, settle_until_ = 0, t0_ = 0, retune_max_us_ = 0;
   std::vector<Heard> heard_;

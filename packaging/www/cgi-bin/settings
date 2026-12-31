@@ -14,7 +14,7 @@
 #        &flight=1         keeps the one on trial, then saves it; never restarts the link (wbn_set, D51)
 #   POST action=txmax&qdb=<-127..0>|none  the camera's TX power limit (TXPWR_MAX_QDB,
 #        D52): no power over it; from this page only
-#   POST action=linkmode&kbps=8000|12000|4000|auto|auto60  the link's mode (state/cap, D39, D44, D46)
+#   POST action=linkmode&kbps=8000|12000|4000|1500|auto|auto60  the link's mode (state/cap, D39, D44, D46)
 #   POST action=fec&fec=auto|keep|on|off  wbn_venc's FEC (wbn_venc.conf FEC=, D40);
 #        with keep the page sets venc's own outgoing.fec itself; on and off are
 #        keep and that, live only: venc's next restart has its own again (wbn_set)
@@ -69,7 +69,7 @@ svc() { case $1 in rc) echo S97wbn-rc ;; osd) echo S98wbn-osd ;; venc) echo S97w
 # A TX power offset now_link.conf may hold: an integer from -127 to 0 (qdB).
 qdb_ok() { case $1 in 0 | -[1-9] | -[1-9][0-9] | -1[01][0-9] | -12[0-7]) ;; *) return 1 ;; esac; }
 # A link mode's cap (include/now/link.h kModes, D39, D44).
-kbps_ok() { case $1 in 8000 | 12000 | 4000 | auto | auto60) ;; *) return 1 ;; esac; }
+kbps_ok() { case $1 in 8000 | 12000 | 4000 | 1500 | auto | auto60) ;; *) return 1 ;; esac; }
 num() { sed -n "s/.*\"$1\":\(-\{0,1\}[0-9]\{1,\}\).*/\1/p" | grep . || echo null; }  # a number in one line of JSON
 # A request to a program on this camera, its reply or a failure. Under ROOT it
 # reaches nothing unless the test brings its own WGET.
@@ -272,12 +272,21 @@ txmax)
 	;;
 linkmode)
 	k=$(field kbps)
-	kbps_ok "$k" || reply false "kbps: 8000, 12000, 4000, auto or auto60"
+	kbps_ok "$k" || reply false "kbps: 8000, 12000, 4000, 1500, auto or auto60"
+	# A running link takes it, or says why not (1500 is on a 10 MHz channel: with a ground linked only the ground may start that change), and keeps it itself.
+	lv=$(local_get http://127.0.0.1:8093/live)
+	if [ -n "$lv" ]; then
+		live "/mode?kbps=$k" > /dev/null && reply_live "link mode $k: applied live and saved"
+		case $lv in *'"width":10'*) w=10 ;; *) w=20 ;; esac
+		case $k in 1500) want=10 ;; *) want=20 ;; esac
+		case $lv in *'"jp":"idle"'*) ;; *) reply false "not now: both ends are changing the channel or its width" ;; esac
+		case $lv in *'"widths":[20]'*) [ $want = 20 ] || reply false "this camera's adapter has no 10 MHz channel" ;; esac
+		[ $w = $want ] || reply false "a ground is linked, or was a moment ago: change to or from 1.5 Mbit/s there, so that both ends change"
+		reply false "the link did not take the mode"
+	fi
 	if ! (mkdir -p "$ETC/state" && echo "$k" > "$ETC/state/cap.new" && mv "$ETC/state/cap.new" "$ETC/state/cap" && sync); then
 		reply false "could not write the mode"
 	fi
-	# The ground follows the camera's headers, wbn_venc its statement.
-	live "/mode?kbps=$k" > /dev/null && reply_live "link mode $k: applied live and saved"
 	restart_link
 	reply true "link mode saved; the link restarts in 2 s"
 	;;
