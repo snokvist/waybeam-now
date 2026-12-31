@@ -1856,8 +1856,11 @@ overflow, which `now_link` never printed.
 - **One run per arm.** In the final arm, the 1-2 packet gaps later in the
   run match that ground's own `rx_lost` (ch 100 loss, and it was not the
   camera's acking peer).
-- **`now_bench`** probably has the same backlog: a 1.2 s sample in its
-  latency statistics at start. Not changed.
+- **`now_bench`** has the same backlog: a sample of about 1 s in its latency
+  statistics at a start beside a running sender, and the deaf time counted as
+  lost (seen 2026-12-31, `r145-c36-bu-m4`). Not changed.
+- **2026-12-31: the timing no longer held,** and the backlog came through again:
+  see "LDPC resends, a busy channel, and stale frames at a start".
 - **The fix rests on timing:** the backlog arrived at +1.5 ms, the loop
   started at +36 ms on x86. A slower ground widens that margin, since only
   the loop start moves.
@@ -3803,10 +3806,97 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Raw logs:** `bench/logs/2026-12-31-ldpc-senders/` (`eug-*` as the ground, `euc-*` as the camera).
 - **Counterpart:**
   - Near field only, made-up data, one card: no range and no gain.
-  - As the camera it had more sent again in LDPC on this quiet channel, 76 (in 14 of 18 seconds) against 25 (in 6 of 18), and lost receipts do not explain it: none were lost after the first second. One run each; the cause is open.
-  - As the camera it missed 25 and 24 receipts in its first second, in LDPC and in BCC, and none after that; and its reading of the ground's level crept from −7 and −9 to about −57 dBm over the 18 s. Not looked into.
+  - As the camera it had more sent again in LDPC on this quiet channel, 76 (in 14 of 18 seconds) against 25 (in 6 of 18), and lost receipts do not explain it: none were lost after the first second. One run each. Six more runs did not repeat the total, but its direction outside BCC's bursts (next entry).
+  - As the camera it missed 25 and 24 receipts in its first second, in LDPC and in BCC, and none after that. The level in its first line is wrong too (−7 and −9 dBm). Cause and fix: next entry. (Corrected: this said that the level crept for 18 s. `rx.rssi` is the mean since the start; second by second it stood at −61 to −65 from the second line on.)
   - The second BCC run fell back from rung 5 to 4 after 18 s.
 - **Verdict:** the RTL8812EU hears LDPC, near field. With it every supported ground has been tried as a receiver of LDPC, and every camera adapter as a sender. Not all equally: the RTL8812AU as a ground only muted, in length runs (short lengths, and the full sweep at MCS4), and the MT7922 and the RTL8822CE by the fpvNOW session, muted and at MCS1 only.
+
+### 2026-12-31 LDPC resends, a busy channel, and stale frames at a start (issue #145, points 1, 2 and 5)
+
+- **Setup:** the RTL8812EU at 7-1 and the RTL8812BU at 2-1, both on the bench PC, −127 qdB, near field, channel 100 where not said otherwise; code of main `f24a85b`. The RTL8812EU had been started with devourer `1733d80` before, and keeps that crystal setting until it is replugged.
+- **Point 1, resends with the RTL8812EU as the camera.** `now_link` at both ends, auto, 500 made-up datagrams of 1000 bytes a second, 22 s a run, in this order:
+
+  | Run | Lost | Sent again (in seconds) | At rung 5 after |
+  |---|---|---|---|
+  | LDPC | 0 of 11 000 | 43 (16) | 12 s |
+  | BCC | 2 of 11 002 | 27 (6) | 17 s |
+  | BCC | 7 of 11 004 | 62 (9) | 18 s |
+  | LDPC | 0 of 11 006 | 35 (15) | 12 s |
+  | LDPC | 0 of 11 001 | 29 (10) | 12 s |
+  | BCC | 0 of 11 002 | 31 (12) | 12 s |
+  | LDPC together | 0 of 33 007 | 107 | |
+  | BCC together | 9 of 33 008 | 120 | |
+
+  The 76 against 25 of the entry above is not repeated in the totals. But three seconds in two BCC runs hold 55 of its 120 (16; 10 and 29), and by rung LDPC is above BCC outside those:
+
+  | Rung | LDPC, sent again | BCC, sent again |
+  |---|---|---|
+  | 1 to 3 | 10 of 13 507 | 57 of 19 008, 55 of them in the bursts |
+  | 4 | 20 of 4500 (8, 7, 5 by run) | 7 of 4500 (1, 4, 2) |
+  | 5 | 77 of 15 000 | 56 of 9500 |
+
+- **The two codings in the same seconds** (`now_bench --ldpc alt`, every other frame, blind, aired once, 1000 to 1100 bytes, 14 to 16 s), what arrived of the frames aired. A quiet second is one with 97 % or more arrived, a line drawn afterwards:
+
+  | Channel | Sender → ground | MCS | BCC | LDPC | Lost in quiet seconds, BCC / LDPC | Lost in the others |
+  |---|---|---|---|---|---|---|
+  | 100 | 8812EU → 8812BU | 4 | 100.0 % | 99.9 % | 3 / 9 of 7607 each | none |
+  | 100 | 8812EU → 8812BU | 5 | 99.7 % | 99.5 % | 26 / 40 of 8304 | none |
+  | 36, busy | 8812EU → 8812BU | 4 | 90.4 % | 92.0 % | 14 / 60 of 3850 | 820 / 640 of 4856 |
+  | 36, busy | 8812BU → 8812EU | 4 | 91.2 % | 90.9 % | 38 / 50 of 4410 | 730 / 745 of 4361 |
+
+  The last row leaves its first second out: `now_bench` counts the start of point 5 as lost there.
+  **Point 2:** in the busy seconds, down to 70 to 82 %, LDPC did no worse. In the quiet ones it lost about twice as many single airings, 0.66 against 0.34 % together, a good half of the difference from one run. The length runs with the RTL8812EU as the ground (`eug-*`, above) show no such difference. The channel can explain the MT7921's runs on channel 36 (above), but that card was not in these, and its 989 against 468 stays unexplained.
+- **Point 5, the RTL8812EU's first second: old frames, let through.** The chip keeps the first frames it hears during `InitWrite`, most at a level that means nothing (−97 to −108 dBm, once +127), is deaf for the rest of it, and hands them up in one batch with the first USB reads. `now_link`'s one-time drain of 2026-11-22 relied on those coming first. A debug build shows the batch 1.5 ms after the drain, which had found nothing (`rx.stale` 0).
+  - **As a ground this reaches the player:** 3 to 8 video datagrams 1.42 to 1.44 s old, then a jump of 707 to 713. The harm of 2026-11-22, back.
+  - **As a camera:** 24 receipts "lost" and a wrong level in the first line, and the link up on old receipts. In one of the two starts 5 more receipts a second went missing after that: not explained.
+  - **Why it came back,** by reading, not timed: since the devourer of 2026-11-24 the RTL8812EU's RX loop reads a register before its first USB read where the end has an ACK address, and waits there for a lock that the driver's coex tick and `SetAckResponder` take too. So the order is open, and the first read can come later than any fixed wait. A muted ground has no ACK address: there nothing held the drain back, so it probably never worked.
+- **Fix:** what an adapter hands up within 30 ms of its first frame is dropped, whenever that frame comes, up to a second after the start; for the link's adapter and for an ear. `ground_run_test` has old frames right at the start, 2 ms and 60 ms after it, and from an ear: main's code lets 8 of 8 out at 2 and at 60 ms, the final form none. A first frame after more than a second is live and stays.
+- **On air, a first form of the fix** (a fixed wait of 30 ms, then the drain; the review found it too weak). One camera running, the ground started again and again, what its player got, by send time and number in each datagram:
+
+  | Ground | Build | Starts with old video / starts | `rx.stale` |
+  |---|---|---|---|
+  | RTL8812EU | before | 3 / 3 | 0 |
+  | RTL8812EU | before, devourer `1733d80` | 2 / 3 | 0 |
+  | RTL8812EU | first form | 0 / 4 | 17 to 30 |
+  | RTL8812BU | before | 1 / 1 (two datagrams, 265 and 61 ms) | 1 |
+  | RTL8812BU | first form | 0 / 1 | 23 |
+
+  The RTL8812EU as the camera, two starts each: 24 and 30 receipts lost in the first line before, 0 and 0 with it, and the level right at once (−56 dBm).
+- **The final form on air: the fpvNOW session's runs of the same evening** (the RTL8812CU and 8812BU read from its list of starts; the Deck as it told). Grounds beside camera 5743's own video, muted, channel 60, about 800 packets a second; old is more than 100 ms behind the stream's RTP clock, or a jump of more than 50 packets.
+
+  | Ground | Before | First form | Final form (`98e11d3`) | Dropped at the start |
+  |---|---|---|---|---|
+  | RTL8812CU | 8 / 8 starts with old video (4 with each devourer): 9 to 14 datagrams, 1.3 s old, then a jump of some 800 | 0 / 4 | 0 / 8 | 26 to 45 |
+  | RTL8812BU | 1 / 6: 6 datagrams, 0.27 s old | 0 / 6 | 0 / 16 | 23 to 44 |
+  | RTL8822CE (Steam Deck) | 0 / 3 | not run | 0 / 3 | 18 to 33 |
+
+  The Deck did not show the fault, so there it is only no harm.
+- **The final form, by the 10 MHz mode's session,** in turns with main's build `49e814f` (devourer `1733d80` in both); raw logs `bench/logs/2026-12-31-stale-start/` in its checkout. Starts with old video:
+
+  | Setup | Main's build | Final form | Recounted here |
+  |---|---|---|---|
+  | RTL8812CU, linked and sending, channel 132, a made-up camera | 5 / 5: 4 to 10 datagrams, 1.36 s old | 0 / 5 | yes |
+  | RTL8812BU, the same | 5 / 6: one datagram, 0.27 s old | 0 / 6 | yes |
+  | RTL8812CU muted, on one core with three busy loops | 3 / 4: 1.5 s old | 0 / 4, at the start; about 2 s in, two runs with the fix and one with main's had 12 to 34 datagrams 100 to 148 ms late, from the starved host | in the review |
+  | An ear from the start, both ways round, muted | 1 / 4 | 0 / 4 | in the review |
+  | An ear added by `/ear`, both ways round, muted | 10 / 12, all from the ground's own start; in one of main's runs the ear did not open | 0 / 12 | in the review |
+  | MT7922 (PCIe), muted | 0 / 5 | 0 / 5, 24 to 31 frames dropped | in the review |
+
+  A camera started beside a running ground, two starts each, receipts lost after two seconds: RTL8812CU 83 and 83 before, 40 and 40 after (first line: 63 and 43, 0 and 0, but with the fix it had heard only 3 by then); RTL8812BU 3 and 2 before, 1 and 6 after. One RTL8812BU start with the fix went on to 10 lost after six seconds, the other three stayed at 1 to 3.
+- **The final form with the RTL8812EU,** linked and sending, channel 100, devourer `1733d80` in both builds, in turns (`joinf-*`, `cf-*`): as the ground old video in 0 of 4 starts, 23 to 32 frames dropped, against 2 of 2 with main's build (8 and 1 datagrams, 1.44 s old, then a jump of 709 and 716). As the camera, two starts each: 0 and 0 receipts lost against 23 and 54, 23 and 38 frames sent blind against 3 and 4, the level right at once.
+- **Automatic TX power** (D52) is not misled, by its code: a ground's start follows a silence, after which it holds the limit for 10 s. Not run.
+- **Raw logs:** `bench/logs/2026-12-31-ldpc-senders/` (`r145-*`, `st-*` the debug build, `join*`, `cs-*`, `cf-*`).
+- **Counterpart:**
+  - The final form has not run on a camera board. Without a radio, old receipts at a camera and an ear added by `/ear` are not tested.
+  - In the camera starts more frames went out blind with it: 330 and 389 against 215 and 256 (RTL8812CU), 264 and 242 against 216 and 225 (RTL8812BU), 23 and 38 against 3 and 4 (RTL8812EU). The RTL8812EU's at 500 datagrams a second. In the other two the sender had fallen behind while the camera came up and caught up in the first second (about 3040 and 1040 datagrams), so with either build many went out before the link was up. The link comes up later.
+  - The 40 that remain with the RTL8812CU come with both builds, while its sender catches up: probably the busy air, not checked. Gaps of 1 to 8 datagrams just before an ear is on came with both too, 3 joins with the fix and 1 without.
+  - `rx.stale` now counts up to 30 ms of live frames too, so a number there no longer means old frames.
+  - A batch in two parts more than 30 ms apart, or a first read more than a second late, would still come through: not seen (the batch came within 0.2 ms).
+  - 0 of 4 starts still allows a rate of about one in two (95 %); the final form has 0 of 9 on the two cards with the old frames at every start or nearly (RTL8812EU, 8812CU), linked, and 0 of 12 more with the RTL8812CU muted.
+  - The cost: up to 30 ms of live frames once per start, also of a camera switched on within the ground's first second. On a camera the first two receipts go, so the link comes up about 50 ms later, by reading. With the first form it sent 17 and 18 blind frames against 2 and 9; the final form: above.
+  - Point 2: one pair of cards, one run each way, MCS4, a strong signal. Not a weak one.
+  - The start comparison and the channel 100 runs share one PC and one evening.
+- **Verdict:** no video was lost in LDPC, and in busy seconds it did no worse than BCC. In quiet seconds it lost more single airings, and outside BCC's bursts it had more sent again: small, made good by the resends, cause open. #145 point 1 stays open for that. Point 5 was a fault of `now_link`, not of LDPC.
 
 ### 2026-12-31 devourer `1733d80` against `d1c7080`: grounds of the CV610
 
