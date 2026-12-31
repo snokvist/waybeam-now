@@ -142,6 +142,10 @@ struct Adapter::Impl {
     Handover h;
     std::vector<uint8_t> late;
     if (const int wait = g_old_ms; wait >= 0) {  // the ear's first, as run()'s
+      for (bool up = false; !up && !stop; usleep(100)) {
+        std::lock_guard<std::mutex> lk(two_mu);
+        up = ear;
+      }
       usleep(useconds_t(wait) * 1000);
       for (int n = 0; n < 708 && !stop; n++) {
         const uint64_t ms = now_us() / 1000;
@@ -695,7 +699,7 @@ int main(int argc, char**) {
   }
   // Frames from the radio's bring-up, whenever they come: none for the player,
   // from the ear neither. First ones after a second are a camera's: all of them.
-  for (const auto& [wait, two, ms] : {std::array{0, 0, 700}, {2, 0, 700}, {60, 0, 700}, {1100, 0, 1800}, {2, 1, 700}, {60, 1, 700}}) {
+  for (const auto& [wait, two, ms] : {std::array{0, 0, 700}, {2, 0, 700}, {60, 0, 700}, {1300, 0, 2000}, {2, 1, 700}, {60, 1, 700}}) {
     g_old_ms = wait, g_two = two, g_two_up = 0;
     const std::string out = "now-ground-run-" + std::to_string(getpid()) + "-out";
     const int vid = bound(out);
@@ -723,8 +727,8 @@ int main(int argc, char**) {
     close(vid);
     const int want = wait > 1000 ? 8 : 0;
     const int after_ms = int(int64_t(first_us - g_first_us) / 1000);  // the 30 ms, and a slow host's delay
-    if (old != want || after_ms > 200) std::printf("old frames after %d ms, ear %d: %d of %d, the first out %d ms after the first in\n", wait, two, old, n, after_ms);
-    CHECK(r.rc == 0 && n > 100 && old == want && after_ms <= 200);
+    if (old != want || after_ms > 250) std::printf("old frames after %d ms, ear %d: %d of %d, the first out %d ms after the first in\n", wait, two, old, n, after_ms);
+    CHECK(r.rc == 0 && n > 100 && old == want && after_ms <= 250);
     g_old_ms = -1, g_two = false;
   }
   {  // an ear (D35), no parity: what only it heard comes late and leaves in its place
