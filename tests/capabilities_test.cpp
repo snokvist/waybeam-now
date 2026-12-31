@@ -21,6 +21,7 @@ int main() {
     CHECK(c && range_km_max(*c) == 20 && c->fast_ack && !c->ground_only);
   }
   CHECK(mt->ground_only && !au->ground_only);                              // D10
+  for (const auto& a : kAdapters) CHECK(a.camera_only == (a.pid == 0xf72b) && !(a.camera_only && a.ground_only));  // D10: hears no LDPC
 
   const std::string j = capabilities_json();
   auto has = [&](const char* s) { return j.find(s) != std::string::npos; };
@@ -28,8 +29,8 @@ int main() {
   CHECK(has("\"modes\":[8000,12000,4000,\"auto\",\"auto60\"],"));
   CHECK(has("\"rungs_kbps\":[4000,6000,8000,12000,18000],\"range_km_max\":20,"));
   CHECK(has("{\"vidpid\":\"2357:0138\",\"model\":\"RTL8812BU\",\"chip\":\"RTL8822B\",\"name\":\"TP-Link Archer T3U Plus\","
-            "\"aifs_max_us\":220,\"range_km_max\":20,\"fast_ack\":false,\"ground_only\":false},"));
-  CHECK(j.ends_with("\"aifs_max_us\":151,\"range_km_max\":15,\"fast_ack\":true,\"ground_only\":true}]}"));
+            "\"aifs_max_us\":220,\"range_km_max\":20,\"fast_ack\":false,\"ground_only\":false,\"camera_only\":false},"));
+  CHECK(j.ends_with("\"aifs_max_us\":151,\"range_km_max\":15,\"fast_ack\":true,\"ground_only\":true,\"camera_only\":false}]}"));
   CHECK(has("\"per_s\"") && has("\"view_only_why\"") && has("\"mute\"") && has("0bda:b812"));
   return check_done("capabilities");
 }

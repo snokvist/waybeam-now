@@ -26,6 +26,7 @@ struct KnownAdapter {
   int aifs_max_us;   // the longest --aifs for a ground on it (D47); 0: refused there
   bool fast_ack;     // takes --fast-ack (D48)
   bool ground_only;  // no chip lifetime, so never the camera (D10)
+  bool camera_only = false;  // receives no LDPC, so never a ground (D10, D53)
 };
 inline constexpr int kAifsMaxUs = 220;  // over about 240 a ground meets a stock camera's own 250 (D47)
 inline constexpr KnownAdapter kAdapters[] = {
@@ -35,7 +36,7 @@ inline constexpr KnownAdapter kAdapters[] = {
     {0x2357, 0x0138, "RTL8812BU", "RTL8822B", "TP-Link Archer T3U Plus", kAifsMaxUs, false, false},
     {0x0bda, 0xc812, "RTL8812CU", "RTL8822C", "", kAifsMaxUs, true, false},
     {0x0bda, 0xa81a, "RTL8812EU", "RTL8822E", "", kAifsMaxUs, true, false},
-    {0x0bda, 0xf72b, "RTL8733BU", "RTL8733B", "", kAifsMaxUs, true, false},
+    {0x0bda, 0xf72b, "RTL8733BU", "RTL8733B", "", kAifsMaxUs, true, false, true},
     {0x0e8d, 0x7612, "MT7612U", "MT7612U", "", 151, true, true},  // whole slots, 15 at most
 };
 
@@ -82,9 +83,11 @@ inline std::string capabilities_json() {
     char b[320];
     std::snprintf(b, sizeof b,
                   "%s{\"vidpid\":\"%04x:%04x\",\"model\":\"%s\",\"chip\":\"%s\",\"name\":\"%s\",\"aifs_max_us\":%d,"
-                  "\"range_km_max\":%d,\"fast_ack\":%s,\"ground_only\":%s}",
+                  "\"range_km_max\":%d,\"fast_ack\":%s,\"ground_only\":%s,"
+                  "\"camera_only\":%s}",
                   first ? "" : ",", a.vid, a.pid, a.model, a.chip, a.name, a.aifs_max_us, range_km_max(a),
-                  a.fast_ack ? "true" : "false", a.ground_only ? "true" : "false");
+                  a.fast_ack ? "true" : "false", a.ground_only ? "true" : "false",
+                  a.camera_only ? "true" : "false");
     s += b;
     first = false;
   }

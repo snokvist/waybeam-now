@@ -3637,3 +3637,95 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Counterpart:** one start, near field, the Deck hears the camera at −64 dBm. The same driver in a build of this repo lost 2 of 63 347 in four starts (the `d1c7080` entry above), so the loss is about nothing, not proven zero. This morning's bad start with `ca2de13` lost 0.38 % and is not in the table. The bad start (6 of 127 with older drivers) is not tested by one start. December's loss in another room was not repeated. The camera changed too since this morning, but a `ca2de13` camera also lost nothing to the Deck in the good starts with devourer `001e0f7` (above; 7 of 12 529 in a bad one).
 - **Not in a released fpvNOW yet:** the published 0.4.0 and the 0.3.3 installed on the Deck both build on `ca2de13`, with the old driver. The build tested is from fpvNOW's PR #99, open today.
 - **Verdict:** the steady loss of #120 is gone in this build, near field.
+
+### 2026-12-31 LDPC on the camera's video: the CV610's RTL8733BU sending, near field
+
+- **Why:** mabur, another FPV link, sends LDPC; this link sends BCC. The 8733BU was taken to have no LDPC at all, but devourer says it can send it. Only video would use it, camera to ground. The gain, about 3 dB on other Realtek chips by devourer's notes, is not known on this one.
+- **Setup:** CV610 .142 sending, channel 36, −127 qdB at both ends, heard at −48 to −52 dBm; grounds RTL8812CU 5-1 (USB 2), RTL8812BU 2-1 and, for the lengths, RTL8812AU 8-1. `now_bench --ldpc alt` codes every other frame LDPC, so both codings meet the same channel; receipts stay BCC. Shares are first airings (no Retry bit), from `tools/ldpc_ab.py`.
+- **It works, and near by there is nothing to gain:** to the 8812CU at MCS1, 4 and 7 nothing was lost, and 1, 9 and 4 frames of 1631 to 2165 were sent again (BCC and LDPC: 1 and 0, 4 and 5, 1 and 3). To the 8812BU, at the same rates, 98.9 % or more of the first airings arrived, the difference inside the noise. The ground's chip marks every LDPC frame as LDPC and no BCC frame.
+- **An RTL8733BU hears none of it:** RTL8812CU to the camera, LDPC 0 of about 800 at MCS2 and 0 of about 800 at MCS4, at −42 and −43 dBm; BCC between them 99.5 and 97.9 %. So a ground on that chip would get no video.
+- **Short frames of certain lengths do not arrive in LDPC.** `now_bench --len 14-330`, every length in turn, each sent once, to the 8812CU:
+
+  | Rate | Payload lengths lost in LDPC | Tries of each | The same in BCC |
+  |---|---|---|---|
+  | MCS0, MCS1, MCS3 | 81, 94, 108 | 36, 60, 45 | all arrive |
+  | MCS2 | 135, 148, 162, 175, 189; 16 (2 arrived) | about 42 | all arrive |
+  | MCS4 | 135, 148, 162, 189; 16 (1 arrived) | about 46 | all arrive |
+  | MCS5 | 121, 135, 162 | about 75 | all arrive |
+
+  Longer ones, up to each rate's largest video datagram (960 bytes at MCS1 to 3790 at MCS5; mostly 8 to 39 tries): none. MCS0 was not swept over 330. All but the 16 lie where 802.11n codes a frame as two short blocks; its formulas alone do not say why these. Every other length under 331 arrived 90 % or better.
+  The RTL8812AU, a chip two generations older, loses the same ones at MCS1, 2 and 5, and at MCS5 also 14 and 53. So the sender is the likely cause, mostly; no other sender was tried.
+- **`now_link --ldpc`** (then a trial, camera only, off by default): video from 300 bytes of MPDU up goes LDPC, blind too; shorter video and all else stays BCC. With venc's video, 17 s a run, auto rungs, USB packing on, FEC on:
+
+  | Run | Video sent | Lost, LDPC | Lost, BCC |
+  |---|---|---|---|
+  | 1, all video LDPC, BCC first | 14 037 / 14 054 | 9 | 1 |
+  | 2, all video LDPC, LDPC first | 14 045 / 14 144 | 18 | 0 |
+  | 3, short video in BCC | 14 048 / 14 086 | 2 | 2 |
+
+  Lost counts only frames sent to the peer's address; 533 to 717 a run (4 to 5 %) went blind at the start and are in neither column. Run 3 had LDPC first. In runs 1 and 2 the lost frames had used all 8 airings while fewer frames than in BCC were resent, and run 1's LDPC half ended at rung 3, not 5.
+- **What does not help here:** pinning the 8812BU's receiver gain (`rx.igi`) is no weak signal. All arrives at 0x47 and nothing at 0x4a, both codings alike.
+- **Raw logs:** `bench/logs/2026-12-31-ldpc/` (`cu-*`, `bu-*`, `rev-*`, `len-*`, `e2e*`, `dry1-*`).
+- **Counterpart:**
+  - **No gain is shown here**, near field, where BCC loses next to nothing either; the walk below shows one. `now_bench --mcs 0,1,2,3,4 --ldpc alt` with `tools/ldpc_walk.py` is ready for a walk (`dry1-*` is its rehearsal on the desk, at MCS0, 1, 3, 5 and 7 to both grounds: 98 % or better everywhere).
+  - How far to trust the walk's reducer (`ldpc_walk.py`), from made-up walks, 60 for each plan and true gain, with stalls, fading and 0.5 dB of noise in the RSSI:
+
+    | Plan | No gain: claimed one | 1, 2 or 3 dB: "better" | one rate only, "not shown" | nothing found |
+    |---|---|---|---|---|
+    | a still minute at −79 to −89 dBm, then a walk with stops | 0 of 60 | 154 of 180 | 26 | 0 |
+    | five still turns, 2 dB apart, from −75 to −85 dBm down | 0 of 60 | 180 of 180 | 0 | 0 |
+    | the same from −87 to −90 dBm down | 0 of 60 | 180 of 180 | 0 | 0 |
+    | a still minute at −80.5 dBm, then only strong signal | 0 of 60 | 66 of 180 | 109 | 5 |
+
+    So a place that is too good hides a gain. The dB figures are rough and often withheld: for a true 3 dB, 9 of 10 were between 2.6 and 4.5 with stops, 1.7 and 3.3 for the five turns (2.1 and 3.2 from the weaker place), 0.5 and 3.5 at the place that is too good. Made-up means a smooth loss curve and fading as assumed; the real path may do worse: with the codings swapped at random in the real walk's logs, by 5 s, the reviewer got a false claim in 2 of 80.
+  - Run 3 is one pair of 17 s; 2 against 2 does not prove the two equal.
+  - The lengths over 330 were swept only to the 8812CU; the 8812AU lost two at MCS5 that the 8812CU heard, so the ground has a part in it too.
+  - One camera, one unit of each ground. The MT7612U and MT7921 were not tried as grounds, the RTL8812AU only for the short lengths.
+- **Verdict:** possible; whether it gains, the next entry says.
+
+### 2026-12-31 LDPC on a weak signal: the walk
+
+- **Setup:** the same camera on battery, lying still, channel 100, `now_bench --pps 400 --len 1000 --mcs 0,1,2,3,4 --ldpc alt` (about 210 frames/s left it), each frame aired once and blind; two muted grounds in the house, RTL8812CU 5-1 (USB 2) and RTL8812BU 2-1. 14 turns of about 27 s at two places: nine at the far one (0 to −32 qdB, 15:44 to 16:04), five about halfway (−36 to −68 qdB). Reduced by card with `tools/ldpc_walk.py`; the shares of ten of the 28 logs recounted from the per-second lines, the same within 1 of 100. The camera's own logs (`w1-cam/x8-*.gz`): 5478 to 5799 frames sent a turn, none failed, as many as the grounds' counters say.
+- **LDPC is better, at every rate and on both grounds.** Frames of 100 more than BCC, where the rate was at its limit (99 % range), and the rough lead in dB:
+
+  | Rate | 8812CU | dB | 8812BU | dB |
+  |---|---|---|---|---|
+  | MCS0 | +10.4 (7.6 to 12.5) | 1.8 | +42.7 (35.4 to 49.5) | 1.6 |
+  | MCS1 | +25.6 (22.2 to 29.4) | 2.9 | +35.4 (26.2 to 43.5) | 1.3 |
+  | MCS2 | +17.7 (14.8 to 21.0) | 1.6 | +49.8 (38.8 to 58.6) | 1.0 |
+  | MCS3 | +15.8 (14.1 to 18.3) | 1.3 | +46.3 (43.0 to 50.0) | 2.5 |
+  | MCS4 | +23.1 (18.4 to 27.6) | 1.5 | +24.8 (21.5 to 28.7) | 0.9 |
+
+- **It repeats:** at the far place, 0 qdB, three turns, BCC / LDPC: 8812CU MCS1 3.8 / 37.7, 16.7 / 63.4 and 5.4 / 45.9 %. The chip marked every LDPC frame heard and no BCC frame.
+- **Real video, near field, before the merge:** venc at 4 Mbit/s, −127 qdB, channel 36, runs of 58 s, LDPC and BCC in turn (8812CU: LDPC, BCC, BCC, LDPC; 8812BU: BCC, LDPC). Lost after 8 airings: LDPC 10, 21, 7 (38 of 143 927 video frames), BCC 8, 9, 21 (38 of 143 850); not counted there are the frames sent blind, 1183 and 1213. No difference shown, by three runs a side that differ among themselves from 7 to 21. Against LDPC: more frames were sent again (1513 to 1371), and one of its runs ended at rung 4 after 28 s at the top one, the others at 5 after 37 to 42 s. FEC blocks failed: 0 and 6, all six in the ground's first second, so no point for LDPC. Two BCC runs of 17 s before them, one to each ground, lost none (3 blocks failed, in the first second too). A first LDPC run to the 8812BU did not start, another program held the adapter; it was repeated. Raw logs: `bench/logs/2026-12-31-ldpc-merge/`.
+- **Raw logs:** `bench/logs/2026-12-31-10mhz-tracking/walk/w2/`: `w1-21` to `w1-25`, `w4-01` to `w4-04`, `w6-01` to `w6-05`, each `_x_*-5-1.ndjson` and `_x_*-2-1.ndjson`.
+- **Counterpart:**
+  - It is a dB or two, not the 3 dB of devourer's notes, and the dB are rough: eight of ten lie between 0.9 and 1.8, and the two higher ones (2.9, 2.5) are not to be quoted alone. Where the signal is good it gains nothing, and where a rate is dead it stays dead: MCS2 and up at the far place on the 8812CU, 0.0 % in both.
+  - On the 8812CU the losses grow slowly as the signal falls, also at low rates (MCS0 91.5 / 93.9 % at −80 dBm, where the 8812BU beside it lost nearly nothing), spread over all seconds. That is not plain noise; the cause is unknown, and it makes that card's dB figures less sure.
+  - At the far place the 8812BU heard about 4 dB more in the last four turns than in the first five, the 8812CU did not. The operator may have walked past; not proven. BCC and LDPC alternate within a turn, so the comparison stands.
+  - The 99 % ranges are of the seconds within these turns, not of turns to come. On the 8812BU MCS2 rests on one turn, MCS1 on two and MCS0 on three, and MCS3's +46.3 mixes turns of +66 to +74 with turns of +12. Redrawn by whole turns the ranges are far wider (8812BU MCS3 +12 to +72, 8812CU MCS1 +12 to +39); nine of the ten stay above 0, and MCS2 on the 8812BU, one turn, cannot be redrawn so.
+  - **It lengthens video only.** RC, receipts and control go to the camera, whose RTL8733BU hears no LDPC. At the far place RC had already failed: of 100 frames a second 15 to 28 arrived in every mode tried (the 10 MHz trial's record of the same walk, PR #136; not recounted here). Where RC gives out first, LDPC adds no range that can be flown.
+  - One camera, two places, one afternoon, about 15 % of the channel taken by others. Frames of 1000 bytes aired once: with 8 airings and FEC the picture gains less than these shares. The gain was not seen on real video.
+- **Verdict:** worth having for the picture near the edge, a small gain at no cost in airtime for grounds that can hear it; it does not make the link usable further out while RC gives out first. An 8733BU ground would get no video, so since the same day that chip is for the camera only (D10, the operator) and `now_link` refuses it as a ground. And the camera's video is LDPC by default on every camera adapter (D53, the operator, the same day): the next entry.
+
+### 2026-12-31 LDPC by default: the other camera chips as senders, and the default on the camera
+
+- **Setup:** near field, −127 qdB, channel 36. Senders RTL8812CU 5-1 (USB 2), RTL8812BU 2-1 and RTL8812AU 8-1, `now_bench --ldpc alt --len`, each frame aired once and blind, STBC where the chip has two chains; the others muted as grounds. Heard at −34 to −47 dBm.
+- **All three send LDPC, and no length of 264 bytes of payload or more is lost in it** (264 is the shortest that goes LDPC). What arrived, BCC / LDPC:
+
+  | Sender → ground | MCS1 | MCS2 | MCS3 | MCS5 | MCS4, to 2300 bytes |
+  |---|---|---|---|---|---|
+  | 8812CU → 8812BU | 2667 / 2674 | 3570 / 3567 | 4530 / 4522 | 4943 / 4933 | 6168 / 6155 |
+  | 8812BU → 8812CU | 2995 / 3006 | 4169 / 4171 | 5092 / 5087 | 5416 / 5439 | 6703 / 6698 |
+  | 8812AU → 8812CU | 2846 / 2844 | 3949 / 3926 | 4745 / 4762 | 5200 / 5219 | 6281 / 6275 |
+
+  Lengths 264 to 1500 at MCS1, 2, 3 and 5, two to four tries of each in each coding. At MCS4 the 8812AU also heard the 8812CU (5701 / 5789) and the 8812BU the 8812AU (7349 / 7352).
+- **The default on the CV610** (RTL8733BU, venc's video, no flag): `up` says `"ldpc":true`. Lost after 8 airings, runs of 19 s: 2 of 16 044 and 0 of 16 081 to the 8812CU, 1 of 16 063 to the 8812BU. With `--no-ldpc`: 2 of 7644 (9 s) and 1 of 16 187, to the 8812CU.
+- **Raw logs:** `bench/logs/2026-12-31-ldpc-senders/`, `bench/logs/2026-12-31-ldpc-merge/` (`def-*`, `no-*`).
+- **Counterpart:**
+  - The 8812CU as the ground did not mark up to 1 % of these LDPC frames as LDPC; it had marked all of the 8733BU's. They arrived all the same.
+  - Near field only: it shows that these senders' LDPC is received, not that they gain by it. The gain was measured with the RTL8733BU alone.
+  - One length each way was missed at MCS4 by the 8812AU as the ground, with three tries (2167 in LDPC, 2175 in BCC): chance, by the look of it.
+  - The first LDPC run to the 8812CU climbed to rung 3 only in its 19 s. So did the BCC runs around it at first (rung 1 after 9 s, rung 5 after 18), and the next LDPC run was at rung 5 after 13 s: the channel, not the coding, as far as these few runs tell.
+  - **The RTL8812EU was not tried:** none is at hand. It counts as supported by the operator's word, to be confirmed with a card. As grounds the MT7922, MT7921, RTL8822CE and MT7612U were not tried with LDPC either.
+- **Verdict:** the default stands for the four chips tried as senders; the RTL8812EU is to be confirmed.

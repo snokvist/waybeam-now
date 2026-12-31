@@ -167,6 +167,9 @@ int main() {
   }
   CHECK(!refused({"--role", "1", "--home", "4"}));  // D45: an older conf's --home still starts (ignored)
   CHECK(!refused({"--role", "1", "--no-stbc"}));  // D26
+  CHECK(!refused({"--role", "0", "--ldpc"}));
+  CHECK(!refused({"--role", "0", "--no-ldpc"}));
+  CHECK(refused({"--role", "1", "--ldpc"}) && refused({"--role", "1", "--no-ldpc"}));  // D53: about the video a camera sends
   // D47: a ground takes --aifs only; each value has its range; --cw is 2^k - 1.
   CHECK(refused({"--role", "1", "--cw", "0"}));
   CHECK(refused({"--role", "1", "--fast-edca", "0"}));
