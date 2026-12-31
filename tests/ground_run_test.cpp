@@ -119,7 +119,10 @@ struct Adapter::Impl {
       }
       if (g_jump.exchange(false)) ground.announce_jump(44, ms + 500);
       if (const int m = g_mode_cmd.exchange(-1); m >= 0) ground.announce_mode(uint8_t(m), ms + 500), move_to = m, move_ms = ms + 500;
-      if (move_ms && ms >= move_ms) move_ms = 0, g_peer_narrow = mode_narrow(uint8_t(move_to)) && !g_peer_deaf, ground.expect_mode(uint8_t(move_to));
+      if (move_ms && ms >= move_ms) {
+        move_ms = 0;
+        if (!g_peer_deaf) g_peer_narrow = mode_narrow(uint8_t(move_to)), ground.expect_mode(uint8_t(move_to));  // deaf: it stays where it is
+      }
       while (ground.next(ms, &h) == Link::Next::Frame) put(h.mpdu);
     }
   }
@@ -560,8 +563,7 @@ static void camera_run(const char* dir, const std::string& psk) {
     CHECK(wait_for(4000, [&] { return saved() == "1500"; }) && g_narrow && live("\"up\":true"));
     g_peer_deaf = true;  // the way to 20: the ground stays where it is, and is there when the camera comes back
     g_mode_cmd = NOW_MODE_AUTO;
-    CHECK(wait_for(1500, [] { return !g_narrow; }) && saved() == "1500");
-    g_peer_narrow = true;
+    CHECK(wait_for(1500, [] { return !g_narrow; }) && saved() == "1500" && g_peer_narrow);
     CHECK(wait_for(12000, [] { return bool(g_narrow); }) && saved() == "1500");
     CHECK(wait_for(3000, [&] { return live("\"up\":true"); }) && live("\"cap\":1500"));
     g_receipts = false;
@@ -761,6 +763,32 @@ int main(int argc, char**) {
     ask.join();
     CHECK(w.rc == 0 && g_cfg.narrow && w.has("\"width\":20,\"widths\":[20]") && no.substr(0, 3) == "409");
     g_has_narrow = true, g_peer_deaf = false, g_alone = false;
+  }
+  {  // An ear for a link at 10 MHz: one known not to have it is refused at once, any other once open; one that has it runs.
+    g_two = true, g_two_up = 0;
+    const uint16_t port = free_port();
+    std::string known, other, able;
+    int refused = -1;
+    std::thread ask([&] {
+      CHECK(wait_for(2000, [&] { return post(port, "/live").find("\"width\":10") != std::string::npos; }));
+      known = post(port, "/ear?adapter=0e8d:7612@7-1");
+      g_has_narrow = false;
+      other = post(port, "/ear?adapter=0bda:1234@1-1");
+      ms_sleep(400);
+      refused = g_two_up;
+      g_has_narrow = true;
+      able = post(port, "/ear?adapter=0bda:c812@1-2");
+    });
+    const Result r = run(dir, {"--adapter", "0bda:b812@2-1", "--mute", "--width", "10", "--http-port", std::to_string(port)}, 1800);
+    ask.join();
+    CHECK(known.substr(0, 3) == "409" && known.find("no 10 MHz") != std::string::npos);
+    CHECK(other.substr(0, 3) == "202" && able.substr(0, 3) == "202" && refused == 1 && r.rc == 0 && g_two_up == 2);
+    g_two = false;
+    const uint16_t p2 = free_port();  // at 20 it is asked for as ever
+    std::thread ask2([&] { wait_for(1500, [&] { return (known = post(p2, "/ear?adapter=0e8d:7612@7-1")).substr(0, 3) == "202"; }); });
+    run(dir, {"--adapter", "0bda:b812@2-1", "--mute", "--http-port", std::to_string(p2)}, 900);
+    ask2.join();
+    CHECK(known.substr(0, 3) == "202");
   }
 
   {  // D51, a ground: /set goes out as a SET, and the camera's SETTINGS come in /live

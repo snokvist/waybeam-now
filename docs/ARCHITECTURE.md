@@ -189,21 +189,24 @@ waits for the link 710 ms of every second against 110.
 too, and venc's parity inside the cap. Bench: 2026-12-30 and 31.
 
 - **The change of width.** Between two modes of one width nothing changes: the
-  camera takes the MODE command at once. To or from this one both ends must
-  retune, so it goes as a jump does (`src/jump.h`, D32): the command counts down
-  500 ms, both change width and mode, and each keeps it only once it has heard
-  that the other hears it and the link has then held for 2 s (receipts no more than
-  a second apart, none saying it has not been heard for a second); else it goes back
-  after 10 s (up to 12 if such a run has begun). The camera keeps the mode
-  (`cap`), the ground the width (`width`). The two can still end on different
-  widths: an end loses its power between the two decisions, or the link is barely
-  there. In a model (2026-12-31, 500 runs a row, no radio, the camera's early
-  link-down not in it) that is 0 % with the way to the camera dead, 0.4 % with 90 %
-  of the frames lost both ways and 43 % with 95 %; 14 % with 98 % lost on the way to
-  the camera alone, 45 % on the way to the ground alone. Then a scan finds the camera. A
-  camera that heard none of the ten commands stays, and the ground comes back to it
-  after 10 s; the same where a camera's adapter has no 10 MHz, for it does not answer.
-  A retune is the whole channel set.
+  camera takes the MODE command at once. To or from this one both ends must retune,
+  so it goes as a jump does (`src/jump.h`, D32): the command counts down 500 ms,
+  both change width and mode, and each keeps it only once it has heard that the
+  other hears it and the link has then held for 2 s (receipts no more than a second
+  apart, none saying it has not been heard for a second); else it goes back after 10
+  s (up to 12 if such a run has begun). The camera keeps the mode (`cap`), the
+  ground the width (`width`). The two can still end on different widths, also on a
+  good link: an end stops, restarts or loses its power in the last second before the
+  other's decision, or cannot write its state (then on every try). And on a link
+  that fades or is barely there. In a model (2026-12-31, 500 runs a row, no radio,
+  the camera's early link-down not in it) that is 0 % with the way to the camera
+  dead, 0.4 % with 90 % of the frames lost both ways and 43 % with 95 %; 14 % with
+  98 % lost on the way to the camera alone, 45 % on the way to the ground alone (10
+  % the other way in both); 4 % with 30 % lost and fades of 1.5 s about every 2 s,
+  one way at a time. Then a scan finds the camera. A camera that heard none of the
+  ten commands stays, and the ground comes back to it after 10 s; the same where a
+  camera's adapter has no 10 MHz, for it does not answer. A retune is the whole
+  channel set.
 - **Without a ground** the camera's own settings page may change the width at
   once; with one linked, or lost less than 5 s ago (a fade), it is refused there,
   for the ground would stay behind.
@@ -643,7 +646,10 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
   itself: who runs it knows what is plugged in and at which USB speed. `/live`'s
   `ea` says whether one runs, `now_link`'s lines `{"ev":"ear","what":...}` what
   became of it (`lost`, `on`). `409` while there is one, one is being opened or
-  closed, for the link's own adapter, and with adapters given as `fd:N`.
+  closed, for the link's own adapter, with adapters given as `fd:N`, and at
+  10 MHz for one that the adapter table (`--capabilities`) has without that width. One
+  the table does not know gets `202`, is not brought up, and the log says why. An ear
+  without it that runs when the link changes to 10 MHz is lost, and does not come back by itself.
 - **The ground's scan and pick** (D31) are `POST /scan` and
   `POST /pick?channel=N&link_id=HHHH&width=10` (without `width`: 20) on the health page, ground only; the
   list is `GET /scan`. While the scan runs the ground transmits nothing:

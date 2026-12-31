@@ -3985,3 +3985,15 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - Why the RTL8733BU needs 1.4 s for the way back is not known.
   - A ground from cold, whose crystal is too far off to hear the camera, was not met and so not tried.
 - **Verdict:** the change, its way back and the scan work near field.
+
+### 2026-12-31 The 10 MHz mode with the corrected rule for keeping a change, driven by fpvNOW (near field)
+
+- **Setup:** run by the fpvNOW session, recounted here. The CV610 (RTL8733BU) and an RTL8812BU at `2-1` as the ground, both `b0a536a` (the rule of `7e277fb`) with devourer `1ca2330`, channel 60, −127 qdB at both ends, about −55 dBm.
+- **The change:** 10 of 10 kept at both ends (5 to 1500, 5 back to auto or AUTO 60; `a1`, `f1` and `camera-live.txt`), 2 to 4 s after the retune. No split.
+- **A camera that takes no part:** its `now_link` was stopped once the change was announced. The ground went to 10 MHz alone and back after 10 s (`b1`); the two linked again at 20 MHz when the camera's was started.
+- **The camera alone at 10 MHz** by its own page's request, with no ground: a ground at 20 MHz found it with the scan (7.6 s) and linked (`c1`). Both ends started again at 10 MHz: linked there (`d1`).
+- **MT7612U as the ground:** it stayed at 20 MHz with a warning, heard nothing of the camera at 10 MHz for about 19 s, and linked once the camera's own page had set it back to 20 (`e1`).
+- **Video at 10 MHz,** in the 57 s with no change or scan in the 5 s before and without the first second of a link: 17 460 packets received; the FEC repaired 2 and could not repair 2 blocks, all in `a1`. Over all 104 linked seconds at 10 MHz 9 blocks failed: 6 at the five changes to it, 1 after the scan, and those 2.
+- **Raw logs:** `bench/logs/2026-12-31-10mhz-mode/fpvnow/`.
+- **Counterpart:** near field, one ground card, one camera, one channel, one evening. No change on a weak signal: that is only modelled (ARCHITECTURE §3), and there the two can still part. **The case the rule was corrected for, one direction dead while the other is heard, was not run on a radio.** In `b1` the ground heard nothing at all, where the old rule goes back too, and the camera's own way back was not seen. The picture stops for each retune (entry above). An ear, the RTL8812AU, the RTL8812CU with this rule and the RTL8822CE were not run.
+- **Verdict:** near field, changes are kept at both ends, and a ground whose camera falls silent goes back. The corrected part of the rule is only modelled and in the unit tests.

@@ -217,7 +217,8 @@ not answer: the mode byte of its link headers tells the ground.
 
 The ground sends it like a MODE, every 50 ms for 500 ms. No command says
 when it was sent (`ms_left` counts from when a copy is heard): one jammed and
-recorded in all its copies can be released later, once, until another control frame or command has passed.
+recorded in all its copies can be released later, one copy after another,
+until another control frame or command has passed.
 
 `SETTINGS` (D51):
 

@@ -17,9 +17,10 @@
 //   does not have.
 // - Otherwise revert to the stored channel kRevertUs after the retune, but not
 //   in the middle of such a run: the peer's may have begun a moment sooner.
-// Neither rule helps an end that loses its power between the two commits, or
-// a link that is barely there or fades one way in the trial: one end may keep
-// what the other gives up. Then the scan finds the camera.
+// Neither rule helps when an end stops in the last kAliveUs before the other's
+// commit or cannot write what it keeps, or on a link that is barely there or
+// fades in the trial: one end may keep what the other gives up. Then the scan
+// finds the camera.
 //
 // A mode of the other channel width (MODE, WIRE §4) goes the same way: the
 // channel stays, the width and the mode change together, and what is kept is

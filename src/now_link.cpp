@@ -836,6 +836,8 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         return {"400 Bad Request", "need adapter=VID:PID@BUS-PORT\n"};
       if (spec.fd >= 0) return {"409 Conflict", "not with an adapter given as fd:N\n"};
       if (s.vid == spec.vid && s.pid == spec.pid && s.bus == spec.bus && s.port == spec.port) return {"409 Conflict", "that is the link's own\n"};
+      if (const KnownAdapter* k = known_adapter(s.vid, s.pid); narrow_now && k && !k->narrow)  // others: once open, below
+        return {"409 Conflict", "that adapter has no 10 MHz channel, and the link is on one\n"};
       if (ear_state != kEarNone) return {"409 Conflict", ear_state == kEarOn ? "there is one\n" : "one is being opened or closed\n"};
       ear_to = s;
       ear_state = kEarAsked;
@@ -1820,11 +1822,12 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       ear_spec = ear_to;
       const RadioCfg ec = ear_cfg();
       ear_ch = ec.channel;
-      ear_work = std::async(std::launch::async, [&ear_stop, &hears_ldpc, logger, ec, s = ear_spec]() -> std::unique_ptr<Adapter> {
+      ear_work = std::async(std::launch::async, [&ear_stop, &hears_ldpc, &narrow_now, logger, ec, s = ear_spec]() -> std::unique_ptr<Adapter> {
         std::string e;
         try {
           auto a = Adapter::open(s, ec, logger, &e);
-          if (a && !ear_stop && hears_ldpc(*a, &e) && a->bring_up(&e)) return a;
+          if (a && narrow_now && !a->has_narrow()) e = "no 10 MHz channel, and the link is on one";
+          else if (a && !ear_stop && hears_ldpc(*a, &e) && a->bring_up(&e)) return a;
         } catch (const std::exception& x) {
           e = x.what();
         }
