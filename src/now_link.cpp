@@ -42,6 +42,7 @@
 #include <cinttypes>
 #include <cstdio>
 #include <charconv>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -421,6 +422,9 @@ bool parse(int argc, char** argv, Opts* o) {
 // set, what its camera's SETTINGS last said, for 6 s (D51). Both ends: txq the TX
 // power offset the chip last took, txt the one on trial, as asked for (a camera's).
 // txm a camera's limit (D52).
+// An RTL8812EU hands up what it buffered during InitWrite 1.5 ms after the RX start
+// (BENCH 2026-12-31): so long until the stale frames are all in the queue.
+constexpr std::chrono::milliseconds kRxStaleWait{30};
 constexpr uint64_t kLiveIntervalUs = 50000;  // the loop below wakes at least every 20 ms
 
 // Everything the three threads share, under one mutex.
@@ -1558,8 +1562,10 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   };
   // What the radio queued before this loop is stale: the RTL8812EU hands up
   // frames it buffered during InitWrite, about 1.2 s older than the live
-  // stream behind them (BENCH 2026-11-22). Dropped once and counted, as the
-  // inputs' stale drain (D5).
+  // stream behind them (BENCH 2026-11-22). They come with the first USB reads,
+  // 1.5 ms after this point (BENCH 2026-12-31): wait for them, then drop all
+  // once and count it, as the inputs' stale drain (D5).
+  std::this_thread::sleep_for(kRxStaleWait);
   uint64_t rx_stale = 0;
   while (rx_stale < 4096 && ad->pop_rx(&fr, 0)) rx_stale++;
   while (ear && rx_stale < 8192 && ear->pop_rx(&fr, 0)) rx_stale++;
@@ -1727,7 +1733,10 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
         std::string e;
         try {
           auto a = Adapter::open(s, ec, logger, &e);
-          if (a && !ear_stop && hears_ldpc(*a, &e) && a->bring_up(&e)) return a;
+          if (a && !ear_stop && hears_ldpc(*a, &e) && a->bring_up(&e)) {
+            std::this_thread::sleep_for(kRxStaleWait);
+            return a;
+          }
         } catch (const std::exception& x) {
           e = x.what();
         }
