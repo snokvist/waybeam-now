@@ -217,7 +217,9 @@ saved mode is left alone. A chip without a 10 MHz channel is refused.
   1 % in the range mode (BENCH 2026-12-30): they meet the video on the air and
   are not sent again. The longest gap was 59 ms near field, under CRSF's failsafe
   of about 100 ms (operator), the measure RC's 8 to 12 % of 2026-11-22 was
-  accepted by. Open: RC's gaps on a weak signal, not measured.
+  accepted by. On a weak signal (BENCH 2026-12-31) 10 MHz held about 3 dB
+  longer than the range mode; RC lost 9 to 20 % while the video was whole, and
+  two of its gaps there were 224 and 261 ms.
 - The RC slot is at MCS0 like the rest: there is no slower rate, so D32's
   extra margin for RC is gone.
 - The ACK timeout stays D22's 64 µs, about 1 km one way at 20 MHz. What it

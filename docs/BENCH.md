@@ -3726,3 +3726,37 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Counterpart:** one start, near field, the Deck hears the camera at −64 dBm. The same driver in a build of this repo lost 2 of 63 347 in four starts (the `d1c7080` entry above), so the loss is about nothing, not proven zero. This morning's bad start with `ca2de13` lost 0.38 % and is not in the table. The bad start (6 of 127 with older drivers) is not tested by one start. December's loss in another room was not repeated. The camera changed too since this morning, but a `ca2de13` camera also lost nothing to the Deck in the good starts with devourer `001e0f7` (above; 7 of 12 529 in a bad one).
 - **Not in a released fpvNOW yet:** the published 0.4.0 and the 0.3.3 installed on the Deck both build on `ca2de13`, with the old driver. The build tested is from fpvNOW's PR #99, open today.
 - **Verdict:** the steady loss of #120 is gone in this build, near field.
+
+### 2026-12-31 `--experimental-10mhz`, a weak signal: the CV610 carried to where 20 MHz gives out
+
+- **Why:** whether 10 MHz reaches further than the range mode with the camera and both ways, and whether RC's gaps stay under CRSF's failsafe of about 100 ms there (operator's measure).
+- **Setup:** `b98cd1b` on both ends, the camera's installed in flash and on a battery. RTL8733BU with automatic power, then RTL8812CU `7-1` on the PC at 0 qdB. The ground was built with devourer `e54ce95` (#696 and #697 merged locally), so its crystal followed the camera. Channel 100, 720p at 94 fps through `wbn_venc`, 1500 kbit/s at 10 MHz against 4000 at 20 (range mode, MCS1). RC-like frames of 26 bytes, 100 a second, `wbn_rc` stopped. The camera stood still; it changed width by an order over the tunnel. Then the power was lowered at both ends in turns of 28 s.
+- **Desk before** (60 s each, RTL8812BU as the camera): all 14 400 datagrams with devourer `e54ce95` and with the vendored one. The crystal went from 0x27 to 0x2b in 0.7 s and stayed.
+- **At the limit,** every turn, by the RSSI at the ground. Video is the share of the usual datagrams a second (805 and 410):
+
+  | Width | RSSI, ground / camera | Seconds | Video | RC lost | RC's longest gap | Seconds with a gap over 100 ms |
+  |---|---|---|---|---|---|---|
+  | 20 MHz | −88.6 / −89.7 | 97 | 88 % | 35 % | 659 ms | 47 |
+  | 20 MHz | −87.7 / −89.5 | 35 | 81 % | 35 % | 343 ms | 19 |
+  | 20 MHz | −87.6 / −88.8 | 35 | all | 5 % | 100 ms | 0 |
+  | 20 MHz, −8 qdB | −89.6 / −91.4 | 10 | 33 % | 74 % | 441 ms | 9 |
+  | 20 MHz, −16 | −88.1 / −90.2 | 10 | 82 % | 47 % | 259 ms | 7 |
+  | 20 MHz, −8 | −86.0 / −87.9 | 10 | all | 12 % | 95 ms | 0 |
+  | 20 MHz, 0 (twice) | −80.1, −84.1 / −83.9, −86.4 | 20 | all | 6 and 4 % | 27 ms | 0 |
+  | 10 MHz | −87.6 / −89.2 | 66 | all | 12 % | 60 ms | 0 |
+  | 10 MHz | −87.3 / −89.2 | 20 | all | 12 % | 224 ms | 1 |
+  | 10 MHz | −88.2 / −89.6 | 15 | all | 12 % | 42 ms | 0 |
+  | 10 MHz | −89.1 / −90.9 | 21 | all | 13 % | 261 ms | 1 |
+  | 10 MHz, −8 | −88.3 / −89.2 | 10 | all | 15 % | 57 ms | 0 |
+  | 10 MHz, −16 | −91.3 / −92.8 | 10 | 91 % | 39 % | 607 ms | 7 |
+  | 10 MHz, −16 | −87.3 / −89.2 | 10 | all | 13 % | 42 ms | 0 |
+  | 10 MHz, −24 (twice) | −87.1, −89.0 / −89.0, −90.9 | 20 | all | 9 and 13 % | 43 ms | 0 |
+  | 10 MHz, −32 | −90.5 / −93.2 | 10 | all | 20 % | 66 ms | 0 |
+- **Further out,** 10 MHz only: the link up in 59 of 106 s at the ground, about 10 % of the video, RC 98 % lost. The order for 20 MHz did not get through, so there is no comparison there.
+- **Raw logs:** `bench/logs/2026-12-31-10mhz-tracking/` (`1-trial-*`, `2-vend-*`; `walk/`: `w1`–`w4`, `s1`, `camlog2/`), with `pair.sh`, `wbn-walk`, `gnd.py`, `ab.sh`, `steps.sh`, `camsteps.sh`, `rcturns.py`. `walk/void/` is a round in which the camera had not taken the order.
+- **Counterpart:**
+  - One place, one pair, turns of 10 to 97 s. The path changed by about 8 dB while nobody touched it, so the power steps give no gain in dB; the RSSI does: 20 MHz broke up from about −88 dBm, 10 MHz at −91. About 3 dB, with a reading that is itself uncertain (the entry of 2026-12-30: 2 dB by RSSI, 5 by power).
+  - RC loses more at 10 MHz wherever both widths work: 9 to 20 % against 4 to 12. And two gaps of 224 and 261 ms came in turns whose video was whole, so RC is not proven under 100 ms.
+  - 10 MHz carries 1500 kbit/s against 4000. After a change of width it took up to 4 s until video ran: the ground's tracking looked for the camera first.
+  - The ground's devourer is not the vendored one.
+- **Verdict:** 10 MHz holds on about 3 dB longer than the range mode, for video and for RC. Whether that is worth a mode at 1500 kbit/s is the operator's.
