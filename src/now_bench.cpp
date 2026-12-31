@@ -194,7 +194,7 @@ struct Sec {
   } coding[2];
   // The same by MCS, first airings, blind ones too, and the counters they span: tools/ldpc_walk.py
   // knows from the counter what each missing frame was.
-  uint64_t walk[8][2] = {};
+  uint64_t walk[8][2] = {}, walk_flagged[2] = {};  // flagged: LDPC by the chip's own word
   uint32_t ctr_lo = 0, ctr_hi = 0;
   bool anew = false;  // the sender was started anew in this second: counted from there
 };
@@ -415,6 +415,12 @@ int main(int argc, char** argv) {
       std::lock_guard<std::mutex> lk(st.mu);
       const Link::Rx r = st.link.on_frame(fr.mpdu.data(), fr.mpdu.size(), fr.t_us / 1000);
       const Verdict& v = r.v;
+      if (v.peer_restarted) {  // on its first frame of any kind, often a receipt
+        std::memset(st.sec.walk, 0, sizeof st.sec.walk);
+        std::memset(st.sec.walk_flagged, 0, sizeof st.sec.walk_flagged);
+        st.sec.ctr_lo = st.sec.ctr_hi = 0;
+        st.sec.anew = true;
+      }
       if (v.heard()) {
         st.sec.heard++;
         st.sec.rssi_sum += fr.rssi_dbm;
@@ -426,18 +432,16 @@ int main(int argc, char** argv) {
       }
       if (v.kind == Verdict::Kind::Deliver || v.drop == Drop::Duplicate) {
         (v.retry_bit ? st.sec.rx_rate_retry : st.sec.rx_rate)[fr.rate]++;
-        if (v.peer_restarted) {
-          std::memset(st.sec.walk, 0, sizeof st.sec.walk);
-          st.sec.ctr_lo = st.sec.ctr_hi = 0;
-          st.sec.anew = true;
-        }
         if (v.payload_len >= kMinBenchPayload) {
           Sec::Coding none;  // a blind frame: its sender does not count it either
           Sec::Coding& c = v.blind ? none : st.sec.coding[v.payload[12] & 1];
           (v.retry_bit ? c.retry : c.first)++;
           c.delivered += v.kind == Verdict::Kind::Deliver;
           c.flagged += fr.ldpc;
-          if (!v.retry_bit) st.sec.walk[v.payload[13] & 7][v.payload[12] & 1]++;
+          if (!v.retry_bit) {
+            st.sec.walk[v.payload[13] & 7][v.payload[12] & 1]++;
+            st.sec.walk_flagged[v.payload[12] & 1] += fr.ldpc;
+          }
           uint32_t ctr;
           std::memcpy(&ctr, v.payload + 8, 4);
           if (!st.sec.ctr_hi) st.sec.ctr_lo = ctr;
@@ -536,7 +540,7 @@ int main(int argc, char** argv) {
         ",\"q_drop\":%" PRIu64 ",\"crc\":%" PRIu64 ",\"fcs_host\":%" PRIu64 ",\"unverified\":%" PRIu64
         ",\"foreign\":%" PRIu64 ",\"stbc\":%" PRIu64
         ",\"rates\":{%s},\"rates_retry\":{%s}},"
-        "\"coding\":{%s},\"walk\":{\"ctr\":[%u,%u],\"anew\":%s,\"bcc\":[%s],\"ldpc\":[%s]},"
+        "\"coding\":{%s},\"walk\":{\"ctr\":[%u,%u],\"anew\":%s,\"flagged\":[%" PRIu64 ",%" PRIu64 "],\"bcc\":[%s],\"ldpc\":[%s]},"
         "\"txr\":{\"n\":%" PRIu64 ",\"airings_mean\":%.3f,\"retry_drops\":%" PRIu64 ",\"rates\":{%s}}}\n",
         sec_n, o.role, s.data, s.blind, s.send_fail, s.receipts_sent, s.rcpt_fail, sp.p50, sp.p99, sp.max,
         up ? "true" : "false", hears ? "true" : "false", s.judged, s.rejected, s.delivered,
@@ -545,7 +549,7 @@ int main(int argc, char** argv) {
         s.retry_first, s.receipts, s.rssi_n ? double(s.rssi_sum) / double(s.rssi_n) : 0.0, lp.p50, lp.p99, lp.max,
         c.rx_dropped_q - c_prev.rx_dropped_q, c.rx_crc - c_prev.rx_crc,
         c.rx_fcs_host - c_prev.rx_fcs_host, c.rx_unverified - c_prev.rx_unverified, c.rx_foreign - c_prev.rx_foreign,
-        c.rx_stbc - c_prev.rx_stbc, rxr.c_str(), rxrr.c_str(), coding.c_str(), s.ctr_lo, s.ctr_hi, s.anew ? "true" : "false", walk[0].c_str(), walk[1].c_str(),
+        c.rx_stbc - c_prev.rx_stbc, rxr.c_str(), rxrr.c_str(), coding.c_str(), s.ctr_lo, s.ctr_hi, s.anew ? "true" : "false", s.walk_flagged[0], s.walk_flagged[1], walk[0].c_str(), walk[1].c_str(),
         c.txr_n - c_prev.txr_n,
         c.txr_n > c_prev.txr_n ? double(c.txr_airings - c_prev.txr_airings) / double(c.txr_n - c_prev.txr_n) : 0.0,
         c.txr_retry_drops - c_prev.txr_retry_drops, rates.c_str());

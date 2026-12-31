@@ -3642,7 +3642,7 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 
 - **Why:** mabur, another FPV link, sends LDPC; this link sends BCC. The 8733BU was taken to have no LDPC at all, but devourer says it can send it. Only video would use it, camera to ground. The gain, about 3 dB on other Realtek chips by devourer's notes, is not known on this one.
 - **Setup:** CV610 .142 sending, channel 36, −127 qdB at both ends, heard at −48 to −52 dBm; grounds RTL8812CU 5-1 (USB 2), RTL8812BU 2-1 and, for the lengths, RTL8812AU 8-1. `now_bench --ldpc alt` codes every other frame LDPC, so both codings meet the same channel; receipts stay BCC. Shares are first airings (no Retry bit), from `tools/ldpc_ab.py`.
-- **It works, and near by there is nothing to gain:** to the 8812CU at MCS1, 4 and 7 nothing was lost, and 1, 9 and 4 frames of 1631 to 2165 were sent again, as many in one coding as in the other. To the 8812BU, at the same rates, 98.9 % or more of the first airings arrived, the difference inside the noise. The ground's chip marks every LDPC frame as LDPC and no BCC frame.
+- **It works, and near by there is nothing to gain:** to the 8812CU at MCS1, 4 and 7 nothing was lost, and 1, 9 and 4 frames of 1631 to 2165 were sent again (BCC and LDPC: 1 and 0, 4 and 5, 1 and 3). To the 8812BU, at the same rates, 98.9 % or more of the first airings arrived, the difference inside the noise. The ground's chip marks every LDPC frame as LDPC and no BCC frame.
 - **An RTL8733BU hears none of it:** RTL8812CU to the camera, LDPC 0 of about 800 at MCS2 and 0 of about 800 at MCS4, at −42 and −43 dBm; BCC between them 99.5 and 97.9 %. So a ground on that chip would get no video.
 - **Short frames of certain lengths do not arrive in LDPC.** `now_bench --len 14-330`, every length in turn, each sent once, to the 8812CU:
 
@@ -3668,6 +3668,16 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Raw logs:** `bench/logs/2026-12-31-ldpc/` (`cu-*`, `bu-*`, `rev-*`, `len-*`, `e2e*`, `dry1-*`).
 - **Counterpart:**
   - **No gain is shown.** Everything here is near field, where BCC loses next to nothing either. `now_bench --mcs 0,1,2,3,4 --ldpc alt` with `tools/ldpc_walk.py` is ready for a walk (`dry1-*` is its rehearsal on the desk, at MCS0, 1, 3, 5 and 7 to both grounds: 98 % or better everywhere).
+  - How far to trust the walk's reducer (`ldpc_walk.py`), from made-up walks, 60 for each plan and true gain, with stalls, fading and 0.5 dB of noise in the RSSI:
+
+    | Plan | No gain: claimed one | 1, 2 or 3 dB: "better" | one rate only, "not shown" | nothing found |
+    |---|---|---|---|---|
+    | a still minute at −79 to −89 dBm, then a walk with stops | 0 of 60 | 154 of 180 | 26 | 0 |
+    | five still turns, 2 dB apart, from −75 to −85 dBm down | 0 of 60 | 180 of 180 | 0 | 0 |
+    | the same from −87 to −90 dBm down | 0 of 60 | 180 of 180 | 0 | 0 |
+    | a still minute at −80.5 dBm, then only strong signal | 0 of 60 | 66 of 180 | 109 | 5 |
+
+    So a place that is too good hides a gain. The dB figures are rough and often withheld: for a true 3 dB, 9 of 10 were between 2.6 and 4.5 with stops, 1.7 and 3.3 for the five turns (2.1 and 3.2 from the weaker place), 0.5 and 3.5 at the place that is too good. Made-up means a smooth loss curve and fading as assumed; the real path may do worse.
   - Run 3 is one pair of 17 s; 2 against 2 does not prove the two equal.
   - The lengths over 330 were swept only to the 8812CU; the 8812AU lost two at MCS5 that the 8812CU heard, so the ground has a part in it too.
   - One camera, one unit of each ground. The MT7612U and MT7921 were not tried as grounds, the RTL8812AU only for the short lengths.

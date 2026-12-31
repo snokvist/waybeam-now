@@ -8,7 +8,7 @@ One line per pair. "first" is the share of the sender's unicast frames whose fir
 receiver decoded (no Retry bit), so the retries do not hide the coding. The receiver must start
 before the sender and outlast it. The per-second lines leave out the last, partial second; its
 frames are taken from both ends' summary lines. Without those (logs before that) a line is marked
-~: its shares are up to 1 % too high, for both codings alike, and can pass 100. +- is the 95 %
+~: its shares are up to 1 % off, mostly too high, for both codings alike, and can pass 100. +- is the 95 %
 half-width of the difference. Blind frames are not counted.
 """
 import json
