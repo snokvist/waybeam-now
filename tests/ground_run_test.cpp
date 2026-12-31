@@ -46,6 +46,7 @@ static std::atomic<int> g_power{0}, g_power_sets{0}, g_power_skip{0}, g_power_re
 static std::atomic<bool> g_jump{false};  // the ground announces a jump now
 static std::atomic<bool> g_power_block{false};  // a power write waits
 static std::atomic<bool> g_two{false};  // a ground with an ear: one camera, heard by both adapters
+static std::atomic<bool> g_hears_ldpc{true};  // of the adapter opened last
 static int g_two_up = 0;  // adapters brought up while g_two: the second is the ear
 static std::mutex g_text_mu;
 static std::vector<std::vector<uint8_t>> g_texts;  // SETs a camera heard, or SETTINGS a ground heard
@@ -191,8 +192,9 @@ Adapter::~Adapter() {
   stop();
   ::close(impl_->ev);
 }
-std::unique_ptr<Adapter> Adapter::open(const AdapterSpec&, const RadioCfg& cfg, Logger_t, std::string*) {
+std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& cfg, Logger_t, std::string*) {
   g_cfg = cfg;
+  g_hears_ldpc = spec.pid != 0xf72b;  // as an RTL8733B
   g_power = g_power_refuse > 0 ? g_power_refuse--, 0 : cfg.txpwr_offset_qdb.value_or(0);
   return std::unique_ptr<Adapter>(new Adapter);
 }
@@ -238,7 +240,7 @@ const char* Adapter::busy_src() const { return nullptr; }
 const char* Adapter::chip_name() const { return "FAKE"; }
 bool Adapter::stbc() const { return false; }
 bool Adapter::ldpc_tx() const { return false; }
-bool Adapter::ldpc_rx() const { return false; }
+bool Adapter::ldpc_rx() const { return g_hears_ldpc; }
 bool Adapter::be_access() const { return true; }
 std::optional<int> Adapter::set_txpwr_qdb(int qdb) {
   g_power_sets++;
@@ -590,6 +592,26 @@ int main(int argc, char**) {
     CHECK(r.rc == 0 && n > 300 && filled > 20 && back == 0);
     g_two = false;
   }
+  // D10: an RTL8733B is for the camera only: no ground on it, and as an ear it is left out.
+  CHECK(run(dir, {"--adapter", "0bda:f72b"}, 50).rc == 2);
+  g_two = true, g_two_up = 0;
+  CHECK(run(dir, {"--adapter", "0bda:b812", "--ear", "0bda:f72b", "--mute"}, 200).rc == 0 && g_two_up == 1);
+  {  // nor one asked for over /ear; the next one asked for opens
+    g_two_up = 0;
+    const uint16_t port = free_port();
+    int refused = -1;
+    std::thread ask([&] {
+      ms_sleep(500);
+      post(port, "/ear?adapter=0bda:f72b@1-1");
+      ms_sleep(400);
+      refused = g_two_up;
+      post(port, "/ear?adapter=0bda:c812@1-2");
+    });
+    const Result r = run(dir, {"--adapter", "0bda:b812@2-1", "--mute", "--http-port", std::to_string(port)}, 1600);
+    ask.join();
+    CHECK(r.rc == 0 && refused == 1 && g_two_up == 2);
+  }
+  g_two = false;
   // The range as the radio gets it: the chip's longest, and --aifs over it.
   run(dir, {"--adapter", "0e8d:7612", "--range-km", "20"}, 50);
   CHECK(g_cfg.aifs_us == 151);

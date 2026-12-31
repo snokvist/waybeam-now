@@ -107,7 +107,7 @@ def at_limit(turns, m):
     for t, secs in enumerate(turns):
         for r in {level(x) for x in secs}:
             (s0, a0), (s1, a1) = (total([x for x in secs if level(x) == r], m, c) for c in (0, 1))
-            if 0.05 * (s0 + s1) <= a0 + a1 <= 0.95 * (s0 + s1):
+            if s0 + s1 and 0.05 * (s0 + s1) <= a0 + a1 <= 0.95 * (s0 + s1):
                 out.add((t, r))
     return out
 

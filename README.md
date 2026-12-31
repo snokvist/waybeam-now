@@ -49,7 +49,8 @@ needs to be installed on that side.
 | Adapter | Camera | Ground |
 |---|---|---|
 | RTL8812BU, such as TP-Link Archer T3U or T3U Plus | only in a build without `NOW_CAMERA` | yes, the best choice for fpvNOW |
-| RTL8733BU, RTL8812EU, RTL8812AU | yes, the installer finds it | yes |
+| RTL8812EU, RTL8812AU | yes, the installer finds it | yes |
+| RTL8733BU | yes, the installer finds it | no: it cannot receive LDPC, which the camera's video may use |
 | RTL8812CU | yes, set `ADAPTER` by hand | yes |
 | MT7612U | no | yes |
 | MT7921, MT7922, PCIe cards on Linux | no | yes, with [some setup](#a-pcie-card-as-the-ground) |

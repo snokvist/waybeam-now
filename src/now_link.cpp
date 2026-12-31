@@ -202,8 +202,8 @@ void usage() {
                "  --fast-ack           D48: ACKs of frames at MCS3 and up go at 24 Mbit/s, not 6 (16 µs less\n"
                "                       an airing). It gains air only on both ends. Not on the RTL8812AU or\n"
                "                       RTL8812BU\n"
-               "  --ldpc               trial, camera only: video LDPC-coded. A ground on an RTL8733B hears none\n"
-               "                       of it: that chip cannot receive LDPC\n"
+               "  --ldpc               trial, camera only: video LDPC-coded. An older ground on an RTL8733B\n"
+               "                       gets no picture: that chip cannot receive LDPC\n"
                "  --no-stbc            no STBC (D26), for a board whose second TX chain sends badly\n"
                "  --tx-report N        a chip TX report on every Nth frame, the health report's airings\n"
                "                       and chip-drop sensor, and a camera's early link-down (D49)\n"
@@ -663,6 +663,16 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     std::fprintf(stderr, "open: %s\n", err.c_str());
     return 2;
   }
+  // D10: a camera may send its video LDPC-coded, so a ground, and its ear, must be able to receive that.
+  auto hears_ldpc = [](const Adapter& a, std::string* e) {
+    if (a.ldpc_rx()) return true;
+    *e = std::string("an ") + a.chip_name() + " cannot receive LDPC, which a camera's video may use: it is for the camera only (D10)";
+    return false;
+  };
+  if (o.role == 1 && !hears_ldpc(*ad, &err)) {
+    std::fprintf(stderr, "now_link: --role 1: %s\n", err.c_str());
+    return 2;
+  }
   if (o.ldpc && !ad->ldpc_tx()) {
     std::fprintf(stderr, "now_link: --ldpc: %s cannot send LDPC\n", ad->chip_name());
     return 2;
@@ -687,7 +697,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     return ec;
   };
   if (!o.ear.empty()) {
-    if ((ear = Adapter::open(ear_spec, ear_cfg(), logger, &err)) && !ear->bring_up(&err)) ear.reset();
+    if ((ear = Adapter::open(ear_spec, ear_cfg(), logger, &err)) && (!hears_ldpc(*ear, &err) || !ear->bring_up(&err))) ear.reset();
     if (!ear) logger->error("ear {}: {}; running without it", o.ear, err);
   }
   // D31, D32, D39: who has the radio's channel or the link's command. Only
@@ -1711,11 +1721,11 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       ear_spec = ear_to;
       const RadioCfg ec = ear_cfg();
       ear_ch = ec.channel;
-      ear_work = std::async(std::launch::async, [&ear_stop, logger, ec, s = ear_spec]() -> std::unique_ptr<Adapter> {
+      ear_work = std::async(std::launch::async, [&ear_stop, &hears_ldpc, logger, ec, s = ear_spec]() -> std::unique_ptr<Adapter> {
         std::string e;
         try {
           auto a = Adapter::open(s, ec, logger, &e);
-          if (a && !ear_stop && a->bring_up(&e)) return a;
+          if (a && !ear_stop && hears_ldpc(*a, &e) && a->bring_up(&e)) return a;
         } catch (const std::exception& x) {
           e = x.what();
         }
