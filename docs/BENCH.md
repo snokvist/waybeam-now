@@ -3877,23 +3877,23 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   |---|---|---|---|
   | RTL8812CU, linked and sending, channel 132, a made-up camera | 5 / 5: 4 to 10 datagrams, 1.36 s old | 0 / 5 | yes |
   | RTL8812BU, the same | 5 / 6: one datagram, 0.27 s old | 0 / 6 | yes |
-  | RTL8812CU muted, on one core with three busy loops | 3 / 4: 1.5 s old | 0 / 4 | no |
-  | An ear from the start, both ways round, muted | 1 / 4 | 0 / 4 | no |
-  | An ear added by `/ear`, both ways round, muted | 10 / 12, all from the ground's own start | 0 / 12 | no |
-  | MT7922 (PCIe), muted | 0 / 5 | 0 / 5, 24 to 31 frames dropped, all live | no |
+  | RTL8812CU muted, on one core with three busy loops | 3 / 4: 1.5 s old | 0 / 4, at the start; about 2 s in, two runs with the fix and one with main's had 12 to 34 datagrams 100 to 148 ms late, from the starved host | in the review |
+  | An ear from the start, both ways round, muted | 1 / 4 | 0 / 4 | in the review |
+  | An ear added by `/ear`, both ways round, muted | 10 / 12, all from the ground's own start; in one of main's runs the ear did not open | 0 / 12 | in the review |
+  | MT7922 (PCIe), muted | 0 / 5 | 0 / 5, 24 to 31 frames dropped | in the review |
 
-  A camera started beside a running ground, two starts each: receipts lost in the first line 63 and 43 before, 0 and 0 after with the RTL8812CU as the camera; 3 and 2, 1 and 3 with the RTL8812BU.
+  A camera started beside a running ground, two starts each, receipts lost after two seconds: RTL8812CU 83 and 83 before, 40 and 40 after (first line: 63 and 43, 0 and 0, but with the fix it had heard only 3 by then); RTL8812BU 3 and 2 before, 1 and 6 after. One RTL8812BU start with the fix went on to 10 lost after six seconds, the other three stayed at 1 to 3.
 - **The final form with the RTL8812EU,** linked and sending, channel 100, devourer `1733d80` in both builds, in turns (`joinf-*`, `cf-*`): as the ground old video in 0 of 4 starts, 23 to 32 frames dropped, against 2 of 2 with main's build (8 and 1 datagrams, 1.44 s old, then a jump of 709 and 716). As the camera, two starts each: 0 and 0 receipts lost against 23 and 54, 23 and 38 frames sent blind against 3 and 4, the level right at once.
 - **Automatic TX power** (D52) is not misled, by its code: a ground's start follows a silence, after which it holds the limit for 10 s. Not run.
 - **Raw logs:** `bench/logs/2026-12-31-ldpc-senders/` (`r145-*`, `st-*` the debug build, `join*`, `cs-*`, `cf-*`).
 - **Counterpart:**
   - The final form has not run on a camera board. Without a radio, old receipts at a camera and an ear added by `/ear` are not tested.
-  - In the camera starts more frames went out blind with it: 330 and 389 against 215 and 256 (RTL8812CU), 264 and 242 against 216 and 225 (RTL8812BU), 23 and 38 against 3 and 4 (RTL8812EU). All at 500 datagrams a second; why the first two chips send so many blind with either build was not looked into. The link comes up later.
-  - Not from this: an RTL8812CU as the camera misses 20 to 40 receipts in its second second, with both builds. Cause unknown. Gaps of 1 to 8 datagrams just before an ear is on came with both too, 3 joins with the fix and 1 without.
+  - In the camera starts more frames went out blind with it: 330 and 389 against 215 and 256 (RTL8812CU), 264 and 242 against 216 and 225 (RTL8812BU), 23 and 38 against 3 and 4 (RTL8812EU). The RTL8812EU's at 500 datagrams a second. In the other two the sender had fallen behind while the camera came up and caught up in the first second (about 3040 and 1040 datagrams), so with either build many went out before the link was up. The link comes up later.
+  - The 40 that remain with the RTL8812CU come with both builds, while its sender catches up: probably the busy air, not checked. Gaps of 1 to 8 datagrams just before an ear is on came with both too, 3 joins with the fix and 1 without.
   - `rx.stale` now counts up to 30 ms of live frames too, so a number there no longer means old frames.
   - A batch in two parts more than 30 ms apart, or a first read more than a second late, would still come through: not seen (the batch came within 0.2 ms).
   - 0 of 4 starts still allows a rate of about one in two (95 %); the final form has 0 of 9 on the two cards with the old frames at every start or nearly (RTL8812EU, 8812CU), linked, and 0 of 12 more with the RTL8812CU muted.
-  - The cost: up to 30 ms of live frames once per start, also of a camera switched on within the ground's first second. On a camera the first two receipts go, so the link comes up about 50 ms later, by reading. With the first form it sent 17 and 18 blind frames against 2 and 9; the final form: below.
+  - The cost: up to 30 ms of live frames once per start, also of a camera switched on within the ground's first second. On a camera the first two receipts go, so the link comes up about 50 ms later, by reading. With the first form it sent 17 and 18 blind frames against 2 and 9; the final form: above.
   - Point 2: one pair of cards, one run each way, MCS4, a strong signal. Not a weak one.
   - The start comparison and the channel 100 runs share one PC and one evening.
 - **Verdict:** no video was lost in LDPC, and in busy seconds it did no worse than BCC. In quiet seconds it lost more single airings, and outside BCC's bursts it had more sent again: small, made good by the resends, cause open. #145 point 1 stays open for that. Point 5 was a fault of `now_link`, not of LDPC.
