@@ -4174,3 +4174,21 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Raw logs:** `bench/logs/2026-12-31-devourer-1733d80/`, with `cam.sh`, `gnd.py` and `split.py`.
 - **Counterpart:** near field, one card of each kind, one channel, 14 s a run. The runs look for harm. They do not show what the crystal code changes: it outlives a session, so after the first start with `1733d80` the old driver ran on the same code. Not in these runs: the RTL8822CE, whose start changes as the RTL8812CU's does, and an RTL8812EU as the camera of `now_link`. The fpvNOW session ran the Deck's RTL8822CE as a receiver only, about 25 s with each driver: 1 of 1195 video frames with a loss with `1733d80`, 0 of 1194 with `d1c7080` (its figures, not recounted here). Sending too, 40 s with `1733d80` only: 0 of 1897.
 - **Verdict:** no regression seen.
+
+### 2026-12-31 The 10 MHz mode's last build: 20 MHz against main, and changes with an RTL8812EU as the camera (near field)
+
+- **Setup:** #140's build (source of `083b5f6`, with #147 and devourer `1733d80`) and main `f538600`. The RTL8812EU at `7-1` as the camera, 1000-byte made-up datagrams, the RTL8812BU at `2-1` as the ground, −127 qdB, channel 132, both on the bench PC.
+- **At 20 MHz the ground's crystal tracking costs nothing that shows.** Auto, 500 datagrams a second, one camera of main's build running on, the ground 70 s a run, in this order, heard at −61 to −62 dBm:
+
+  | Ground's build | Delivered | Lost | Arrived only as a repeat | At rung 5 after |
+  |---|---|---|---|---|
+  | main | 34 361 | 1 | 351 | 11 s |
+  | #140 | 34 212 | 1 | 326 | 8 s |
+  | #140 | 34 176 | 0 | 281 | 5 s |
+  | main | 34 363 | 0 | 285 | 5 s |
+
+  The tracker moved the crystal six codes in all, 0x25 to 0x2b, and rested.
+- **Changes:** 8 of 8 kept at both ends (four to 10 MHz, four back), 2 to 2.1 s after the retune. The ground then started again straight at 10 MHz from its saved width, and a scan found the camera at 10 MHz on 132 (and camera 5743 at 20 MHz on 60). At 10 MHz 11 072 datagrams delivered in 86 linked seconds, 0 lost; at 20 MHz 6491, 0 lost.
+- **Raw logs:** `bench/logs/2026-12-31-m10-final/` (`cmp20.py`, `chg.sh`; `c20-*`, `chg-*`).
+- **Counterpart:** near field, one pair, 130 made-up datagrams a second in the changes and no picture. An RTL8812BU keeps its code while it has power, so main's last run stood on the code #140 had worked out; its first ran on whatever was there. Other builds ran on the PC in the later runs (load to 18); the ground's receive queue never overflowed. No change on a weak signal, none with one direction dead on a radio.
+- **Verdict:** no regression at 20 MHz with this card; the mode works with the RTL8812EU as the camera.
