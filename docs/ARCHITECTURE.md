@@ -222,8 +222,10 @@ saved mode is left alone. A chip without a 10 MHz channel is refused.
   extra margin for RC is gone.
 - The ACK timeout stays D22's 64 µs, about 1 km one way at 20 MHz. What it
   reaches at 10 MHz is not known.
-- The range gain it rests on was measured with a crystal code set by hand. This
-  sets none.
+- The range gain it rests on was measured with a crystal code set by hand. Here
+  the ground's crystal follows the camera (devourer's CFO tracking); the
+  camera's stays. Over USB that needs a devourer with OpenIPC/devourer#695,
+  newer than the vendored one, whose tracking cannot write the crystal there.
 
 Counterparts: blind video at MCS3 has about 3 dB less margin than at MCS2;
 a longer frame is more likely to take a bit error at range (BENCH

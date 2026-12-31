@@ -653,6 +653,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   cfg.stbc = o.stbc;
   cfg.fast_ack = o.fast_ack;
   cfg.narrow = o.narrow;
+  cfg.track_crystal = o.narrow && o.role == 1;  // the ground alone: with both, each would correct the whole offset
   cfg.sends_video = o.role == 0;
   cfg.usb_agg = o.usb_agg;
   cfg.log_level = o.verbose ? Logger::Level::Info : Logger::Level::Warn;
