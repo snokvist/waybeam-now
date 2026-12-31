@@ -3807,3 +3807,33 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - As the camera it missed 25 and 24 receipts in its first second, in LDPC and in BCC, and none after that; and its reading of the ground's level crept from −7 and −9 to about −57 dBm over the 18 s. Not looked into.
   - The second BCC run fell back from rung 5 to 4 after 18 s.
 - **Verdict:** the RTL8812EU hears LDPC, near field. With it every supported ground has been tried as a receiver of LDPC, and every camera adapter as a sender. Not all equally: the RTL8812AU as a ground only muted, in length runs (short lengths, and the full sweep at MCS4), and the MT7922 and the RTL8822CE by the fpvNOW session, muted and at MCS1 only.
+
+### 2026-12-31 devourer `1733d80` against `d1c7080`: grounds of the CV610
+
+- **Setup:** near field, −127 qdB at both ends, channel 132, main `ded4623`. The CV610 (RTL8733BU) with `1733d80` from its `/tmp`, venc's own video in auto. The ground started anew for each run of 14 s, the two drivers in turns: the RTL8812BU at `2-1` on USB 3, five starts with each, the RTL8812CU at `7-1` on USB 2, ten with each, and the RTL8812EU there, four with each. Heard at −43 to −50 dBm (8812BU), −47 to −58 dBm (8812CU) and −56 to −57 dBm (8812EU); `rx.rssi` is the mean since the start, not of the second.
+- **Every start linked,** 38 of 38. What the camera counted, and the time from the program's start to its `up` line:
+
+  | Ground, driver | Delivered | Lost | Sent again | `up` after, median |
+  |---|---|---|---|---|
+  | 8812BU, `d1c7080` | 49 520 | 1 | 81 | 1.64 s (1.56 to 1.80) |
+  | 8812BU, `1733d80` | 50 662 | 0 | 59 | 1.33 s (1.23 to 1.58) |
+  | 8812CU, `d1c7080` | 65 227 | 0 | 24 | 5.74 s (5.74 to 5.97) |
+  | 8812CU, `1733d80`, without the run below | 58 570 | 0 | 20 | 5.74 s (5.74 to 5.94) |
+  | 8812EU, `d1c7080` | 27 105 | 0 | 8 | 5.16 s (5.16 to 5.17) |
+  | 8812EU, `1733d80` | 27 180 | 0 | 7 | 5.17 s (5.16 to 5.19) |
+
+- **One run lost 381 of 6091 frames** (8812CU, `1733d80`, `8812cu-4-new`; `up` after 6.51 s). It was the PC: another session's build ran then (load average up to 24), and `now_link`'s own receive queue overflowed (`queue_full` 400; 0 in the other 37 runs). The camera had almost nothing to send again (2). All ten starts were then repeated on a quiet PC (`cu2-*`, load under 3): none lost.
+- **FEC blocks not repaired,** without that run: 8812BU 3 with `1733d80`, 2 with `d1c7080`; 8812CU 4 and 10; 8812EU 5 and 1. All were counted in the first second after a start, probably where the ground joins in the middle of a block.
+- **The crystal code:** with `1733d80` the 8812CU logs `crystal-cap set to 0x27 (default)` at every start, and the 8812EU `0x2b`. Upstream had not run that start on an 8812EU.
+- **The 8812EU against the 8812BU,** both on this PC, no camera: `now_bench`, 800 frames a second at MCS4 for 11 s, the same driver at both ends, two runs of each. Judged frames lost, and sent again:
+
+  | Direction | `d1c7080` | `1733d80` |
+  |---|---|---|
+  | 8812EU receives, heard at −58 to −62 dBm | 4 of 12 220, 116 again | 2 of 11 240, 280 again |
+  | 8812EU sends, heard at −34 to −37 dBm | 0 of 17 561, 13 again | 0 of 17 544, 12 again |
+
+  Sent again as it receives, run by run in time: 5 (old), 125 (new), 155 (new), 111 (old). It changed after the first run and stayed with the old driver too, so it is not put down to the driver; the cause is unknown.
+- **A run without video:** eight earlier starts of the 8812EU (`8812eu-*`) linked, but the camera's venc had been pointed at another address by a program on the network, so they say nothing about video. They were repeated (`eu2-*`), which is what the table has.
+- **Raw logs:** `bench/logs/2026-12-31-devourer-1733d80/`, with `cam.sh`, `gnd.py` and `split.py`.
+- **Counterpart:** near field, one card of each kind, one channel, 14 s a run. The runs look for harm. They do not show what the crystal code changes: it outlives a session, so after the first start with `1733d80` the old driver ran on the same code. The RTL8822CE, whose start changes as the RTL8812CU's does, was not run with it, nor an RTL8812EU as the camera of `now_link`.
+- **Verdict:** no regression seen.
