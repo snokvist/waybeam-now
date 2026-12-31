@@ -81,7 +81,7 @@ and an end with this rule works with one without it.
 Same version, 2026-12-31 (D53, operator): a camera's video is LDPC-coded, so
 a ground must be able to receive that (section 6). No byte changed.
 
-Same version, 2026-12-31 (asked for by the operator, the ruling open): a sixth
+Same version, 2026-12-31 (D54, operator): a sixth
 mode, 5, 1500 kbit/s on a 10 MHz channel, and MODE carries `ms_left` as JUMP does
 (section 4), so it is 4 bytes, not 2. Both ends must run this build: one before it
 ignores the longer MODE.
