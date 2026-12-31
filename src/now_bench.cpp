@@ -89,6 +89,15 @@ void usage() {
                kMinBenchPayload, kMaxPayload);
 }
 
+// A whole number up to `max` at `p`, ended by one of `ends` or the string's end; where it ended, or
+// nullptr.
+const char* number(const char* p, unsigned long max, const char* ends, unsigned long* out) {
+  if (*p < '0' || *p > '9') return nullptr;
+  char* e = nullptr;
+  *out = std::strtoul(p, &e, 10);
+  return *out <= max && (!*e || std::strchr(ends, *e)) ? e : nullptr;
+}
+
 bool parse(int argc, char** argv, Opts* o) {
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
@@ -100,19 +109,24 @@ bool parse(int argc, char** argv, Opts* o) {
     else if (a == "--channel" && (v = val())) o->channel = uint8_t(std::atoi(v));
     else if (a == "--mcs" && (v = val())) {
       o->mcs_list.clear();
-      for (const char* p = v; p; p = std::strchr(p, ',') ? std::strchr(p, ',') + 1 : nullptr)
-        o->mcs_list.push_back(uint8_t(std::atoi(p)));
+      for (const char* p = v;; p++) {  // the link itself uses 1..5; 0, 6 and 7 are for the coding A/B
+        unsigned long m;
+        if (!(p = number(p, 7, ",", &m))) return false;
+        if (std::count(o->mcs_list.begin(), o->mcs_list.end(), m)) return false;
+        o->mcs_list.push_back(uint8_t(m));
+        if (!*p) break;
+      }
       o->mcs = o->mcs_list[0];
-    }
-    else if (a == "--pps" && (v = val())) {
+    } else if (a == "--pps" && (v = val())) {
       if (std::string(v) == "sat") o->sat = true;
       else o->pps = uint32_t(std::atoi(v));
     } else if (a == "--len" && (v = val())) {
-      o->len = size_t(std::atoi(v));
-      const char* hi = std::strchr(v, '-');
-      o->len_hi = hi ? size_t(std::atoi(hi + 1)) : 0;
-    }
-    else if (a == "--txpwr-qdb" && (v = val())) o->txpwr_qdb = std::atoi(v);
+      unsigned long lo, hi = 0;
+      const char* p = number(v, kMaxPayload, "-", &lo);
+      if (!p || (*p && !number(p + 1, kMaxPayload, "", &hi))) return false;
+      if (*p && hi <= lo) return false;
+      o->len = lo, o->len_hi = hi;
+    } else if (a == "--txpwr-qdb" && (v = val())) o->txpwr_qdb = std::atoi(v);
     else if (a == "--duration" && (v = val())) o->duration_s = uint32_t(std::atoi(v));
     else if (a == "--retry" && (v = val())) o->retry = uint8_t(std::atoi(v));
     else if (a == "--lifetime-us" && (v = val())) o->lifetime_us = unsigned(std::strtoul(v, nullptr, 10));
@@ -134,13 +148,11 @@ bool parse(int argc, char** argv, Opts* o) {
     else return false;
   }
   if (o->adapter.empty() || o->role > 1) return false;
-  for (uint8_t m : o->mcs_list)
-    if (m > 7) return false;  // the link itself uses 1..5; 0, 6 and 7 are for the coding A/B
   if (o->mcs_list.size() > 1 && o->ldpc != Opts::Ldpc::Alt) return false;
   if (o->retry < 1 || o->retry > 63) return false;
   if (o->ack_timeout_us < 64 || o->ack_timeout_us > 255) return false;  // D22 floor
   if (o->len < kMinBenchPayload || o->len > kMaxPayload) return false;
-  if (o->len_hi && (o->len_hi < o->len || o->len_hi > kMaxPayload || o->mcs_list.size() > 1)) return false;
+  if (o->len_hi && o->mcs_list.size() > 1) return false;
   if (o->channel < 36) return false;           // 5 GHz only (ARCHITECTURE §3)
   return true;
 }
@@ -176,12 +188,25 @@ struct Sec {
   struct Coding {
     uint64_t sent = 0;  // sender: handed over, unicast
     uint64_t first = 0, retry = 0, delivered = 0, flagged = 0;  // receiver: first airings, Retry copies
+    void add(const Coding& o) {
+      sent += o.sent, first += o.first, retry += o.retry, delivered += o.delivered, flagged += o.flagged;
+    }
   } coding[2];
   // The same by MCS, first airings, blind ones too, and the counters they span: tools/ldpc_walk.py
   // knows from the counter what each missing frame was.
   uint64_t walk[8][2] = {};
   uint32_t ctr_lo = 0, ctr_hi = 0;
+  bool anew = false;  // the sender was started anew in this second: counted from there
 };
+
+std::string coding_json(const Sec::Coding (&c)[2]) {
+  std::string out;
+  for (int l = 0; l < 2; l++)
+    out += std::string(l ? "," : "") + "\"" + (l ? "ldpc" : "bcc") + "\":{\"sent\":" + std::to_string(c[l].sent) +
+           ",\"first\":" + std::to_string(c[l].first) + ",\"retry\":" + std::to_string(c[l].retry) +
+           ",\"delivered\":" + std::to_string(c[l].delivered) + ",\"flagged\":" + std::to_string(c[l].flagged) + "}";
+  return out;
+}
 
 struct State {
   std::mutex mu;
@@ -190,6 +215,7 @@ struct State {
   std::vector<uint32_t> all_send_us, all_lat_us;
   uint64_t tot_data = 0, tot_delivered = 0, tot_lost = 0, tot_retried = 0, tot_rx_delivered = 0;
   uint64_t tot_retry_any = 0, tot_retry_first = 0;
+  Sec::Coding tot_coding[2];
   std::map<size_t, std::array<uint32_t, 2>> lens;  // delivered DATA by payload length, BCC and LDPC
   explicit State(const LinkConfig& c) : link(c) {}
 };
@@ -258,16 +284,18 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "bring_up: %s\n", err.c_str());
     return 2;
   }
+  std::string list;
+  for (uint8_t m : o.mcs_list) list += (list.empty() ? "" : ",") + std::to_string(m);
   std::printf("{\"ev\":\"up\",\"chip\":\"%s\",\"adapter\":\"%s\",\"role\":%u,\"link_id\":\"%04x\",\"channel\":%u,"
               "\"mcs\":%u,\"node\":\"%02x:%02x:%02x:%02x:%02x:%02x\",\"ack\":%s,\"txpwr_qdb\":%d,\"pps\":%s,"
               "\"len\":%zu,\"retry\":%u,\"lifetime_us\":%u,\"ack_timeout_us\":%u,\"tx_report\":%s,\"stbc\":%s,"
-              "\"ldpc\":\"%s\",\"ldpc_tx\":%s,\"ldpc_rx\":%s}\n",
+              "\"ldpc\":\"%s\",\"ldpc_tx\":%s,\"ldpc_rx\":%s,\"mcs_list\":[%s],\"len_hi\":%zu}\n",
               ad->chip_name(), format_adapter_spec(spec).c_str(), o.role, o.link_id, o.channel, o.mcs, own[0], own[1],
               own[2], own[3], own[4], own[5], o.ack ? "true" : "false", o.txpwr_qdb.value_or(0),
               o.sat ? "\"sat\"" : std::to_string(o.pps).c_str(), o.len, o.retry, o.lifetime_us,
               o.ack_timeout_us, o.tx_report ? "true" : "false", ad->stbc() ? "true" : "false",
               o.ldpc == Opts::Ldpc::Alt ? "alt" : o.ldpc == Opts::Ldpc::On ? "on" : "off",
-              ad->ldpc_tx() ? "true" : "false", ad->ldpc_rx() ? "true" : "false");
+              ad->ldpc_tx() ? "true" : "false", ad->ldpc_rx() ? "true" : "false", list.c_str(), o.len_hi);
   std::fflush(stdout);
   if (o.probe) {
     ad->stop();
@@ -398,8 +426,14 @@ int main(int argc, char** argv) {
       }
       if (v.kind == Verdict::Kind::Deliver || v.drop == Drop::Duplicate) {
         (v.retry_bit ? st.sec.rx_rate_retry : st.sec.rx_rate)[fr.rate]++;
+        if (v.peer_restarted) {
+          std::memset(st.sec.walk, 0, sizeof st.sec.walk);
+          st.sec.ctr_lo = st.sec.ctr_hi = 0;
+          st.sec.anew = true;
+        }
         if (v.payload_len >= kMinBenchPayload) {
-          Sec::Coding& c = st.sec.coding[v.payload[12] & 1];
+          Sec::Coding none;  // a blind frame: its sender does not count it either
+          Sec::Coding& c = v.blind ? none : st.sec.coding[v.payload[12] & 1];
           (v.retry_bit ? c.retry : c.first)++;
           c.delivered += v.kind == Verdict::Kind::Deliver;
           c.flagged += fr.ldpc;
@@ -461,6 +495,7 @@ int main(int argc, char** argv) {
     {
       std::lock_guard<std::mutex> lk(st.mu);
       s = std::move(st.sec);
+      for (int l = 0; l < 2; l++) st.tot_coding[l].add(s.coding[l]);
       st.sec = Sec{};
       Sender& tx = st.link.sender();
       up = tx.link_up(now / 1000);
@@ -478,13 +513,7 @@ int main(int argc, char** argv) {
     std::string walk[2];
     for (int l = 0; l < 2; l++)
       for (int m = 0; m < 8; m++) walk[l] += (m ? "," : "") + std::to_string(s.walk[m][l]);
-    std::string coding;
-    for (int l = 0; l < 2; l++) {
-      const Sec::Coding& k = s.coding[l];
-      coding += std::string(l ? "," : "") + "\"" + (l ? "ldpc" : "bcc") + "\":{\"sent\":" + std::to_string(k.sent) +
-                ",\"first\":" + std::to_string(k.first) + ",\"retry\":" + std::to_string(k.retry) +
-                ",\"delivered\":" + std::to_string(k.delivered) + ",\"flagged\":" + std::to_string(k.flagged) + "}";
-    }
+    const std::string coding = coding_json(s.coding);
     std::string rates;
     for (int r = 0; r < 128; r++) {
       const uint64_t v = txr.rate[r].load();
@@ -507,7 +536,7 @@ int main(int argc, char** argv) {
         ",\"q_drop\":%" PRIu64 ",\"crc\":%" PRIu64 ",\"fcs_host\":%" PRIu64 ",\"unverified\":%" PRIu64
         ",\"foreign\":%" PRIu64 ",\"stbc\":%" PRIu64
         ",\"rates\":{%s},\"rates_retry\":{%s}},"
-        "\"coding\":{%s},\"walk\":{\"ctr\":[%u,%u],\"bcc\":[%s],\"ldpc\":[%s]},"
+        "\"coding\":{%s},\"walk\":{\"ctr\":[%u,%u],\"anew\":%s,\"bcc\":[%s],\"ldpc\":[%s]},"
         "\"txr\":{\"n\":%" PRIu64 ",\"airings_mean\":%.3f,\"retry_drops\":%" PRIu64 ",\"rates\":{%s}}}\n",
         sec_n, o.role, s.data, s.blind, s.send_fail, s.receipts_sent, s.rcpt_fail, sp.p50, sp.p99, sp.max,
         up ? "true" : "false", hears ? "true" : "false", s.judged, s.rejected, s.delivered,
@@ -516,7 +545,7 @@ int main(int argc, char** argv) {
         s.retry_first, s.receipts, s.rssi_n ? double(s.rssi_sum) / double(s.rssi_n) : 0.0, lp.p50, lp.p99, lp.max,
         c.rx_dropped_q - c_prev.rx_dropped_q, c.rx_crc - c_prev.rx_crc,
         c.rx_fcs_host - c_prev.rx_fcs_host, c.rx_unverified - c_prev.rx_unverified, c.rx_foreign - c_prev.rx_foreign,
-        c.rx_stbc - c_prev.rx_stbc, rxr.c_str(), rxrr.c_str(), coding.c_str(), s.ctr_lo, s.ctr_hi, walk[0].c_str(), walk[1].c_str(),
+        c.rx_stbc - c_prev.rx_stbc, rxr.c_str(), rxrr.c_str(), coding.c_str(), s.ctr_lo, s.ctr_hi, s.anew ? "true" : "false", walk[0].c_str(), walk[1].c_str(),
         c.txr_n - c_prev.txr_n,
         c.txr_n > c_prev.txr_n ? double(c.txr_airings - c_prev.txr_airings) / double(c.txr_n - c_prev.txr_n) : 0.0,
         c.txr_retry_drops - c_prev.txr_retry_drops, rates.c_str());
@@ -533,15 +562,17 @@ int main(int argc, char** argv) {
   std::lock_guard<std::mutex> lk(st.mu);
   const Pct sp = pct(st.all_send_us), lp = pct(st.all_lat_us);
   const Adapter::Counters tc = ad->counters();
+  for (int l = 0; l < 2; l++) st.tot_coding[l].add(st.sec.coding[l]);  // the last, partial second
   std::printf("{\"ev\":\"summary\",\"role\":%u,\"secs\":%u,\"data\":%" PRIu64 ",\"delivered\":%" PRIu64
               ",\"lost\":%" PRIu64 ",\"retried\":%" PRIu64 ",\"rx_delivered\":%" PRIu64 ",\"retry_any\":%" PRIu64
               ",\"retry_first\":%" PRIu64 ",\"send_us_p50\":%" PRIu64 ",\"send_us_p99\":%" PRIu64
               ",\"send_us_max\":%" PRIu64 ",\"lat_us_p50\":%" PRIu64 ",\"lat_us_p99\":%" PRIu64
               ",\"lat_us_max\":%" PRIu64 ",\"txr_n\":%" PRIu64 ",\"txr_airings_mean\":%.3f,\"txr_retries_max\":%" PRIu64
-              ",\"txr_retry_drops\":%" PRIu64 "}\n",
+              ",\"txr_retry_drops\":%" PRIu64 ",\"coding\":{%s}}\n",
               o.role, sec_n, st.tot_data, st.tot_delivered, st.tot_lost, st.tot_retried, st.tot_rx_delivered,
               st.tot_retry_any, st.tot_retry_first, sp.p50, sp.p99, sp.max, lp.p50, lp.p99, lp.max, tc.txr_n,
-              tc.txr_n ? double(tc.txr_airings) / double(tc.txr_n) : 0.0, txr.retries_max.load(), tc.txr_retry_drops);
+              tc.txr_n ? double(tc.txr_airings) / double(tc.txr_n) : 0.0, txr.retries_max.load(), tc.txr_retry_drops,
+              coding_json(st.tot_coding).c_str());
   if (st.lens.size() > 1) {  // a sweep (--len A-B at the sender): [length, BCC, LDPC]
     std::printf("{\"ev\":\"lens\",\"lens\":[");
     const char* sep = "";
