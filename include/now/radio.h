@@ -69,6 +69,7 @@ struct RadioCfg {
   uint8_t channel = 36;
   bool narrow = false;             // experimental: a 10 MHz channel; open() refuses a chip without it
   bool track_crystal = false;      // devourer's tuning.cfo_track: this end's crystal follows the sender it hears. One end only
+  std::optional<uint8_t> crystal;  // bench: the crystal code to start from, the chip's own otherwise
   uint16_t link_id = 0;            // addr3 filter in the RX callback (WIRE §1)
   // SetAckResponder(this) after bring-up; nullopt = do not answer. Set, it also
   // makes the chip drop other stations' unicast (rx.own_addr_only, D24), so a

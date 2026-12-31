@@ -3732,7 +3732,7 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Why:** whether 10 MHz reaches further than the range mode with the camera and both ways, and whether RC's gaps stay under CRSF's failsafe of about 100 ms there (operator's measure).
 - **Setup:** `b98cd1b` on both ends, the camera's installed in flash and on a battery. RTL8733BU with automatic power, then RTL8812CU `7-1` on the PC at 0 qdB. The ground was built with devourer `e54ce95` (#696 and #697 merged locally), so its crystal followed the camera. Channel 100, 720p through `wbn_venc`: 1500 kbit/s at 94 fps at 10 MHz, 4000 at 20 (range mode, MCS1), there at 50 fps by the datagrams counted (`wbn_venc` holds it, D44). At 20 MHz the crystal stayed at its default. RC-like frames of 26 bytes, 100 a second, `wbn_rc` stopped. The camera stood still; it changed width by an order over the tunnel. Then the power was lowered at both ends in turns of 28 s.
 - **Desk before** (60 s each, RTL8812BU as the camera): all 14 400 datagrams with devourer `e54ce95` and with the vendored one. The crystal went from 0x27 to 0x2b in 0.7 s and stayed.
-- **At the limit,** every turn, by the RSSI at the ground. Video is the share of the usual datagrams a second (805 and 410). First 5 s after the link came up and last 3 s of a turn left out, the same at both ends:
+- **At the limit,** by the RSSI at the ground. Video is the share of the usual datagrams a second (805 and 410). First 5 s after the link came up and last 3 s of a turn left out, the same at both ends:
 
   | Width | RSSI, ground / camera | Seconds | Video | FEC blocks failed | RC lost | RC's longest gap | Seconds with a gap over 100 ms |
   |---|---|---|---|---|---|---|---|
@@ -3752,15 +3752,56 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   | 10 MHz, −16 | −87.4 / −89.2 | 10 | all | 0 | 13 % | 42 ms | 0 |
   | 10 MHz, −24 (twice) | −87.1, −89.2 / −89.0, −90.9 | 20 | all | 0 | 9 and 13 % | 43 ms | 0 |
   | 10 MHz, −32 | −90.6 / −93.2 | 10 | all | 0 | 20 % | 66 ms | 0 |
+  | 10 MHz, before the steps | −86.8 / −88.2 | 14 | all | 0 | 10 % | 60 ms | 0 |
+  | 10 MHz, after them | −82.7 / −85.6 | 15 | all | 0 | 13 % | 44 ms | 0 |
 
   At like power, the turns taken alternately (the three at 20 MHz and the four at 10 without a power step): a gap over 100 ms in 66 of 167 s at 20 MHz and 2 of 122 s at 10; the video broken in 2 of 3 turns and 0 of 4.
 - **Further out,** 10 MHz only: the link up in 59 of 106 s at the ground, about 10 % of the video, RC 98 % lost, at −93 dBm over the frames heard. The order for 20 MHz did not get through, so there is no comparison there.
 - **Raw logs:** `bench/logs/2026-12-31-10mhz-tracking/` (`1-trial-*`, `2-vend-*`; `walk/`: `w1`–`w4`, `s1`, `camlog2/`), with `pair.sh`, `wbn-walk`, `gnd.py`, `ab.sh`, `steps.sh`, `camsteps.sh`, `rcturns.py`. `walk/void/` is a round in which the camera had not taken the order.
 - **Counterpart:**
-  - **The control is missing.** The trial differs from the range mode in width, in the rate of video and of receipts (MCS0 for MCS1) and in bitrate, all at once. 20 MHz at MCS0 with 1500 kbit/s was not run. One way it gained 2.4 dB of the 5.4 that 10 MHz at MCS0 did (2026-12-30).
+  - **The control is missing.** The trial differs from the range mode in width, in the rate of video and of receipts (MCS0 for MCS1), in bitrate, in frame rate and in the ground's crystal, which followed the camera at 10 MHz only (from 0x27 to 0x33 to 0x36), all at once. 20 MHz at MCS0 with 1500 kbit/s was not run. One way it gained 2.4 dB of the 5.4 that 10 MHz at MCS0 did (2026-12-30).
   - In the broken 20 MHz turns the camera missed 54 to 96 % of the ground's receipts, while in the two longer ones the ground still got 83 and 88 % of the video: the range mode gave out on its return path too.
   - One place, one pair, turns of 10 to 97 s, and the path moved by about 8 dB. By the RSSI 20 MHz broke up from about −88 dBm, and 10 MHz once, at −91.4; it was whole at −90.6. That is 3 to 4 dB, on about 30 s at 10 MHz's edge. The reading is comparable between the widths to about 1 dB (near field, `walk/r1` and `r2`, both ends).
-  - RC loses more at 10 MHz: 9 to 20 % with the video whole against 4 to 12 (5 and 12 at a like signal). The gaps of 224 and 261 ms are short fades on the way to the camera; 1 and 3 FEC blocks failed in those turns. The range mode's longest with its video whole were 100 and 95 ms. RC is proven under 100 ms at neither width here, and at 30 fps, the camera's lowest, not tested.
+  - RC loses more at 10 MHz: 9 to 20 % with the video whole against 4 to 12 (5 and 12 at a like signal), and not only at the edge: 13 % at −82.7 dBm. The gaps of 224 and 261 ms are short fades on the way to the camera; 1 and 3 FEC blocks failed in those turns. The range mode's longest with its video whole were 100 and 95 ms. RC is proven under 100 ms at neither width here, and at 30 fps, the camera's lowest, not tested.
   - 10 MHz carries 1500 kbit/s against 4000 and filled 57 % of the air against 38. The up to 4 s until video ran again were mostly the camera's own restart; a change of width inside a running link was not measured.
   - The ground's devourer is not the vendored one.
-- **Verdict:** at this place the trial held on 3 to 4 dB longer than the range mode, for video and for RC's share lost. How much of that is the width is not known until 20 MHz at MCS0 is run beside it. (Reviewed 2026-12-31; the counts are the reviewer's and mine.)
+- **Verdict:** at this place the trial held on 3 to 4 dB longer than the range mode, for video and for RC's share lost. How much of that is the width, and how much the rate or the crystal, is not known until 20 MHz at MCS0 is run beside it with the same crystal. (Reviewed 2026-12-31; the counts are the reviewer's and mine.)
+
+### 2026-12-31 The RTL8812AU at 10 MHz, desk
+
+- **Why:** the driver allows 10 MHz on this chip and this link had never run on it there.
+- **Setup:** `--experimental-10mhz` and the range mode, RTL8812AU `8-1` and RTL8812BU `2-1`, −127 qdB, 60 s a run: 240 video datagrams of 781 B a second, control 37 a second each way. Trial build with devourer `e54ce95`; the three channels with `b2b05e6` (that and the RTL8812AU's crystal tracking, `34ac62a`, not merged).
+- **Results,** the RTL8812AU as the ground unless noted:
+
+  | Channel | Width | Video lost, of 14 400 | Longest receipt gap at the camera | Airings a frame, camera / ground |
+  |---|---|---|---|---|
+  | 64 | 10 MHz | 0 | 67 ms | 1.02 / 1.29 |
+  | 64 | 20 MHz | 0 | 52 ms | 1.00 / 1.01 |
+  | 149 | 10 MHz | 0 | 39 ms | 1.01 / 1.18 |
+  | 149 | 20 MHz | 0 | 53 ms | 1.00 / 1.01 |
+  | 100 | 10 MHz | 0 | 37 ms | 1.02 / 1.27 |
+  | 100 | 20 MHz | 0 | 50 ms | 1.00 / 1.01 |
+  | 100, first round | 10 MHz | 10 | 351 ms | 1.18 / 1.53 |
+  | 100, first round | 20 MHz | 1 | 50 ms | 1.05 / 1.05 |
+  | 100, second round | 10 MHz | 0 | 66 ms | 1.01 / 1.36 |
+  | 100, second round | 20 MHz | 0 | 26 ms | 1.00 / 1.00 |
+  | 100, vendored devourer, no tracking | 10 MHz | 0 | 64 ms | 1.01 / 1.30 |
+  | 100, the RTL8812AU as the camera | 10 MHz | 0 | 99 ms | 1.10 / 1.21 |
+- **The ground's extra airings** are not the ACK timeout: alone on channel 64, 100-byte frames, 1.06, 1.07 and 1.05 airings a frame at 64, 96 and 128 µs (1125 frames each), 1.00 at 20 MHz and 1.00 for the RTL8812BU at 10. They grow beside video, so the frames probably meet it on the air. The RTL8812CU had 1.02 in the same place this morning.
+- **Raw logs:** `bench/logs/2026-12-31-10mhz-tracking/` (`3-` to `8-`, `ch*`; `pair2.sh`, `reduce2.py`) and `bench/logs/2026-12-31-8812au-crystal/` (`au-*`, `bu-*`; `ack.sh`).
+- **Counterpart:** near field, one card, one run a case. The first round's losses came in stretches at both widths and did not come back in six more runs; their cause is not known. No weak signal.
+- **Verdict:** the RTL8812AU carries the trial at 10 MHz near field, on either end. RC beside video: the next entry.
+
+### 2026-12-31 RC beside video at MCS0, 10 against 20 MHz (near field, the rehearsal of a second walk)
+
+- **Setup:** the CV610 with `--experimental-10mhz`, `--experimental-mcs0` (9b43d6b) and the range mode in turns of 24 s, venc at 720p, 30 fps in the two trials and 50 in the range mode. Grounds RTL8812CU `5-1` (USB 2) and RTL8812AU `8-1` at −127 qdB, the camera's power automatic. RC-like frames of 26 bytes, 100 a second. Channel 100. The RTL8812AU's ground was built after the review: its crystal followed the camera at 20 MHz too.
+
+  | | RC lost, 8812CU / 8812AU | RC's longest gap | Channel busy |
+  |---|---|---|---|
+  | range mode, 20 MHz, MCS1, 4000 kbit/s | 0.4 / 0.7 % | 27 / 21 ms | 38 % |
+  | 10 MHz, MCS0, 1500 kbit/s | 5.4 / 9.7 % | 48 / 33 ms | 57 % |
+  | 20 MHz, MCS0, 1500 kbit/s | 0.1 / 0.1 % | 19 / 18 ms | 28 % |
+  | the same, camera at −100 qdB | 0.9 / 0.6 % | 25 / 19 ms | 28 % |
+- **Raw logs:** `bench/logs/2026-12-31-10mhz-tracking/walk/w2/` (`r1-*`, `r2au-*`, `r1-cam/`, `r2au-cam/`), with `walk.py`, `gnd.py`, `cam.py` and the camera's `wbn-walk`.
+- **Counterpart:** 7 s a turn, near field, one run a card. It says nothing about range. No video was lost in any turn.
+- **Verdict:** at the same rate and bitrate the 20 MHz channel loses almost no RC and takes half the air. What it gives away in range is the second walk's question.

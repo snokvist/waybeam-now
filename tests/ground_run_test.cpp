@@ -483,20 +483,20 @@ static void camera_run(const char* dir, const std::string& psk) {
   cam.join();
   CHECK(rc == 0);
 
-  {  // --experimental-10mhz on a camera with a saved auto: its cap in the statement, no mode taken, no
-     // jump heard, and the saved mode as it was
+  for (const std::string x : {"--experimental-10mhz", "--experimental-mcs0"}) {  // on a camera with a saved auto: its cap in the
+     // statement, no mode taken, no jump heard, no crystal moved, and the saved mode as it was
     const std::string cap = std::string(dir) + "/cap";
     const auto saved = [&] { std::string s; std::getline(std::ifstream(cap), s); return s; };
     std::ofstream(cap) << "auto\n";
     const uint16_t p = free_port();
     std::vector<std::string> b = {"now_link", "--role", "0", "--state", dir, "--psk", psk, "--adapter", "0bda:f72b", "--link-id", "5743", "--txpwr-qdb", "-12",
-                                  "--http-port", std::to_string(p), "--statement-out", "@" + stmt_name, "--experimental-10mhz"};
+                                  "--http-port", std::to_string(p), "--statement-out", "@" + stmt_name, x};
     std::vector<char*> bv;
     for (std::string& s : b) bv.push_back(s.data());
     stop = false, g_receipts = true;
     std::thread again([&] { rc = now_link_run(int(bv.size()), bv.data(), stop); });
     CHECK(wait_for(3000, [&] { return post(p, "/live").find("\"up\":true") != std::string::npos; }));
-    CHECK(g_cfg.narrow && post(p, "/live").find("\"cap\":1500") != std::string::npos);
+    CHECK(g_cfg.narrow == (x == "--experimental-10mhz") && !g_cfg.track_crystal && post(p, "/live").find("\"cap\":1500") != std::string::npos);
     CHECK(post(p, "/mode?kbps=8000").substr(0, 3) == "409");
     stmts();
     now_statement s{};
@@ -641,9 +641,9 @@ int main(int argc, char**) {
       wait_for(1500, [&] { return post(port, "/live").substr(0, 3) == "200"; });
       for (const char* t : {"/scan", "/jump?channel=44", "/mode?kbps=8000"}) got.push_back(post(port, t));
     });
-    const Result r = run(dir, {"--adapter", "0bda:b812", x.c_str(), "--http-port", std::to_string(port)}, 1500);
+    const Result r = run(dir, {"--adapter", "0bda:b812", x.c_str(), "--crystal", "51", "--http-port", std::to_string(port)}, 1500);
     app.join();
-    CHECK(r.rc == 0 && g_cfg.narrow == (x == "--experimental-10mhz") && g_cfg.track_crystal == g_cfg.narrow && r.has("\"cap\":1500"));
+    CHECK(r.rc == 0 && g_cfg.narrow == (x == "--experimental-10mhz") && g_cfg.track_crystal && g_cfg.crystal == 51 && r.has("\"cap\":1500"));
     CHECK(got.size() == 3);
     for (const auto& g : got) CHECK(g == "409 not with " + x + "\n");
   }

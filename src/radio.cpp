@@ -413,6 +413,7 @@ std::unique_ptr<Adapter> Adapter::open(const AdapterSpec& spec, const RadioCfg& 
   if (cfg.fast_ack) dc.tx.response_rates = 0x111;
   else if (mt7612u::is_usb_id(ud.idVendor, ud.idProduct)) dc.tx.response_rates = 0x011;
   dc.tuning.cfo_track = cfg.track_crystal;
+  dc.tuning.xtal_cap = cfg.crystal;
   dc.rx.enable_with_tx = true;
   // devourer's zero-copy RX (usbfs DMA memory) handed up stale 64-byte lines
   // behind a clean CRC bit on the SSC338Q: 275 of 160 000 frames failed a

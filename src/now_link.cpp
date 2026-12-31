@@ -105,6 +105,7 @@ struct Opts {
   bool fast_ack = false;   // D48
   bool mcs0 = false;       // experimental: everything at MCS0, 1500 kbit/s (link.h k10mhz)
   bool narrow = false;     // and on a 10 MHz channel
+  std::optional<uint8_t> crystal;  // bench: the crystal code to start from
   bool mute = false;       // no ACKs, no receipts, so the peer stays down and sends blind (D23)
   bool view_only() const { return mute && role == 1; }  // a muted ground: nothing at all is sent
   bool mute_usr1 = false;  // bench: SIGUSR1 toggles the receipts at run time (B3)
@@ -205,10 +206,11 @@ void usage() {
                "                       RTL8812BU\n"
                "  --experimental-10mhz a trial, not a mode: a 10 MHz channel with everything at MCS0 and a cap\n"
                "                       of 1500 kbit/s, for range. On both ends or they never hear each other.\n"
-               "  --experimental-mcs0  the same rates and cap on a 20 MHz channel, to tell what the width gains.\n"
-               "                       On both ends\n"
                "                       No scan, jump or mode meanwhile; set venc's size and frame rate by\n"
                "                       hand (made for 720p at 15 fps)\n"
+               "  --experimental-mcs0  the same on a 20 MHz channel, to tell what the width gains. On both ends:\n"
+               "                       with one alone they still link, at the wrong rates\n"
+               "  --crystal N          bench: the crystal code to start from (0 to 127)\n"
                "  --no-stbc            no STBC (D26), for a board whose second TX chain sends badly\n"
                "  --tx-report N        a chip TX report on every Nth frame, the health report's airings\n"
                "                       and chip-drop sensor, and a camera's early link-down (D49)\n"
@@ -329,6 +331,10 @@ bool parse(int argc, char** argv, Opts* o) {
     else if (a == "--fast-ack") o->fast_ack = true;
     else if (a == "--experimental-10mhz") o->mcs0 = o->narrow = true;
     else if (a == "--experimental-mcs0") o->mcs0 = true;
+    else if (a == "--crystal" && (v = val())) {
+      if (!num(v, 0, 127, &n)) return bad("0 to 127");
+      o->crystal = uint8_t(n);
+    }
     else if (a == "--mute") o->mute = true;
     else if (a == "--mute-usr1") o->mute_usr1 = true;
     else if (a == "--usb-agg" && (v = val())) {
@@ -657,7 +663,8 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   cfg.stbc = o.stbc;
   cfg.fast_ack = o.fast_ack;
   cfg.narrow = o.narrow;
-  cfg.track_crystal = o.narrow && o.role == 1;  // the ground alone: with both, each would correct the whole offset
+  cfg.track_crystal = o.mcs0 && o.role == 1;  // the ground alone: with both, each would correct the whole offset
+  cfg.crystal = o.crystal;
   cfg.sends_video = o.role == 0;
   cfg.usb_agg = o.usb_agg;
   cfg.log_level = o.verbose ? Logger::Level::Info : Logger::Level::Warn;
