@@ -3667,7 +3667,7 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **What does not help here:** pinning the 8812BU's receiver gain (`rx.igi`) is no weak signal. All arrives at 0x47 and nothing at 0x4a, both codings alike.
 - **Raw logs:** `bench/logs/2026-12-31-ldpc/` (`cu-*`, `bu-*`, `rev-*`, `len-*`, `e2e*`, `dry1-*`).
 - **Counterpart:**
-  - **No gain is shown.** Everything here is near field, where BCC loses next to nothing either. `now_bench --mcs 0,1,2,3,4 --ldpc alt` with `tools/ldpc_walk.py` is ready for a walk (`dry1-*` is its rehearsal on the desk, at MCS0, 1, 3, 5 and 7 to both grounds: 98 % or better everywhere).
+  - **No gain is shown here**, near field, where BCC loses next to nothing either; the walk below shows one. `now_bench --mcs 0,1,2,3,4 --ldpc alt` with `tools/ldpc_walk.py` is ready for a walk (`dry1-*` is its rehearsal on the desk, at MCS0, 1, 3, 5 and 7 to both grounds: 98 % or better everywhere).
   - How far to trust the walk's reducer (`ldpc_walk.py`), from made-up walks, 60 for each plan and true gain, with stalls, fading and 0.5 dB of noise in the RSSI:
 
     | Plan | No gain: claimed one | 1, 2 or 3 dB: "better" | one rate only, "not shown" | nothing found |
@@ -3681,4 +3681,26 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   - Run 3 is one pair of 17 s; 2 against 2 does not prove the two equal.
   - The lengths over 330 were swept only to the 8812CU; the 8812AU lost two at MCS5 that the 8812CU heard, so the ground has a part in it too.
   - One camera, one unit of each ground. The MT7612U and MT7921 were not tried as grounds, the RTL8812AU only for the short lengths.
-- **Verdict:** possible, not yet worth anything. A walk decides. If it gains, the camera must know that its ground can hear LDPC (an 8733BU cannot), which is the operator's to rule on (D10, WIRE).
+- **Verdict:** possible; whether it gains, the next entry says.
+
+### 2026-12-31 LDPC on a weak signal: the walk
+
+- **Setup:** the same camera on battery, lying still, channel 100, `now_bench --pps 400 --len 1000 --mcs 0,1,2,3,4 --ldpc alt` (about 210 frames/s left it), each frame aired once and blind; two muted grounds in the house, RTL8812CU 5-1 (USB 2) and RTL8812BU 2-1. 14 turns of about 27 s at two places: nine at the far one (0 to −32 qdB, 15:44 to 16:04), five about halfway (−36 to −68 qdB). Reduced by card with `tools/ldpc_walk.py`; the shares of ten of the 28 logs recounted from the per-second lines, the same within 1 of 100.
+- **LDPC is better, at every rate and on both grounds.** Frames of 100 more than BCC, where the rate was at its limit (99 % range), and the rough lead in dB:
+
+  | Rate | 8812CU | dB | 8812BU | dB |
+  |---|---|---|---|---|
+  | MCS0 | +10.4 (7.6 to 12.5) | 1.8 | +42.7 (35.4 to 49.5) | 1.6 |
+  | MCS1 | +25.6 (22.2 to 29.4) | 2.9 | +35.4 (26.2 to 43.5) | 1.3 |
+  | MCS2 | +17.7 (14.8 to 21.0) | 1.6 | +49.8 (38.8 to 58.6) | 1.0 |
+  | MCS3 | +15.8 (14.1 to 18.3) | 1.3 | +46.3 (43.0 to 50.0) | 2.5 |
+  | MCS4 | +23.1 (18.4 to 27.6) | 1.5 | +24.8 (21.5 to 28.7) | 0.9 |
+
+- **It repeats:** at the far place, 0 qdB, three turns, BCC / LDPC: 8812CU MCS1 3.8 / 37.7, 16.7 / 63.4 and 5.4 / 45.9 %. The chip marked every LDPC frame heard and no BCC frame.
+- **Raw logs:** `bench/logs/2026-12-31-10mhz-tracking/walk/w2/`: `w1-21` to `w1-25`, `w4-01` to `w4-04`, `w6-01` to `w6-05`, each `_x_*-5-1.ndjson` and `_x_*-2-1.ndjson`.
+- **Counterpart:**
+  - It is a dB or two, not the 3 dB of devourer's notes, and the dB are rough: eight of ten lie between 0.9 and 1.8, and the two higher ones (2.9, 2.5) are not to be quoted alone. Where the signal is good it gains nothing, and where a rate is dead it stays dead: MCS2 and up at the far place on the 8812CU, 0.0 % in both.
+  - On the 8812CU the losses grow slowly as the signal falls, also at low rates (MCS0 91.5 / 93.9 % at −80 dBm, where the 8812BU beside it lost nearly nothing), spread over all seconds. That is not plain noise; the cause is unknown, and it makes that card's dB figures less sure.
+  - At the far place the 8812BU heard about 4 dB more in the last four turns than in the first five, the 8812CU did not. The operator may have walked past; not proven. BCC and LDPC alternate within a turn, so the comparison stands.
+  - One camera, two places, one afternoon, about 15 % of the channel taken by others. Frames of 1000 bytes aired once: with 8 airings and FEC the picture gains less than these shares. The gain was not seen on real video.
+- **Verdict:** worth having, a small gain at no cost in airtime for grounds that can hear it. An 8733BU ground would get no video, so the camera must know what its ground can hear before this is on by default: the operator's to rule on (D10, WIRE). `now_link --ldpc` stays off until then.
