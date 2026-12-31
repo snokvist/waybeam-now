@@ -50,6 +50,7 @@ static std::atomic<bool> g_jump{false};  // the ground announces a jump now
 static std::atomic<bool> g_power_block{false};  // a power write waits
 static std::atomic<bool> g_two{false};  // a ground with an ear: one camera, heard by both adapters
 static std::atomic<bool> g_hears_ldpc{true};  // of the adapter opened last
+static std::atomic<int> g_old_ms{-1};  // the first frames are 1.4 s old, and come so long after the start
 static int g_two_up = 0;  // adapters brought up while g_two: the second is the ear
 static std::mutex g_text_mu;
 static std::vector<std::vector<uint8_t>> g_texts;  // SETs a camera heard, or SETTINGS a ground heard
@@ -168,6 +169,15 @@ struct Adapter::Impl {
     c.role = 1, c.epoch = 22, c.ctl_nonce = 6;
     Link other(c);
     Handover h;
+    if (const int wait = g_old_ms; wait >= 0) {  // as an RTL8812EU: 8 from its bring-up, then deaf for 700
+      usleep(useconds_t(wait) * 1000);
+      for (int n = 0; n < 708 && !stop; n++) {
+        const uint64_t ms = now_us() / 1000;
+        camera.push(Stream::Video, std::vector<uint8_t>(200, 9), ms);
+        while (camera.next(ms, &h) == Link::Next::Frame)
+          if (n < 8) put(h.mpdu);
+      }
+    }
     for (int n = 0; !stop; n++) {
       const uint64_t ms = now_us() / 1000;
       if (n % 13 == 0) {
@@ -592,6 +602,30 @@ int main(int argc, char**) {
     CHECK(r.has("\"up\":true") && r.has("\"view_only_why\":\"other_key\""));
     g_cam_key = 0, g_alone = false;
   }
+  for (const int wait : {0, 2, 60}) {  // frames from the radio's bring-up, whenever they come: none for the player
+    g_old_ms = wait;
+    const std::string out = "now-ground-run-" + std::to_string(getpid()) + "-out";
+    const int vid = bound(out);
+    std::atomic<bool> done{false};
+    int n = 0, old = 0;
+    std::thread app([&] {
+      uint8_t b[4096];
+      while (!done) {
+        if (recv(vid, b, sizeof b, MSG_DONTWAIT) < 1) {
+          usleep(500);
+          continue;
+        }
+        old += b[0] == 9, n++;
+      }
+    });
+    const Result r = run(dir, {"--adapter", "0bda:b812", "--mute", "--video-out", "@" + out}, 700);
+    done = true;
+    app.join();
+    close(vid);
+    if (old || n <= 100) std::printf("old frames after %d ms: %d of %d\n", wait, old, n);
+    CHECK(r.rc == 0 && n > 100 && old == 0);
+    g_old_ms = -1;
+  }
   {  // an ear (D35), no parity: what only it heard comes late and leaves in its place
     g_two = true, g_two_up = 0;
     const std::string out = "now-ground-run-" + std::to_string(getpid()) + "-out";
@@ -606,7 +640,7 @@ int main(int argc, char**) {
           continue;
         }
         const uint16_t seq = uint16_t(b[2] << 8 | b[3]);
-        back += last >= 0 && int16_t(uint16_t(seq - last)) <= 0;
+        back += n > 1 && int16_t(uint16_t(seq - last)) <= 0;  // not the first two: the ground may start between a late one and its next
         filled += seq % 10 == 5;
         last = seq, n++;
       }
