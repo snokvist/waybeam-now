@@ -1931,8 +1931,10 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     st.wake();
     sender.join();
     if (reader.joinable()) reader.join();
-    if (ear) ear->stop();
+    // The link's own first: an MT7922 whose program ends without its stop can hang until the power is off, and an ear
+    // that is slow to stop would use up the time.
     ad->stop();
+    if (ear) ear->stop();
   }
   if (ear_work.valid()) {  // the link is over; one still being opened or closed gets its own time
     ShutdownWatchdog wd(logger, 5000, exit_code);
