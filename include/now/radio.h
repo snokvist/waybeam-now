@@ -67,8 +67,8 @@ constexpr int mt7921_aifs_us(int asked) {
 
 struct RadioCfg {
   uint8_t channel = 36;
-  bool narrow = false;             // experimental: a 10 MHz channel; open() refuses a chip without it
-  bool track_crystal = false;      // devourer's tuning.cfo_track: this end's crystal follows the sender it hears. One end only
+  bool narrow = false;             // a 10 MHz channel at start; a chip without it starts at 20 (Adapter::narrow)
+  bool track_crystal = false;      // devourer's tuning.cfo_track: this end's crystal follows the sender it hears. One end only; needed at 10 MHz
   std::optional<uint8_t> crystal;  // bench: the crystal code to start from, the chip's own otherwise
   uint16_t link_id = 0;            // addr3 filter in the RX callback (WIRE §1)
   // SetAckResponder(this) after bring-up; nullopt = do not answer. Set, it also
@@ -161,8 +161,11 @@ class Adapter {
   void set_scan(bool on);
   // To another channel, RX and TX, under the TX mutex: `full` is the whole
   // SetMonitorChannel (TX power per rate included: the way home), else
-  // FastRetune (an RX dwell). false + err when the chip refuses.
-  bool retune(uint8_t channel, bool full, std::string* err);
+  // FastRetune (an RX dwell), which keeps the width: to another one (`narrow`:
+  // 10 MHz, not 20) it is always the whole. false + err when the chip refuses.
+  bool retune(uint8_t channel, bool narrow, bool full, std::string* err);
+  bool narrow() const;      // tuned to a 10 MHz channel now
+  bool has_narrow() const;  // the chip has them
 
   // Occupancy, the scan's: while the scan is on, frames that are from no link
   // (not control frames, FCS good where the chip passes it) are counted from

@@ -42,7 +42,8 @@ int main() {
 
   // Written, read back; a rewrite replaces the value and leaves no temporary file.
   std::string err;
-  CHECK(write_pick(dir, 149, 0x0abc, &err));
+  CHECK(write_pick(dir, 149, 0x0abc, true, &err));
+  CHECK(read_width(dir, &bad) == true && !bad);
   CHECK(read_link_id(dir, &bad) == uint16_t(0x0abc) && read_channel(dir, &bad) == uint8_t(149) && !bad);
   CHECK(write_link_id(dir, 0xbeef, &err) && read_link_id(dir, &bad) == uint16_t(0xbeef));
   CHECK(access((dir + "/.link_id.tmp").c_str(), F_OK) != 0 && access((dir + "/.channel.tmp").c_str(), F_OK) != 0);
@@ -50,6 +51,13 @@ int main() {
   // Invalid content: nullopt, and bad set for the warning.
   put(dir + "/channel", "13\n");
   CHECK(!read_channel(dir, &bad) && bad);
+
+  put(dir + "/width", "40\n");
+  bad = false;
+  CHECK(!read_width(dir, &bad) && bad);
+  bad = false;
+  CHECK(write_width(dir, false, &err) && read_width(dir, &bad) == false && !bad);
+  CHECK(parse_cap("1500\n") == uint8_t(NOW_MODE_10MHZ) && mode_text(NOW_MODE_10MHZ) == "1500");
 
   // D39: a camera's mode, kept as its cap in kbit/s; anything else is not a mode.
   CHECK(parse_cap("8000\n") == uint8_t(0) && parse_cap("12000") == uint8_t(1));
@@ -72,12 +80,12 @@ int main() {
   bad = false;
 
   // A pick whose channel cannot be written puts the old id back: never mixed.
-  CHECK(write_pick(dir, 36, 0x1111, &err) && read_link_id(dir, &bad) == uint16_t(0x1111));
+  CHECK(write_pick(dir, 36, 0x1111, false, &err) && read_link_id(dir, &bad) == uint16_t(0x1111));
   CHECK(mkdir((dir + "/.channel.tmp").c_str(), 0755) == 0);  // the channel's temporary file cannot be opened
   err.clear();
-  CHECK(!write_pick(dir, 100, 0x2222, &err) && err.find("nothing changed") != std::string::npos);
+  CHECK(!write_pick(dir, 100, 0x2222, true, &err) && err.find("nothing changed") != std::string::npos);
   bad = false;
-  CHECK(read_link_id(dir, &bad) == uint16_t(0x1111) && read_channel(dir, &bad) == uint8_t(36) && !bad);
+  CHECK(read_link_id(dir, &bad) == uint16_t(0x1111) && read_channel(dir, &bad) == uint8_t(36) && read_width(dir, &bad) == false && !bad);
   rmdir((dir + "/.channel.tmp").c_str());
 
   // A directory that cannot be made: false with a reason.

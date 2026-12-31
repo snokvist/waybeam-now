@@ -343,6 +343,7 @@ $("txapply").onclick = () => txSet({action: "txpwr", qdb: txChosen}, "txnote");
 
 // The link's modes (D39, D44): its cap, the datagram wbn_venc holds venc to.
 const LINKM = [
+  [1500, "1.5 Mbit/s", "For range, on a 10 MHz channel: everything at the slowest rate (MCS0), 30 fps, FEC always on (with FEC auto). RC over this link is not dependable at its edge. With a ground linked, change to it and from it on the ground: both ends change together."],
   [4000, "4 Mbit/s", "The longest reach: everything one rate slower (MCS1), small datagrams (833 bytes at venc's default FEC), FEC always on (with FEC auto). The camera holds 50 fps while it is on: a few seconds without video on switching."],
   [8000, "8 Mbit/s", "1400-byte datagrams, at the camera's own frame rate."],
   [12000, "12 Mbit/s", "More video: 2200-byte datagrams, a faster slowest rate, so less reach."],

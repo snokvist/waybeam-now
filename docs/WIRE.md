@@ -78,6 +78,11 @@ Same version, 2026-12-30 (operator): the receiver goes back to its peer's
 counters after a forged frame far ahead (section 7, step 8). No byte changed,
 and an end with this rule works with one without it.
 
+Same version, 2026-12-31 (asked for by the operator, the ruling open): a sixth
+mode, 5, 1500 kbit/s on a 10 MHz channel, and MODE carries `ms_left` as JUMP does
+(section 4), so it is 4 bytes, not 2. Both ends must run this build: one before it
+ignores the longer MODE.
+
 ## 1. Addresses
 
 Both ends are configured with the same 16-bit `link_id` and with different
@@ -121,7 +126,7 @@ solicits an ACK and a group addr1 never does (devourer
 | 0 | 1 | magic | `4E` |
 | 1 | 1 | version and type | high nibble: version, 3. Low nibble: type, 0 = DATA, 1 = RECEIPT |
 | 2 | 1 | flags | bit 0: stream, 0 = control, 1 = video. Bit 1: trial copy (reserved since 2026-11-20: sent as 0). Bit 2: the link command (section 4), on a control frame only. Bit 3: RC slot, on a control frame only (section 8). Bits 4–6: on a camera's DATA frame in auto (D46), its rung plus one, 1 to 5; 0 otherwise. Bit 7: on such a frame, the camera probes the next rung's MCS (D46). A ground shows them and its rates do not follow them. All of these on DATA only; other bits are sent as 0 and ignored on receipt. On a RECEIPT the byte is `heard_dbm` (section 5) |
-| 3 | 1 | mode | the sender's throughput mode (ARCHITECTURE D39, D44): 0 = 8 Mbit/s, 1 = 12 Mbit/s, 2 = 4 Mbit/s range, 3 = auto (AUTO 50, D46), 4 = AUTO 60 (D46). A camera's is the link's; a ground has none and sends 0. A ground sends at the rates of the mode in its camera's last header (section 6; mode 0's for a value it does not know); on a video frame or a receipt it is under no tag (D28). Other values are reserved |
+| 3 | 1 | mode | the sender's throughput mode (ARCHITECTURE D39, D44): 0 = 8 Mbit/s, 1 = 12 Mbit/s, 2 = 4 Mbit/s range, 3 = auto (AUTO 50, D46), 4 = AUTO 60 (D46), 5 = 1500 kbit/s on a 10 MHz channel (ARCHITECTURE §3). A camera's is the link's; a ground has none and sends 0. A ground sends at the rates of the mode in its camera's last header (section 6; mode 0's for a value it does not know); on a video frame or a receipt it is under no tag (D28). Other values are reserved |
 | 4 | 4 | epoch | the sender's epoch: random, never 0, drawn once at process start and never changed |
 | 8 | 4 | counter | DATA: the frame counter. RECEIPT: the receipt's own sequence number |
 
@@ -188,12 +193,15 @@ ever implies a later one.
 |---|---|---|---|
 | 0 | 1 | command | 0x02 = MODE |
 | 1 | 1 | mode | the throughput mode the camera is to use, as in the link header (section 3) |
+| 2 | 2 | ms_left | milliseconds until both ends change the channel's width, LE, stamped as a JUMP's; it counts only to a mode of the other width |
 
-The ground sends it like a JUMP, every 50 ms for 500 ms. Nothing is synced:
-the camera takes the first copy, uses the mode from its next frame on, and
-keeps it in its state directory; the later copies change nothing. It does
-not answer: the mode byte of its link headers tells the ground. A mode the
-camera's build does not know is ignored.
+The ground sends it like a JUMP, every 50 ms for 500 ms. To a mode of the same
+width nothing is synced: the camera takes the first copy, uses the mode from its
+next frame on, and keeps it in its state directory; the later copies change
+nothing. To mode 5 from any other, and back, both ends retune at the deadline,
+as for a JUMP, to the same channel at the other width, and the camera is in the
+new mode from there; both go back unless the link holds (ARCHITECTURE §3). It does
+not answer: the mode byte of its link headers tells the ground.
 
 `SET` (D51):
 
@@ -259,13 +267,14 @@ level at a time (ARCHITECTURE D19, D43, D51); STBC when the sender has two TX ch
 
 | Frame | Rate |
 |---|---|
-| DATA, video stream | the mode's video rate (ARCHITECTURE D45): MCS4 in the 8 and 12 Mbit/s modes, MCS1 in the range mode (D44), the current rung's in auto (D46: MCS1 to MCS5 in both autos, set by the camera's rule; while it probes, the next rung's); the mode's video floor while the link is down (blind, D23): MCS2, MCS3 (D39), MCS1, MCS1, MCS1 |
-| DATA, control stream | the mode's floor (with its tag): MCS2; MCS1 in the range mode and in both autos |
-| DATA, RC slot | one below the floor (D32): MCS1; MCS0 in the range mode and in both autos. Always to the group address, with its tag |
-| RECEIPT | the mode's floor: MCS2; MCS1 in the range mode and in both autos |
+| DATA, video stream | the mode's video rate (ARCHITECTURE D45): MCS4 in the 8 and 12 Mbit/s modes, MCS1 in the range mode (D44), the current rung's in auto (D46: MCS1 to MCS5 in both autos, set by the camera's rule; while it probes, the next rung's); the mode's video floor while the link is down (blind, D23): MCS2, MCS3 (D39), MCS1, MCS1, MCS1; MCS0 throughout in the 10 MHz mode |
+| DATA, control stream | the mode's floor (with its tag): MCS2; MCS1 in the range mode and in both autos; MCS0 in the 10 MHz mode |
+| DATA, RC slot | one below the floor (D32): MCS1; MCS0 in the range mode, in both autos and in the 10 MHz mode, where everything is. Always to the group address, with its tag |
+| RECEIPT | the mode's floor: MCS2; MCS1 in the range mode and in both autos; MCS0 in the 10 MHz mode |
 
 The mode is the camera's own on a camera, and on a ground the one in its
-camera's last link header (section 3).
+camera's last link header (section 3), or, just retuned to or from mode 5 and not heard
+yet, the one it retuned to.
 
 ## 7. Receiver rules
 
@@ -420,7 +429,7 @@ in plain C is `include/now/statement.h`.
 | 0 | 2 | magic | `57 4E` |
 | 2 | 1 | version | 2 (D46; version 1, 16 bytes without `mode`, is still read) |
 | 3 | 1 | link | 0 = down, 1 = up |
-| 4 | 4 | capacity_kbps | video capacity in kbit/s: the mode's cap (8000, 12000 or 4000, D39, D44), in auto its current rung's (4000, 6000, 8000, 12000 or 18000, D46), whether the link is up or down (before D44: 0 while down) |
+| 4 | 4 | capacity_kbps | video capacity in kbit/s: the mode's cap (8000, 12000, 4000 or 1500, D39, D44), in auto its current rung's (4000, 6000, 8000, 12000 or 18000, D46), whether the link is up or down (before D44: 0 while down) |
 | 8 | 4 | queue_ms | age in ms of the oldest datagram in the video queue |
 | 12 | 4 | expired | video datagrams dropped at their deadline since start |
 | 16 | 1 | mode | the sender's throughput mode, as in the link header (section 3) |

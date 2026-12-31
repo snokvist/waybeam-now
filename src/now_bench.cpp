@@ -49,7 +49,7 @@ struct Opts {
   uint8_t retry = RadioCfg{}.retry_limit;               // D33, for the attenuator sweep
   unsigned lifetime_us = RadioCfg{}.lifetime_us;        // D21; 0: stock queue and EDCA
   unsigned ack_timeout_us = RadioCfg{}.ack_timeout_us;  // D22
-  bool narrow = false;  // experimental: a 10 MHz channel, receipts at MCS0 (link.h k10mhz)
+  bool narrow = false;  // a 10 MHz channel, receipts at MCS0 (link.h NOW_MODE_10MHZ)
   bool ack = true;      // arm the ACK responder on our node address
   bool mute = false;    // no ACKs and no receipts: the peer's return path fails (D23)
   bool tx_report = false;
@@ -72,7 +72,7 @@ void usage() {
                "  --retry N          retry limit (default 7, D33)\n"
                "  --lifetime-us N    chip AC lifetime (default 68000, D21); 0 = stock queue and EDCA\n"
                "  --ack-timeout-us N ACK wait before a retry, 64..255 (default 64, D22)\n"
-               "  --experimental-10mhz  a 10 MHz channel, receipts at MCS0; --mcs takes 0 too. On both ends\n"
+               "  --width-10            a 10 MHz channel, receipts at MCS0; --mcs takes 0 too. On both ends\n"
                "  --no-ack           do not arm the ACK responder (forces the peer's retries)\n"
                "  --mute             no ACKs and no receipts: the peer's return path fails (D23)\n"
                "  --tx-report        per-frame CCX reports\n"
@@ -102,7 +102,7 @@ bool parse(int argc, char** argv, Opts* o) {
     else if (a == "--retry" && (v = val())) o->retry = uint8_t(std::atoi(v));
     else if (a == "--lifetime-us" && (v = val())) o->lifetime_us = unsigned(std::strtoul(v, nullptr, 10));
     else if (a == "--ack-timeout-us" && (v = val())) o->ack_timeout_us = unsigned(std::strtoul(v, nullptr, 10));
-    else if (a == "--experimental-10mhz") o->narrow = true;
+    else if (a == "--width-10") o->narrow = true;
     else if (a == "--no-ack") o->ack = false;
     else if (a == "--mute") o->mute = true, o->ack = false;
     else if (a == "--tx-report") o->tx_report = true;
@@ -240,7 +240,7 @@ int main(int argc, char** argv) {
   lc.link_id = o.link_id;
   lc.role = o.role;
   lc.epoch = draw_epoch();
-  lc.mcs0 = o.narrow;
+  lc.mode = o.narrow ? NOW_MODE_10MHZ : 0;
   State st(lc);
   std::atomic<int> exit_code{0};
 

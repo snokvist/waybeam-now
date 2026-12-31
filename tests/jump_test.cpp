@@ -35,6 +35,22 @@ int main() {
     CHECK(j.channel() == 44 && j.deadline_us() == 1 * s + 360 * ms);
   }
 
+  // To a mode of the other width: the mode is the target's too, so a repeat of
+  // another target, a channel jump's or another mode's, changes nothing.
+  {
+    SyncedJump j;
+    CHECK(j.announce(44, 0, uint8_t(5)) && j.channel() == 44 && j.mode() == uint8_t(5));
+    SyncedJump k;
+    CHECK(k.heard(44, 400, 1 * s, uint8_t(5)) && k.mode() == uint8_t(5));
+    k.heard(44, 10, 1 * s), k.heard(44, 10, 1 * s, uint8_t(3));
+    CHECK(k.deadline_us() == 1 * s + 400 * ms);
+    k.heard(44, 350, 1 * s, uint8_t(5));
+    CHECK(k.deadline_us() == 1 * s + 350 * ms);
+    SyncedJump c;
+    c.heard(52, 0, 0);
+    CHECK(!c.mode());
+  }
+
   // Commit: a receipt captured after the retune with heard_ago <= 1, then the
   // link up kCommitUs since it.
   {

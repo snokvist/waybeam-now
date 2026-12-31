@@ -51,6 +51,7 @@ inline constexpr uint8_t kFloorMcs = 2;  // D15: the slowest rate that carries t
 struct Mode {
   uint32_t cap_kbps;
   uint8_t floor, video_floor, video;
+  bool narrow = false;  // a 10 MHz channel, not 20: both ends change to it and from it together (src/jump.h)
 };
 // D46: an auto mode (now_mode_auto) has no cap or video rate of its own:
 // they are its rung's (now_rungs). Its floor, for receipts, control and
@@ -60,14 +61,11 @@ inline constexpr Mode kModes[] = {{NOW_CAP_8_KBPS, 2, 2, 4},
                                   {NOW_CAP_12_KBPS, 2, 3, 4},
                                   {NOW_CAP_4_KBPS, 1, 1, 1},
                                   {0, 1, 1, 1},
-                                  {0, 1, 1, 1}};  // the caps also in packaging/www (settings, dashboard.html) and in ground apps' mode lists
+                                  {0, 1, 1, 1},
+                                  {NOW_CAP_10MHZ_KBPS, 0, 0, 0, true}};  // everything at MCS0, the RC slot too: nothing is below it. The caps also in packaging/www (settings, dashboard.html) and in ground apps' mode lists
 inline constexpr uint8_t kNumModes = std::size(kModes);
-// Experimental (--experimental-10mhz, and --experimental-mcs0 at 20 MHz, ARCHITECTURE §3): everything at MCS0, the RC slot too, for
-// there is nothing below it. Set on both ends by hand and not on the wire: the headers say
-// kMode10mhz, the range mode, whose rules for venc are the nearest.
-inline constexpr Mode k10mhz = {NOW_CAP_10MHZ_KBPS, 0, 0, 0};
-inline constexpr uint8_t kMode10mhz = 2;
-static_assert(NOW_MODE_AUTO60 == kNumModes - 1);  // an auto's video floor is its lowest rung's MCS: link_test
+static_assert(NOW_MODE_10MHZ == kNumModes - 1 && kModes[NOW_MODE_10MHZ].narrow);  // an auto's video floor is its lowest rung's MCS: link_test
+constexpr bool mode_narrow(uint8_t mode) { return mode < kNumModes && kModes[mode].narrow; }
 
 struct Handover {
   Stream stream = Stream::Video;
@@ -82,8 +80,7 @@ struct LinkConfig {
   uint16_t link_id = 0;
   uint8_t role = 0;
   uint32_t epoch = 1;  // WIRE §3: random, never 0
-  uint8_t mode = 0;    // D39: the camera's mode at start, an index into kModes
-  bool mcs0 = false;   // k10mhz instead of any mode, for the whole run
+  uint8_t mode = 0;    // D39: the camera's mode at start, an index into kModes; a ground's: the one it takes until it hears one
   std::optional<Psk> psk;  // D29: none = no control either way
   uint32_t ctl_nonce = 1;  // D29: this end's first control nonce, random, never 0
 };
@@ -97,7 +94,7 @@ class Link {
   explicit Link(const LinkConfig& c)
       : c_(c), own_(node_addr(c.link_id, c.role)), peer_(node_addr(c.link_id, c.role ? 0 : 1)),
         group_(group_addr(c.link_id)), link_(link_addr(c.link_id)), rx_(c.link_id, c.role, c.psk, c.ctl_nonce), tx_(c.epoch),
-        mode_(c.mcs0 && c.role == 0 ? kMode10mhz : c.mode < kNumModes ? c.mode : 0) {}
+        mode_(c.role == 0 && c.mode < kNumModes ? c.mode : 0), expected_(c.mode < kNumModes ? c.mode : 0) {}
 
   // The RECEIPT for the interval that ends now, with the next sequence
   // number: group-addressed, at the floor rate (D16). `heard_dbm`: WIRE §5.
@@ -125,7 +122,8 @@ class Link {
   // with the time left when handed over.
   static constexpr uint64_t kCmdRepeatMs = 50;
   void announce_jump(uint8_t ch, uint64_t deadline_ms) { announce(kCmdJump, ch, deadline_ms); }
-  // D39: "use mode `mode`". Nothing is synced: the camera applies the first copy.
+  // D39: "use mode `mode`". On the same width nothing is synced and the camera
+  // applies the first copy; else both ends change at `until_ms`, as in a jump.
   void announce_mode(uint8_t mode, uint64_t until_ms) { announce(kCmdMode, mode, until_ms); }
   // D51: a SET (ground) or SETTINGS (camera) payload, its command byte first.
   void announce_text(std::vector<uint8_t> payload, uint64_t until_ms) {
@@ -139,12 +137,15 @@ class Link {
   // D39 (camera): the mode, from the next frame on. False: not a mode.
   // Auto starts on its lowest rung.
   bool set_mode(uint8_t mode) {
-    if (mode >= kNumModes || c_.mcs0) return false;
+    if (mode >= kNumModes) return false;
     if (mode != mode_) rung_ = 0, probe_ = false;
     mode_ = mode;
     return true;
   }
   uint8_t mode() const { return mode_; }
+  // A ground that changes the width: the camera's mode there, whose rates it
+  // sends at until a frame of the camera's says one.
+  void expect_mode(uint8_t mode) { expected_ = mode < kNumModes ? mode : 0, peer_mode_ = 0xFF; }
   // D46 (camera, auto): the rung, an index into now_rungs, from the next
   // frame on; with `probe`, video at the next rung's MCS on this rung's cap.
   // The link never picks one itself. False: not a rung, or not auto.
@@ -162,7 +163,6 @@ class Link {
   // only until the camera's next frame.
   // In auto, its rung's while one is known (peer_rung).
   uint32_t peer_cap_kbps(uint64_t now_ms) const {
-    if (c_.mcs0) return peer_mode_ == 0xFF ? 0 : k10mhz.cap_kbps;
     if (const uint8_t r = peer_rung(now_ms)) return now_rungs[r - 1].cap_kbps;
     return peer_mode_ < kNumModes ? kModes[peer_mode_].cap_kbps : 0;
   }
@@ -271,7 +271,7 @@ class Link {
   }
 
   // D14, D39; in auto its rung's (D46).
-  uint32_t cap_kbps() const { return c_.mcs0 ? k10mhz.cap_kbps : now_mode_auto(mode_) ? now_rungs[rung_].cap_kbps : kModes[mode_].cap_kbps; }
+  uint32_t cap_kbps() const { return now_mode_auto(mode_) ? now_rungs[rung_].cap_kbps : kModes[mode_].cap_kbps; }
   // The video rate while up: the mode's (D45); a camera's in auto, its rung's (D46).
   uint8_t video_mcs() const { return c_.role == 0 && now_mode_auto(mode_) ? now_rungs[rung_ + probe_].mcs : rates().video; }
   // Receipts, control and commands (D16, D44); the RC slot one below (D32).
@@ -302,7 +302,7 @@ class Link {
   }
 
   // The mode the rates follow: a camera's own, a ground's camera's (D44).
-  const Mode& rates() const { return c_.mcs0 ? k10mhz : kModes[c_.role == 0 ? mode_ : peer_mode_ < kNumModes ? peer_mode_ : 0]; }
+  const Mode& rates() const { return kModes[c_.role == 0 ? mode_ : peer_mode_ < kNumModes ? peer_mode_ : expected_]; }
 
   LinkConfig c_;
   Mac own_, peer_, group_, link_;
@@ -318,9 +318,10 @@ class Link {
   bool cmd_pending(uint64_t now_ms) const { return cmd_ && now_ms < cmd_until_ms_ && keyed(); }
   // The pending command's payload into `out` (kCmdMaxLen); its length.
   size_t encode_cmd(uint64_t now_ms, uint8_t* out) const {
-    if (cmd_ == kCmdMode) return encode_mode_cmd(cmd_arg_, out), kModeCmdLen;
-    if (cmd_ != kCmdJump) return std::copy(cmd_text_.begin(), cmd_text_.end(), out), cmd_text_.size();
-    return encode_jump(JumpCmd{cmd_arg_, uint16_t(std::min<uint64_t>(cmd_until_ms_ - now_ms, 0xFFFF))}, out), kJumpLen;
+    if (cmd_ != kCmdJump && cmd_ != kCmdMode) return std::copy(cmd_text_.begin(), cmd_text_.end(), out), cmd_text_.size();
+    const uint16_t left = uint16_t(std::min<uint64_t>(cmd_until_ms_ - now_ms, 0xFFFF));
+    if (cmd_ == kCmdMode) return encode_mode_cmd(ModeCmd{cmd_arg_, left}, out), kModeCmdLen;
+    return encode_jump(JumpCmd{cmd_arg_, left}, out), kJumpLen;
   }
   bool rc_open(uint64_t now_ms) const { return !rc_counter_ || now_ms - last_rc_ms_ >= kRcIntervalMs; }
 
@@ -333,6 +334,7 @@ class Link {
   std::vector<uint8_t> cmd_text_;  // a SET's or SETTINGS' payload
   uint64_t cmd_until_ms_ = 0, cmd_next_ms_ = 0;
   uint8_t mode_;  // D39: this end's mode; a ground's stays 0
+  uint8_t expected_;  // a ground's: its camera's mode until a frame says it
   uint8_t rung_ = 0;  // D46: auto's rung (a camera's)
   bool probe_ = false;  // D46: and video at the next rung's MCS
   uint8_t peer_mode_ = 0xFF;  // the mode in the peer's last link header (D39, D44); 0xFF: none heard yet

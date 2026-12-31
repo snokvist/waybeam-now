@@ -13,11 +13,16 @@
 //   this end is heard badly (the peer commits, this end reverts).
 // - Otherwise revert to the stored channel kRevertUs after the retune.
 //
+// A mode of the other channel width (MODE, WIRE §4) goes the same way: the
+// channel stays, the width and the mode change together, and what is kept is
+// the mode (camera) and the width (ground).
+//
 // The caller (now_link's main thread) does the radio and the files. Pure; not
 // thread-safe. Times in host monotonic µs.
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include <optional>
 
 namespace now {
 
@@ -31,21 +36,22 @@ class SyncedJump {
 
   State state() const { return state_; }
   uint8_t channel() const { return ch_; }  // the target, while not Idle
+  std::optional<uint8_t> mode() const { return mode_; }  // the mode it changes to; none: a channel jump
   uint64_t deadline_us() const { return deadline_; }
 
   // Ground: the user's jump. false unless Idle.
-  bool announce(uint8_t ch, uint64_t now) {
+  bool announce(uint8_t ch, uint64_t now, std::optional<uint8_t> mode = {}) {
     if (state_ != State::Idle) return false;
-    arm(ch, now + kAnnounceUs);
+    arm(ch, now + kAnnounceUs, mode);
     return true;
   }
   // Camera: an authentic JUMP captured at `t`. Arms from Idle (true); in
-  // Armed, a repeat for the same channel only brings the deadline forward;
+  // Armed, a repeat for the same target only brings the deadline forward;
   // anything else is ignored.
-  bool heard(uint8_t ch, uint16_t ms_left, uint64_t t) {
+  bool heard(uint8_t ch, uint16_t ms_left, uint64_t t, std::optional<uint8_t> mode = {}) {
     const uint64_t d = t + uint64_t(ms_left) * 1000;
-    if (state_ == State::Idle) return arm(ch, d), true;
-    if (state_ == State::Armed && ch == ch_) deadline_ = std::min(deadline_, d);
+    if (state_ == State::Idle) return arm(ch, d, mode), true;
+    if (state_ == State::Armed && ch == ch_ && mode == mode_) deadline_ = std::min(deadline_, d);
     return false;
   }
   // A receipt from the peer, captured at `t`.
@@ -78,9 +84,10 @@ class SyncedJump {
   }
 
  private:
-  void arm(uint8_t ch, uint64_t deadline) {
+  void arm(uint8_t ch, uint64_t deadline, std::optional<uint8_t> mode) {
     state_ = State::Armed;
     ch_ = ch;
+    mode_ = mode;
     deadline_ = deadline;
   }
   Act end(Act a) {
@@ -89,6 +96,7 @@ class SyncedJump {
   }
   State state_ = State::Idle;
   uint8_t ch_ = 0;
+  std::optional<uint8_t> mode_;
   uint64_t deadline_ = 0, retuned_ = 0, good_since_ = 0;
 };
 

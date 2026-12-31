@@ -182,57 +182,46 @@ parity. The 12 mode at 2200 bytes costs the camera no more than the 8 mode
 at 1400; at 1400 bytes it costs 40 % more `now_link` CPU, and venc's video
 waits for the link 710 ms of every second against 110.
 
-**A trial, not a mode: `--experimental-10mhz`** (2026-12-30; D11
-stands). A 10 MHz channel with everything at MCS0 and a cap of 1500 kbit/s
-(operator), venc's parity inside it, to find out whether a long-range mode is
-worth having (BENCH 2026-12-30). Set by hand on both ends for the whole run;
-ends that differ never hear each other. It is not on the wire: the headers and the statement say the range mode, the
-statement with its own cap. No scan, jump or mode while it runs, and the
-saved mode is left alone. A chip without a 10 MHz channel is refused.
+**The 10 MHz mode, 1500 kbit/s** (asked for by the operator 2026-12-31; its
+row in §2 is proposed with the pull request, not ruled on yet; D11 stands). A
+sixth mode, 5 on the wire: a 10 MHz channel with everything at MCS0, the RC slot
+too, and venc's parity inside the cap. Bench: 2026-12-30 and 31.
 
-- Made for 720p at 15 fps, set in venc by hand once it runs. The CV610 cannot:
-  its lowest sensor mode is 30 fps (`sensor.mode=0`, a set of its own).
-  `wbn_venc` sets the bitrate, keeps FEC on and sizes the datagram for 12 video
-  datagrams a frame at 15 fps, 15 with parity, 225 a second; at 30 fps that is
-  7 a frame, about 300 a second. An older `wbn_venc` ignores the cap and leaves
-  venc where it was, so both programs go on together.
-- Per cap, at parity 25 %. 1500 is the trial's, the others were tried beside
-  it. The channel's reading and the longest receipt gap are measured on the
-  desk (BENCH 2026-12-30); the frame's time, and from it the airings that fit
-  D21's 68 ms, are calculated:
-
-  | Cap | Datagram | Channel busy | A frame's air, of 67 ms | Airings in 68 ms | Receipt gap |
-  |---|---|---|---|---|---|
-  | 1250 | 868 B | 44 % | 33 ms | 2.1 | 58 ms |
-  | 1500 | 1042 B | 52 % | 38 ms | 1.8 | 66 ms |
-  | 1750 | 1215 B | 60 % | 43 ms | 1.6 | 75 ms |
-
-  Roughly 12 % more goes to a ground's RC slot at its full pace. The tunnel
-  at its caps (D32) would not fit beside them. The airings are what a weak
-  signal lives on (about seven in the range mode), so a higher cap costs range.
-- venc refreshes in slices, without keyframes (operator), so frames stay near
-  their mean. But the ground waits behind a whole one, since the camera takes
-  the air first (D47): its control datagrams took up to 42 ms at 1500 on the
-  desk. RC beside video on the CV610 lost 6 to 11 % of its frames, against about
-  1 % in the range mode (BENCH 2026-12-30): they meet the video on the air and
-  are not sent again. The longest gap was 59 ms near field, under CRSF's failsafe
-  of about 100 ms (operator), the measure RC's 8 to 12 % of 2026-11-22 was
-  accepted by. On a weak signal (BENCH 2026-12-31, one place) the trial held 3 to
-  4 dB longer than the range mode; how much of that is the width, how much
-  MCS0 and how much the crystal is not measured. RC lost 9 to 20 % while the video was whole, and two of
-  its gaps there were 224 and 261 ms.
-- The RC slot is at MCS0 like the rest: there is no slower rate, so D32's
-  extra margin for RC is gone.
+- **The change of width.** Between two modes of one width nothing changes: the
+  camera takes the MODE command at once. To or from this one both ends must
+  retune, so it goes as a jump does (`src/jump.h`, D32): the command counts down
+  500 ms, both change width and mode, and each keeps it only once it has heard
+  that the other hears it and the link has stayed up for 2 s; else both are back
+  after 10 s. The camera keeps the mode (`cap`), the ground the width (`width`).
+  A retune is the whole channel set.
+- **Without a ground** the camera's own settings page may change the width at
+  once; with one linked it is refused there, for the ground would stay behind.
+- **It is kept over a restart,** as every mode: a camera that restarts in the air
+  comes back where its ground waits. The ground finds it with the scan, which goes
+  through all channels at 20 MHz and then again at 10 (operator, 2026-12-31): 50
+  dwells. Occupancy is read in the first pass only.
+- **The ground's crystal** follows the camera (devourer's CFO tracking), for at
+  10 MHz a pair's offset can be too large to hear anything. devourer takes that
+  setting once, at start, so it is on at 20 MHz too, where it moves one step in 2 s.
+  Over USB it needs a devourer with OpenIPC/devourer#695 or newer. The camera's
+  crystal stays.
+- **An adapter without 10 MHz** (MT7612U, MT7921 / MT7922, RTL8821AU) refuses the
+  mode, scans one pass and starts at 20 MHz whatever was saved (`/live`'s `widths`).
+- **venc:** `wbn_venc` holds 30 fps, the CV610's lowest (a sensor mode, as AUTO 60),
+  keeps FEC on and sizes the datagram for one a slice, 1042 bytes at 25 % parity,
+  about 320 a second. The picture size is the operator's.
+- **What it gains and costs.** At one place at about −88 dBm it carried 88 % of the
+  video where the range mode carried 17 %; 20 MHz at MCS0 carried 85 %, and with
+  less power 10 MHz lasted about one step, roughly 2 dB, longer. Clean it was in
+  none. **RC over this link is not dependable at that edge:** 18 of 100 frames a
+  second came through, most likely because the camera's repeats leave no air
+  (BENCH, the second walk). Near field RC loses about 10 %, its longest gap 58 ms.
+  The operator steers over a separate radio.
+- A frame takes about 38 ms of air, so about two airings fit D21's 68 ms when a
+  whole picture waits; the ground's control waits up to 42 ms behind one (D47).
+  The tunnel at its caps (D32) does not fit beside it.
 - The ACK timeout stays D22's 64 µs, about 1 km one way at 20 MHz. What it
   reaches at 10 MHz is not known.
-- `--experimental-mcs0` is the control: the same rates, cap, datagram and
-  crystal tracking on a 20 MHz channel, by hand on both ends too. It tells what
-  the width gains. With it on one end only the two still link, each at its own
-  rates, and the ground shows its own cap: look at both ends' logs.
-- The range gain it rests on was measured with a crystal code set by hand. Here
-  the ground's crystal follows the camera (devourer's CFO tracking); the
-  camera's stays. Over USB that needs a devourer with OpenIPC/devourer#695,
-  newer than the vendored one, whose tracking cannot write the crystal there.
 
 Counterparts: blind video at MCS3 has about 3 dB less margin than at MCS2;
 a longer frame is more likely to take a bit error at range (BENCH
@@ -543,7 +532,7 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
   has, so an app need not guess from a missing key. `channels` and `modes` are
   `/scan`'s `chs` and `caps`; `rungs_kbps` is auto's rungs (D46), lowest
   first; `adapters` lists the USB ids a picker shows, each with its model,
-  its longest `--aifs` and range (0: it refuses both, D47), `fast_ack` (D48)
+  its longest `--aifs` and range (0: it refuses both, D47), `fast_ack` (D48), `widths` (20, and 10 where it has the 10 MHz mode)
   and `ground_only` (D10). The list is no gate: `now_link` opens any
   `VID:PID` and refuses a flag by what devourer says of the chip, which is
   not always the one the id suggests (an RTL8812EU may carry `0bda:8812`). Keys are
@@ -557,11 +546,15 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
   adapter given as `fd:N` the id is not known, and devourer holds the
   MT7612U at 151 itself (the `up` line then shows the value asked for, as it
   does for a `pci:` card).
-- **The mode** (D39, D44, D46; the command is WIRE §4) is `POST /mode?kbps=8000|12000|4000|auto|auto60`
+- **The mode** (D39, D44, D46; the command is WIRE §4) is `POST /mode?kbps=8000|12000|4000|1500|auto|auto60`
   on the ground's health page (the Cameras panel's "Set the camera's video
   cap"). Like a jump it needs the link up with the key on both ends, and is
   refused while a scan or a jump runs. `/scan` lists the caps (`caps`) the
-  page offers. `/live` shows `cap`: a camera's own, and on a ground the one
+  page offers. To or from 1500 the channel's width changes too (§3): `/live`
+  shows `width`, 20 or 10, in use, `widths`, those this end's adapter has, and on
+  a ground after the first such change `width_change`: `n` counts the attempts,
+  `cap` is the mode asked for, `state` is `asked`, `trial`, `kept`, `reverted`
+  (back at the old width) or `refused` (the link was gone). `/live` shows `cap`: a camera's own, and on a ground the one
   its camera's link headers say (no key before the first of them), which is
   the confirmation. In auto (D46) it is the rung's cap, with `auto` true (and
   `auto60` true in AUTO 60) and
@@ -633,7 +626,7 @@ status record: the link acts on nothing (in auto the camera's rule moves the cap
   became of it (`lost`, `on`). `409` while there is one, one is being opened or
   closed, for the link's own adapter, and with adapters given as `fd:N`.
 - **The ground's scan and pick** (D31) are `POST /scan` and
-  `POST /pick?channel=N&link_id=HHHH` on the health page, ground only; the
+  `POST /pick?channel=N&link_id=HHHH&width=10` (without `width`: 20) on the health page, ground only; the
   list is `GET /scan`. While the scan runs the ground transmits nothing:
   its sender idles and the radio refuses a send already waiting (a frame
   already in the chip's FIFO may still air on the first scanned channel).

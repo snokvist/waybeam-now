@@ -87,6 +87,8 @@ struct Opts {
   uint16_t link_id = 0;  // resolved by resolve_state (D30, D31)
   uint8_t channel = 36;
   std::string state = kStateDir;       // D30/D31: link_id and channel kept here
+  std::optional<bool> narrow_flag;  // --width, a ground's: the default while the state has none
+  bool narrow = false;  // the channel is 10 MHz wide: a ground's from the state, a camera's its mode's
   uint8_t mode = 0;  // D39: a camera's throughput mode, from the state directory (kModes)
   std::optional<int> txpwr_qdb;
   bool txpwr_auto = false;       // D52: a camera's
@@ -103,8 +105,6 @@ struct Opts {
   bool shared_channel = false; // D47: a camera keeps the chip's own access
   bool stbc = true;        // D26; --no-stbc for a board with a bad second TX chain
   bool fast_ack = false;   // D48
-  bool mcs0 = false;       // experimental: everything at MCS0, 1500 kbit/s (link.h k10mhz)
-  bool narrow = false;     // and on a 10 MHz channel
   std::optional<uint8_t> crystal;  // bench: the crystal code to start from
   bool mute = false;       // no ACKs, no receipts, so the peer stays down and sends blind (D23)
   bool view_only() const { return mute && role == 1; }  // a muted ground: nothing at all is sent
@@ -160,7 +160,9 @@ void usage() {
                "  fd:N                 an open usbfs fd (Android's UsbManager): no discovery, no reset (D38)\n"
                "  --link-id HEX        16-bit link id while the state directory has none (default: the\n"
                "                       camera draws one and keeps it, D30; the ground uses 5742)\n"
-               "  --channel N          5 GHz channel, 20 MHz, while the state directory has none (default 36)\n"
+               "  --channel N          5 GHz channel, while the state directory has none (default 36)\n"
+               "  --width 20|10        ground: that channel's width in MHz, while the state directory has none (default\n"
+               "                       20). 10 is the 1500 kbit/s mode's; a camera's goes by its mode\n"
                "  --state DIR          where the link id, the channel and a camera's mode are kept (default " NOW_STATE_DIR ")\n"
                "  --txpwr-qdb N|auto   TX power offset, quarter dB, relative to the chip default; auto: a camera's,\n"
                "                       steered by how the ground hears it, at most the limit\n"
@@ -204,12 +206,6 @@ void usage() {
                "  --fast-ack           D48: ACKs of frames at MCS3 and up go at 24 Mbit/s, not 6 (16 µs less\n"
                "                       an airing). It gains air only on both ends. Not on the RTL8812AU or\n"
                "                       RTL8812BU\n"
-               "  --experimental-10mhz a trial, not a mode: a 10 MHz channel with everything at MCS0 and a cap\n"
-               "                       of 1500 kbit/s, for range. On both ends or they never hear each other.\n"
-               "                       No scan, jump or mode meanwhile; set venc's size and frame rate by\n"
-               "                       hand (made for 720p at 15 fps)\n"
-               "  --experimental-mcs0  the same on a 20 MHz channel, to tell what the width gains. On both ends:\n"
-               "                       with one alone they still link, at the wrong rates\n"
                "  --crystal N          bench: the crystal code to start from (0 to 127)\n"
                "  --no-stbc            no STBC (D26), for a board whose second TX chain sends badly\n"
                "  --tx-report N        a chip TX report on every Nth frame, the health report's airings\n"
@@ -329,8 +325,10 @@ bool parse(int argc, char** argv, Opts* o) {
     }
     else if (a == "--no-stbc") o->stbc = false;
     else if (a == "--fast-ack") o->fast_ack = true;
-    else if (a == "--experimental-10mhz") o->mcs0 = o->narrow = true;
-    else if (a == "--experimental-mcs0") o->mcs0 = true;
+    else if (a == "--width" && (v = val())) {
+      if (std::strcmp(v, "10") && std::strcmp(v, "20")) return bad("10 or 20 (MHz)");
+      o->narrow_flag = !std::strcmp(v, "10");
+    }
     else if (a == "--crystal" && (v = val())) {
       if (!num(v, 0, 127, &n)) return bad("0 to 127");
       o->crystal = uint8_t(n);
@@ -360,6 +358,10 @@ bool parse(int argc, char** argv, Opts* o) {
   }
   if (o->adapter.empty()) {
     std::fprintf(stderr, "now_link: --adapter is missing: VID:PID[@BUS-PORT], see lsusb\n");
+    return false;
+  }
+  if (o->role == 0 && o->narrow_flag) {
+    std::fprintf(stderr, "--width is the ground's (--role 1): a camera's goes by its mode\n");
     return false;
   }
   // D40: a camera's statement always goes to wbn_venc's socket, flag or not
@@ -503,6 +505,9 @@ const char* resolve_state(Opts* o, bool* saved, Logger& lg) {
   bad = false;
   if (o->role == 0) o->mode = read_mode(o->state, &bad).value_or(NOW_MODE_AUTO);  // D39; D46: AUTO 50 at first boot. A ground has none
   if (bad) lg.warn("{}/cap is not a mode's cap; using {}", o->state, mode_text(o->mode));
+  bad = false;
+  o->narrow = o->role == 0 ? mode_narrow(o->mode) : read_width(o->state, &bad).value_or(o->narrow_flag.value_or(false));
+  if (bad) lg.warn("{}/width is not 10 or 20; using {}", o->state, o->narrow ? 10 : 20);
   bad = false;
   *saved = false;
   if (const auto id = read_link_id(o->state, &bad)) {
@@ -663,7 +668,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   cfg.stbc = o.stbc;
   cfg.fast_ack = o.fast_ack;
   cfg.narrow = o.narrow;
-  cfg.track_crystal = o.mcs0 && o.role == 1;  // the ground alone: with both, each would correct the whole offset
+  cfg.track_crystal = o.role == 1;  // for 10 MHz, and set for the whole run. The ground alone: with both, each would correct the whole offset
   cfg.crystal = o.crystal;
   cfg.sends_video = o.role == 0;
   cfg.usb_agg = o.usb_agg;
@@ -678,12 +683,15 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     std::fprintf(stderr, "bring_up: %s\n", err.c_str());
     return 2;
   }
+  o.narrow = ad->narrow();
+  if (o.role == 0 && mode_narrow(o.mode) && !o.narrow) o.mode = NOW_MODE_AUTO;  // a chip without 10 MHz: not kept
   // The ear (D35): no ACK responder (one ACKer), so no own_addr_only;
   // it never sends. If it cannot open, the link runs without it.
   std::unique_ptr<Adapter> ear;
   auto ear_cfg = [&] {
     RadioCfg ec = cfg;
     ec.channel = o.channel;  // the home channel now: a jump may have moved it
+    ec.narrow = o.narrow;
     ec.ack_addr.reset();
     ec.lifetime_us = 0;
     ec.tx_report = 0;
@@ -710,6 +718,13 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   AdapterSpec ear_to;
   std::atomic<int> jump_to{0}, home_ch{o.channel};  // the channel a jump asks for; the stored one
   std::atomic<int> mode_to{0};                      // the mode a /mode asks for
+  std::atomic<bool> narrow_now{o.narrow};           // the width in use, for the HTTP thread
+  // The last change of width, for /live: how many were asked for, how it stands, and to which mode.
+  struct WidthChange {
+    unsigned n = 0;
+    const char* state = "";
+    uint8_t mode = 0;
+  } wc;  // the main thread's
   // D51: the camera setting a /set asks for (the HTTP thread writes it, then owner), and its request number.
   std::vector<uint8_t> set_to;
   uint8_t set_n = uint8_t(draw_epoch() % 255 + 1);
@@ -776,11 +791,12 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       return {"200 OK", std::to_string(*a) + "\n"};
     }
     const bool mode = t.rfind("/mode?", 0) == 0;
-    if (o.mcs0 && (mode || t == "/scan" || t.rfind("/jump?", 0) == 0)) return {"409 Conflict", std::string("not with ") + (o.narrow ? "--experimental-10mhz\n" : "--experimental-mcs0\n")};
     if (o.role == 0) {  // D43: the camera's own mode, from its next frame (mode_tick)
       if (!mode) return {};
       const auto m = parse_cap(arg("kbps="));
       if (!m) return {"400 Bad Request", "need kbps=N, a mode's cap, or kbps=auto or auto60\n"};
+      if (mode_narrow(*m) && !ad->has_narrow()) return {"409 Conflict", "this adapter has no 10 MHz channel\n"};
+      if (mode_narrow(*m) != narrow_now && !link_lost) return {"409 Conflict", "a ground is linked: change to or from 10 MHz there, so that both ends change\n"};
       mode_to = *m;
       owner = kModeReq;
       return {"202 Accepted", "from the next frame\n"};
@@ -808,6 +824,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       const auto m = parse_cap(arg("kbps="));
       if (!m) return {"400 Bad Request", "need kbps=N, a mode's cap, or kbps=auto or auto60\n"};
       if (!can_cmd) return {"409 Conflict", "needs the link up with the key on both ends\n"};
+      if (mode_narrow(*m) && !ad->has_narrow()) return {"409 Conflict", "this adapter has no 10 MHz channel\n"};
       mode_to = *m;
       owner = kModeReq;
       return {"202 Accepted", "asking the camera\n"};
@@ -833,10 +850,11 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       return {"202 Accepted", "jumping\n"};
     }
     const auto id = parse_link_id(arg("link_id="));
-    if (!ch || !id) return {"400 Bad Request", "need channel=N&link_id=HHHH\n"};
+    const std::string ws = arg("width=");
+    if (!ch || !id || (!ws.empty() && ws != "10" && ws != "20")) return {"400 Bad Request", "need channel=N&link_id=HHHH, and width=10 at 10 MHz\n"};
     std::string werr;
-    if (!write_pick(o.state, *ch, *id, &werr)) return {"500 Internal Server Error", werr + "\n"};
-    lines.print("{\"ev\":\"pick\",\"channel\":%u,\"link_id\":\"%04x\"}\n", *ch, *id);
+    if (!write_pick(o.state, *ch, *id, ws == "10", &werr)) return {"500 Internal Server Error", werr + "\n"};
+    lines.print("{\"ev\":\"pick\",\"channel\":%u,\"width\":%d,\"link_id\":\"%04x\"}\n", *ch, ws == "10" ? 10 : 20, *id);
     stop = true;  // exit 0; the service loop starts now_link on the pick
     return {"200 OK", "saved; restarting\n"};
   });
@@ -876,14 +894,13 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
               o.narrow ? 10 : 20, ad->stbc() ? "true" : "false", o.mute ? "true" : "false", o.txpwr_qdb.value_or(0), qlen, o.state.c_str(),
               id_from, id_saved ? "true" : "false", o.retry, ad->be_access() ? o.aifs_us : -1, ad->be_access() ? o.cw : -1,
               ad->be_access() ? o.fast_edca : -1, o.fast_ack ? "true" : "false", ear ? format_adapter_spec(ear_spec).c_str() : "",
-              o.role == 0 ? (",\"cap\":" + (o.mcs0 ? std::to_string(k10mhz.cap_kbps) : mode_json(o.mode))).c_str() : "");  // D39: a camera's mode
+              o.role == 0 ? (",\"cap\":" + mode_json(o.mode)).c_str() : "");  // D39: a camera's mode
 
   LinkConfig lc;
   lc.link_id = o.link_id;
   lc.role = o.role;
   lc.epoch = epoch;
-  lc.mode = o.mode;
-  lc.mcs0 = o.mcs0;
+  lc.mode = o.role == 0 ? o.mode : o.narrow ? NOW_MODE_10MHZ : 0;
   lc.psk = psk;
   lc.ctl_nonce = draw_epoch();  // random, never 0 (D29)
   State st(lc);
@@ -1259,7 +1276,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   auto scan_json = [&](bool done) {  // without the closing brace: the log line adds fields
     std::string j = std::string("{\"state\":\"") + (done ? "done\"" : "scanning\"");
     if (!done) j += ",\"ch\":" + std::to_string(scan.channel()) + ",\"i\":" + std::to_string(scan.index());
-    j += "," + chs + ",\"n\":" + std::to_string(kNumChannels) + ",\"retune_max_us\":" + std::to_string(scan.retune_max_us()) + ",\"hits\":[";
+    j += "," + chs + ",\"n\":" + std::to_string(scan.dwells()) + ",\"retune_max_us\":" + std::to_string(scan.retune_max_us()) + ",\"hits\":[";
     char b[240];
     const auto rows = scan.rows();
     for (size_t k = 0; k < rows.size(); k++) {
@@ -1268,8 +1285,8 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       for (uint8_t c : rows[k].also) also += (also.empty() ? "" : ",") + std::to_string(c);
       const KeyMatch hit_km = key_match(psk, e.h.nonce, e.h.key_check);
       const char* why = view_only_why(holds_other_ground(e.h.heard_ago, e.h.peer_epoch, epoch), hit_km);
-      std::snprintf(b, sizeof b, "%s{\"ch\":%u,\"id\":\"%04x\",\"rssi\":%d,\"n\":%u,\"ago\":%u,\"key\":%s,\"km\":\"%s\",\"view_only_why\":\"%s\",\"also\":[%s]}",
-                    k ? "," : "", e.ch, e.h.link_id, e.rssi(), e.n, e.h.heard_ago, e.h.nonce ? "true" : "false",
+      std::snprintf(b, sizeof b, "%s{\"ch\":%u,\"width\":%d,\"id\":\"%04x\",\"rssi\":%d,\"n\":%u,\"ago\":%u,\"key\":%s,\"km\":\"%s\",\"view_only_why\":\"%s\",\"also\":[%s]}",
+                    k ? "," : "", e.ch, e.narrow ? 10 : 20, e.h.link_id, e.rssi(), e.n, e.h.heard_ago, e.h.nonce ? "true" : "false",
                     key_match_name(hit_km), why, also.c_str());
       j += b;
     }
@@ -1290,7 +1307,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   auto tune = [&](const Scan::Tune& t) {
     const uint64_t t0 = now_us();
     std::string e;
-    const bool ok = ad->retune(t.ch, t.full, &e);
+    const bool ok = ad->retune(t.ch, t.narrow, t.full, &e);
     if (!ok) logger->warn("scan: channel {} refused: {}", t.ch, e);
     const uint64_t t1 = now_us();
     scan.tuned(ok, t1, t1 - t0);
@@ -1309,7 +1326,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   auto scan_tick = [&] {
     if (owner.load(std::memory_order_relaxed) == kScanReq) {
       if (ad->busy_armed()) return;  // the home window first (above)
-      const Scan::Tune first = scan.start(now_us(), o.channel);
+      const Scan::Tune first = scan.start(now_us(), o.channel, o.narrow, ad->has_narrow());
       owner = kScan;
       ad->set_scan(true);
       http.publish_scan(scan_json(false) + "}");  // before the first tune: up to 0.85 s on an MT7612U
@@ -1339,7 +1356,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     std::string raw;  // every channel's own figures, for the one-row rule's evidence
     char b[96];
     for (const Scan::Heard& e : scan.heard()) {
-      std::snprintf(b, sizeof b, "%s{\"ch\":%u,\"id\":\"%04x\",\"rssi\":%d,\"n\":%u}", raw.empty() ? "" : ",", e.ch,
+      std::snprintf(b, sizeof b, "%s{\"ch\":%u,\"width\":%d,\"id\":\"%04x\",\"rssi\":%d,\"n\":%u}", raw.empty() ? "" : ",", e.ch, e.narrow ? 10 : 20,
                     e.h.link_id, e.rssi(), e.n);
       raw += b;
     }
@@ -1349,16 +1366,18 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   // D32: the synced jump, on this thread too (src/jump.h); the files and the
   // radio calls are here. The revert target is always o.channel, the stored one.
   auto jump_log = [&](const char* what, uint8_t ch) {
-    lines.print("{\"ev\":\"jump\",\"what\":\"%s\",\"ch\":%u,\"home\":%u}\n", what, ch, o.channel);
+    const auto m = jump.mode();
+    lines.print("{\"ev\":\"jump\",\"what\":\"%s\",\"ch\":%u,\"home\":%u%s}\n", what, ch, o.channel, m ? (",\"cap\":" + mode_json(*m)).c_str() : "");
   };
   // The ear follows the link's channel (a jump, its revert): an RX retune, it
   // never sends. Refused: it would listen on the wrong channel, so it goes.
+  uint8_t mode_was = 0;  // a ground's: its camera's mode before a change of width, for the way back
   uint8_t ear_ch = o.channel;
   bool ear_lost = false;
-  auto ear_tune = [&](uint8_t ch) {
+  auto ear_tune = [&](uint8_t ch, bool narrow) {
     std::string e;
-    if (!ear || ch == ear_ch) return;
-    if (ear->retune(ch, false, &e)) ear_ch = ch;
+    if (!ear || (ch == ear_ch && narrow == ear->narrow())) return;
+    if (ear->retune(ch, narrow, false, &e)) ear_ch = ch;
     else ear_lost = true, logger->error("ear: channel {} refused: {}", ch, e);
   };
   // One that is lost is closed, and one that /ear asks for opened, on a thread of its own: either takes seconds on a
@@ -1368,10 +1387,21 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   auto ear_log = [&](const char* what) {
     lines.print("{\"ev\":\"ear\",\"what\":\"%s\",\"adapter\":\"%s\"}\n", what, format_adapter_spec(ear_spec).c_str());
   };
+  // The link's side of a width: a camera's mode is its own, a ground takes the camera's rates there.
+  auto use_mode = [&](uint8_t m) {
+    std::lock_guard<std::mutex> lk(st.mu);
+    if (o.role == 0) st.link.set_mode(m);
+    else st.link.expect_mode(m);
+  };
   auto go_home = [&] {
     std::string e;
-    if (!ad->retune(o.channel, true, &e)) home_failed(e);
-    ear_tune(o.channel);
+    if (!ad->retune(o.channel, o.narrow, true, &e)) home_failed(e);
+    ear_tune(o.channel, o.narrow);
+    narrow_now = o.narrow;
+    if (jump.mode()) use_mode(o.role == 0 ? o.mode : mode_was);
+  };
+  auto width_state = [&](const char* s) {
+    if (jump.mode()) wc.state = s;
   };
   auto jump_tick = [&](uint64_t now) {
     const bool req = owner.load(std::memory_order_relaxed) == kJumpReq;
@@ -1399,17 +1429,33 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
     switch (jump.tick(now, up)) {
       case SyncedJump::Act::Retune: {
         std::string e;
-        const bool ok = ad->retune(jump.channel(), true, &e);
-        if (!ok) logger->warn("jump: channel {} refused: {}", jump.channel(), e);
+        const auto m = jump.mode();  // to a mode of the other width: the channel stays
+        const bool narrow = m ? mode_narrow(*m) : o.narrow;
+        if (m && o.role == 1) {
+          std::lock_guard<std::mutex> lk(st.mu);
+          mode_was = st.link.peer_mode();
+        }
+        const bool ok = ad->retune(jump.channel(), narrow, true, &e);
+        if (!ok) logger->warn("jump: channel {} at {} MHz refused: {}", jump.channel(), narrow ? 10 : 20, e);
         jump_log(ok ? "retune" : "refused", jump.channel());
-        if (ok) ear_tune(jump.channel());  // before the trial's clock starts
+        width_state(ok ? "trial" : "reverted");
+        if (ok) ear_tune(jump.channel(), narrow), narrow_now = narrow;  // before the trial's clock starts
+        if (ok && m) use_mode(*m);
         jump.retuned(ok, now_us());
         if (!ok) go_home();
         break;
       }
       case SyncedJump::Act::Commit: {
         std::string e;
-        if (write_channel(o.state, jump.channel(), &e)) {
+        if (const auto m = jump.mode()) {  // a camera keeps the mode, a ground the width
+          if (o.role == 0 ? write_mode(o.state, *m, &e) : write_width(o.state, mode_narrow(*m), &e)) {
+            o.narrow = mode_narrow(*m);
+            if (o.role == 0) o.mode = *m;
+            width_state("kept");
+            jump_log("commit", o.channel);
+            break;
+          }
+        } else if (write_channel(o.state, jump.channel(), &e)) {
           o.channel = jump.channel();  // the new home, also for a scan
           home_ch = o.channel;
           jump_log("commit", o.channel);
@@ -1421,6 +1467,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       }
       case SyncedJump::Act::Revert:
         go_home();
+        width_state("reverted");
         jump_log("revert", jump.channel());
         break;
       case SyncedJump::Act::None:
@@ -1436,6 +1483,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
   // fsync blocks once per change). Not kept, it holds until a restart.
   auto keep_mode = [&](uint8_t m) {
     std::string e;
+    o.mode = m;
     if (!write_mode(o.state, m, &e)) logger->error("mode: {}/cap cannot be kept ({})", o.state, e);
     lines.print("{\"ev\":\"mode\",\"what\":\"set\",\"cap\":%s}\n", mode_json(m).c_str());
   };
@@ -1483,6 +1531,12 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       owner = kIdle;    // before the read: a /mode after it is the next pass's
       const uint8_t m = uint8_t(mode_to.load());
       bool changed;
+      if (jump.state() != SyncedJump::State::Idle) return;  // both ends are changing: that first
+      if (mode_narrow(m) != o.narrow) {  // no ground is linked: nobody to change with, so at once
+        std::string e;
+        if (!ad->retune(o.channel, mode_narrow(m), true, &e)) return home_failed(e);
+        narrow_now = o.narrow = mode_narrow(m);
+      }
       {
         std::lock_guard<std::mutex> lk(st.mu);
         changed = m != st.link.mode() && st.link.set_mode(m);
@@ -1491,15 +1545,18 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       return;
     }
     const uint8_t m = uint8_t(mode_to.load());
+    const bool width = mode_narrow(m) != o.narrow;
     bool ok;
     {
       std::lock_guard<std::mutex> lk(st.mu);
       if ((ok = st.link.sender().link_up(now / 1000) && st.link.keyed())) {
+        if (width) jump.announce(o.channel, now, m);
         st.link.announce_mode(m, (now + SyncedJump::kAnnounceUs) / 1000);
         st.wake();
       }
     }
-    owner = kIdle;
+    if (width) wc = {wc.n + 1, ok ? "asked" : "refused", m};
+    owner = width && ok ? kJump : kIdle;
     lines.print("{\"ev\":\"mode\",\"what\":\"%s\",\"cap\":%s}\n", ok ? "announce" : "refused", mode_json(m).c_str());
   };
   // D51: a SET, after a command still repeating, and with its own repeats to
@@ -1643,13 +1700,20 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
           // D32: a JUMP from the ground, authentic (the tag verified); the camera arms.
           // A deadline further out than the ground's countdown is not one it sends.
           if (const auto c = decode_jump(v.payload, v.payload_len);
-              c && o.role == 0 && !o.mcs0 && valid_channel(c->ch) && c->ms_left <= SyncedJump::kAnnounceUs / 1000 &&
+              c && o.role == 0 && valid_channel(c->ch) && c->ms_left <= SyncedJump::kAnnounceUs / 1000 &&
               jump.heard(c->ch, c->ms_left, fr.t_us))
             armed = c->ch;
-          // D39: a MODE from the ground (camera): from the next frame on. Its repeats change nothing.
+          // D39: a MODE from the ground (camera): from the next frame on, its repeats change nothing. One of the
+          // other width: both ends at its deadline, as a jump.
           if (const auto m = decode_mode_cmd(v.payload, v.payload_len);
-              m && o.role == 0 && *m != st.link.mode() && st.link.set_mode(*m))
-            mode_set = *m;
+              m && o.role == 0 && m->mode < kNumModes && m->mode != st.link.mode() && jump.state() != SyncedJump::State::Trial) {
+            if (mode_narrow(m->mode) == o.narrow) {
+              if (jump.state() == SyncedJump::State::Idle || !jump.mode()) st.link.set_mode(m->mode), mode_set = m->mode;
+            } else if ((ad->has_narrow() || !mode_narrow(m->mode)) && m->ms_left <= SyncedJump::kAnnounceUs / 1000 &&
+                       jump.heard(o.channel, m->ms_left, fr.t_us, m->mode)) {
+              armed = o.channel;
+            }
+          }
           // D51: a SET, once: its repeats have the same ground (epoch) and number. SETTINGS: a ground's /live.
           const std::string text(reinterpret_cast<const char*>(v.payload) + 1, v.payload_len - 1);
           if (o.role == 0 && v.payload[0] == kCmdSet && v.payload_len >= 2 && v.payload_len <= 2 + kSetTextMax && v.payload[1] && setting_ok(text.substr(1))) {
@@ -1734,7 +1798,7 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       if (opened) {
         RxFrame old;  // stale, as at the start
         for (int i = 0; i < 4096 && ear->pop_rx(&old, 0); i++) rx_stale++;
-        ear_tune(jump.state() == SyncedJump::State::Trial ? jump.channel() : o.channel);  // the link moved meanwhile
+        ear_tune(jump.state() == SyncedJump::State::Trial ? jump.channel() : o.channel, narrow_now);  // the link moved meanwhile
         fec.hold_l = true;
         ear_log("on");
       }
@@ -1814,6 +1878,8 @@ int now_link_run(int argc, char** argv, std::atomic<bool>& stop) {
       }
       if (o.role == 1 && settings_us && now < settings_us + 3 * kSettingsUs) cam += ",\"set\":" + settings_json(settings);
       cam += ",\"txq\":" + std::to_string(ad->txpwr_qdb()) + (power_trial <= 0 ? ",\"txt\":" + std::to_string(power_trial) : "");  // D51
+      cam += std::string(",\"width\":") + (narrow_now ? "10" : "20") + ",\"widths\":" + (ad->has_narrow() ? "[20,10]" : "[20]");
+      if (wc.n) cam += ",\"width_change\":{\"n\":" + std::to_string(wc.n) + ",\"state\":\"" + wc.state + "\",\"cap\":" + mode_json(wc.mode) + "}";
       if (power_max <= 0) cam += ",\"txm\":" + std::to_string(power_max);  // D52
       if (jump.state() != SyncedJump::State::Idle) jumped_us = now;
       link_lost = !s.link_up && now >= jumped_us + 2000000;  // back home, the link needs a moment

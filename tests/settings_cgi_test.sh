@@ -122,11 +122,20 @@ r=$(post 'action=txpwr&qdb=auto')
 check "auto: told and saved, under a limit too" 'okis "$r" True && grep -qx "TXPWR_QDB=\"auto\"" "$N" && [ "$(get | js "d[\"txpwr_qdb\"]")" = auto ]'
 rm "$R/wget.out"
 r=$(post 'action=txpwr&qdb=-44')
-echo '{"up":true,"cap":1500}' > "$R/wget.out"
-echo auto > "$C"
+echo '{"up":true,"jp":"idle","cap":1500,"width":10,"widths":[20,10]}' > "$R/wget.out"
+echo 1500 > "$C"
 : > "$R/wget.log"
 r=$(post 'action=linkmode&kbps=8000')
-check "link mode during a 10 MHz trial: refused, the saved one kept" 'okis "$r" False && [ "$(cat "$C")" = auto ] && ! grep -q "/mode" "$R/wget.log"'
+check "to the other width with a ground linked: refused, the saved mode kept" 'okis "$r" False && [ "$(cat "$C")" = 1500 ] && ! grep -q "/mode" "$R/wget.log"'
+echo '{"up":false,"jp":"trial","cap":1500,"width":10}' > "$R/wget.out"
+r=$(post 'action=linkmode&kbps=8000')
+check "and while both ends change" 'okis "$r" False && [ "$(cat "$C")" = 1500 ]'
+echo '{"up":false,"jp":"idle","cap":1500,"width":10}' > "$R/wget.out"
+r=$(post 'action=linkmode&kbps=8000')
+check "with no ground: saved and told" 'okis "$r" True && [ "$(cat "$C")" = 8000 ] && grep -q "/mode?kbps=8000" "$R/wget.log"'
+echo '{"up":false,"jp":"idle","cap":8000,"width":20}' > "$R/wget.out"
+r=$(post 'action=linkmode&kbps=1500')
+check "to 10 MHz with no ground: saved and told" 'okis "$r" True && [ "$(cat "$C")" = 1500 ] && grep -q "/mode?kbps=1500" "$R/wget.log"'
 rm "$R/wget.out"
 touch "$R/wget.old"  # it knows no limit and no auto
 r=$(post 'action=txpwr&qdb=auto')

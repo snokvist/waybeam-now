@@ -318,16 +318,22 @@ inline std::optional<JumpCmd> decode_jump(const uint8_t* p, size_t len) {
 }
 
 // MODE, the payload of a command frame: "use throughput mode `mode`" (D39).
-// The ground asks; the camera applies it to its next frame.
+// The ground asks; the camera applies it to its next frame, or, to a mode of
+// the other channel width, `ms_left` from now, as both ends do in a jump.
 constexpr uint8_t kCmdMode = 0x02;
-constexpr size_t kModeCmdLen = 2;
-inline void encode_mode_cmd(uint8_t mode, uint8_t* out) {
+constexpr size_t kModeCmdLen = 4;
+struct ModeCmd {
+  uint8_t mode = 0;
+  uint16_t ms_left = 0;
+};
+inline void encode_mode_cmd(const ModeCmd& m, uint8_t* out) {
   out[0] = kCmdMode;
-  out[1] = mode;
+  out[1] = m.mode;
+  put_le16(out + 2, m.ms_left);
 }
-inline std::optional<uint8_t> decode_mode_cmd(const uint8_t* p, size_t len) {
+inline std::optional<ModeCmd> decode_mode_cmd(const uint8_t* p, size_t len) {
   if (len != kModeCmdLen || p[0] != kCmdMode) return std::nullopt;
-  return p[1];
+  return ModeCmd{p[1], get_le16(p + 2)};
 }
 
 // SET, ground to camera: a request number, then a text; SETTINGS, camera to
