@@ -3655,7 +3655,7 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 
   Longer ones, up to each rate's largest video datagram (960 bytes at MCS1 to 3790 at MCS5; mostly 8 to 39 tries): none. MCS0 was not swept over 330. All but the 16 lie where 802.11n codes a frame as two short blocks; its formulas alone do not say why these. Every other length under 331 arrived 90 % or better.
   The RTL8812AU, a chip two generations older, loses the same ones at MCS1, 2 and 5, and at MCS5 also 14 and 53. So the sender is the likely cause, mostly; no other sender was tried.
-- **`now_link --ldpc`** (a trial, camera only, off by default): video from 300 bytes of MPDU up goes LDPC, blind too; shorter video and all else stays BCC. With venc's video, 17 s a run, auto rungs, USB packing on, FEC on:
+- **`now_link --ldpc`** (then a trial, camera only, off by default): video from 300 bytes of MPDU up goes LDPC, blind too; shorter video and all else stays BCC. With venc's video, 17 s a run, auto rungs, USB packing on, FEC on:
 
   | Run | Video sent | Lost, LDPC | Lost, BCC |
   |---|---|---|---|
@@ -3697,13 +3697,35 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   | MCS4 | +23.1 (18.4 to 27.6) | 1.5 | +24.8 (21.5 to 28.7) | 0.9 |
 
 - **It repeats:** at the far place, 0 qdB, three turns, BCC / LDPC: 8812CU MCS1 3.8 / 37.7, 16.7 / 63.4 and 5.4 / 45.9 %. The chip marked every LDPC frame heard and no BCC frame.
-- **Real video, near field, before the merge:** venc at 4 Mbit/s, −127 qdB, channel 36, runs of 58 s, LDPC and BCC in turn (8812CU: LDPC, BCC, BCC, LDPC; 8812BU: BCC, LDPC). Lost after 8 airings: LDPC 10, 21, 7 (38 of 143 927 video frames), BCC 8, 9, 21 (38 of 143 850); FEC blocks failed: 0 and 6. So LDPC does no harm there, and no good either. A first LDPC run to the 8812BU did not start, another program held the adapter; it was repeated. Raw logs: `bench/logs/2026-12-31-ldpc-merge/`.
+- **Real video, near field, before the merge:** venc at 4 Mbit/s, −127 qdB, channel 36, runs of 58 s, LDPC and BCC in turn (8812CU: LDPC, BCC, BCC, LDPC; 8812BU: BCC, LDPC). Lost after 8 airings: LDPC 10, 21, 7 (38 of 143 927 video frames), BCC 8, 9, 21 (38 of 143 850); not counted there are the frames sent blind, 1183 and 1213. No difference shown, by three runs a side that differ among themselves from 7 to 21. Against LDPC: more frames were sent again (1513 to 1371), and one of its runs ended at rung 4 after 28 s at the top one, the others at 5 after 37 to 42 s. FEC blocks failed: 0 and 6, all six in the ground's first second, so no point for LDPC. Two BCC runs of 17 s before them, one to each ground, lost none (3 blocks failed, in the first second too). A first LDPC run to the 8812BU did not start, another program held the adapter; it was repeated. Raw logs: `bench/logs/2026-12-31-ldpc-merge/`.
 - **Raw logs:** `bench/logs/2026-12-31-10mhz-tracking/walk/w2/`: `w1-21` to `w1-25`, `w4-01` to `w4-04`, `w6-01` to `w6-05`, each `_x_*-5-1.ndjson` and `_x_*-2-1.ndjson`.
 - **Counterpart:**
   - It is a dB or two, not the 3 dB of devourer's notes, and the dB are rough: eight of ten lie between 0.9 and 1.8, and the two higher ones (2.9, 2.5) are not to be quoted alone. Where the signal is good it gains nothing, and where a rate is dead it stays dead: MCS2 and up at the far place on the 8812CU, 0.0 % in both.
   - On the 8812CU the losses grow slowly as the signal falls, also at low rates (MCS0 91.5 / 93.9 % at −80 dBm, where the 8812BU beside it lost nearly nothing), spread over all seconds. That is not plain noise; the cause is unknown, and it makes that card's dB figures less sure.
   - At the far place the 8812BU heard about 4 dB more in the last four turns than in the first five, the 8812CU did not. The operator may have walked past; not proven. BCC and LDPC alternate within a turn, so the comparison stands.
-  - The 99 % ranges are of the seconds within these turns, not of turns to come. On the 8812BU MCS2 rests on one turn, MCS1 on two and MCS0 on three, and MCS3's +46.3 mixes turns of +66 to +74 with turns of +12. Redrawn by whole turns the ranges are far wider (8812BU MCS3 +12 to +72, 8812CU MCS1 +12 to +39), all above 0.
+  - The 99 % ranges are of the seconds within these turns, not of turns to come. On the 8812BU MCS2 rests on one turn, MCS1 on two and MCS0 on three, and MCS3's +46.3 mixes turns of +66 to +74 with turns of +12. Redrawn by whole turns the ranges are far wider (8812BU MCS3 +12 to +72, 8812CU MCS1 +12 to +39); nine of the ten stay above 0, and MCS2 on the 8812BU, one turn, cannot be redrawn so.
   - **It lengthens video only.** RC, receipts and control go to the camera, whose RTL8733BU hears no LDPC. At the far place RC had already failed: of 100 frames a second 15 to 28 arrived in every mode tried (the 10 MHz trial's record of the same walk, PR #136; not recounted here). Where RC gives out first, LDPC adds no range that can be flown.
   - One camera, two places, one afternoon, about 15 % of the channel taken by others. Frames of 1000 bytes aired once: with 8 airings and FEC the picture gains less than these shares. The gain was not seen on real video.
-- **Verdict:** worth having for the picture near the edge, a small gain at no cost in airtime for grounds that can hear it; it does not make the link usable further out while RC gives out first. An 8733BU ground would get no video, so since the same day that chip is for the camera only (D10, the operator) and `now_link` refuses it as a ground. `now_link --ldpc` stays off by default: whether it goes on is not decided, and an RTL8812EU has not sent LDPC here yet.
+- **Verdict:** worth having for the picture near the edge, a small gain at no cost in airtime for grounds that can hear it; it does not make the link usable further out while RC gives out first. An 8733BU ground would get no video, so since the same day that chip is for the camera only (D10, the operator) and `now_link` refuses it as a ground. And the camera's video is LDPC by default on every camera adapter (D53, the operator, the same day): the next entry.
+
+### 2026-12-31 LDPC by default: the other camera chips as senders, and the default on the camera
+
+- **Setup:** near field, −127 qdB, channel 36. Senders RTL8812CU 5-1 (USB 2), RTL8812BU 2-1 and RTL8812AU 8-1, `now_bench --ldpc alt --len`, each frame aired once and blind, STBC where the chip has two chains; the others muted as grounds. Heard at −34 to −47 dBm.
+- **All three send LDPC, and no length of 264 bytes of payload or more is lost in it** (264 is the shortest that goes LDPC). What arrived, BCC / LDPC:
+
+  | Sender → ground | MCS1 | MCS2 | MCS3 | MCS5 | MCS4, to 2300 bytes |
+  |---|---|---|---|---|---|
+  | 8812CU → 8812BU | 2667 / 2674 | 3570 / 3567 | 4530 / 4522 | 4943 / 4933 | 6168 / 6155 |
+  | 8812BU → 8812CU | 2995 / 3006 | 4169 / 4171 | 5092 / 5087 | 5416 / 5439 | 6703 / 6698 |
+  | 8812AU → 8812CU | 2846 / 2844 | 3949 / 3926 | 4745 / 4762 | 5200 / 5219 | 6281 / 6275 |
+
+  Lengths 264 to 1500 at MCS1, 2, 3 and 5, two to four tries of each in each coding. At MCS4 the 8812AU also heard the 8812CU (5701 / 5789) and the 8812BU the 8812AU (7349 / 7352).
+- **The default on the CV610** (RTL8733BU, venc's video, no flag): `up` says `"ldpc":true`. Lost after 8 airings, runs of 19 s: 2 of 16 044 and 0 of 16 081 to the 8812CU, 1 of 16 063 to the 8812BU. With `--no-ldpc`: 2 of 7644 (9 s) and 1 of 16 187, to the 8812CU.
+- **Raw logs:** `bench/logs/2026-12-31-ldpc-senders/`, `bench/logs/2026-12-31-ldpc-merge/` (`def-*`, `no-*`).
+- **Counterpart:**
+  - The 8812CU as the ground did not mark up to 1 % of these LDPC frames as LDPC; it had marked all of the 8733BU's. They arrived all the same.
+  - Near field only: it shows that these senders' LDPC is received, not that they gain by it. The gain was measured with the RTL8733BU alone.
+  - One length each way was missed at MCS4 by the 8812AU as the ground, with three tries (2167 in LDPC, 2175 in BCC): chance, by the look of it.
+  - The first LDPC run to the 8812CU climbed to rung 3 only in its 19 s. So did the BCC runs around it at first (rung 1 after 9 s, rung 5 after 18), and the next LDPC run was at rung 5 after 13 s: the channel, not the coding, as far as these few runs tell.
+  - **The RTL8812EU was not tried:** none is at hand. It counts as supported by the operator's word, to be confirmed with a card. As grounds the MT7922, MT7921, RTL8822CE and MT7612U were not tried with LDPC either.
+- **Verdict:** the default stands for the four chips tried as senders; the RTL8812EU is to be confirmed.

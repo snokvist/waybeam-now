@@ -78,6 +78,9 @@ Same version, 2026-12-30 (operator): the receiver goes back to its peer's
 counters after a forged frame far ahead (section 7, step 8). No byte changed,
 and an end with this rule works with one without it.
 
+Same version, 2026-12-31 (D53, operator): a camera's video is LDPC-coded, so
+a ground must be able to receive that (section 6). No byte changed.
+
 ## 1. Addresses
 
 Both ends are configured with the same 16-bit `link_id` and with different
@@ -254,7 +257,8 @@ header. On the air it is 64 bytes with the FCS.
 
 ## 6. Rates and power
 
-All frames: HT, one stream, 20 MHz, BCC, long GI, all at one power
+All frames: HT, one stream, 20 MHz, BCC (a camera's video of 300 bytes and up
+without the FCS: LDPC, ARCHITECTURE D53), long GI, all at one power
 level at a time (ARCHITECTURE D19, D43, D51); STBC when the sender has two TX chains (ARCHITECTURE D26). Power is not carried in any frame.
 
 | Frame | Rate |

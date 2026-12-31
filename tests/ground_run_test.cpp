@@ -34,6 +34,9 @@
 using namespace now;
 
 static std::atomic<int> g_sent{0};         // frames handed to the radio
+static std::atomic<int> g_ldpc{0}, g_long{0}, g_short_ldpc{0};  // of those LDPC, long enough for it, and LDPC though short
+static std::atomic<bool> g_sends_ldpc{true};
+static std::atomic<int> g_video_len{5};     // run()'s
 static std::atomic<int> g_says{0}, g_said{0};  // heard_dbm: the played ground's, and now_link's as the played camera got it
 static std::atomic<bool> g_retry{false};        // the camera's frames come with the Retry bit
 static std::atomic<int> g_drop{0};               // every so many of the camera's frames is lost; 0: none
@@ -216,7 +219,8 @@ bool Adapter::pop_rx(RxFrame* out, int timeout_ms) {
   return true;
 }
 int Adapter::rx_fd() const { return impl_->ev; }
-bool Adapter::send(const devourer::TxMode&, const uint8_t* mpdu, size_t len) {
+bool Adapter::send(const devourer::TxMode& m, const uint8_t* mpdu, size_t len) {
+  g_ldpc += m.ldpc, g_long += len >= kLdpcMinMpdu, g_short_ldpc += m.ldpc && len < kLdpcMinMpdu;
   std::lock_guard<std::mutex> lk(impl_->mu);
   impl_->sent.emplace_back(mpdu, mpdu + len);
   return g_sent++, true;
@@ -239,7 +243,7 @@ std::optional<Adapter::Busy> Adapter::read_busy() { return std::nullopt; }
 const char* Adapter::busy_src() const { return nullptr; }
 const char* Adapter::chip_name() const { return "FAKE"; }
 bool Adapter::stbc() const { return false; }
-bool Adapter::ldpc_tx() const { return false; }
+bool Adapter::ldpc_tx() const { return g_sends_ldpc; }
 bool Adapter::ldpc_rx() const { return g_hears_ldpc; }
 bool Adapter::be_access() const { return true; }
 std::optional<int> Adapter::set_txpwr_qdb(int qdb) {
@@ -332,7 +336,8 @@ static Result run(const std::string& dir, std::vector<std::string> extra, int ms
   std::vector<char*> argv;
   for (std::string& s : a) argv.push_back(s.data());
   Result r;
-  g_sent = 0, g_receipts = true;
+  g_sent = 0, g_receipts = true, g_ldpc = 0, g_long = 0, g_short_ldpc = 0;
+  const std::vector<uint8_t> video(size_t(g_video_len), 'v');
   std::atomic<bool> stop{false};
   std::thread app([&] {
     socklen_t len;
@@ -349,7 +354,7 @@ static Result run(const std::string& dir, std::vector<std::string> extra, int ms
         if (now_statement_decode(reinterpret_cast<uint8_t*>(b), size_t(n), &s)) r.stmts++, r.stmt_up += s.link_up;
       }
       (void)!sendto(live, "hello", 5, MSG_DONTWAIT, reinterpret_cast<const sockaddr*>(&ctl), len);
-      (void)!sendto(live, "hello", 5, MSG_DONTWAIT, reinterpret_cast<const sockaddr*>(&vid), len);
+      (void)!sendto(live, video.data(), video.size(), MSG_DONTWAIT, reinterpret_cast<const sockaddr*>(&vid), len);
       if (t >= receipts_ms) g_receipts = false;
       usleep(5000);
     }
@@ -361,6 +366,26 @@ static Result run(const std::string& dir, std::vector<std::string> extra, int ms
   r.sent = g_sent;
   close(live), close(stmt);
   return r;
+}
+
+// D53: a camera's video goes LDPC where the chip can send it, from kLdpcMinMpdu up; not when told otherwise.
+// Part of camera_run, which holds the camera's names.
+static void coding_run(const char* dir) {
+  g_camera = true;
+  const auto camera = [&](std::vector<std::string> more, int len) {
+    more.insert(more.begin(), {"--role", "0", "--adapter", "0bda:f72b", "--link-id", "5743"});
+    g_video_len = len;
+    const int rc = run(dir, more, 400).rc;
+    g_video_len = 5;
+    return rc;
+  };
+  CHECK(camera({}, 1000) == 0 && g_long > 20 && g_ldpc == g_long && g_short_ldpc == 0);
+  CHECK(camera({}, 200) == 0 && g_sent > 20 && g_ldpc == 0);
+  CHECK(camera({"--no-ldpc"}, 1000) == 0 && g_long > 20 && g_ldpc == 0);
+  g_sends_ldpc = false;  // a chip that cannot: BCC, unless asked for
+  CHECK(camera({}, 1000) == 0 && g_long > 20 && g_ldpc == 0);
+  CHECK(camera({"--ldpc"}, 1000) == 2);
+  g_sends_ldpc = true, g_camera = false;
 }
 
 // D51, a camera: a SET once to its helper, the helper's text out, and a power that goes back.
@@ -522,6 +547,7 @@ static void camera_run(const char* dir, const std::string& psk) {
     again.join();
     CHECK(rc == 0);
   }
+  coding_run(dir);
   close(taken), close(helper), close(stmt);
 }
 
@@ -600,15 +626,17 @@ int main(int argc, char**) {
     g_two_up = 0;
     const uint16_t port = free_port();
     int refused = -1;
+    std::string first, second;
     std::thread ask([&] {
       ms_sleep(500);
-      post(port, "/ear?adapter=0bda:f72b@1-1");
+      first = post(port, "/ear?adapter=0bda:f72b@1-1");
       ms_sleep(400);
       refused = g_two_up;
-      post(port, "/ear?adapter=0bda:c812@1-2");
+      second = post(port, "/ear?adapter=0bda:c812@1-2");
     });
     const Result r = run(dir, {"--adapter", "0bda:b812@2-1", "--mute", "--http-port", std::to_string(port)}, 1600);
     ask.join();
+    CHECK(first.find("202") != std::string::npos && second.find("202") != std::string::npos);  // both were asked for
     CHECK(r.rc == 0 && refused == 1 && g_two_up == 2);
   }
   g_two = false;

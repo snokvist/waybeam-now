@@ -26,7 +26,7 @@ struct KnownAdapter {
   int aifs_max_us;   // the longest --aifs for a ground on it (D47); 0: refused there
   bool fast_ack;     // takes --fast-ack (D48)
   bool ground_only;  // no chip lifetime, so never the camera (D10)
-  bool camera_only = false;  // receives no LDPC, so never a ground (D10)
+  bool camera_only = false;  // receives no LDPC, so never a ground (D10, D53)
 };
 inline constexpr int kAifsMaxUs = 220;  // over about 240 a ground meets a stock camera's own 250 (D47)
 inline constexpr KnownAdapter kAdapters[] = {
