@@ -7,7 +7,7 @@ below in the same commit.
 
 | Tree | Upstream | Vendored commit | Local delta |
 |---|---|---|---|
-| `devourer/` | https://github.com/OpenIPC/devourer | `d1c7080` (2026-12-30) | None. Copied without `reference/` and `.gitmodules`. |
+| `devourer/` | https://github.com/OpenIPC/devourer | `1733d80` (2026-12-31) | None. Copied without `reference/` and `.gitmodules`. |
 | `lodepng/` | https://github.com/lvandeve/lodepng | `7b2893e` (2026-11-02, version 20261102) | None. `lodepng.cpp` renamed `lodepng.c`, as its header says for C; only `lodepng.c`, `lodepng.h` and `LICENSE` copied. Built decode-only (`LODEPNG_NO_COMPILE_ENCODER`) for wbn_osd's font sheet. zlib licence. |
 
 **The fork is retired (2026-11-24).** The redesign (`docs/ARCHITECTURE.md`
@@ -17,6 +17,21 @@ upstream (OpenIPC/devourer #595, #598, #599, #600, #601), and this row is plain
 upstream again.
 
 **History.**
+- **2026-12-31: plain upstream `1733d80`,** seven commits on. No option
+  `src/radio.cpp` sets changed its name. What reaches us:
+  - **RTL8812CU, RTL8822CE, RTL8812EU: a start loads the module's own crystal code
+    from the EFUSE (#697, ours).** Before, the crystal stayed where the last program
+    had left it; after a replug it is probably that same code anyway. It can be the
+    worse one for a pair: upstream met one that was deaf with it at 5 MHz.
+    Upstream did not run it on an RTL8812EU; for ours see BENCH.md, 2026-12-31.
+  - RTL8812BU: a start is about 0.3 s shorter (#698, ours; BENCH.md, 2026-12-31).
+  - RTL8733BU, MT7612U, MT7921, MT7922: no change, so none for a CV610 camera with
+    an RTL8733BU.
+  - RTL8812AU: no change while the crystal is not tracked (#695, #700).
+  - Not used here yet: a crystal tracker that works over USB (#695, #696, #700,
+    ours). The draft of the 10 MHz mode uses it.
+  - devourer itself takes a host project's own libusb now (#699, ours); our
+    CMakeLists still asks pkg-config for one.
 - **2026-12-30, evening: plain upstream `d1c7080`,** three commits on, for the bad
   starts of the RTL8822CE. No option `src/radio.cpp` sets changed its name. What
   reaches us:
