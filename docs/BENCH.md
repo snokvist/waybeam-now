@@ -3787,6 +3787,8 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   | 100, second round | 20 MHz | 0 | 26 ms | 1.00 / 1.00 |
   | 100, vendored devourer, no tracking | 10 MHz | 0 | 64 ms | 1.01 / 1.30 |
   | 100, the RTL8812AU as the camera | 10 MHz | 0 | 99 ms | 1.10 / 1.21 |
+- **Control lost,** of 2220 each way: in the first round at 10 MHz 75 from the ground and 9 from the camera, at 20 MHz 0 and 3; with the RTL8812AU as the camera 5 from the ground. None in the other nine runs.
+- **The crystal** came to its end stop on channels 100 and 149 (code 0x00) with a tail of −9 and −7 left, so this pair is at the edge of what tracking can take out.
 - **The ground's extra airings** are not the ACK timeout: alone on channel 64, 100-byte frames, 1.06, 1.07 and 1.05 airings a frame at 64, 96 and 128 µs (1125 frames each), 1.00 at 20 MHz and 1.00 for the RTL8812BU at 10. They grow beside video, so the frames probably meet it on the air. The RTL8812CU had 1.02 in the same place this morning.
 - **Raw logs:** `bench/logs/2026-12-31-10mhz-tracking/` (`3-` to `8-`, `ch*`; `pair2.sh`, `reduce2.py`) and `bench/logs/2026-12-31-8812au-crystal/` (`au-*`, `bu-*`; `ack.sh`).
 - **Counterpart:** near field, one card, one run a case. The first round's losses came in stretches at both widths and did not come back in six more runs; their cause is not known. No weak signal.
@@ -3794,7 +3796,7 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 
 ### 2026-12-31 RC beside video at MCS0, 10 against 20 MHz (near field, the rehearsal of a second walk)
 
-- **Setup:** the CV610 with `--experimental-10mhz`, `--experimental-mcs0` (9b43d6b) and the range mode in turns of 24 s, venc at 720p, 30 fps in the two trials and 50 in the range mode. Grounds RTL8812CU `5-1` (USB 2) and RTL8812AU `8-1` at −127 qdB, the camera's power automatic. RC-like frames of 26 bytes, 100 a second. Channel 100. The RTL8812AU's ground was built after the review: its crystal followed the camera at 20 MHz too.
+- **Setup:** the CV610 with `--experimental-10mhz`, `--experimental-mcs0` (9b43d6b) and the range mode in turns of 24 s, venc at 720p, 30 fps in the two trials and 50 in the range mode. Grounds RTL8812CU `5-1` (USB 2) and RTL8812AU `8-1` at −127 qdB, the camera's power automatic. RC-like frames of 26 bytes, 100 a second. Channel 100. The grounds are trial builds with devourer `1fdf56e` (#696, #697 and the RTL8812AU's tracking `8e92e27`, not merged). The crystal followed the camera at 20 MHz too, but slowly: the RTL8812CU's went from 0x27 to 0x2e in a turn, the RTL8812AU's started at the code of its last 10 MHz turn.
 
   | | RC lost, 8812CU / 8812AU | RC's longest gap | Channel busy |
   |---|---|---|---|
@@ -3802,6 +3804,15 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
   | 10 MHz, MCS0, 1500 kbit/s | 5.4 / 9.7 % | 48 / 33 ms | 57 % |
   | 20 MHz, MCS0, 1500 kbit/s | 0.1 / 0.1 % | 19 / 18 ms | 28 % |
   | the same, camera at −100 qdB | 0.9 / 0.6 % | 25 / 19 ms | 28 % |
-- **Raw logs:** `bench/logs/2026-12-31-10mhz-tracking/walk/w2/` (`r1-*`, `r2au-*`, `r1-cam/`, `r2au-cam/`), with `walk.py`, `gnd.py`, `cam.py` and the camera's `wbn-walk`.
-- **Counterpart:** 7 s a turn, near field, one run a card. It says nothing about range. No video was lost in any turn.
-- **Verdict:** at the same rate and bitrate the 20 MHz channel loses almost no RC and takes half the air. What it gives away in range is the second walk's question.
+- **The whole plan once,** 14:21 to 14:40, RTL8812CU, the same power; 28 s of each 45 s turn and 13 s of each 30 s turn counted, 8 turns an arm (4 for the range mode). No video lost in any turn.
+
+  | | Seconds | RC lost (per turn) | RC's longest gap | Seconds with a gap over 100 ms |
+  |---|---|---|---|---|
+  | range mode | 112 | 0.5 % (0.4 to 0.6) | 70 ms | 0 |
+  | 10 MHz | 164 | 10.4 % (6.7 to 13.8) | 58 ms | 0 |
+  | 20 MHz, MCS0 | 164 | 0.4 % (0.2 to 0.8) | 125 ms | 1 |
+
+  The one gap over 100 ms was at 20 MHz, MCS0, with the video whole; its cause is not known. This PC was compiling and running simulations during part of the run.
+- **Raw logs:** `bench/logs/2026-12-31-10mhz-tracking/walk/w2/` (`r1-*`, `r2au-*`, `full-*`, `r1-cam/`, `r2au-cam/`, `full-cam/`), with `walk.py`, `gnd.py`, `cam.py` and the camera's `wbn-walk`.
+- **Counterpart:** near field; the table by card rests on 7 s a turn and one run a card. It says nothing about range. No video was lost in any turn.
+- **Verdict:** at the same rate and bitrate the 20 MHz channel loses almost no RC and takes half the air, but its one gap of 125 ms is over the failsafe of about 100 and 10 MHz had none. What it gives away in range is the second walk's question.
