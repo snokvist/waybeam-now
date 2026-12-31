@@ -3816,3 +3816,42 @@ CV610 venc 0.90.4 over `unix://`; ground now-studio. One run per arm, 45 s windo
 - **Raw logs:** `bench/logs/2026-12-31-10mhz-tracking/walk/w2/` (`r1-*`, `r2au-*`, `full-*`, `r1-cam/`, `r2au-cam/`, `full-cam/`), with `walk.py`, `gnd.py`, `cam.py` and the camera's `wbn-walk`.
 - **Counterpart:** near field; the table by card rests on 7 s a turn and one run a card. It says nothing about range. No video was lost in any turn.
 - **Verdict:** at the same rate and bitrate the 20 MHz channel loses almost no RC and takes half the air, but its one gap of 125 ms is over the failsafe of about 100 and 10 MHz had none. What it gives away in range is the second walk's question.
+
+### 2026-12-31 The second walk: 10 against 20 MHz at MCS0, and the range mode, on a weak signal
+
+- **Setup:** the CV610 (9b43d6b) on its battery, lying still at the place of the first walk, channel 100; the ground RTL8812CU `5-1` (USB 2), driver and arms as in the entry before. Video at the ground about −88 dBm, RC at the camera about −90, both ends at full power. Two runs, 15:31 to 15:44 and 15:49 to 16:00: turns of 45, 36 and 30 s, the arms in turn, the middle of each counted. In the lowered turns both ends were given the same number; by ARCHITECTURE §8, 8 qdB are about 1.8 dB on the camera and 2.6 on the ground.
+- **Video,** received at the ground of what the camera sent, before the FEC:
+
+  | Power | Range mode | 10 MHz | 20 MHz, MCS0 |
+  |---|---|---|---|
+  | full | 17 % (6 to 36), 4 turns, 108 s | 88 % (71 to 96), 7 turns, 162 s | 85 % (75 to 95), 7 turns, 162 s |
+  | −8 qdB | | 56 % (54 to 58), 4 turns, 66 s | 31 % (21 to 39), 4 turns, 66 s |
+  | −16 qdB | | 33 % (19 to 39), 4 turns, 66 s | 2 % (0 to 7), 4 turns, 66 s |
+  | −24 qdB | | 10 %, 1 turn, 12 s | 0 %, 1 turn, 12 s |
+  | −32 qdB | | 1 %, 1 turn, 12 s | 0 %, 1 turn, 12 s |
+
+  Whole it was in no arm: at full power the FEC failed on 5.6 blocks a second at 10 MHz and 7.0 at 20 MHz, MCS0. A frame took about 1.7 airings at 10 MHz and 2.8 at 20 MHz, so an airing arrives more often at 10 MHz, but it lasts twice as long.
+- **RC,** at the camera, full power (100 frames a second sent, once each):
+
+  | | Range mode | 10 MHz | 20 MHz, MCS0 |
+  |---|---|---|---|
+  | delivered a second (per turn) | 15 (11 to 21) | 18 (6 to 40) | 28 (8 to 49) |
+  | a second's longest gap, median | 287 ms | 549 ms | 189 ms |
+  | longest gap | 599 ms | 2377 ms | 707 ms |
+  | seconds with the link up and no gap over 100 ms | 0 of 108 | 6 of 162 | 19 of 162 |
+
+  Turned down, about 7 a second or fewer in both trials, and no second without such a gap.
+- **Why RC fails: most likely for want of air, not of signal.** The camera's repeats of its video fill the channel.
+  - The ground's ACKs came through: of the video it received, 0.4 % (10 MHz) and 0.9 % (20 MHz, MCS0) came a second time, which is what a lost ACK causes. An ACK is shorter than an RC frame and sent at 6 Mbit/s; by the bits alone a loss like that would cost RC a few percent, not 72 to 82.
+  - Receipts, also sent once, were lost like RC: 18 and 27 % heard.
+  - RC follows the camera's airings a frame, turn by turn: at 20 MHz from 49 a second at 2.3 airings to 8 at 3.2, at 10 MHz from 40 at 1.5 to 6 at 1.9 (correlation 0.97 and 0.87 over seven turns each).
+  - At the same place around 16:01, 10 MHz at 1.3 airings brought 64 RC frames a second over 39 s; 24 of those seconds still had a gap over 100 ms.
+  - Not shown: whether the ground sends RC into the camera's frames or its chip drops it unsent. RC with the camera's video off, the test that would settle it, was not run.
+- **Raw logs:** `bench/logs/2026-12-31-10mhz-tracking/walk/w2/` (`w1-*`, `w3-*`, `w4-wait-*`, the camera's in `w1-cam/`), counted by `count.py` and `air.py`.
+- **Counterpart:**
+  - One place, one evening, one card at the ground.
+  - 10 MHz's lead in video is none at full power and about one power step where a third of it arrives, roughly 2 dB; at −16 qdB the 20 MHz trial had lost its return path too.
+  - The 10 MHz turns were still settling (85 % in the first half of the counted seconds, 92 % in the second; 20 MHz 85 and 86), so a link that does not restart every 45 s may do better than the table.
+  - Equal video at full power belongs to 1500 kbit/s: with more bitrate there is less room for repeats.
+  - The range mode is not a clean comparison: more bitrate, the ground's crystal not tracked, 45 % of its video sent blind.
+- **Verdict:** at 1500 kbit/s and full power 20 MHz at MCS0 carries as much video as 10 MHz; turned down, 10 MHz lasts about one step longer. RC failed in all three before the video did, most likely because the repeats left it no air, least at 10 MHz. The walk does not say which width flies further. A slow mode at this bitrate and retry limit has no dependable RC at the video's edge.
