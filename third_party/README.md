@@ -7,7 +7,7 @@ below in the same commit.
 
 | Tree | Upstream | Vendored commit | Local delta |
 |---|---|---|---|
-| `devourer/` | https://github.com/OpenIPC/devourer | `1733d80` (2026-12-31) | None. Copied without `reference/` and `.gitmodules`. |
+| `devourer/` | https://github.com/OpenIPC/devourer | `fbc4dee` (2026-12-31) | None. Copied without `reference/` and `.gitmodules`. |
 | `lodepng/` | https://github.com/lvandeve/lodepng | `7b2893e` (2026-11-02, version 20261102) | None. `lodepng.cpp` renamed `lodepng.c`, as its header says for C; only `lodepng.c`, `lodepng.h` and `LICENSE` copied. Built decode-only (`LODEPNG_NO_COMPILE_ENCODER`) for wbn_osd's font sheet. zlib licence. |
 
 **The fork is retired (2026-11-24).** The redesign (`docs/ARCHITECTURE.md`
@@ -17,6 +17,15 @@ upstream (OpenIPC/devourer #595, #598, #599, #600, #601), and this row is plain
 upstream again.
 
 **History.**
+- **2026-12-31, night: plain upstream `fbc4dee`,** one commit on (#702, ours). No
+  option `src/radio.cpp` sets changed its name. What reaches us:
+  - **RTL8812CU, RTL8822CE, RTL8812EU whose EFUSE has no crystal code of its own:** a
+    start loads the vendor's default, 0x3F. Before, the crystal stayed where the last
+    program had left it. An RTL8812CU or RTL8822CE with Bluetooth on the chip is left
+    as it was. A module that has a code loads that one, as since `1733d80`: both of
+    ours on the bench do (0x27 and 0x2b).
+  - The other chips: no change.
+  - devourer includes the flat `<libusb.h>` only; pkg-config's path has it.
 - **2026-12-31: plain upstream `1733d80`,** seven commits on. No option
   `src/radio.cpp` sets changed its name. What reaches us:
   - **RTL8812CU, RTL8822CE, RTL8812EU: a start loads the module's own crystal code
